@@ -3,7 +3,7 @@
  * line under `@ts-expect-error` that starts to compile fails it.
  */
 import { Context, Effect, type Layer, Option, Schema, type Scope } from "effect"
-import { Input, Message, Node, Node2D, type Player, Policy, Session } from "arcadekit"
+import { Input, Message, Node, Node2D, Player, Policy, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat } from "arcadekit/math"
 import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
@@ -20,17 +20,17 @@ class Arena extends Node.Contract<Arena, { readonly shake: (by: number) => Effec
 
 class Gun extends Node.Service<Gun>()("Gun", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
-    yield* Node.connect(Node.pressed(Pad.Fire, player), () => Effect.flatMap(Arena, arena => arena.shake(1)))
-    yield* Node.connect(Node.pressed(Pad.Pick, player), choice => {
+    yield* Node.connect(Player.of(player).pressed(Pad.Fire), () => Effect.flatMap(Arena, arena => arena.shake(1)))
+    yield* Node.connect(Player.of(player).pressed(Pad.Pick), choice => {
       const slot: number = choice.slot
       // @ts-expect-error the choice has no such data
       void choice.size
       return Effect.succeed(slot)
     })
     // @ts-expect-error an axis has no press
-    yield* Node.connect(Node.pressed(Pad.Move, player), () => Effect.void)
+    yield* Node.connect(Player.of(player).pressed(Pad.Move), () => Effect.void)
     yield* Node.process(Effect.gen(function*() {
-      const values = yield* Node.input(Pad, player)
+      const values = yield* Player.of(player).read(Pad)
       const move: number = values.Move, fire: boolean = values.Fire
       // @ts-expect-error the group has no such action
       void values.Horn
@@ -45,27 +45,27 @@ class Gun extends Node.Service<Gun>()("Gun", {
 const arena = Node.implement(Arena, {
   make: Effect.fnUntraced(function*({ size }: { readonly size: number }) {
     const guns = yield* Node.group("Guns", Gun)
-    yield* Node.connect(Node.joined, player => guns.spawn({ player }))
+    yield* Node.connect(Player.joined, ({ id: player }) => guns.spawn({ player }))
     // @ts-expect-error a gun needs a player
-    yield* Node.connect(Node.joined, () => guns.spawn())
+    yield* Node.connect(Player.joined, () => guns.spawn())
     return { shake: by => Effect.asVoid(Effect.succeed(by * size)), guns: guns.all }
   })
 })
 
 // A game lists the input, and then nothing is left to ask for.
-export const game = Session.local(Node.simulation(arena, { input: [Pad] }), { props: { size: 3 } })
+export const game = Session.run(Node.simulation(arena, { input: [Pad] }), { props: { size: 3 } })
 // @ts-expect-error the root needs its props
-Session.local(Node.simulation(arena, { input: [Pad] }))
+Session.run(Node.simulation(arena, { input: [Pad] }))
 // @ts-expect-error the game does not list the actions its nodes read
-Session.local(Node.simulation(arena), { props: { size: 3 } })
+Session.run(Node.simulation(arena), { props: { size: 3 } })
 // @ts-expect-error a gun alone has no arena above it
-Session.local(Node.simulation(Gun, { input: [Pad] }), { props: { player: "0" as Player.Id } })
+Session.run(Node.simulation(Gun, { input: [Pad] }), { props: { player: "0" as Player.Id } })
 
 const Stray = Node.implement(Node.Contract<{ readonly Stray: true }, void>()("Stray"), {
   make: Node.process(Effect.flatMap(Arena, arena => arena.shake(1)))
 })
 // @ts-expect-error a stray alone has no arena above it
-Session.local(Node.simulation(Stray))
+Session.run(Node.simulation(Stray))
 
 const Eager = Node.implement(Node.Contract<{ readonly Eager: true }, void>()("Eager"), {
   // `make` runs before the nodes above are ready.
@@ -84,11 +84,11 @@ const Loud = Node.implement(Node.Contract<{ readonly Loud: true }, void>()("Loud
     yield* Node.connect(Node.told(Award), ({ points }) => Effect.succeed(points + 1))
   })
 })
-Session.local(Node.simulation(Loud, { emits: [Boom], accepts: [Award] }))
+Session.run(Node.simulation(Loud, { emits: [Boom], accepts: [Award] }))
 // @ts-expect-error the game does not list what it announces
-Session.local(Node.simulation(Loud, { accepts: [Award] }))
+Session.run(Node.simulation(Loud, { accepts: [Award] }))
 // @ts-expect-error the game does not list what it hears
-Session.local(Node.simulation(Loud, { emits: [Boom] }))
+Session.run(Node.simulation(Loud, { emits: [Boom] }))
 
 const Ball = Node.implement(Node.Contract<{ readonly Ball: true }, void>()("Ball"), {
   make: Effect.fnUntraced(function*() {
@@ -99,18 +99,18 @@ const Ball = Node.implement(Node.Contract<{ readonly Ball: true }, void>()("Ball
   })
 })
 declare const solver: Layer.Layer<Physics2D.Engine>
-export const ran: Effect.Effect<void, Session.InvalidCheckpoint> = Effect.scoped(Effect.asVoid(Session.run(Session.local(Node.simulation(Ball))))).pipe(
+export const ran: Effect.Effect<void, Session.InvalidCheckpoint> = Effect.scoped(Effect.asVoid(Session.run(Node.simulation(Ball)))).pipe(
   Effect.provide(solver)
 )
 // @ts-expect-error the program provides no solver
-export const unsolved: Effect.Effect<void, Session.InvalidCheckpoint> = Effect.scoped(Effect.asVoid(Session.run(Session.local(Node.simulation(Ball)))))
+export const unsolved: Effect.Effect<void, Session.InvalidCheckpoint> = Effect.scoped(Effect.asVoid(Session.run(Node.simulation(Ball))))
 
 const Handlers = Node.implement(Node.Contract<{ readonly Handlers: true }, void>()("Handlers"), {
   // Everything is declared while the node is made. A handler can only act.
   make: () => Node.process(Node.state(0))
 })
 // @ts-expect-error a handler declares state
-Session.local(Node.simulation(Handlers))
+Session.run(Node.simulation(Handlers))
 
 // State keeps its type, and an event its data.
 const Table = Node.implement(Node.Contract<{ readonly Table: true }, void>()("Table"), {
@@ -129,7 +129,7 @@ const Table = Node.implement(Node.Contract<{ readonly Table: true }, void>()("Ta
     yield* Node.connect(tilted, by => angle.set(by))
   })
 })
-Session.local(Node.simulation(Table))
+Session.run(Node.simulation(Table))
 // @ts-expect-error the message says how big
 new Boom()
 
@@ -137,15 +137,15 @@ new Boom()
 class Fizz extends Message.make("Fizz") {}
 const Bomb = Node.implement(Node.Contract<{ readonly Bomb: true }, void>()("Bomb"), {
   make: Effect.fnUntraced(function*({ wet, by }: { readonly wet: boolean; readonly by: "Fire" | "Kick" }) {
-    yield* Node.connect(Node.pressed(Boots[by]), () => Node.announce(wet ? new Fizz() : new Boom({ size: 2 })))
+    yield* Node.connect(Player.anyone.pressed(Boots[by]), () => Node.announce(wet ? new Fizz() : new Boom({ size: 2 })))
   })
 })
 const Boots = Input.actions("Boots", { Fire: Input.button([Input.key("KeyF")]), Kick: Input.button([Input.key("KeyK")]) })
 const Bombs = Node.simulation(Bomb, { input: [Boots], emits: [Boom, Fizz] })
 const bomb = { props: { wet: true, by: "Kick" } } as const
-Session.local(Bombs, bomb)
+Session.run(Bombs, bomb)
 // @ts-expect-error the game lists only one of the two messages
-Session.local(Node.simulation(Bomb, { input: [Boots], emits: [Boom] }), bomb)
+Session.run(Node.simulation(Bomb, { input: [Boots], emits: [Boom] }), bomb)
 
 // The authority acts on what the game announces, and tells it only what it accepts.
 const Louds = Node.simulation(Loud, { emits: [Boom], accepts: [Award] })
@@ -163,13 +163,13 @@ Effect.map(Story.simulate(Louds), story => {
 // What belongs to one machine is on its page and never in a game, which every machine runs again.
 const Loads = Node.implement(Node.Contract<{ readonly Loads: true }, void>()("Loads"), { make: () => Node.fork(Effect.never) })
 const Clicks = Node.implement(Node.Contract<{ readonly Clicks: true }, void>()("Clicks"), {
-  make: () => Node.process(Node.press(Pad.Fire))
+  make: () => Node.process(Seat.of(Seat.first).press(Pad.Fire))
 })
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
     yield* Loads.add("Loads")
     yield* Clicks.add("Clicks")
-    const bombs = yield* Session.add("Bombs", Session.local(Bombs, bomb))
+    const bombs = yield* Session.add("Bombs", Bombs, bomb)
     const size = yield* Node.state(0)
     yield* Node.connect(bombs.heard(Boom), boom => size.set(boom.size))
     // @ts-expect-error the match announces no such thing
@@ -178,15 +178,15 @@ class Page extends Node.Service<Page>()("Page", {
   })
 }) {}
 // @ts-expect-error nothing in a game waits
-Session.local(Node.simulation(Loads))
+Session.run(Node.simulation(Loads))
 // @ts-expect-error a game is given its input
-Session.local(Node.simulation(Clicks, { input: [Pad] }))
+Session.run(Node.simulation(Clicks, { input: [Pad] }))
 // @ts-expect-error a page cannot be a session
-Session.local(Node.simulation(Page))
+Session.run(Node.simulation(Page))
 
 const at = document.createElement("div")
 type Runs = Effect.Effect<unknown, unknown, Scope.Scope>
-export const page = Browser.run(Browser.node(Page, h => h.main()), at, { actions: [Pad] }) satisfies Runs
+export const page = Browser.run(Browser.node(Page, h => h.main()), at, { input: [Pad, Bombs] }) satisfies Runs
 // @ts-expect-error a page that is one gun has no arena
 export const lost = Browser.run(Browser.node(Gun, h => h.main()), at, { props: { player: "0" as Player.Id } }) satisfies Runs
 
@@ -196,7 +196,7 @@ class Tally extends Node.Service<Tally>()("Tally", {
 }) {}
 export class Watcher extends Node.Service<Watcher>()("Watcher", {
   make: Effect.fnUntraced(function*() {
-    const tally = yield* Session.add("Tally", Session.local(Node.simulation(Tally)))
+    const tally = yield* Session.add("Tally", Node.simulation(Tally))
     const seen = yield* Node.state(0)
     yield* Node.process(Effect.flatMap(tally.read(root => root.count), count => seen.set(Option.getOrElse(count, () => 0))))
     // @ts-expect-error there may be nothing to read
@@ -276,12 +276,12 @@ class Crate extends Node.Service<Crate>()("Crate", {
   })
 }) {}
 // @ts-expect-error the gun in the box reads actions that the game does not list, and asks for an arena
-Session.local(Node.simulation(Crate))
+Session.run(Node.simulation(Crate))
 class Drawn extends Node.Service<Drawn>()("Drawn", { make: () => Node.box("Layer", Draw2D.layer, Effect.void) }) {}
 // @ts-expect-error a box that is a layer is only there on a page
-Session.local(Node.simulation(Drawn))
+Session.run(Node.simulation(Drawn))
 class Late extends Node.Service<Late>()("Late", {
   make: () => Node.after("1 second", Node.box("Box", Effect.void, Effect.void))
 }) {}
 // @ts-expect-error a box is made with its node, and not later
-Session.local(Node.simulation(Late))
+Session.run(Node.simulation(Late))

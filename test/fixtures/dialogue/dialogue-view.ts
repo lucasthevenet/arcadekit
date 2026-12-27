@@ -128,7 +128,7 @@ const DeskView = Browser.node(Desk, Effect.fnUntraced(function*(h, { match, refu
 
 const bindings = Layer.provide(Input.layerBindings({ key: "dialogue" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { actions: [Keys, Watch], swallow: [] }))
+  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { input: [Keys, Watch], swallow: [] }))
     .pipe(Effect.provide(bindings))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

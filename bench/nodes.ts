@@ -7,6 +7,7 @@ import { Context, Effect } from "effect"
 import { Node, Node2D } from "arcadekit"
 import { load, save } from "../packages/arcadekit/dist/internal/kernel/checkpoint.js"
 import { program } from "../packages/arcadekit/dist/internal/kernel/program.js"
+import { present } from "../packages/arcadekit/dist/internal/kernel/players.js"
 
 class Health extends Node.Service<Health>()("Health", {
   make: Effect.fnUntraced(function*() {
@@ -42,7 +43,7 @@ class Field extends Node.Service<Field>()("Field", {
 }) {}
 const Game = Node.simulation(Field)
 
-const quiet = { roster: [], frames: {} }
+const quiet = { players: present([]), frames: {} }
 const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1]!
 function measure(runs: number, run: (i: number) => void) {
   for (let i = 0; i < runs; i++) run(i)

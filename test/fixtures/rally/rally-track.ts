@@ -19,7 +19,7 @@ export class Track extends Node.Service<Track>()("Track", {
     const now = Option.getOrUndefined(yield* match.predicted(({ map, lanes }) =>
       Effect.all({ map: Effect.succeed(map), lanes, tick: Node.tick })))
     if (!now) return null
-    const { you, rival } = sides(now.lanes, (yield* match.seats)[0]?.player)
+    const { you, rival } = sides(now.lanes, (yield* match.mine)[0]?.player.id)
     return h.paint("draw", ctx => {
       ctx.canvas.dataset["map"] = now.map
       ctx.canvas.dataset["tick"] = String(now.tick)

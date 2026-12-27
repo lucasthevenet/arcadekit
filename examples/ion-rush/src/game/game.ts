@@ -1,4 +1,4 @@
-import { Mode, Node } from "arcadekit"
+import { Mode, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
 import { Help, Menu } from "./menu.ts"
 import { Platform } from "./platform.ts"
@@ -15,14 +15,14 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     const stage = yield* Mode.make<{ title: void; run: void }>()("Stage", "title", stage => ({
       title: Effect.gen(function* () {
         yield* Help.add("Help")
-        yield* Node.connect(Node.pressed(Menu.Confirm), () => stage.go("run"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => stage.go("run"))
       }),
       run: Effect.gen(function* () {
         yield* Mode.enter(record.set(false))
         const { finished, closed } = yield* Run.add("Run")
         yield* Node.connect(closed, how => stage.go(how === "again" ? "run" : "title"))
-        yield* Node.connect(Node.pressed(Menu.Restart), () => stage.go("run"))
-        yield* Node.connect(Node.pressed(Menu.Leave), () => stage.go("title"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Restart), () => stage.go("run"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Leave), () => stage.go("title"))
         yield* Node.connect(
           finished,
           Effect.fn(function* (ticks) {
@@ -39,7 +39,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
       Node.fork(Platform.use(platform => platform.raceAudio(to === "run" ? "start" : "stop")))
     )
     yield* Node.connect(
-      Node.pressed(Menu.Sound),
+      Seat.anyone.pressed(Menu.Sound),
       Effect.fn(function* () {
         yield* muted.update(now => !now)
         const silent = yield* muted.get

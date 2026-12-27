@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
@@ -24,16 +24,16 @@ const player = <const K extends string>(
       const say = (what: string) => log.update(all => [...all, what])
       const film = yield* Timeline.make(options(say))
       yield* Node.connect(film.finished, () => say("finished"))
-      yield* Node.connect(Node.pressed(Pad.A), () => film.play)
-      yield* Node.connect(Node.pressed(Pad.B), () => film.pause)
-      yield* Node.connect(Node.pressed(Pad.C), () => film.resume)
-      yield* Node.connect(Node.pressed(Pad.D), () => film.skip)
-      yield* Node.connect(Node.pressed(Pad.E), () => film.seek(ticks(5)))
-      yield* Node.connect(Node.pressed(Pad.F), () => film.seek("1 hour"))
+      yield* Node.connect(Input.pressed(Pad.A), () => film.play)
+      yield* Node.connect(Input.pressed(Pad.B), () => film.pause)
+      yield* Node.connect(Input.pressed(Pad.C), () => film.resume)
+      yield* Node.connect(Input.pressed(Pad.D), () => film.skip)
+      yield* Node.connect(Input.pressed(Pad.E), () => film.seek(ticks(5)))
+      yield* Node.connect(Input.pressed(Pad.F), () => film.seek("1 hour"))
       return { log: log.get, playing: film.playing, at: film.at, left: film.left, values: Effect.all(film.values as Readonly<Record<string, Effect.Effect<number>>>) }
     })
   }) {}
-  const Game = Node.simulation(Player, { input: [Pad] })
+  const Game = Node.simulation(Player, { input: [Pad], players: 1 })
   // One that comes later is made again when the game goes back.
   class Late extends Node.Service<Late>()("Late", {
     make: Effect.gen(function*() {
@@ -41,7 +41,7 @@ const player = <const K extends string>(
       yield* Node.after(ticks(2), players.spawn())
     })
   }) {}
-  const LateGame = Node.simulation(Late, { input: [Pad] })
+  const LateGame = Node.simulation(Late, { input: [Pad], players: 1 })
   return {
     see: (...script: Parameters<typeof everywhere>[1]) => {
       everywhere(Game, script)
@@ -199,14 +199,14 @@ describe("a tween", () => {
       const height = yield* Tween.make(0), spot = yield* Tween.make(Vec2.make(0, 0), Vec2.lerp)
       const arrivals = yield* Node.state(0)
       yield* Node.connect(height.arrived, () => arrivals.update(n => n + 1))
-      yield* Node.connect(Node.pressed(Pad.A), () => height.to(1, ticks(4)))
-      yield* Node.connect(Node.pressed(Pad.B), () => height.to(0, ticks(2)))
-      yield* Node.connect(Node.pressed(Pad.C), () => height.set(8))
-      yield* Node.connect(Node.pressed(Pad.D), () => spot.to(Vec2.make(4, 8), ticks(2), "inQuad"))
+      yield* Node.connect(Input.pressed(Pad.A), () => height.to(1, ticks(4)))
+      yield* Node.connect(Input.pressed(Pad.B), () => height.to(0, ticks(2)))
+      yield* Node.connect(Input.pressed(Pad.C), () => height.set(8))
+      yield* Node.connect(Input.pressed(Pad.D), () => spot.to(Vec2.make(4, 8), ticks(2), "inQuad"))
       return { height: height.get, spot: spot.get, arrivals: arrivals.get }
     })
   }) {}
-  const LiftGame = Node.simulation(Lift, { input: [Pad] })
+  const LiftGame = Node.simulation(Lift, { input: [Pad], players: 1 })
 
   it("turns around from where it is, and says when it is there", () => {
     const script = [does(Pad.A), ...quiet(2), does(Pad.B), ...quiet(3), does(Pad.C), does()]
@@ -237,12 +237,12 @@ it.effect("a page draws both on their way between two ticks", () => Effect.gen(f
     make: Effect.gen(function*() {
       const film = yield* Timeline.make({ from: { x: 0 }, autoplay: true, play: to("x", 40, ticks(4)) })
       const fade = yield* Tween.make(0)
-      yield* Node.connect(Node.pressed(Pad.A), () => fade.to(40, ticks(4)))
+      yield* Node.connect(Seat.anyone.pressed(Pad.A), () => fade.to(40, ticks(4)))
       yield* Canvas.paint(() => Effect.map(Effect.all([film.values.x, fade.get]), both => (drawn.push(both), null)))
     })
   }) {}
   const view = Browser.surface(Page, { size: [10, 10] })
-  const story = yield* Story.run(view, { actions: [Pad] })
+  const story = yield* Story.run(view, { input: [Pad] })
   const paint = () => {
     drawn.length = 0
     for (const alpha of [0, .5, 1]) story.paint(view, { alpha })

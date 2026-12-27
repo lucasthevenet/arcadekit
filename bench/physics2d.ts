@@ -39,7 +39,7 @@ const Game = Node.simulation(Stack)
 
 export const benchmark = Effect.gen(function*() {
   const open = (checkpoint?: string) =>
-    Session.run(Session.local(Game), checkpoint === undefined ? {} : { checkpoint })
+    Session.run(Game, checkpoint === undefined ? {} : { resume: checkpoint })
 
   const game = yield* open()
   for (let i = 0; i < 90; i++) yield* game.tick()

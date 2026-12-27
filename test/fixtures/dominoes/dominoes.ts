@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
@@ -45,7 +45,7 @@ class Reset extends Message.make("Reset") {}
 
 /** Space or a tap on the board tips the first tile, and R stands them all up again. */
 export const Tabletop = Input.actions("Dominoes", {
-  Push: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Push: Input.button([Input.key("Space"), Input.click({ surface: true })]),
   Reset: Input.button([Input.key("KeyR")])
 })
 
@@ -75,13 +75,13 @@ export class DominoRun extends Node.Service<DominoRun>()("DominoRun", {
   make: Effect.fnUntraced(function*() {
     const table = yield* World.add("Table", Table, lay)
     const run = yield* Node.state(ready)
-    yield* Node.connect(Node.pressed(Tabletop.Push), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Tabletop.Push), Effect.fnUntraced(function*() {
       if ((yield* run.get).running) return
       yield* table.change(tip)
       yield* run.update(now => ({ ...now, running: true }))
       yield* Node.announce(new Started())
     }))
-    yield* Node.connect(Node.pressed(Tabletop.Reset), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Tabletop.Reset), Effect.fnUntraced(function*() {
       yield* table.change(stand)
       yield* run.set(ready)
       yield* Node.announce(new Reset())

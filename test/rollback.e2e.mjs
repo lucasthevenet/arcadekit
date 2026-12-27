@@ -3,7 +3,8 @@ import { browserTest } from "./example-browser.mjs"
 
 browserTest("rollback", async open => {
   const page = await open(1060)
-  await page.waitForFunction(() => Number(document.getElementById("confirmed").textContent) > 5)
+  // The room settles the ticks before Coral's first frame without waiting for one, and from there on it waits.
+  await page.waitForFunction(() => Number(document.getElementById("confirmed").textContent) > 20)
   // Coral predicts ahead of what the room has settled, by about the delay the slider asks for.
   assert.ok(await page.evaluate(() =>
     Number(document.getElementById("predicted").textContent) >

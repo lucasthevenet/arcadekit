@@ -1,10 +1,8 @@
 import { Effect, Queue } from "effect"
-import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
 import type { Transport } from "arcadekit/transport"
 import { Pad, TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
-
-export const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
+import { joinHost } from "./hosting.ts"
 
 export function play(player: string) {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
@@ -17,13 +15,13 @@ export function play(player: string) {
     }
     yield* Queue.offer(inbox, yield* Effect.promise(() =>
       fetch("/join/" + player, { signal: AbortSignal.timeout(10_000) }).then(r => r.text())))
-    const client = yield* SessionHost.join(TrackGame, link, { ...wire, player, record: true })
+    const client = yield* joinHost(TrackGame, link, { match: "browser", record: true })
 
     for (let round = 0; round < 15; round++) {
       packets = []
       client.session.press(player, Pad.Dash)
       for (let i = 0; i < 4; i++) {
-        yield* client.tick({ actions: { [Pad.Move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [], messages: [] })
+        yield* client.tick({ actions: { [Pad.Move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [] })
       }
       const commits = yield* Effect.promise(async () => {
         const response = await fetch("/" + player, {

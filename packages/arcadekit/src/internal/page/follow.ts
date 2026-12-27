@@ -10,9 +10,9 @@ import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import {
-  bornOf, Channel, type Echo, type Follow, type Live, type Page, pathOf, type Run, type Saved, type Space, type View
+  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
-import type { Held, Matches } from "./match.js"
+import type { Driven, Matches, Playing } from "./match.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -26,26 +26,28 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
   if (a === b) return true
   if (!a || !b) return false
   const one = a.saved, two = b.saved
-  return (one === two || one.type === two.type && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
+  return (one === two || one.type === two.type && one.owner?.id === two.owner?.id && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
     && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
 }
 /**
  * Whether two commits have the same game node here. Its number is no part of that: when a correction adds a node before
  * this one, all later ones get another number. Within what was made together the numbers always have the same distance.
  */
-const alike = (a: Found, b: Found) =>
+const alike = (a: Pick<Found, "saved" | "origin">, b: Found) =>
   a.saved.type === b.saved.type && a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)
 
 interface Found {
   readonly saved: Saved
   readonly origin: Origin
+  /** The player whose branch it is in. */
+  readonly owner: Owner | undefined
 }
 
-function collect(saved: Saved, type: string, above: Origin | undefined, into: Found[]) {
+function collect(saved: Saved, type: string, above: Origin | undefined, into: Found[], around?: Owner) {
   if (saved.freed) return
-  const origin = saved.born ? { saved, above } : above!
-  if (saved.type === type) into.push({ saved, origin })
-  for (const child of saved.children) collect(child, type, origin, into)
+  const origin = saved.born ? { saved, above } : above!, owner = saved.owner ?? around
+  if (saved.type === type) into.push({ saved, origin, owner })
+  for (const child of saved.children) collect(child, type, origin, into, owner)
 }
 
 /** Thrown where a page asks for what every machine agrees on, and the game node is not there. `Node.confirmed` knows it. */
@@ -67,7 +69,7 @@ export class Followed {
   /** The last commit that was asked whether it has the node, and the answer. */
   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
-    readonly match: Held<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
+    readonly match: Driven<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
     public saved: Saved, public origin: Origin,
     /** Its number in the commit before it got the one it has. Without one it was not there. */
     public was: { readonly at: View<unknown> | undefined; readonly id: number | undefined }
@@ -235,7 +237,7 @@ export class Ears {
   private readonly waiting = new Set<Ear>()
   /** What was predicted a beat ago. Who starts to listen now has missed that. */
   private past: readonly Echo[] = []
-  constructor(readonly match: Held<any, any>) {}
+  constructor(readonly match: Driven<any, any>) {}
 
   private place(ear: Ear) {
     const name = nameOf(ear.key), there = this.byName.get(name) ?? new Set()
@@ -316,12 +318,14 @@ export class Ears {
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface Group extends Follow {
-  readonly match: Held<any, any>
+  readonly match: Driven<any, any>
   readonly ears: Ears
   readonly above: Followed | undefined
   /** The commit it was last compared with, and the part of that commit it looks at. */
   view: View<unknown> | undefined
   part: Saved | undefined
+  /** Who sat here then, for a group that is about them. */
+  sat: readonly Playing[] | undefined
   readonly members: Map<number, Followed>
   /** The nodes that still play their end. */
   readonly leaving: Set<Followed>
@@ -331,7 +335,7 @@ interface Group extends Follow {
 
 export class Followers {
   private readonly groups = new Set<Group>()
-  private readonly ears = new Map<Held<any, any>, Ears>()
+  private readonly ears = new Map<Driven<any, any>, Ears>()
   constructor(private readonly matches: Matches<any, any>, private readonly fork: Page["fork"]) {}
 
   readonly add = (follow: Follow): Run => Effect.suspend(() => {
@@ -344,7 +348,7 @@ export class Followers {
     const ears = this.ears.get(match) ?? new Ears(match)
     this.ears.set(match, ears)
     const group: Group = {
-      ...follow, match, ears, above, view: undefined, part: undefined, members: new Map(), leaving: new Set(), gone: []
+      ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, members: new Map(), leaving: new Set(), gone: []
     }
     this.groups.add(group)
     holder.undo.push(() => this.groups.delete(group))
@@ -371,11 +375,17 @@ export class Followers {
       if (holder.freed || above?.last()) return Effect.void
       const view = group.match.shown()?.now.game, part = above ? above.saved : view?.image.root, last = group.view
       group.view = view
-      if (part === group.part) return Effect.void
+      const sat = group.mine ? group.match.mine : undefined
+      if (part === group.part && sat === group.sat) return Effect.void
       group.part = part
-      const found: Found[] = [], fresh: Found[] = []
+      group.sat = sat
+      let found: Found[] = []
+      const fresh: Found[] = []
       if (part && above) for (const child of part.children) collect(child, group.type, above.origin, found)
-      else if (part) collect(part, group.type, undefined, found)
+      // All of a game for one player is in the branch of that player, and nothing in the commit says so.
+      else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
+      const sitter = ({ owner }: Found) => sat?.find(({ player }) => player.id === owner?.id)
+      if (sat) found = found.filter(one => sitter(one) !== undefined)
       const there = new Set<Followed>(), next = new Map<number, Followed>()
       const keep = (known: Followed, one: Found) => {
         const by = one.saved.id - known.saved.id
@@ -418,8 +428,9 @@ export class Followers {
       }
       if (moved.length === 0) return Effect.void
       return Effect.andThen(
-        Effect.forEach(fresh, ({ saved, origin }) =>
-          this.come(group, new Followed(group.match, group.ears, above, saved, origin, { at: last, id: undefined })), { discard: true }),
+        Effect.forEach(fresh, one => this.come(
+          group, new Followed(group.match, group.ears, above, one.saved, one.origin, { at: last, id: undefined }), sitter(one)
+        ), { discard: true }),
         Effect.sync(() => {
           // One that is drawn later is in front, so what came late because of a correction takes the place it always had.
           const at = (node: Live) => followedOf(node)!.saved.id
@@ -431,14 +442,14 @@ export class Followers {
     })
   }
 
-  private come(group: Group, followed: Followed): Run {
+  private come(group: Group, followed: Followed, sitter: Playing | undefined): Run {
     return Effect.suspend(() => {
       const { saved } = followed, found = find(followed.at(), saved.id)
       if (!found) return Effect.void
       const props = observe(followed, found.live.shape!.of, shape => shape)
       seen.set(props, followed)
       group.members.set(saved.id, followed)
-      return Effect.map(group.holder.join!(props), live => {
+      return Effect.map(group.holder.join!(props, sitter && { ...sitter, match: group.match.node }), live => {
         followed.live = live
         live.undo.push(() => {
           group.leaving.delete(followed)

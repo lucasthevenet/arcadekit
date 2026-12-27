@@ -21,9 +21,9 @@ class Game extends Node.Service<Game>()("Game", {
     readonly saved: { readonly value: string; readonly revision: number } | undefined
   }) {
     const revision = yield* Node.state(saved?.revision ?? 0), problem = yield* Node.state("")
-    const match = yield* Session.add("Match", Session.local(RaceGame, {
-      props: { runId: "practice" }, ...(saved && { resume: saved.value })
-    }))
+    const match = yield* Session.add("Match", RaceGame, {
+      at: Session.here(saved && { resume: saved.value }), props: { runId: "practice" }
+    })
     const write = Effect.fn("Game.write")(function*(value: string) {
       yield* revision.set(yield* Run.write({ slot: "one", value, expectedRevision: yield* revision.get }))
     }, Effect.catch(error => problem.set(error._tag)))
@@ -49,20 +49,20 @@ const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, Sc
 
 export const start = (element: Element) => Effect.gen(function*() {
   const saved = Option.getOrUndefined(yield* Run.read("one"))
-  return yield* Browser.run(GameView, element, { actions: [Pad], props: { saved } })
+  return yield* Browser.run(GameView, element, { input: [Pad], props: { saved } })
 }).pipe(Effect.scoped, Effect.provide(IndexedDB.layer("race-run")))
 ```
 
-A match without a page has the same two ends. Open it with `const session = yield* Session.run(match)`. `session.checkpoint()` returns the string, and `Session.local(RaceGame, { resume })` starts from it.
+A match without a page has the same two ends. Open it with `const session = yield* Session.run(RaceGame)`. `session.checkpoint()` returns the string, and `Session.run(RaceGame, { resume })` starts from it.
 
 - `resume` is read once, when the match opens. To load another save, free the node that holds the match and spawn another.
 - The seed, the players and the tick come from the checkpoint. Every node is made again and then gets its saved states and timers.
 - The props of the game are not in the checkpoint. Pass the ones the match was saved with, because `make` uses them again.
 - Input that waits for the next tick and a policy that still waits for its answer are not in a checkpoint. Let them finish before you save if you need them.
-- A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"rejected"` and the reason. Without a page, `Session.run` fails with `InvalidCheckpoint`.
+- A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"refused"`, with the reason `"checkpoint"`. Without a page, `Session.run` fails with `InvalidCheckpoint`.
 - A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
-This is checkpoint format 6. Earlier saves need the version of ArcadeKit that made them.
+This is checkpoint format 7. Earlier saves need the version of ArcadeKit that made them.
 
 ## Store progress across releases
 

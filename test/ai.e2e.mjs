@@ -9,7 +9,7 @@ import { Controls, flowers, height, MeadowGame, width } from "./fixtures/ai/ai.t
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(MeadowGame), { record: true, checkpointInterval: 30 })
+    const session = yield* Session.run(MeadowGame, { record: true, checkpointInterval: 30 })
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {
       if (tick === 116) session.press("0", Controls.Weather)

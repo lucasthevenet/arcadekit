@@ -9,7 +9,7 @@ const diver = Player.Id.make("0")
 
 /** A whole dive in Node, one input a tick: two respecs, every upgrade and the vault at the end. */
 const record = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(ReefRunnerGame, { seats: 1 }), { record: true })
+  const game = yield* Session.run(ReefRunnerGame, { record: true })
   const move = to => Sub.Move({ to })
   const tank = Sub.Train({ skill: "Tank" })
   const inputs = [

@@ -1,4 +1,4 @@
-import { Input, Mode, Node } from "arcadekit"
+import { Input, Mode, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
 
 export const Menu = Input.actions("Menu", {
@@ -15,11 +15,11 @@ export const Menu = Input.actions("Menu", {
 export class Help extends Node.Service<Help>()("Help", {
   make: Effect.gen(function* () {
     const panel = yield* Mode.make<{ Closed: void; Open: void }>()("Panel", "Closed", panel => ({
-      Closed: Node.connect(Node.pressed(Menu.Controls), () => panel.go("Open")),
+      Closed: Node.connect(Seat.anyone.pressed(Menu.Controls), () => panel.go("Open")),
       Open: Effect.gen(function* () {
-        yield* Node.capture([Menu.Confirm, Menu.Pause, Menu.Restart])
+        yield* Seat.anyone.capture([Menu.Confirm, Menu.Pause, Menu.Restart])
         for (const action of [Menu.Controls, Menu.Confirm, Menu.Pause]) {
-          yield* Node.connect(Node.pressed(action), () => panel.go("Closed"))
+          yield* Node.connect(Seat.anyone.pressed(action), () => panel.go("Closed"))
         }
       })
     }))

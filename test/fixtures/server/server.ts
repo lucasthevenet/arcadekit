@@ -7,10 +7,7 @@
 import { Effect, Random, Schema } from "effect"
 import { Input, Message, Node, Node2D, Player } from "arcadekit"
 
-/**
- * The room both ends name. A session takes the match id from the room its page asked for, so the page and the
- * server have to agree on it: the signature tells two builds apart, not the name.
- */
+/** The room that the server opens and the page asks for. */
 export const room = "bay"
 
 /** The playfield inside the surface, in fractions of it, so a finger dragged over the court aims a paddle. */
@@ -25,7 +22,7 @@ export const Pad = Input.actions("Rally", {
   ], { steps: 127 }),
   /** A control is in hand. While none is, the paddle stays where it was sent. */
   Hold: Input.button([
-    Input.press({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
+    Input.click({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
     Input.key("KeyW"), Input.key("KeyS")
   ]),
   /** One step of the page's own arrow buttons. */
@@ -55,16 +52,16 @@ export class Paddle extends Node.Service<Paddle>()("Paddle", {
     const place = yield* Node2D.place({ x: side === "coral" ? 38 : 762, y: middle.y })
     /** Where it is going. */
     const goal = yield* Node.state(middle.y)
-    const player = Effect.map(Node.players, players => players[slot])
+    const player = Effect.map(Player.all, all => all.find(it => it.slot === slot)?.id)
 
-    yield* Node.connect(Node.pressed(Pad.Nudge), Effect.fnUntraced(function*({ data, player: by }) {
+    yield* Node.connect(Player.anyone.pressed(Pad.Nudge), Effect.fnUntraced(function*({ data, by }) {
       if (by === (yield* player)) yield* goal.update(y => reached(y + data.by))
     }))
     yield* Node.process(Effect.gen(function*() {
       const own = yield* player
       if (own === undefined) yield* goal.set(reached((yield* (yield* Court).ball).y))
       else {
-        const { Aim, Hold } = yield* Node.input(Pad, own)
+        const { Aim, Hold } = yield* Player.of(own).read(Pad)
         if (Hold) yield* goal.set(middle.y + Aim * reach)
       }
       const to = yield* goal.get, step = (own === undefined ? 210 : 600) * (yield* Node.delta)
@@ -126,12 +123,12 @@ export const RallyBay = Node.implement(Court, {
     const serving = yield* Node.timer("1 second", Effect.flatMap(score.get, now =>
       ball.serve((now.coral + now.blue) % 2 ? "coral" : "blue")))
 
-    yield* Node.connect(Node.pressed(Pad.Serve), Effect.fnUntraced(function*({ player }) {
+    yield* Node.connect(Player.anyone.pressed(Pad.Serve), Effect.fnUntraced(function*({ by }) {
       if (yield* playing.get) return
       yield* playing.set(true)
       yield* score.set({ coral: 0, blue: 0 })
       yield* serving.start("333 millis")
-      yield* Node.announce(new Served({ by: player }))
+      yield* Node.announce(new Served({ by }))
     }))
     yield* Node.connect(ball.passed, Effect.fnUntraced(function*(side) {
       yield* ball.rest
@@ -141,8 +138,8 @@ export const RallyBay = Node.implement(Court, {
       else yield* playing.set(false)
     }))
     // Nobody is left, so the rally stops and the court waits for the next serve.
-    yield* Node.connect(Node.left, Effect.fnUntraced(function*() {
-      if ((yield* Node.players).length > 0) return
+    yield* Node.connect(Player.left, Effect.fnUntraced(function*() {
+      if ((yield* Player.all).length > 0) return
       yield* Effect.all([playing.set(false), serving.stop, ball.rest], { discard: true })
     }))
     return {
@@ -155,4 +152,4 @@ export const RallyBay = Node.implement(Court, {
   })
 })
 
-export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served] })
+export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served], players: 2, rate: 30 })

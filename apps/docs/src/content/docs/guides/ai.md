@@ -72,6 +72,8 @@ class Hive extends Node.Service<Hive>()("Hive", {
 }) {}
 ```
 
+A tree can also play the game as a person does. Step it in `Input.drive`, and turn what it decides into the controls of a player. See [Let a bot play](/guides/input/#let-a-bot-play).
+
 In an ECS world, use the same schema in `Component.value` or `Resource.make`. Checkpoints store the running leaf, its time and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. With the schema, a save that holds a leaf the game does not have is refused. When you change what a leaf means, give it another name.
 
 Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 agents that each have modes and a behavior tree over 300 ticks and checks a second run from a checkpoint.

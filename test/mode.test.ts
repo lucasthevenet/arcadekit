@@ -1,9 +1,9 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Mode, Node, Node2D } from "arcadekit"
+import { Input, Mode, Node, Node2D, Player, Seat } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
+import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", {
   Seen: Input.button([Input.key("KeyA")]), Hit: Input.button([Input.key("KeyB")])
@@ -26,7 +26,7 @@ class Guard extends Node.Service<Guard>()("Guard", {
     const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number }; Stunned: void }>()("Mood", "Calm", mood => ({
       Calm: Effect.gen(function*() {
         yield* Mode.enter(say("calm"))
-        yield* Node.connect(Node.pressed(Pad.Seen), () => mood.go("Chase", { speed: 3 }))
+        yield* Node.connect(Input.pressed(Pad.Seen), () => mood.go("Chase", { speed: 3 }))
       }),
       Chase: Effect.fn(function*({ speed }) {
         yield* Shield.add("Shield")
@@ -42,8 +42,8 @@ class Guard extends Node.Service<Guard>()("Guard", {
           })
         }))
         yield* Node.connect(gait.changed, ({ from, to }) => say(`${from}>${to}`))
-        yield* Node.connect(Node.pressed(Pad.Seen), () => mood.go("Chase", { speed: speed + 1 }))
-        yield* Node.connect(Node.pressed(Pad.Hit), () => mood.go("Stunned"))
+        yield* Node.connect(Input.pressed(Pad.Seen), () => mood.go("Chase", { speed: speed + 1 }))
+        yield* Node.connect(Input.pressed(Pad.Hit), () => mood.go("Stunned"))
       }),
       Stunned: Node.after(ticks(4), Effect.andThen(say("dizzy"), mood.go("Calm")))
     }))
@@ -53,7 +53,7 @@ class Guard extends Node.Service<Guard>()("Guard", {
 }) {}
 
 describe("a mode", () => {
-  const Game = Node.simulation(Guard, { input: [Pad] })
+  const Game = Node.simulation(Guard, { input: [Pad], players: 1 })
   const script = [...quiet(1), does(Pad.Hit), does(Pad.Seen), ...quiet(7), does(Pad.Hit), ...quiet(3), does(Pad.Seen), ...quiet(4)]
 
   it("has its handlers, timers and children only while it is on", () => {
@@ -76,7 +76,7 @@ describe("a mode", () => {
 
   const refuses = (what: RegExp, make: Effect.Effect<unknown, never, any>) => {
     class Bad extends Node.Service<Bad>()("Bad", { make: Effect.asVoid(make) }) {}
-    expect(() => through(Node.simulation(Bad, { input: [Pad] }), Bad, [does(Pad.Seen)], () => Effect.void)).toThrow(what)
+    expect(() => through(Node.simulation(Bad, { input: [Pad], players: 1 }), Bad, [does(Pad.Seen)], () => Effect.void)).toThrow(what)
   }
 
   it("cannot read the node in its body, which runs again when the node has moved on", () => refuses(/run again after a rollback/,
@@ -88,7 +88,7 @@ describe("a mode", () => {
   it("takes data that can be saved, and nothing else", () => {
     const given = (data: unknown) => Effect.gen(function*() {
       const mode = yield* Mode.make<{ Off: void; On: { readonly by: unknown } }>()("Mode", "Off", () => ({ Off: Effect.void, On: () => Effect.void }))
-      yield* Node.connect(Node.pressed(Pad.Seen), () => mode.go("On", { by: data }))
+      yield* Node.connect(Input.pressed(Pad.Seen), () => mode.go("On", { by: data }))
     })
     refuses(/A state holds data/, given(() => 1))
     refuses(/A state holds data/, given([Effect.void]))
@@ -135,6 +135,60 @@ describe("a mode", () => {
   })
 })
 
+describe("a mode in the branch of a player", () => {
+  /** It dozes until its player sees something. Then it bites by itself for three ticks, and nobody else hears that. */
+  class Fox extends Node.Service<Fox>()("Fox", {
+    make: Effect.gen(function*() {
+      const { id } = yield* Player.Me, { log, say } = yield* journal
+      yield* Node.connect(Input.pressed(Pad.Hit), () => say("yelp"))
+      yield* Mode.make<{ Doze: void; Hunt: void }>()("Mood", "Doze", mood => ({
+        Doze: Node.connect(Input.pressed(Pad.Seen), () => mood.go("Hunt")),
+        Hunt: Effect.gen(function*() {
+          const me = yield* Player.Me
+          yield* Input.drive(Pad, Effect.succeed({ Hit: true }))
+          yield* Input.capture([Pad.Hit])
+          yield* Node.connect(Input.pressed(Pad.Hit), () => say(`${me.id === id} bite`))
+          yield* Node.after(ticks(3), mood.go("Doze"))
+        })
+      }))
+      return { id, log }
+    })
+  }) {}
+  class Den extends Node.Service<Den>()("Den", {
+    make: Effect.gen(function*() {
+      const seen = yield* Node.state<readonly (readonly [string, readonly string[]])[]>([]), { log, say } = yield* journal
+      yield* Node.connect(Player.anyone.pressed(Pad.Hit), ({ by }) => say(by))
+      yield* Mode.make<{ Night: void; Day: void }>()("Time", "Night", time => ({
+        Night: Node.after(ticks(2), time.go("Day")),
+        Day: Effect.gen(function*() {
+          const foxes = yield* Player.each("Foxes", Fox)
+          yield* Node.process(Effect.flatMap(foxes.all, all =>
+            Effect.flatMap(Effect.forEach(all, fox => Effect.map(fox.log, log => [fox.id, log] as const)), seen.set)))
+          yield* Node.after(ticks(12), time.go("Night"))
+        })
+      }))
+      return { foxes: seen.get, log }
+    })
+  }) {}
+  const Game = Node.simulation(Den, { input: [Pad] })
+  const still = { a: [], b: [] }
+  const script = [
+    ...Array.from({ length: 4 }, () => they(still)), they({ a: [Pad.Seen], b: [] }), they({ a: [], b: [Pad.Hit] }), they(still), they(still),
+    they({ a: [Pad.Hit], b: [] }), they({ b: [] }), they({ b: [], c: [Pad.Hit] }), they({ b: [], c: [Pad.Hit] }), ...Array.from({ length: 8 }, () => they({ b: [], c: [] }))
+  ]
+
+  it("hears, holds back and drives the controls of that player alone", () => {
+    const seen = through(Game, Den, script, den => Effect.all([den.foxes, den.log]))
+    expect(seen[8]![0]).toEqual([["a", ["yelp", "true bite", "yelp"]], ["b", ["yelp"]]])
+    // The den does not hear the bite of the first fox, but the second player in the same tick and the first one after it.
+    expect(seen[8]![1]).toEqual(["b", "a"])
+    // Whoever comes later gets the place that is free, and a fox of their own.
+    expect(seen[12]![0].map(([id]) => id)).toEqual(["c", "b"])
+  })
+
+  it("goes on the same from every checkpoint and after every rollback", () => everywhere(Game, script))
+})
+
 const Menu = Input.actions("Menu", { Open: Input.button(), Close: Input.button() })
 
 it.effect("a page has screens as modes, and what one forks or captures ends with it", () => Effect.gen(function*() {
@@ -142,23 +196,23 @@ it.effect("a page has screens as modes, and what one forks or captures ends with
   const lasting = (name: string) => Node.fork(Effect.onInterrupt(Effect.never, () => Effect.sync(() => heard.push(`${name} stopped`))))
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.gen(function*() {
-      yield* Node.connect(Node.pressed(Menu.Close), () => Effect.sync(() => heard.push("page")))
+      yield* Node.connect(Seat.anyone.pressed(Menu.Close), () => Effect.sync(() => heard.push("page")))
       const screen = yield* Mode.make<{ Title: void; Options: { readonly tab: string } }>()("Screen", "Title", screen => ({
         Title: Effect.gen(function*() {
           yield* lasting("title")
-          yield* Node.connect(Node.pressed(Menu.Open), () => screen.go("Options", { tab: "sound" }))
+          yield* Node.connect(Seat.anyone.pressed(Menu.Open), () => screen.go("Options", { tab: "sound" }))
         }),
         Options: Effect.fn(function*({ tab }) {
-          yield* Node.capture("all")
+          yield* Seat.anyone.capture("all")
           yield* Mode.enter(Effect.sync(() => heard.push(tab)))
-          yield* Node.connect(Node.pressed(Menu.Open), () => lasting("options"))
-          yield* Node.connect(Node.pressed(Menu.Close), () => screen.go("Title"))
+          yield* Node.connect(Seat.anyone.pressed(Menu.Open), () => lasting("options"))
+          yield* Node.connect(Seat.anyone.pressed(Menu.Close), () => screen.go("Title"))
         })
       }))
       return { screen: screen.now }
     })
   }) {}
-  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }), { actions: [Menu] })
+  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }), { input: [Menu] })
   /** What was forked stops beside the tick. */
   const press = (action: Input.Pressable) => Effect.gen(function*() {
     heard.length = 0

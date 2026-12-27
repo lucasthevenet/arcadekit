@@ -345,7 +345,7 @@ it.live("one cue per fact, even when the same event object is announced twice", 
   class Round extends Node.Service<Round>()("Round", { make: () => Node.process(Effect.andThen(ring, ring)) }) {}
   class Hall extends Node.Service<Hall>()("Hall", {
     make: Effect.fnUntraced(function*() {
-      const match = yield* Session.add("Round", Session.local(Node.simulation(Round, { emits: [Bell] })))
+      const match = yield* Session.add("Round", Node.simulation(Round, { emits: [Bell] }))
       yield* Node.connect(match.heard(Bell), () => Node.fork(Audio.cue(sound)))
     })
   }) {}

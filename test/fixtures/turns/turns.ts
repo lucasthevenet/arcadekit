@@ -6,7 +6,7 @@
  * it shows between rounds. `Parlor` deals a new draft as a new table.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Turns } from "arcadekit/turns"
 
@@ -127,7 +127,7 @@ export const OrchardDraft = Node.implement(Orchard, {
 
     yield* Hare.add("Hare")
     yield* Node.connect(harvested, rest => Node.announce(new Harvested({ left: rest })))
-    yield* Node.connect(Node.pressed(Draw.Choose), Effect.fnUntraced(function*({ data: { decision } }) {
+    yield* Node.connect(Input.pressed(Draw.Choose), Effect.fnUntraced(function*({ decision }) {
       const now = yield* draft, { phase, turn } = Draft.view(now.turns)
       if (phase === "Pick" && Object.values(now.picks).includes(decision)) return yield* Node.announce(new Unavailable())
       const refused = yield* play("Fox", decision)
@@ -139,25 +139,25 @@ export const OrchardDraft = Node.implement(Orchard, {
 })
 
 export const OrchardGame = Node.simulation(OrchardDraft, {
-  input: [Draw], emits: [Submitted, Denied, Unavailable, Harvested]
+  input: [Draw], players: 1, emits: [Submitted, Denied, Unavailable, Harvested]
 })
 
 export class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Draft", Session.local(OrchardGame))
+    const match = yield* Session.add("Draft", OrchardGame)
     const summary = yield* Node.state(false)
 
     // The draft refuses a fruit that is taken or a turn that is not the Fox's. The table only covers the cards.
     for (const decision of fruit) {
-      yield* Node.connect(Node.pressed(Keys[decision]), Effect.fnUntraced(function*() {
-        if (!(yield* summary.get)) yield* Node.press(Draw.Choose({ decision }))
+      yield* Node.connect(Seat.anyone.pressed(Keys[decision]), Effect.fnUntraced(function*() {
+        if (!(yield* summary.get)) yield* Seat.of(Seat.first).press(Draw.Choose({ decision }))
       }))
     }
     // Leaving the harvest screen deals a new draft once this one is over.
-    yield* Node.connect(Node.pressed(Keys.Next), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Keys.Next), Effect.fnUntraced(function*() {
       if (!(yield* summary.get)) return
       const { turns } = Option.getOrThrow(yield* match.read(orchard => orchard.draft))
-      if (Draft.view(turns).finished) yield* Node.press(Keys.Restart)
+      if (Draft.view(turns).finished) yield* Seat.of(Seat.first).press(Keys.Restart)
       else yield* summary.set(false)
     }))
     // The harvest screen opens once the draft has confirmed the round, so no round is summarized twice.
@@ -170,7 +170,7 @@ export class Parlor extends Node.Service<Parlor>()("Parlor", {
   make: Effect.fnUntraced(function*() {
     const tables = yield* Node.group("Tables", Table)
     yield* tables.spawn()
-    yield* Node.connect(Node.pressed(Keys.Restart), () => Effect.andThen(tables.free(), tables.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Restart), () => Effect.andThen(tables.free(), tables.spawn()))
   })
 }) {}
 

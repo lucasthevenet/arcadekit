@@ -3,34 +3,38 @@ title: "Worker simulation"
 topics: [server, transport]
 ---
 
-Host the session inside the worker and draw it in the page. `Transport.port(self)` turns the thread's own global into a connection, `SessionHost.host` runs the match on it, and `SessionHost.pace` is its clock. The page joins that match through `Session.Transport`, predicts locally and draws from the game it already runs.
+Open the [room](/guides/server/) inside the worker and draw the match in the page. `Transport.port` turns the port between the two into a link. The page joins the room through `Session.Transport`, predicts locally and draws from the game it already runs.
 
-Share the [track game](/guides/multiplayer/), room ID and signature between the page and the worker. This worker admits a single player.
+Share the [track game](/guides/multiplayer/) and the name of the room between the page and the worker:
 
 ```ts
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
-declare const self: Transport.PortLike
-const room = "practice"
-const signature = "race/1"
+const name = "practice"
 
+// In the worker
+declare const self: Transport.PortLike
 const thread = Effect.scoped(Effect.gen(function*() {
   const link = yield* Transport.port(self)
-  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 1 }), {
-    match: room, signature, dt: 1 / 30, authority: "worker"
-  })
-  // The thread is the room: it holds the member and greets the page with its name.
-  const seat = yield* host.admit({ player: "0" })
-  yield* link.send(JSON.stringify({ player: seat.player, signature }))
-  yield* seat.serve(link)
-  yield* SessionHost.pace(host)
+  const room = yield* Room.open(TrackGame, { name })
+  yield* Effect.forkScoped(Effect.flatMap(Room.greet(link), caller => room.admit(caller)))
+  yield* Room.pace(room)
 }))
+
+// In the page, where the match is at `Session.room(name)`
+const Threaded = Layer.succeed(Session.Transport, {
+  connect: () => Effect.gen(function*() {
+    const worker = new Worker(new URL("./thread.js", import.meta.url), { type: "module" })
+    yield* Effect.addFinalizer(() => Effect.sync(() => worker.terminate()))
+    return yield* Transport.port(worker)
+  })
+})
 ```
 
-One page or worker plays one member, and the name of that member comes from the thread, never from the page: the page reads it from the greeting and hands both the connection and the name to `Session.Transport`. Keep DOM input, activation and accessibility in the page. Sign both ends with the same `signature`, because two builds that disagree never share a session. Only text packets cross the port, so the same wire codec answers for a worker, a WebSocket and a test link. Closing the page's scope terminates the worker it owns.
+Nobody else can be at the other end of the port, so the worker lets the page in without a key. Keep DOM input, activation and accessibility in the page. The worker ends with the match, because the scope that `connect` runs in closes when the page leaves the room. Only text packets cross the port, as over a WebSocket.
 
 Derive geometry from the state of the nodes on the page. For instance, position each car from its `x` coordinate without sending vertex buffers across the port. A hidden or paused page can fall behind the worker. When the page resumes, the client catches up to the room.
 

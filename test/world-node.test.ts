@@ -1,11 +1,13 @@
 /** An ECS world that a node holds: it is the node's own, and it is saved, replayed and corrected with the game. */
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -49,7 +51,7 @@ class Track extends Node.Service<Track>()("Track", {
     const counted = yield* Node.state(0), sizes = yield* Node.state<readonly number[]>([])
     yield* Node.connect(world.heard(Counted), ({ total }) => counted.set(total))
     yield* Node.connect(world.heard(Moved), Node.announce)
-    yield* Node.connect(Node.pressed(Pad.Spawn), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Pad.Spawn), Effect.fnUntraced(function*() {
       yield* world.change(world => void world.spawn(Mover, { position: { x: 100 } }))
       const { size } = yield* world.view
       yield* sizes.update(all => [...all, size])
@@ -91,7 +93,7 @@ describe("an ECS world in a node", () => {
   }))
 
   it.effect("gets no action that another node holds back", () => Effect.gen(function*() {
-    class Gate extends Node.Service<Gate>()("Gate", { make: () => Node.capture([Pad.Push], you) }) {}
+    class Gate extends Node.Service<Gate>()("Gate", { make: () => Player.of(you).capture([Pad.Push]) }) {}
     class Yard extends Node.Service<Yard>()("Yard", {
       make: Effect.fnUntraced(function*() {
         yield* Gate.add("Gate")
@@ -149,9 +151,9 @@ describe("an ECS world in a node", () => {
 
   it("is corrected when a late frame contradicts what was predicted", () =>
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
-      const peer = Session.run(Session.online(Game, { room: "track", seats: 2 }), { role: "client", authority: "0" })
+      const peer = shared(many(Game, { room: "track", seats: 2 }))
       const session = yield* peer, prompt = yield* peer
-      const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [], messages: [] })
+      const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [] })
       // The client predicts four ticks of its own pushing while the authority's frames are still in flight.
       for (let at = 1; at <= 4; at++) {
         session.line.submit(at, "1", push(1))
@@ -161,7 +163,7 @@ describe("an ECS world in a node", () => {
       // The truth: the authority pushed too, so every mover travelled further than this peer guessed.
       for (const { line, confirm } of [session, prompt]) {
         for (let at = 1; at <= 4; at++) {
-          line.enroll(at, ["0", "1"])
+          line.enroll(at, present(["0", "1"]))
           line.submit(at, "0", push(1))
           line.submit(at, "1", push(1))
         }

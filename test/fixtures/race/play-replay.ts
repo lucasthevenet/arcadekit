@@ -5,9 +5,7 @@ import { CoolingDown, Pad, RaceGame } from "./race.ts"
 
 /** Race to the finish and hand back the recording. Without `resume` the race starts from its seed. */
 const run = (firstBoost: number, resume?: string) => Effect.gen(function*() {
-  const race = yield* Session.run(
-    Session.local(RaceGame, { props: { runId: "practice" }, seed: 9, ...(resume !== undefined && { resume }) }),
-    { record: true, checkpointInterval: 15 }
+  const race = yield* Session.run(RaceGame, { props: { runId: "practice" }, seed: 9, ...(resume !== undefined && { resume }), record: true, checkpointInterval: 15 }
   )
   for (let tick = 1; tick <= 100; tick++) {
     if (tick === firstBoost || tick === 31) race.press("0", Pad.Boost)

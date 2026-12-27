@@ -31,4 +31,4 @@ export class Show extends Node.Service<Show>()("Show", {
   make: Effect.asVoid(Timeline.make({ play: Timeline.call(Effect.flatMap(Referee, referee => referee.score)) }))
 }) {}
 // @ts-expect-error nothing above the show is a referee
-Session.local(Node.simulation(Show))
+Session.run(Node.simulation(Show))

@@ -18,14 +18,12 @@ export const Pad = Input.actions("Race", {
 })
 
 export class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player, lane }: {
-    readonly player: Player.Id
-    readonly lane: typeof lanes[number]
-  }) {
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me, lane = lanes[slot] ?? "mint"
     const x = yield* Node.state(0)
     const cooldown = yield* Node.timer("0.5 seconds")
 
-    yield* Node.connect(Node.pressed(Pad.Dash, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Pad.Dash), Effect.fnUntraced(function*() {
       if ((yield* cooldown.left) > 0) return yield* Node.announce(new Tired({ by: player }))
       yield* cooldown.start()
       // The random jump is the same on every peer, because the stream is part of the replicated state.
@@ -34,7 +32,7 @@ export class Car extends Node.Service<Car>()("Car", {
       yield* Node.announce(new Dashed({ by: player }))
     }))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Node.input(Pad, player)
+      const { Move } = yield* Input.read(Pad)
       yield* x.update(x => x + Move)
     }))
     return { player, lane, x: x.get }
@@ -43,12 +41,7 @@ export class Car extends Node.Service<Car>()("Car", {
 
 export class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
-    const cars = yield* Node.group("Cars", Car)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const lane = lanes[(yield* Node.players).indexOf(player)] ?? "mint"
-      yield* cars.spawn({ player, lane })
-    }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+    const cars = yield* Player.each("Cars", Car)
     return { cars: cars.all }
   })
 }) {}

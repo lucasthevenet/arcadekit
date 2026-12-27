@@ -9,7 +9,7 @@ import { count, DominoRunGame, Tabletop } from "./fixtures/dominoes/dominoes.ts"
 
 test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const match = yield* Session.run(Session.local(DominoRunGame), { record: true, checkpointInterval: 60 })
+    const match = yield* Session.run(DominoRunGame, { record: true, checkpointInterval: 60 })
     match.press("0", Tabletop.Push)
     for (let i = 0; i < 300; i++) yield* match.tick()
     return {

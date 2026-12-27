@@ -3,7 +3,7 @@ import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect } from "effect"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import * as V from "vgpu"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, type Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -49,7 +49,7 @@ function beside(looks: readonly Look[], image?: Shown["image"]) {
   class Stage extends Node.Service<Stage>()("Stage", {
     make: Effect.fnUntraced(function*() {
       const step = yield* Node.state(0), pictures = yield* Node.group("Pictures", Picture)
-      yield* Node.connect(Node.pressed(Step.Next), () => step.update(n => n + 1))
+      yield* Node.connect(Seat.anyone.pressed(Step.Next), () => step.update(n => n + 1))
       for (const look of looks) yield* pictures.spawn({ look, step: step.get, image })
     })
   }) {}
@@ -62,7 +62,7 @@ function inTurn(looks: readonly [Look, ...Look[]], image?: Shown["image"]) {
     make: Effect.fnUntraced(function*() {
       const step = yield* Node.state(0), pictures = yield* Node.group("Pictures", Picture)
       const show = Effect.flatMap(step.get, n => pictures.spawn({ look: looks[n % looks.length]!, step: step.get, image }))
-      yield* Node.connect(Node.pressed(Step.Next), () =>
+      yield* Node.connect(Seat.anyone.pressed(Step.Next), () =>
         Effect.andThen(Effect.andThen(pictures.free(), step.update(n => n + 1)), show))
       yield* show
     })

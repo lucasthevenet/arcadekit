@@ -1,4 +1,4 @@
-import { Mode, Node, Session } from "arcadekit"
+import { Mode, Node, Seat, Session } from "arcadekit"
 import { Effect } from "effect"
 import { Boosted, Countdown, Finished, Impact } from "../race/craft.ts"
 import { RaceGame } from "../race/race.ts"
@@ -13,19 +13,19 @@ export class Run extends Node.Service<Run>()("Run", {
     const finished = yield* Node.signal<number>()
     const closed = yield* Node.signal<"again" | "leave">()
     const phase = yield* Mode.make<{ race: void; pause: void; results: void }>()("Phase", "race", phase => ({
-      race: Node.connect(Node.pressed(Menu.Pause), () => phase.go("pause")),
+      race: Node.connect(Seat.anyone.pressed(Menu.Pause), () => phase.go("pause")),
       pause: Effect.gen(function* () {
         yield* Help.add("Help")
-        yield* Node.connect(Node.pressed(Menu.Confirm), () => phase.go("race"))
-        yield* Node.connect(Node.pressed(Menu.Pause), () => phase.go("race"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => phase.go("race"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => phase.go("race"))
       }),
       results: Effect.gen(function* () {
         yield* Help.add("Help")
-        yield* Node.connect(Node.pressed(Menu.Confirm), () => closed.emit("again"))
-        yield* Node.connect(Node.pressed(Menu.Pause), () => closed.emit("leave"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => closed.emit("again"))
+        yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => closed.emit("leave"))
       })
     }))
-    const race = yield* Session.add("Race", Session.local(RaceGame), {
+    const race = yield* Session.add("Race", RaceGame, {
       frozen: Effect.map(phase.now, now => now !== "race")
     })
     yield* World.add("World", { race })

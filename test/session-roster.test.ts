@@ -1,10 +1,12 @@
 /** Who is in a match: the shape of a member and of a roster, wherever one is read back from outside. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 /** Counts the ticks its player has been here. */
 class Chair extends Node.Service<Chair>()("Chair", {
@@ -17,16 +19,16 @@ class Chair extends Node.Service<Chair>()("Chair", {
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*() {
     const chairs = yield* Node.group("Chairs", Chair)
-    yield* Node.connect(Node.joined, player => chairs.spawn({ player }))
-    yield* Node.connect(Node.left, player => chairs.free(chair => chair.player === player))
-    return { ticks: Effect.flatMap(chairs.all, all => Effect.forEach(all, chair => chair.ticks)), players: Node.players }
+    yield* Node.connect(Player.joined, ({ id: player }) => chairs.spawn({ player }))
+    yield* Node.connect(Player.left, ({ id: player }) => chairs.free(chair => chair.player === player))
+    return { ticks: Effect.flatMap(chairs.all, all => Effect.forEach(all, chair => chair.ticks)), players: Effect.map(Player.all, all => all.map(({ id }) => id)) }
   })
 }) {}
 const Tables = Node.simulation(Table)
 
 /** One member, a second who joins at tick 3, and the recording of it. */
 const table = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Tables, { seats: 1 }), { record: true })
+  const session = yield* Session.run(Tables, { record: true })
   yield* session.tick()
   yield* session.tick()
   session.seat(2)
@@ -53,29 +55,34 @@ describe("a member", () => {
 
 describe("a roster read back from outside", () => {
   it.effect("is refused in a checkpoint that seats a member twice, or others than the game does", () => Effect.gen(function*() {
-    const saved = JSON.parse((yield* table).checkpoint()) as { roster: string[] }
-    for (const roster of [["0", "0"], ["0"], ["1", "0"]]) {
-      const resume = JSON.stringify({ ...saved, roster })
-      expect(yield* Effect.flip(Session.run(Session.local(Tables, { resume })))).toBeInstanceOf(Session.InvalidCheckpoint)
+    const saved = JSON.parse((yield* table).checkpoint()) as { players: { id: string; slot: number; here: boolean }[] }
+    const [first, second] = saved.players as [typeof saved.players[0], typeof saved.players[0]]
+    expect([first, second]).toEqual([{ id: "0", slot: 0, here: true }, { id: "1", slot: 1, here: true }])
+    for (const players of [
+      [first, first], [first], [second, first], [first, { ...second, id: "0" }], [first, { ...second, slot: 0 }],
+      [first, { ...second, slot: 2 }], [first, { ...second, here: false }]
+    ]) {
+      const resume = JSON.stringify({ ...saved, players })
+      expect(yield* Effect.flip(Session.run(Tables, { resume }))).toBeInstanceOf(Session.InvalidCheckpoint)
     }
   }))
 
   it.effect("is refused in a recording that seats a member twice, or whose changes do not line up with its ticks", () => Effect.gen(function*() {
-    const tape = JSON.parse(Replay.encode((yield* table).recording()!)) as { roster: { at: number; members: string[] }[] }
-    expect(tape.roster).toEqual([{ at: 1, members: ["0"] }, { at: 3, members: ["0", "1"] }])
-    const [first, second] = tape.roster as [typeof tape.roster[0], typeof tape.roster[0]]
+    const tape = JSON.parse(Replay.encode((yield* table).recording()!)) as Replay.Recording
+    expect(tape.players).toEqual([{ at: 1, players: present(["0"]) }, { at: 3, players: present(["0", "1"]) }])
+    const [first, second] = tape.players as readonly [typeof tape.players[0], typeof tape.players[0]]
     const damaged = {
-      "a member twice": [first, { at: 3, members: ["0", "0"] }],
+      "a member twice": [first, { at: 3, players: present(["0", "0"]) }],
       "no opening roster": [{ ...first, at: 2 }, second],
       "two changes on one tick": [first, { ...second, at: 1 }],
       "a change past the end": [first, { ...second, at: 9 }],
       "no roster at all": []
     }
-    for (const [why, roster] of Object.entries(damaged)) {
-      const error = yield* Effect.flip(Replay.decode(JSON.stringify({ ...tape, roster })))
+    for (const [why, players] of Object.entries(damaged)) {
+      const error = yield* Effect.flip(Replay.decode(JSON.stringify({ ...tape, players })))
       expect(error, why).toBeInstanceOf(Replay.InvalidReplay)
     }
-    expect((yield* Replay.decode(JSON.stringify(tape))).roster).toEqual(tape.roster)
+    expect((yield* Replay.decode(JSON.stringify(tape))).players).toEqual(tape.players)
   }))
 })
 
@@ -94,8 +101,8 @@ describe("the controls of each member in one node", () => {
     make: Effect.fnUntraced(function*() {
       const hands = yield* Node.state<readonly Hands[]>([])
       yield* Node.process(Effect.gen(function*() {
-        yield* hands.set(yield* Effect.forEach(yield* Node.players, player =>
-          Effect.map(Node.input(Pad, player), input => ({ player, ...input }))))
+        yield* hands.set(yield* Effect.forEach(yield* Player.all, ({ id: player }) =>
+          Effect.map(Player.of(player).read(Pad), input => ({ player, ...input }))))
       }))
       return { hands: hands.get }
     })
@@ -133,7 +140,7 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are neutral for the member another node captures them from", () => Effect.gen(function*() {
-    class Menu extends Node.Service<Menu>()("Menu", { make: () => Node.capture([Pad.Guard], bob) }) {}
+    class Menu extends Node.Service<Menu>()("Menu", { make: () => Player.of(bob).capture([Pad.Guard]) }) {}
     class Ring extends Node.Service<Ring>()("Ring", {
       make: () => Effect.andThen(Menu.add("Menu"), Bout.add("Bout"))
     }) {}
@@ -148,16 +155,14 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are read again from the frame that corrects a prediction", () => Effect.gen(function*() {
-    const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [], messages: [] })
-    const session = yield* Session.run(Session.online(Bouts, { room: "bout", seats: 2 }), {
-      role: "client", authority: ann
-    })
+    const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [] })
+    const session = yield* shared(many(Bouts, { room: "bout", seats: 2 }))
     const leaning = () => session.read(bout => bout.hands).map(hand => hand.Lean)
     session.line.submit(1, bob, lean(1))
     session.line.advance()
     expect(leaning()).toEqual([0, 1])
 
-    session.line.enroll(1, [ann, bob])
+    session.line.enroll(1, present([ann, bob]))
     session.line.submit(1, ann, lean(-1))
     session.line.submit(1, bob, lean(1))
     yield* session.confirm(1)
@@ -166,11 +171,19 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are those of each seat of the machine on a page", () => Effect.gen(function*() {
-    const story = yield* Story.run(Browser.node(Bout, h => h.p.children("bout")), { actions: [Pad], seats: 2 })
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: Effect.gen(function*() {
+        const hands = yield* Node.state<readonly unknown[]>([])
+        yield* Node.process(Effect.gen(function*() {
+          yield* hands.set(yield* Effect.forEach(yield* Seat.all, seat => Seat.of(seat).read(Pad)))
+        }))
+        return { hands: hands.get }
+      })
+    }) {}
+    const story = yield* Story.run(Browser.node(Desk, h => h.p.children("desk")), { input: [Pad], seats: 2 })
     yield* story.hold(0, Pad.Lean, -1)
     yield* story.hold(1, Pad.Guard, true)
     yield* story.tick()
-    expect(yield* story.read(bout => bout.hands))
-      .toEqual([{ player: ann, Lean: -1, Guard: false }, { player: bob, Lean: 0, Guard: true }])
+    expect(yield* story.read(desk => desk.hands)).toEqual([{ Lean: -1, Guard: false }, { Lean: 0, Guard: true }])
   }))
 })

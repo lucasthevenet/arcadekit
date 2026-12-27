@@ -5,14 +5,15 @@ import * as Browser from "../browser/Browser.js"
 import type { Size } from "../browser/Renderer.js"
 import type { Action, Axis, Button, ButtonSource, Pressable, Value } from "../input/actions.js"
 import type { GamepadState } from "../input/Devices.js"
-import { type Frame, type Press, raise } from "../input/frame.js"
+import { type Frame, type Press, neutral, raise } from "../input/frame.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
-import { isWheel, sampled } from "../internal/input.js"
+import { inputOf, isWheel } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type ServicesOf, type Shape } from "../internal/kernel/game.js"
+import { filled } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
@@ -78,8 +79,12 @@ export interface Story<out S extends Shape = Shape> {
   readonly raise: (player: Player.Id, input: Pressable) => void
   /** Tell the game a `Message.authority` in the next tick, as a policy does. */
   submit(message: S["heard"]): void
-  /** The members of every later tick, in slot order. */
+  /** The members of every later tick. One who joins gets the lowest slot that is free. */
   readonly roster: (members: readonly Player.Id[]) => void
+  /** The link of a player drops from the next tick on. They stay in the match, and nobody is there. */
+  readonly drop: (player: Player.Id) => void
+  /** A player who dropped is there again from the next tick on. */
+  readonly back: (player: Player.Id) => void
   /** What the game announced in every tick so far, in tick order. */
   readonly emitted: readonly Fact[]
   /** The frames of every tick so far, which is what a replay needs. */
@@ -90,8 +95,13 @@ export interface Story<out S extends Shape = Shape> {
 
 export interface Settings {
   readonly seed?: number
-  /** Members of the first tick, in slot order. Two players by default. */
+  /** Members of the first tick, who get their slots in this order. By default two players, or one in a game for one. */
   readonly roster?: readonly Player.Id[]
+  /**
+   * Keep at least this many players in the match. Nobody is at the controls of those that `roster` does not name, so a bot
+   * can play. They are called by the next numbers, such as `"2"` after two players.
+   */
+  readonly fill?: number
 }
 
 /**
@@ -129,11 +139,13 @@ export function simulate<S extends Shape, R>(
 }
 
 function telling(
-  of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster }: Settings & { readonly props?: unknown }
+  of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster, fill = 0 }: Settings & { readonly props?: unknown }
 ): Story {
-  const { accepts } = compiledOf(of), game = program(of, { services, props })
-  let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")]
-  let state = game.start(members, seed)
+  const { accepts, players: places } = compiledOf(of), game = program(of, { services, props })
+  let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")].slice(0, places)
+  const away = new Set<string>()
+  const players = () => filled(members.map(id => ({ id, here: !away.has(id) })), fill)
+  let state = game.start(players(), seed)
   const actions = new Map<string, Map<string, number | Press>>()
   const pressed = new Map<string, Pressable[]>()
   let notes: readonly Note[] = []
@@ -141,13 +153,9 @@ function telling(
   const recording: Input[] = []
 
   const own = (player: string) => actions.get(player) ?? actions.set(player, new Map()).get(player)!
-  /** The first member plays the authority. A story without members has an authority that plays nobody. */
-  const frameOf = (player: string, slot: number): Frame =>
-    raise({
-      actions: Object.fromEntries(own(player)),
-      groups: [],
-      messages: slot === 0 ? notes as unknown as Frame["messages"] : []
-    }, ...pressed.get(player) ?? [])
+  /** Nobody is at the controls of a player whose link dropped. */
+  const frameOf = (player: string): Frame => away.has(player) ? neutral
+    : raise({ actions: Object.fromEntries(own(player)), groups: [] }, ...pressed.get(player) ?? [])
 
   return {
     get state() { return state },
@@ -157,13 +165,10 @@ function telling(
     tick(ticks = 1) {
       if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive number of ticks")
       for (let i = 0; i < ticks; i++) {
-        const authority = members[0] ?? "0"
-        // An authority that plays nobody has a frame only in a tick it says something in, as in a session.
-        const speaking = members.length === 0 && notes.length > 0 ? [authority] : members
         const input: Input = {
-          roster: members,
-          frames: Object.fromEntries(speaking.map((player, slot) => [player, frameOf(player, slot)])),
-          authority
+          players: players(),
+          frames: Object.fromEntries(members.map(player => [player, frameOf(player)])),
+          ...(notes.length > 0 && { told: notes })
         }
         recording.push(input)
         // Taken before the tick runs, so one that throws leaves nothing behind for the next, as in a session.
@@ -210,6 +215,8 @@ function telling(
     roster(next) {
       members = next
     },
+    drop: player => void away.add(player),
+    back: player => void away.delete(player),
     checkpoint: () => save(game, state),
     restore(checkpoint) {
       state = load(game, checkpoint)
@@ -283,7 +290,8 @@ const padState = (button: number): GamepadState => ({
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
 
-type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
+type Running<V, E, PR, G extends readonly Browser.Sampled[] | undefined> = Omit<StationOptions, "input"> & Pick<Browser.Options<E, PR, G>, "input">
+  & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
 
 /**
  * Run a whole page headless, with every session it holds. Its views are not drawn. `paint` draws one of them on request.
@@ -291,12 +299,14 @@ type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | 
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function run<const V extends Browser.Root<unknown>, E = never, PR = never>(
-  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR>] : [options: Running<V, E, PR>]
-): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
+export function run<
+  const V extends Browser.Root<unknown>, E = never, PR = never, const G extends readonly Browser.Sampled[] | undefined = undefined
+>(
+  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR, G>] : [options: Running<V, E, PR, G>]
+): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V, Browser.Known<G>>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
     const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
-    const actions = sampled(options.actions), saved = yield* (yield* BindingStore).load
+    const actions = inputOf(options.input), saved = yield* (yield* BindingStore).load
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, yield* Effect.context<never>(), {
       ...options, record: options.record ?? true,
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))

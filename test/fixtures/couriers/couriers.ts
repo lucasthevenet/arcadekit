@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -51,7 +51,7 @@ export class Couriers extends Node.Service<Couriers>()("Couriers", {
     const delivered = yield* Node.state(0)
     const arrived = course.heard(Delivered)
     yield* Node.connect(arrived, message => Effect.andThen(delivered.update(n => n + 1), Node.announce(message)))
-    yield* Node.connect(Node.pressed(Orders.Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
+    yield* Node.connect(Player.anyone.pressed(Orders.Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
       if (speed <= 0 || speed > 12) return yield* Node.announce(new InvalidSpeed())
       yield* course.change(world => void world.spawn(Courier, {
         position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }

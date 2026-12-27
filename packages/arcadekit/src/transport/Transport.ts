@@ -54,18 +54,23 @@ function inbox(options: Limits) {
   })
 }
 
-/** A bounded, in-process duplex link. Overflow fails both ends instead of losing a reliable packet. */
+/**
+ * A bounded, in-process duplex link. Overflow fails both ends instead of losing a reliable packet. What one end sent before
+ * it closed still reaches the other, as over a socket.
+ */
 export function pair(options: Limits = {}): Effect.Effect<readonly [Connection, Connection], never, Scope.Scope> {
   return Effect.gen(function*() {
     const a = yield* inbox(options), b = yield* inbox(options)
-    const close = Effect.sync(() => {
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
       a.end(closed())
       b.end(closed())
-    })
-    yield* Effect.addFinalizer(() => close)
+    }))
     function endpoint(source: typeof a, target: typeof b): Connection {
       return {
-        close,
+        close: Effect.sync(() => {
+          source.end(closed())
+          target.end(closed(), "keep")
+        }),
         receive: source.receive,
         send: packet => Effect.suspend(() => {
           if (source.failure) return Effect.fail(source.failure)

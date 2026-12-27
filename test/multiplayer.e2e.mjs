@@ -6,12 +6,10 @@ import { chromium } from "playwright"
 import { chromiumPath } from "./chromium.ts"
 import { soon, test } from "./example-browser.mjs"
 import { Effect, Exit, Queue, Scope } from "effect"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
 import { TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
+import { many, openHost } from "./hosting.ts"
 
-const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
 const players = ["0", "1"]
 
 test("two clients reconcile out-of-order input with the authority and replay", async ({ browser }) => {
@@ -20,9 +18,7 @@ test("two clients reconcile out-of-order input with the authority and replay", a
   })
   const scope = Scope.makeUnsafe()
   const run = effect => Effect.runPromise(effect.pipe(Scope.provide(scope)))
-  const host = await run(SessionHost.host(Session.online(TrackGame, { room: "browser", seats: 2, seed: 2026 }), {
-    ...wire, record: true
-  }))
+  const host = await run(openHost(many(TrackGame, { room: "browser", seats: 2, seed: 2026 }), { maxPlayers: 2, record: true }))
   const links = new Map()
   const waiting = new Map()
   const errors = []
@@ -39,7 +35,8 @@ test("two clients reconcile out-of-order input with the authority and replay", a
     while (host.peers.some(peer => peer.received < rounds * 5)) await new Promise(resolve => setTimeout(resolve, 1))
     await run(host.advance())
     // Each link has a writer of its own, so the four commits land beside this loop.
-    while ([...links.values()].some(link => link.outbound.length < 4)) await new Promise(resolve => setTimeout(resolve, 1))
+    const commits = ({ outbound }) => outbound.filter(packet => JSON.parse(packet)._tag === "Commit").length
+    while ([...links.values()].some(link => commits(link) < 4)) await new Promise(resolve => setTimeout(resolve, 1))
     for (const [player, { res }] of waiting) res.end(JSON.stringify(links.get(player).outbound.splice(0)))
     waiting.clear()
   }
@@ -50,10 +47,10 @@ test("two clients reconcile out-of-order input with the authority and replay", a
         const player = req.url.slice(6)
         const inbound = Effect.runSync(Queue.unbounded()), outbound = []
         links.set(player, { inbound, outbound })
-        const seat = await run(host.admit({ player }))
-        await run(seat.serve({
+        await run(host.serve(player, {
           receive: Queue.take(inbound), send: packet => Effect.sync(() => { outbound.push(packet) }), close: Effect.void
         }))
+        while (outbound.length === 0) await new Promise(resolve => setTimeout(resolve, 1))
         return res.end(outbound.shift())
       }
       const player = req.url.slice(1)

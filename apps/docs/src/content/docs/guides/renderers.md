@@ -38,9 +38,9 @@ class Front extends Node.Service<Front>()("Front", {
   })
 }) {}
 
-export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide(Pixi.layer), Effect.scoped)
-export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide(Three.layer), Effect.scoped)
 ```
 
@@ -195,7 +195,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   })
 }) {}
 
-export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide([Three.layer, Canvas.layer]), Effect.scoped)
 ```
 
@@ -215,14 +215,13 @@ A surface shows a picture at once, also one with a model that is still loading. 
 A model from `Three.gltf` brings its animations as clips. Give `Draw3D.Model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
 
 ```ts
-import { Input, Player } from "arcadekit"
+import { Input } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 const Trail = Input.actions("Hike", {
   Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
   Jump: Input.button([Input.key("Space")])
 })
-const you = Player.Id.make("0")
 /** Meters the feet cover in one second of the clip, and the ticks a jump takes. */
 const pace = 1.4, airborne = 42
 
@@ -231,9 +230,9 @@ class Hiker extends Node.Service<Hiker>()("Hiker", {
     const distance = yield* Node.state(0)
     /** Ticks since the jump, or 0 on the ground. */
     const air = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Trail.Jump, you), () => air.update(ticks => Math.max(1, ticks)))
+    yield* Node.connect(Input.pressed(Trail.Jump), () => air.update(ticks => Math.max(1, ticks)))
     yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Node.input(Trail, you)
+      const { Walk } = yield* Input.read(Trail)
       const step = Walk * pace * (yield* Node.delta)
       yield* distance.update(x => x + step)
       yield* air.update(ticks => ticks === 0 || ticks >= airborne ? 0 : ticks + 1)
@@ -241,7 +240,7 @@ class Hiker extends Node.Service<Hiker>()("Hiker", {
     return { distance: distance.get, air: air.get }
   })
 }) {}
-export const HikerGame = Node.simulation(Hiker, { input: [Trail] })
+export const HikerGame = Node.simulation(Hiker, { input: [Trail], players: 1 })
 
 export class HikerView extends Node.Service<HikerView>()("HikerView", {
   make: Effect.fn(function*(hiker: Node.Observed<typeof Hiker>) {

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -44,10 +44,10 @@ export class Train extends Node.Service<Train>()("Train", {
     const direction = yield* Node.state<-1 | 0 | 1>(0)
     const left = yield* Node.state(false)
 
-    yield* Node.connect(Node.pressed(Controls.West), () => Effect.andThen(direction.set(-1), left.set(true)))
-    yield* Node.connect(Node.pressed(Controls.East), () => Effect.andThen(direction.set(1), left.set(false)))
-    yield* Node.connect(Node.pressed(Controls.Stop), () => direction.set(0))
-    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.all([x.set(190), direction.set(0), left.set(false)]))
+    yield* Node.connect(Player.anyone.pressed(Controls.West), () => Effect.andThen(direction.set(-1), left.set(true)))
+    yield* Node.connect(Player.anyone.pressed(Controls.East), () => Effect.andThen(direction.set(1), left.set(false)))
+    yield* Node.connect(Player.anyone.pressed(Controls.Stop), () => direction.set(0))
+    yield* Node.connect(Player.anyone.pressed(Controls.Restart), () => Effect.all([x.set(190), direction.set(0), left.set(false)]))
     yield* Node.process(Effect.gen(function*() {
       const route = yield* Route, from = yield* x.get
       const to = Math.max(110, Math.min(sections.length * length - 85, from + 4 * (yield* direction.get)))
@@ -98,14 +98,14 @@ export const AlpineRoute = Node.implement(Route, {
       return Region.diff(yield* regions.get, Partition.interest(index, [area]))
     })
 
-    yield* Node.connect(Node.pressed(Freight.Ready), Effect.fnUntraced(function*({ data: { chunks } }) {
+    yield* Node.connect(Player.anyone.pressed(Freight.Ready), Effect.fnUntraced(function*({ data: { chunks } }) {
       const { enter, leave } = yield* wanted
       // Discard completions made obsolete by a change of direction.
       if (!enter.length && !leave.length) return
       if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return
       yield* regions.update(now => Region.schedule(now, { tick: now.tick + 25, enter: chunks, leave }))
     }))
-    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.all([
+    yield* Node.connect(Player.anyone.pressed(Controls.Restart), () => Effect.all([
       depots.free(), letters.free(), regions.set(Region.initial()), collected.set([]), run.update(n => n + 1)
     ]))
     yield* Node.process(Effect.gen(function*() {

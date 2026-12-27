@@ -160,7 +160,7 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | A text field | `const field = yield* UI.TextField.add("Name", { label, value: state })`, where `value` is a `Node.state("")`. `Node.connect(field.submitted, ...)` hears Enter. |
 | HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
 | A list | `UI.Scroll.add("List", { label }, UI.Column.add("Rows", {}, Node.each("Row", Row, items, item => item.id)))`. `Row` gets a `Node.Reading` of its item as props. For some hundreds of rows. |
-| Gamepad and keys in a menu | `actions: [UI.Keys]` on the page, and `Node.capture("all")` in the menu. The focus stays in it. |
+| Gamepad and keys in a menu | `input: [UI.Keys]` on the page, and `Seat.anyone.capture("all")` in the menu. The focus stays in it. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
 | Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
 | Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value`, and its `tap` presses it |
@@ -173,17 +173,17 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 | --- | --- |
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
-| `Input.pointer(axis, { zone })`, `Input.press({ zone })` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone })`, `Input.click({ zone })` | Mouse and touch on the surface |
 | `Input.pointer(axis, { zone, hover: false })` | A stick on the screen. It stays at 0 until a press begins in the zone. |
 | `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
-A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and `Session.add` takes an Effect of it as `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+When the camera turns, turn the stick before the session gets it. `yield* Input.map(group, change)` does that in the [branch of a seat](./page.md), such as a camera that `Seat.each` adds. `change` gets the values of the group and returns an Effect of the axes to change. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
-Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.Bindings` in a node of the page lets players rebind actions, and `Input.layerBindings` keeps their choices.
+Pass every group and every game to `Browser.run(view, element, { input })`. What the page listens to and `input` lacks does not compile. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.bindings` in the [branch of a seat](./page.md) lets a player rebind actions, and `Input.layerBindings` keeps their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 

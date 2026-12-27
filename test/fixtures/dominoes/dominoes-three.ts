@@ -74,7 +74,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
  */
 export class DominoPage extends Node.Service<DominoPage>()("DominoPage", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(DominoRunGame))
+    const match = yield* Session.add("Match", DominoRunGame)
     const overhead = yield* Node.state(false)
     yield* Eye.add("Eye", { overhead: overhead.get })
     yield* Three.paint(h => [

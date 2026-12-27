@@ -22,7 +22,7 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 }) {}
 
 export const play = (element: HTMLElement) =>
-  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { actions: [Pad] }).pipe(
+  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
     Effect.provide(Pixi.configure({ resolution: quality.resolution }).layer), Effect.scoped
   )
 ```

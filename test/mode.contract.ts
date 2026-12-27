@@ -34,4 +34,4 @@ class Field extends Node.Service<Field>()("Field", {
   })
 }) {}
 // @ts-expect-error nothing above the field is a referee
-Session.local(Node.simulation(Field))
+Session.run(Node.simulation(Field))

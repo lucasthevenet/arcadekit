@@ -1,5 +1,5 @@
 import { Duration, Effect, Schema } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Timeline } from "arcadekit/timeline"
 
 const { sequence, parallel, call, wait, to } = Timeline
@@ -33,13 +33,13 @@ export class Theater extends Node.Service<Theater>()("Moonrise", {
       )
     })
     const replay = Effect.andThen(crossing.play, cue.set("Departure"))
-    yield* Node.connect(Node.pressed(Controls.Toggle), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Controls.Toggle), Effect.fnUntraced(function*() {
       if (yield* crossing.playing) yield* crossing.pause
       else yield* (yield* crossing.left) === 0 ? replay : crossing.resume
     }))
-    yield* Node.connect(Node.pressed(Controls.Replay), () => replay)
-    yield* Node.connect(Node.pressed(Controls.Skip), () => crossing.skip)
-    yield* Node.connect(Node.pressed(Controls.Seek), ({ data }) =>
+    yield* Node.connect(Seat.anyone.pressed(Controls.Replay), () => replay)
+    yield* Node.connect(Seat.anyone.pressed(Controls.Skip), () => crossing.skip)
+    yield* Node.connect(Seat.anyone.pressed(Controls.Seek), ({ data }) =>
       Effect.all([crossing.pause, crossing.seek(Duration.seconds(data.tick / hz)), cue.set("Preview")]))
     return { crossing, cue: cue.get }
   })

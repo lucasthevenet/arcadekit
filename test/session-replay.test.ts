@@ -13,10 +13,10 @@ const me = Player.Id.make("0")
 class Tally extends Node.Service<Tally>()("Tally", {
   make: Effect.fnUntraced(function*() {
     const ticks = yield* Node.state(0), bumps = yield* Node.state(0), pressed = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Bump), () => bumps.update(n => n + 1))
+    yield* Node.connect(Player.anyone.pressed(Pad.Bump), () => bumps.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
       yield* ticks.update(n => n + 1)
-      if ((yield* Node.input(Pad, me)).Step) yield* pressed.update(n => n + 1)
+      if ((yield* Player.of(me).read(Pad)).Step) yield* pressed.update(n => n + 1)
     }))
     return { score: Effect.all({ ticks: ticks.get, bumps: bumps.get, pressed: pressed.get }) }
   })
@@ -24,9 +24,9 @@ class Tally extends Node.Service<Tally>()("Tally", {
 const Tallies = Node.simulation(Tally, { input: [Pad] })
 
 class Desk extends Node.Service<Desk>()("Desk", {
-  make: () => Effect.map(Session.add("Game", Session.local(Tallies)), game => ({ game }))
+  make: () => Effect.map(Session.add("Game", Tallies), game => ({ game }))
 }) {}
-const open = Story.run(Browser.node(Desk, h => h.div.children("desk")), { actions: [Pad] })
+const open = Story.run(Browser.node(Desk, h => h.div.children("desk")), { input: [Pad] })
 const taken = (story: Effect.Success<typeof open>) =>
   Effect.map(story.read(desk => desk.game.recording), tape => Replay.encode(Option.getOrThrow(tape)))
 
@@ -88,7 +88,7 @@ const drifting = (change: "none" | "drift" | "throw" = "none") => {
   class Boat extends Node.Service<Boat>()("Boat", {
     make: Effect.fnUntraced(function*() {
       const x = yield* Node.state(0), ticks = yield* Node.state(0)
-      yield* Node.connect(Node.pressed(Pad.Bump), () => x.update(x => x + 10))
+      yield* Node.connect(Player.anyone.pressed(Pad.Bump), () => x.update(x => x + 10))
       yield* Node.process(Effect.gen(function*() {
         if ((yield* x.get) >= 100) return
         yield* ticks.update(n => n + 1)
@@ -107,7 +107,7 @@ const River = drifting()
 
 /** Recorded with an anchor on every tick by default, so a difference names the tick it began at. */
 const drifted = (bumps: readonly number[], ticks: number, checkpointInterval = 1) => Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(River, { seed: 55 }), { record: true, checkpointInterval })
+  const game = yield* Session.run(River, { seed: 55, record: true, checkpointInterval })
   for (let tick = 1; tick <= ticks; tick++) {
     if (bumps.includes(tick)) game.press("0", Pad.Bump)
     yield* game.tick()
@@ -138,7 +138,7 @@ describe("what a replay says when it differs", () => {
   }))
 
   it.effect("leaves a tick that failed, and what was queued for it, out of the recording", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(drifting("throw")), { record: true })
+    const game = yield* Session.run(drifting("throw"), { record: true })
     for (let tick = 1; tick <= 3; tick++) yield* game.tick()
     game.press("0", Pad.Bump)
     expect(yield* Effect.flip(game.tick())).toBeInstanceOf(Session.TickFailed)
@@ -189,7 +189,7 @@ describe("what a replay says when it differs", () => {
       })
     }) {}
     const Roads = Node.simulation(Road)
-    const game = yield* Session.run(Session.local(Roads), { record: true, checkpointInterval: 1 })
+    const game = yield* Session.run(Roads, { record: true, checkpointInterval: 1 })
     for (let tick = 1; tick <= 7; tick++) yield* game.tick()
     const tape = game.recording()!
     expect((yield* Replay.run(Roads, tape, { at: 4 })).read(road => road.vans)).toEqual([8])
@@ -214,7 +214,7 @@ describe("scrubbing a match", () => {
     const { game, tape } = yield* drifted([1, 31], 120)
     const point = yield* Replay.run(River, tape, { at: 30 })
     expect(point.facts).toEqual([])
-    const branch = yield* Session.run(Session.local(River, { resume: point.checkpoint }))
+    const branch = yield* Session.run(River, { resume: point.checkpoint })
     while (branch.read(boat => boat.x) < 100) yield* branch.tick()
     // Without the second bump the line is about ten ticks further away.
     const first = game.read(boat => boat.ticks)

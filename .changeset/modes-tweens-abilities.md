@@ -16,7 +16,7 @@ class Guard extends Node.Service<Guard>()("Guard", {
   make: Effect.gen(function*() {
     const x = yield* Node.state(0)
     const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number } }>()("Mood", "Calm", mood => ({
-      Calm: Node.connect(Node.pressed(Senses.Seen), () => mood.go("Chase", { speed: 3 })),
+      Calm: Node.connect(Input.pressed(Senses.Seen), () => mood.go("Chase", { speed: 3 })),
       Chase: Effect.fn(function*({ speed }) {
         yield* Node.process(x.update(x => x + speed))
         yield* Node.after("2 seconds", mood.go("Calm"))

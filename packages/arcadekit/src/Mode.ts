@@ -19,11 +19,11 @@
  *     const distance = yield* Node.state(0)
  *     const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number }; Stunned: void }>()(
  *       "Mood", "Calm", mood => ({
- *         Calm: Node.connect(Node.pressed(Senses.Seen), () => mood.go("Chase", { speed: 3 })),
+ *         Calm: Node.connect(Input.pressed(Senses.Seen), () => mood.go("Chase", { speed: 3 })),
  *         Chase: Effect.fn(function*({ speed }) {
  *           yield* Siren.add("Siren")
  *           yield* Node.process(distance.update(n => n + speed))
- *           yield* Node.connect(Node.pressed(Senses.Hit), () => mood.go("Stunned"))
+ *           yield* Node.connect(Input.pressed(Senses.Hit), () => mood.go("Stunned"))
  *         }),
  *         Stunned: Node.after("1 second", mood.go("Calm"))
  *       })

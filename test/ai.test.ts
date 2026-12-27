@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { Controls, MeadowGame } from "./fixtures/ai/ai.ts"
 import { Behavior } from "arcadekit/ai"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const work = Behavior.tree({
   name: "Work", board: Schema.Struct({ count: Schema.Int, paid: Schema.Int }), input: Schema.Boolean
@@ -191,10 +193,8 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order game
     // The keeper's machine sends its frames to this one, which is the authority and predicts what has not arrived.
     // The window is wider than the stretch below, so the authority waits for the keeper instead of confirming a
     // prediction after the default grace of six ticks.
-    const game = yield* Session.run(Session.online(MeadowGame, { room: "pollination", seats: 1 }), {
-      role: "authority", authority: keeper, checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
-    })
-    game.line.enroll(1, [keeper])
+    const game = yield* shared(many(MeadowGame, { room: "pollination", seats: 1 }), { role: "authority", checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12 })
+    game.line.enroll(1, present([keeper]))
     for (let tick = 1; tick <= 104; tick++) {
       yield* game.tick({ [keeper]: Input.neutral })
       yield* game.confirm(tick)

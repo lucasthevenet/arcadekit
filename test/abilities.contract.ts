@@ -15,8 +15,8 @@ export const flight = Effect.gen(function*() {
     Glide: { cooldown: "8 seconds", charges: { max: 2 }, group: "wing", cost: { energy: 1 }, cast: Timeline.call(kit.pools.energy.add(1)) },
     Land: { cast: ({ pad }) => Timeline.call(Effect.sync(() => pad.toFixed())) }
   }))
-  yield* Node.connect(Node.pressed(Pad.Go), () => Effect.ignore(kit.cast("Land", { pad: 2 })))
-  yield* Node.connect(Node.pressed(Pad.Go), () => Effect.gen(function*() {
+  yield* Node.connect(Input.pressed(Pad.Go), () => Effect.ignore(kit.cast("Land", { pad: 2 })))
+  yield* Node.connect(Input.pressed(Pad.Go), () => Effect.gen(function*() {
     const now = yield* kit.casting
     // The ability says what it was cast with.
     if (now?.ability === "Land") return now.data.pad
@@ -24,7 +24,7 @@ export const flight = Effect.gen(function*() {
     return nothing
   }))
   // @ts-expect-error a refusal has to be handled
-  yield* Node.connect(Node.pressed(Pad.Go), () => kit.cast("Glide"))
+  yield* Node.connect(Input.pressed(Pad.Go), () => kit.cast("Glide"))
   // @ts-expect-error landing needs its data
   void kit.cast("Land")
   // @ts-expect-error gliding takes none
@@ -61,4 +61,4 @@ class Solo extends Node.Service<Solo>()("Solo", {
   })))
 }) {}
 // @ts-expect-error nothing above the soloist is a referee
-Session.local(Node.simulation(Solo))
+Session.run(Node.simulation(Solo))

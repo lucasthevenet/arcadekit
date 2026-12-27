@@ -2,7 +2,7 @@ import { Input } from "arcadekit"
 
 // Four thumb zones across the lower half of the game. A second finger can
 // fire the boost without interrupting the finger holding a turn.
-const zone = (column: number) => Input.press({ zone: { x: column / 4, y: 0.5, width: 0.25, height: 0.5 } })
+const zone = (column: number) => Input.click({ zone: { x: column / 4, y: 0.5, width: 0.25, height: 0.5 } })
 
 export const Pilot = Input.actions("Pilot", {
   Steer: Input.axis(

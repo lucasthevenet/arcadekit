@@ -5,7 +5,7 @@
  * here: a cast names its island.
  */
 import { Effect, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Timeline } from "arcadekit/timeline"
 
@@ -100,11 +100,11 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
       else if (!useful(now, spell, at)) yield* Node.announce(new InvalidTarget())
       else yield* Effect.orDie(cast)
     })
-    yield* Node.connect(Node.pressed(Keeper.Cancel), () =>
+    yield* Node.connect(Player.anyone.pressed(Keeper.Cancel), () =>
       Effect.flatMap(spells.cancel, done => done ? Node.announce(new Interrupted()) : Effect.void))
-    yield* Node.connect(Node.pressed(Keeper.Rain), ({ data }) => cast("Rain", data.target, spells.cast("Rain", data.target)))
-    yield* Node.connect(Node.pressed(Keeper.Sunbeam), ({ data }) => cast("Sunbeam", data.target, spells.cast("Sunbeam", data.target)))
-    yield* Node.connect(Node.pressed(Keeper.Bloom), () => cast("Bloom", 0, spells.cast("Bloom")))
+    yield* Node.connect(Player.anyone.pressed(Keeper.Rain), ({ data }) => cast("Rain", data.target, spells.cast("Rain", data.target)))
+    yield* Node.connect(Player.anyone.pressed(Keeper.Sunbeam), ({ data }) => cast("Sunbeam", data.target, spells.cast("Sunbeam", data.target)))
+    yield* Node.connect(Player.anyone.pressed(Keeper.Bloom), () => cast("Bloom", 0, spells.cast("Bloom")))
     return { garden }
   })
 }) {}

@@ -14,10 +14,10 @@ export class Sky extends Node.Service<Sky>()("Sky", {
     const sky = yield* Mode.make<{ Sunny: void; Wet: { readonly heavy: boolean } }>()("Sky", "Sunny", sky => ({
       Sunny: Effect.gen(function*() {
         yield* Mode.enter(falling.set(0))
-        yield* Node.connect(Node.pressed(Clouds.Shower), ({ data }) => sky.go("Wet", data))
+        yield* Node.connect(Input.pressed(Clouds.Shower), data => sky.go("Wet", data))
       }),
       Wet: Effect.fn(function*({ heavy }) {
-        yield* Node.connect(Node.pressed(Clouds.Clear), () => sky.go("Sunny"))
+        yield* Node.connect(Input.pressed(Clouds.Clear), () => sky.go("Sunny"))
         yield* Mode.make<{ Rain: void; Drizzle: void }>()("Shower", heavy ? "Rain" : "Drizzle", shower => ({
           Rain: Effect.gen(function*() {
             yield* Mode.enter(falling.set(3))
@@ -34,4 +34,4 @@ export class Sky extends Node.Service<Sky>()("Sky", {
   })
 }) {}
 
-export const SkyGame = Node.simulation(Sky, { input: [Clouds] })
+export const SkyGame = Node.simulation(Sky, { input: [Clouds], players: 1 })

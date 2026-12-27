@@ -35,9 +35,9 @@
  *       }
  *     }))
  *     const refused = Effect.catch((reason: Ability.Refusal) => Node.announce(new Refused({ reason })))
- *     yield* Node.connect(Node.pressed(Pad.Dash), () => refused(spells.cast("Dash", { by: 40 })))
- *     yield* Node.connect(Node.pressed(Pad.Storm), () => refused(spells.cast("Storm")))
- *     yield* Node.connect(Node.pressed(Pad.Stop), () => spells.cancel)
+ *     yield* Node.connect(Input.pressed(Pad.Dash), () => refused(spells.cast("Dash", { by: 40 })))
+ *     yield* Node.connect(Input.pressed(Pad.Storm), () => refused(spells.cast("Storm")))
+ *     yield* Node.connect(Input.pressed(Pad.Stop), () => spells.cancel)
  *     return { mana: spells.pools.mana.get, casting: spells.casting }
  *   })
  * }) {}

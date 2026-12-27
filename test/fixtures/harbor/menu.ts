@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { type Input, Node, type Player } from "arcadekit"
+import { type Input, Node, Seat } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
@@ -7,21 +7,21 @@ import { Ui } from "./controls.ts"
 export class Menu extends Node.Service<Menu>()("Menu", {
   make: Effect.fnUntraced(function*({ items, only }: {
     readonly items: readonly string[]
-    /** The one player who may use it. Without one everybody may. */
-    readonly only?: Player.Id
+    /** The one seat that may use it. Without one everybody may. */
+    readonly only?: Seat.Id
   }) {
     const index = yield* Node.state(0)
-    const chosen = yield* Node.signal<{ readonly item: string; readonly player: Player.Id }>()
+    const chosen = yield* Node.signal<{ readonly item: string; readonly seat: Seat.Id }>()
     const on = <Id extends string, R>(
-      action: Input.Action<Id, Input.Button>, run: (player: Player.Id) => Effect.Effect<void, never, R>
+      action: Input.Action<Id, Input.Button>, run: (seat: Seat.Id) => Effect.Effect<void, never, R>
     ) => only === undefined
-      ? Node.connect(Node.pressed(action), ({ player }) => run(player))
-      : Node.connect(Node.pressed(action, only), () => run(only))
+      ? Node.connect(Seat.anyone.pressed(action), ({ by }) => run(by))
+      : Node.connect(Seat.of(only).pressed(action), () => run(only))
     yield* on(Ui.Up, () => index.update(i => Math.max(0, i - 1)))
     yield* on(Ui.Down, () => index.update(i => Math.min(items.length - 1, i + 1)))
-    yield* on(Ui.Confirm, Effect.fnUntraced(function*(player) {
+    yield* on(Ui.Confirm, Effect.fnUntraced(function*(seat) {
       const item = items[yield* index.get]
-      if (item !== undefined) yield* chosen.emit({ item, player })
+      if (item !== undefined) yield* chosen.emit({ item, seat })
     }))
     return { items, index: index.get, chosen }
   })

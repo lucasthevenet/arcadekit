@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Story } from "arcadekit/testing"
 import { Timeline } from "arcadekit/timeline"
 import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
 import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const { call, repeat, sequence, wait } = Timeline
 const Pad = Input.actions("Pad", {
@@ -39,7 +41,7 @@ class Flyer extends Node.Service<Flyer>()("Flyer", {
       Beacon: { interruptible: false, cast: sequence(wait(ticks(2)), call(say("beacon"))) },
       Shine: {
         cast: Effect.gen(function*() {
-          yield* Node.process(Effect.flatMap(Node.input(Pad, Player.Id.make("0")), ({ Shine }) =>
+          yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Shine }) =>
             Shine ? kit.pools.energy.add(-1) : kit.cancel))
           return wait("Infinity")
         })
@@ -48,12 +50,12 @@ class Flyer extends Node.Service<Flyer>()("Flyer", {
     }))
     const refused = Effect.catch((reason: Ability.Refusal) => say(reason._tag === "Cooldown" ? `Cooldown ${Math.round(reason.left * 60)}` : reason._tag))
     for (const name of ["Boost", "Hop", "Lift", "Glide", "Beacon", "Shine", "Bang"] as const) {
-      yield* Node.connect(Node.pressed(Pad[name]), () => refused(kit.cast(name)))
+      yield* Node.connect(Input.pressed(Pad[name]), () => refused(kit.cast(name)))
     }
-    yield* Node.connect(Node.pressed(Pad.Land), ({ data }) => refused(kit.cast("Land", data)))
-    yield* Node.connect(Node.pressed(Pad.Cancel), () => Effect.flatMap(kit.cancel, done => done ? Effect.void : say("nothing")))
-    yield* Node.connect(Node.pressed(Pad.Focus), () => kit.pools.focus.add(1))
-    yield* Node.connect(Node.pressed(Pad.Grant), () => kit.grant("Boost", 9))
+    yield* Node.connect(Input.pressed(Pad.Land), data => refused(kit.cast("Land", data)))
+    yield* Node.connect(Input.pressed(Pad.Cancel), () => Effect.flatMap(kit.cancel, done => done ? Effect.void : say("nothing")))
+    yield* Node.connect(Input.pressed(Pad.Focus), () => kit.pools.focus.add(1))
+    yield* Node.connect(Input.pressed(Pad.Grant), () => kit.grant("Boost", 9))
     yield* Node.connect(kit.ended, ({ ability, completed }) => completed ? Effect.void : say(`${ability} stopped`))
     const inTicks = (seconds: number | null | undefined) => typeof seconds === "number" ? Math.round(seconds * 60) : seconds
     return {
@@ -69,7 +71,7 @@ class Flyer extends Node.Service<Flyer>()("Flyer", {
 }) {}
 
 describe("an ability", () => {
-  const Game = Node.simulation(Flyer, { input: [Pad] })
+  const Game = Node.simulation(Flyer, { input: [Pad], players: 1 })
   type Shape = (typeof Flyer)["Service"]
   const see = <A>(script: Parameters<typeof everywhere>[1], what: (flyer: Shape) => Effect.Effect<A, never, Node.Current>) => {
     everywhere(Game, script)
@@ -136,7 +138,7 @@ describe("an ability", () => {
         return { left: Effect.map(flyers.all, all => all.length) }
       })
     }) {}
-    const SkyGame = Node.simulation(Sky, { input: [Pad] })
+    const SkyGame = Node.simulation(Sky, { input: [Pad], players: 1 })
     const script = [...quiet(1), does(Pad.Bang), ...quiet(2)]
     expect(through(SkyGame, Sky, script, sky => sky.left)).toEqual([1, 0, 0, 0])
     everywhere(SkyGame, script)
@@ -197,12 +199,12 @@ it.effect("restarting a partly completed channel awards light only for new growt
 }))
 
 it.effect("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => Effect.gen(function*() {
-  const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+  const empty: Input.Frame = { actions: {}, groups: [] }
   const roster = [keeper, wind]
   const length = 70
   const stopped = 64
   const open = () =>
-    Session.run(Session.online(SkybloomGame, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
+    shared(many(SkybloomGame, { room: "garden", seats: 2 }))
 
   /** One member's frame of one press, as it looks once it has crossed a network. */
   const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
@@ -218,7 +220,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   /** Every tick up to `through`, with both members' frames in on time. */
   const play = (game: Effect.Success<ReturnType<typeof open>>, through: number) => Effect.gen(function*() {
     for (let tick = 1; tick <= through; tick++) {
-      game.line.enroll(tick, roster)
+      game.line.enroll(tick, present(roster))
       game.line.submit(tick, keeper, mine(tick))
       game.line.submit(tick, wind, tick === stopped ? cancel : empty)
       game.line.advance()
@@ -232,7 +234,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   const slow = yield* open()
   yield* play(slow, stopped - 1)
   for (let tick = stopped; tick <= length; tick++) {
-    slow.line.enroll(tick, roster)
+    slow.line.enroll(tick, present(roster))
     slow.line.submit(tick, keeper, mine(tick))
     slow.line.advance()
   }

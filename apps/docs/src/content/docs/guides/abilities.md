@@ -39,18 +39,20 @@ class Drone extends Node.Service<Drone>()("Drone", {
       }
     }))
     const refused = Effect.catch((reason: Ability.Refusal) => Node.announce(new Refused({ reason })))
-    yield* Node.connect(Node.pressed(Pad.Boost), () => refused(flight.cast("Boost", { by: 40 })))
-    yield* Node.connect(Node.pressed(Pad.Land), () => refused(flight.cast("Land")))
-    yield* Node.connect(Node.pressed(Pad.Stop), () => flight.cancel)
+    yield* Node.connect(Input.pressed(Pad.Boost), () => refused(flight.cast("Boost", { by: 40 })))
+    yield* Node.connect(Input.pressed(Pad.Land), () => refused(flight.cast("Land")))
+    yield* Node.connect(Input.pressed(Pad.Stop), () => flight.cancel)
     yield* Node.every("2 seconds", flight.pools.energy.add(1))
     return { x: x.get, height: height.get, energy: flight.pools.energy.get, casting: flight.casting }
   })
 }) {}
 
-const DroneGame = Node.simulation(Drone, { input: [Pad], emits: [Refused] })
+const DroneGame = Node.simulation(Drone, { input: [Pad], emits: [Refused], players: 1 })
 ```
 
 Name the abilities in the type, with the data each is cast with or `void`. `Land` waits half a second, which is its windup. Each step is a call. The last 200 milliseconds are its recovery, because the drone can cast again when the timeline ends.
+
+This game has one player. With more, add a drone for each with [`Player.each`](/guides/nodes/#give-each-player-a-branch), and it hears only the buttons of its own.
 
 ## Set a price
 
@@ -104,14 +106,12 @@ A cast can also be an Effect that gives a timeline. It is the body of a [mode](/
 This shield stands for as long as its button is held.
 
 ```ts
-import { type Player } from "arcadekit"
-
 const Arms = Input.actions("Arms", { Raise: Input.button() })
 
 class Shield extends Node.Service<Shield>()("Shield", { make: Effect.void }) {}
 
 class Knight extends Node.Service<Knight>()("Knight", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const arms = yield* Ability.make<{ Block: void }>()("Arms", { pools: { stamina: { max: 5 } } }, arms => ({
       Block: {
         cooldown: "1 second",
@@ -119,14 +119,14 @@ class Knight extends Node.Service<Knight>()("Knight", {
           yield* Shield.add("Shield")
           yield* Node.every("1 second", arms.pools.stamina.add(-1))
           yield* Node.process(Effect.gen(function*() {
-            const { Raise } = yield* Node.input(Arms, player), stamina = yield* arms.pools.stamina.get
+            const { Raise } = yield* Input.read(Arms), stamina = yield* arms.pools.stamina.get
             if (!Raise || stamina === 0) yield* arms.cancel
           }))
           return Timeline.wait("Infinity")
         })
       }
     }))
-    yield* Node.connect(Node.pressed(Arms.Raise, player), () => Effect.ignore(arms.cast("Block")))
+    yield* Node.connect(Input.pressed(Arms.Raise), () => Effect.ignore(arms.cast("Block")))
     return { casting: arms.casting, stamina: arms.pools.stamina.get }
   })
 }) {}
@@ -145,7 +145,7 @@ class Squire extends Node.Service<Squire>()("Squire", {
       Jab: { cooldown: "500 millis", cast: Timeline.wait("200 millis") }
     }))
     const stance = yield* Mode.make<{ Ready: void; Stunned: void }>()("Stance", "Ready", stance => ({
-      Ready: Node.connect(Node.pressed(Arms.Raise), () => Effect.ignore(arms.cast("Jab"))),
+      Ready: Node.connect(Input.pressed(Arms.Raise), () => Effect.ignore(arms.cast("Jab"))),
       Stunned: Effect.gen(function*() {
         yield* Mode.enter(arms.cancel)
         yield* Node.after("1 second", stance.go("Ready"))

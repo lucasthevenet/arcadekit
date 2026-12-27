@@ -65,7 +65,7 @@ class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
 /** The page has one meadow. */
 class PatrolPage extends Node.Service<PatrolPage>()("Patrol", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Meadow", Session.local(MeadowGame))
+    const match = yield* Session.add("Meadow", MeadowGame)
     yield* Node.follow(Meadow, MeadowView, { in: match })
     return { match }
   })
@@ -159,7 +159,7 @@ const Patrol = Browser.node(PatrolPage, (h, { match }) => h.div.class("hud").chi
   h.session(match, Priorities)
 ))
 
-export const play = (element: HTMLElement) => Browser.run(Patrol, element, { actions: [Controls] }).pipe(
+export const play = (element: HTMLElement) => Browser.run(Patrol, element, { input: [Controls] }).pipe(
   Effect.scoped,
   Effect.provide([
     Canvas.configure({ pixelRatio: 2 }).layer,

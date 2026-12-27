@@ -12,7 +12,7 @@ import { sources } from "./fixtures/level/level-sources.mjs"
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
   // Cross every boundary twice. Evict old maps and restore pending changes during replay.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(AlpineGame), { record: true, checkpointInterval: 40 })
+    const game = yield* Session.run(AlpineGame, { record: true, checkpointInterval: 40 })
     const maps = catalog(sources)
     const checkpoints = []
     const look = () => game.read(route =>

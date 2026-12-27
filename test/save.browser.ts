@@ -14,7 +14,7 @@ const store = IndexedDB.layer(database)
 /** The relay on a page, with the means to press a key for one tick. */
 const relay = Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Effect.provide(Browser.attach(RelayScreen, element, { actions: [Keys, Pad] }), Canvas.layer), { page } = handle
+  const handle = yield* Effect.provide(Browser.attach(RelayScreen, element, { input: [Keys, Pad] }), Canvas.layer), { page } = handle
   const press = (code: string) => Effect.gen(function*() {
     element.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }))
     element.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }))

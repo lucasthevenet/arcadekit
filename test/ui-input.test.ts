@@ -1,7 +1,7 @@
 /** What players do with controls: the focus, the keys that use it, and a press that belongs to a control. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
@@ -17,7 +17,7 @@ const Pad = Input.actions("Pad", {
 const opened = (make: (log: string[]) => Inside, options: object = {}) => Effect.gen(function*() {
   const log: string[] = []
   class Page extends Node.Service<Page>()("Page", { make: () => Effect.asVoid(make(log)) as Effect.Effect<void> }) {}
-  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { actions: [Pad, UI.Keys], ...options })
+  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { input: [Pad, UI.Keys], ...options })
   const ui = story.ui(view)
   return {
     log, story, ui, view, press: (action: keyof typeof UI.Keys, player = 0) => story.press(player, UI.Keys[action]),
@@ -33,7 +33,7 @@ const button = (log: string[], name: string, props: Partial<UI.ButtonProps> = {}
   yield* Node.connect(made.pressed, player => Effect.sync(() => void log.push(`${name} by ${player}`)))
   return made
 }) as Effect.Effect<Pick<UI.Handle, "now" | "pressed" | "focus">, never, any>
-const menu = (make: Inside, what: "all" | readonly [typeof UI.Keys] = [UI.Keys]) => Effect.andThen(Node.capture(what), make)
+const menu = (make: Inside, what: "all" | readonly [typeof UI.Keys] = [UI.Keys]) => Effect.andThen(Player.anyone.capture(what), make)
 
 describe("a pointer", () => {
   it("uses the control it was pressed and let go on", () => run(Effect.gen(function*() {
@@ -45,6 +45,18 @@ describe("a pointer", () => {
     yield* tap("button", "Drawn")
     expect(log).toEqual(["Play by 0", "Drawn by 0"])
     expect((yield* ui.find("button", "Off")).now).toEqual({ focused: false, hovered: false, held: false, disabled: true })
+  })))
+
+  it("uses a control in the branch of a seat for that seat", () => run(Effect.gen(function*() {
+    const { log, tap } = yield* opened(log => {
+      class Panel extends Node.Service<Panel>()("Panel", {
+        make: () => Effect.flatMap(Seat.Me, ({ id }) => button(log, `Ready ${id}`)) as Effect.Effect<any, never, Seat.Me>
+      }) {}
+      return UI.Column.add("All", {}, Seat.each("Panels", Panel))
+    }, { seats: 2 })
+    yield* tap("button", "Ready 1")
+    yield* tap("button", "Ready 0")
+    expect(log).toEqual(["Ready 1 by 1", "Ready 0 by 0"])
   })))
 
   it("is on one that cannot be used, which is dimmed with what is in it", () => run(Effect.gen(function*() {
@@ -130,9 +142,9 @@ describe("the focus", () => {
     const { log, ui, story } = yield* opened(log => Effect.gen(function*() {
       const pause = yield* button(log, "Pause", { align: { y: "start" } })
       yield* button(log, "Other", { align: { y: "end" } })
-      yield* Node.connect(Node.pressed(Pad.Give), () => pause.focus)
-      yield* Node.connect(Node.pressed(Pad.Fire), () => Effect.sync(() => void log.push("fire")))
-      yield* Node.connect(Node.pressed(Pad.Down), () => Effect.sync(() => void log.push("down")))
+      yield* Node.connect(Player.anyone.pressed(Pad.Give), () => pause.focus)
+      yield* Node.connect(Player.anyone.pressed(Pad.Fire), () => Effect.sync(() => void log.push("fire")))
+      yield* Node.connect(Player.anyone.pressed(Pad.Down), () => Effect.sync(() => void log.push("down")))
     }))
     yield* story.tap(0, Input.key("ArrowDown"))
     yield* story.tap(0, Input.key("Space"))
@@ -150,12 +162,12 @@ describe("the focus", () => {
     const heard: string[] = []
     class Ship extends Node.Service<Ship>()("Ship", {
       make: Effect.fnUntraced(function*() {
-        yield* Node.connect(Node.pressed(Pad.Fire), () => Effect.sync(() => void heard.push("fire")))
-        yield* Node.connect(Node.pressed(Pad.Up), () => Effect.sync(() => void heard.push("up")))
+        yield* Node.connect(Player.anyone.pressed(Pad.Fire), () => Effect.sync(() => void heard.push("fire")))
+        yield* Node.connect(Player.anyone.pressed(Pad.Up), () => Effect.sync(() => void heard.push("up")))
       })
     }) {}
     const { log, ui, story } = yield* opened(log => Effect.gen(function*() {
-      yield* Session.add("Match", Session.local(Node.simulation(Ship, { input: [Pad] })))
+      yield* Session.add("Match", Node.simulation(Ship, { input: [Pad] }))
       class Menu extends Node.Service<Menu>()("Menu", {
         make: () => menu(UI.Column.add("All", {}, Effect.gen(function*() {
           yield* button(log, "Stay")
@@ -190,7 +202,7 @@ describe("the focus", () => {
         }))) as Effect.Effect<void>
       }) {}
       const menus = yield* Node.group("Menus", Menu)
-      yield* Node.connect(Node.pressed(Pad.Give), () => menus.spawn())
+      yield* Node.connect(Player.anyone.pressed(Pad.Give), () => menus.spawn())
       yield* button(log, "Open")
     }))
     yield* story.press(0, Pad.Give)
@@ -230,7 +242,7 @@ describe("the focus", () => {
   })))
 
   it("is moved by the player whose keys are held back, and by nobody else", () => run(Effect.gen(function*() {
-    const { log, ui, press } = yield* opened(log => Effect.andThen(Node.capture([UI.Keys], Player.Id.make("1")),
+    const { log, ui, press } = yield* opened(log => Effect.andThen(Player.of(Player.Id.make("1")).capture([UI.Keys]),
       UI.Column.add("All", {}, list(button(log, "One"), button(log, "Two")))), { seats: 2 })
     yield* press("Down", 0)
     yield* press("Accept", 0)

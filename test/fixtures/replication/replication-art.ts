@@ -239,7 +239,7 @@ export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined)
   }
   for (const { id, value } of view.entities) {
     if (value._tag !== "Sub") continue
-    const mine = id === view.player
+    const mine = id === view.player?.id
     submarine(p, value, mine && own !== undefined ? own : value, mine, time)
   }
 }

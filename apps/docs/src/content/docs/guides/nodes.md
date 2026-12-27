@@ -40,7 +40,7 @@ class Health extends Node.Service<Health>()("Health", {
 A car is a body with health and a turret. `Turret.add("Turret", props)` makes one as a child of this node, and gives you what its `make` returned. The children of one node need different names. An error names a node by its path, such as `Match/Red/Turret`.
 
 ```ts
-import { Node2D, Input, Message, type Player } from "arcadekit"
+import { Node2D, Input, Message, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Schema } from "effect"
 
@@ -70,15 +70,16 @@ class Turret extends Node.Service<Turret>()("Turret", {
 const hull = Body.dynamic({ shape: Shape.box(1.6, 1), gravityScale: 0, linearDamping: 2, angularDamping: 4 })
 
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fn(function*({ player, x }: { readonly player: Player.Id; readonly x: number }) {
-    const body = yield* Body2D.make(hull, { x, y: 0 })
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me
+    const body = yield* Body2D.make(hull, { x: slot * 10, y: 0 })
     const health = yield* Health.add("Health", { max: 3 })
     const turret = yield* Turret.add("Turret", { at: { x: 1.1, y: 0 } })
 
-    yield* Node.connect(Node.pressed(Drive.Fire, player), () => turret.fire)
+    yield* Node.connect(Input.pressed(Drive.Fire), () => turret.fire)
     yield* Node.connect(health.died, () => Effect.andThen(Node.announce(new Wrecked({ player })), Node.free))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer, Gas } = yield* Node.input(Drive, player)
+      const { Steer, Gas } = yield* Input.read(Drive)
       const { angle } = yield* body.pose.get
       yield* body.push({ x: Math.cos(angle) * Gas * 0.5, y: Math.sin(angle) * Gas * 0.5, angular: Steer * 0.06 })
     }))
@@ -87,7 +88,7 @@ class Car extends Node.Service<Car>()("Car", {
 }) {}
 ```
 
-`Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Node.free` ends a node and everything below it, and the connections of a node end with it.
+`Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Player.Me` is the player this car belongs to, and `Input` gives their controls. [Give each player a branch](#give-each-player-a-branch) shows how the car got its player. `Node.free` ends a node and everything below it, and the connections of a node end with it.
 
 `Node2D.place`, a body and an area give a node a position. The position of a node is relative to the node above it, so the turret goes where the car goes. `Node2D.pose` is where the node is in the game. A body is the exception: the physics moves it, whatever node it is under. [2D physics](/guides/physics2d/) has more about bodies.
 
@@ -121,13 +122,8 @@ class Shell extends Node.Service<Shell>()("Shell", {
 const MatchScene = Node.implement(Match, {
   make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
-    const cars = yield* Node.group("Cars", Car)
+    const cars = yield* Player.each("Cars", Car)
     const shells = yield* Node.group("Shells", Shell)
-    yield* Node.connect(Node.joined, Effect.fn(function*(player) {
-      const slot = (yield* Node.players).indexOf(player)
-      yield* cars.spawn({ player, x: slot * 10 })
-    }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
     return { shoot: from => Effect.asVoid(shells.spawn({ from })), cars: cars.all }
   })
 })
@@ -163,22 +159,48 @@ A box only holds. The `Node.process` above is one of `TankView`, and so is all e
 
 ## Add and remove nodes while the game runs
 
-`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.
+`Node.group` is a child that holds nodes which come and go, such as the shells above.
 
 | Write | What it does |
 | --- | --- |
-| `cars.spawn({ player, x })` | Adds a member with these props and gives you what it offers |
-| `cars.all` | Every member, in the order they joined |
-| `cars.find(car => car.player === player)` | The first member whose props pass, as an `Option` |
-| `cars.free(car => car.player === player)` | Ends every member whose props pass |
-| `cars.free()` | Ends every member |
-| `Node.group("Cars", Car, (car, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
+| `shells.spawn({ from })` | Adds a member with these props and gives you what it offers |
+| `shells.all` | Every member, in the order they joined |
+| `shells.find(shell => shell.from.y > 0)` | The first member whose props pass, as an `Option` |
+| `shells.free(shell => shell.from.y > 0)` | Ends every member whose props pass |
+| `shells.free()` | Ends every member |
+| `Node.group("Shells", Shell, (shell, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
 
-A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a player who joined, a press, a timer or another `Node.process`.
+A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a press, a timer or another `Node.process`.
 
 What `spawn` gives you is good for as long as the member lives. Use it on the spot, and do not keep it in a state, or in a variable that a handler sets. A `make` that spawns a member may keep it, because `make` runs again whenever the member does. After the tick in which the member ended, reading its state fails. [Keep its `Node.self`](#find-another-node) to come back to it later.
 
 The function you give to `Node.group` runs again when an online match goes back to an earlier tick or a save is loaded. So it can only connect to signals. It fails when it reads or changes the rest of the game. Do that in the handler, or after `spawn`.
+
+## Give each player a branch
+
+`Player.each("Cars", Car)` keeps one car for each player. It adds one when a player joins and ends it when they leave. The car, and every node below it, is the **branch** of that player.
+
+A node in a branch does not have to be told whose it is.
+
+| Write | What it gives |
+| --- | --- |
+| `yield* Player.Me` | The `id` and the [`slot`](/guides/multiplayer/#know-who-is-in-the-match) of the player. They never change, so `make` can ask |
+| `yield* Player.here` | Whether somebody is at the controls right now, in a handler |
+| `yield* Input.read(Drive)` | What the player holds in this tick |
+| `Input.pressed(Drive.Fire)` | The signal of a press, or of a choice with its data |
+| `Input.capture([Drive])` | Holds the controls of this player [back](/guides/input/#decide-who-receives-input) from the rest of the game |
+| `Input.drive(Drive, think)` | Works the controls of this player, as [a bot](/guides/input/#let-a-bot-play) does |
+
+Use one of these in a node that is in no branch and the game does not compile. With `players: 1` in `Node.simulation` the whole game is one branch, so `Input` works everywhere in it.
+
+What `Player.each` returns reaches the branches from outside:
+
+- `cars.all` lists them by slot, and `cars.of(player)` finds the one of a player, as an `Option`.
+- `cars.renew(player)` ends the branch of a player and makes a new one, such as a car for the next round. A branch that ends by itself, as this car does with `Node.free`, stays away until then.
+- `props` in the third argument gives a branch its props, as in `{ props: ({ slot }) => ({ colour: colours[slot] }) }`. It may look at the rest of the game.
+- `wire` connects to the signals of each branch, as the third argument of `Node.group` does.
+
+`Player.group("Menus", Menu)` opens branches when you say so. `menus.spawn(player)` makes one for that player, such as the menu of whoever pressed Escape. A player can have several of them, and they end when the player leaves.
 
 ## Find another node
 
@@ -203,14 +225,14 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 const Game = Node.simulation(MatchScene, { input: [Drive], emits: [Wrecked] })
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Game))
+  const session = yield* Session.run(Game)
   yield* session.tick()
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-The same `Game` works with `Session.online`, a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
+The same `Game` works in a room, in a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
 
-A root with props takes them next to the other options, as in `Session.local(Game, { props: { laps: 3 } })`.
+A root with props takes them next to the other options, as in `Session.run(Game, { props: { laps: 3 } })`.
 
 ### Say what the page may show
 
@@ -229,12 +251,13 @@ It is read after each tick. A page finds it as [the `model` of the match](/guide
 
 ### What happens in one tick
 
-1. Players who left and players who joined are announced to the nodes.
-2. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
-3. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
-4. Timers that are due run.
-5. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
-6. The physics moves the bodies, and nodes hear what touched.
+1. [Bots](/guides/input/#let-a-bot-play) say what they do with their controls.
+2. `Player.left` tells who left. Then their branches end, new players get theirs, and `Player.joined` tells who came.
+3. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
+4. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
+5. Timers that are due run.
+6. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
+7. The physics moves the bodies, and nodes hear what touched.
 
 A signal is heard at once, inside the call that emits it. A node that was freed hears nothing more and leaves the tree at the end of the tick.
 
@@ -272,7 +295,7 @@ class MatchView extends Node.Service<MatchView>()("MatchView", {
 }) {}
 
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { actions: [Drive] }).pipe(
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { input: [Drive] }).pipe(
     Effect.provide([Rapier2D.layer, Canvas.layer]), Effect.scoped
   )
 )

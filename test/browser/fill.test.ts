@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Scope } from "effect"
 import { cdp } from "vitest/browser"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
@@ -17,16 +17,16 @@ type Name = typeof renderers[number]
 const Pad = Input.actions("Fill", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Hold: Input.button([Input.press({ surface: true })])
+  Hold: Input.button([Input.click({ surface: true })])
 })
 /** What the page hears of the pointer. */
 class Board extends Node.Service<Board>()("Board", {
   make: Effect.fnUntraced(function*() {
     const pointer = yield* Node.state({ x: 0, y: 0, held: false })
     const presses = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Hold), () => presses.update(n => n + 1))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Hold), () => presses.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y, Hold } = yield* Node.input(Pad, Player.Id.make("0"))
+      const { X, Y, Hold } = yield* Seat.of(Seat.first).read(Pad)
       yield* pointer.set({ x: X, y: Y, held: Hold })
     }))
     return { heard: Effect.map(Effect.all([pointer.get, presses.get]), ([at, count]) => ({ ...at, presses: count })) }
@@ -191,7 +191,7 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
   let size: Size = [0, 0]
   const element = yield* mount(css)
   const { view, layer } = yield* boardOf(name, settings, next => { size = next })
-  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
+  const handle = yield* Effect.provide(Browser.attach(view, element, { input: [Pad] }), layer)
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
     size = [0, 0]
@@ -264,7 +264,7 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
 
 it.live.each(renderers)("%s shows a whole picture in every frame of a resize", name => Effect.gen(function*() {
   const element = yield* mount(), { view, layer } = yield* boardOf(name, {}, () => {})
-  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { actions: [Pad] }), layer))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { input: [Pad] }), layer))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.width).toBe(240)))
   const canvas = element.querySelector("canvas")!
   yield* frame
@@ -434,7 +434,7 @@ it.live.each(["alone", "inside an HTML view"])("the nodes of a game are drawn fo
     }) {}
     class Laid extends Node.Service<Laid>()("Laid", {
       make: Effect.fnUntraced(function*() {
-        yield* Node.follow(Tile, Painted, { in: yield* Session.add("Floor", Session.local(Node.simulation(Floor))) })
+        yield* Node.follow(Tile, Painted, { in: yield* Session.add("Floor", Node.simulation(Floor)) })
       })
     }) {}
     class Hall extends Node.Service<Hall>()("Hall", { make: () => Laid.add("Laid") }) {}
@@ -464,12 +464,12 @@ it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
     make: Effect.fnUntraced(function*() {
       const tint = yield* Node.group("Tint", Tint)
       yield* tint.spawn({ color: "#ff0000" })
-      yield* Node.connect(Node.pressed(Pad.Hold), () =>
+      yield* Node.connect(Seat.anyone.pressed(Pad.Hold), () =>
         Effect.andThen(tint.free(() => true), tint.spawn({ color: "#0000ff" })))
     })
   }) {}
   const element = yield* mount()
-  const handle = yield* Browser.attach(Browser.surface(Show, { size: "fill", crossfadeMs: 1000 }), element, { actions: [Pad] })
+  const handle = yield* Browser.attach(Browser.surface(Show, { size: "fill", crossfadeMs: 1000 }), element, { input: [Pad] })
   yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
   const canvas = element.querySelector("canvas")!
   present(handle, 0)

@@ -48,14 +48,14 @@ class Guard extends Node.Service<Guard>()("Guard", {
     const x = yield* Node.state(0)
     const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number }; Stunned: void }>()(
       "Mood", "Calm", mood => ({
-        Calm: Node.connect(Node.pressed(Senses.Seen), () => mood.go("Chase", { speed: 120 })),
+        Calm: Node.connect(Input.pressed(Senses.Seen), () => mood.go("Chase", { speed: 120 })),
         Chase: Effect.fn(function*({ speed }) {
           yield* Siren.add("Siren")
           yield* Node.process(Effect.gen(function*() {
             const dt = yield* Node.delta
             yield* x.update(x => x + speed * dt)
           }))
-          yield* Node.connect(Node.pressed(Senses.Hit), () => mood.go("Stunned"))
+          yield* Node.connect(Input.pressed(Senses.Hit), () => mood.go("Stunned"))
         }),
         Stunned: Node.after("1 second", mood.go("Calm"))
       })
@@ -64,6 +64,8 @@ class Guard extends Node.Service<Guard>()("Guard", {
   })
 }) {}
 ```
+
+A mode in the [branch of a player](/guides/nodes/#give-each-player-a-branch) has the controls of that player, as the node has. An `Input.drive` in a mode plays for them while the mode is on.
 
 `Node.self` and `Node.free` in a mode are about the whole guard. Its [place](/guides/nodes/#draw-it) is its own too, so declare it outside of the modes. A part that is somewhere else is a child, which a mode can add.
 
@@ -82,6 +84,7 @@ A checkpoint and a rollback keep the mode and what is in it. When you rename a m
 A node of the [page](/guides/page/) has modes as well. What a mode draws, loads, forks and captures ends with it, so each screen can be a mode.
 
 ```ts
+import { Seat } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 
 const Keys = Input.actions("Keys", {
@@ -94,13 +97,13 @@ class Menu extends Node.Service<Menu>()("Menu", {
     const screen = yield* Mode.make<{ Title: void; Help: void }>()("Screen", "Title", screen => ({
       Title: Effect.gen(function*() {
         yield* Draw2D.Text.add("Title", { value: "Press Enter", x: 40, y: 60, font: "16px sans-serif", fill: "teal" })
-        yield* Node.connect(Node.pressed(Keys.Enter), () => start.emit())
-        yield* Node.connect(Node.pressed(Keys.Help), () => screen.go("Help"))
+        yield* Node.connect(Seat.anyone.pressed(Keys.Enter), () => start.emit())
+        yield* Node.connect(Seat.anyone.pressed(Keys.Help), () => screen.go("Help"))
       }),
       Help: Effect.gen(function*() {
-        yield* Node.capture("all")
+        yield* Seat.anyone.capture("all")
         yield* Draw2D.Text.add("Help", { value: "Steer with the arrows", x: 40, y: 60, font: "16px sans-serif", fill: "teal" })
-        yield* Node.connect(Node.pressed(Keys.Help), () => screen.go("Title"))
+        yield* Node.connect(Seat.anyone.pressed(Keys.Help), () => screen.go("Title"))
       })
     }))
     return { start, screen: screen.now }

@@ -15,8 +15,8 @@
  * export class Drawer extends Node.Service<Drawer>()("Drawer", {
  *   make: Effect.gen(function*() {
  *     const width = yield* Tween.make(0)
- *     yield* Node.connect(Node.pressed(Pad.Open), () => width.to(240, "300 millis", "outCubic"))
- *     yield* Node.connect(Node.pressed(Pad.Close), () => width.to(0, "200 millis"))
+ *     yield* Node.connect(Input.pressed(Pad.Open), () => width.to(240, "300 millis", "outCubic"))
+ *     yield* Node.connect(Input.pressed(Pad.Close), () => width.to(0, "200 millis"))
  *     return { width: width.get }
  *   })
  * }) {}

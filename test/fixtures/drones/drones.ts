@@ -45,11 +45,11 @@ export class Swarm extends Node.Service<Swarm>()("Swarm", {
     const drones = yield* Node.group("Drones", Drone)
     for (let i = 0; i < size; i++) yield* drones.spawn({ start: i * 0.6 })
     const first = Effect.map(drones.all, all => all.slice(0, 1))
-    yield* Node.connect(Node.pressed(Stick.Fire), () => Effect.flatMap(first, all => Effect.forEach(all, one => one.fire)))
-    yield* Node.connect(Node.pressed(Stick.Drop), () => Effect.flatMap(first, all =>
+    yield* Node.connect(Input.pressed(Stick.Fire), () => Effect.flatMap(first, all => Effect.forEach(all, one => one.fire)))
+    yield* Node.connect(Input.pressed(Stick.Drop), () => Effect.flatMap(first, all =>
       Effect.forEach(all, ({ start }) => drones.free(one => one.start === start))))
     return { count: Effect.map(drones.all, all => all.length) }
   })
 }) {}
 
-export const Drones = Node.simulation(Swarm, { input: [Stick] })
+export const Drones = Node.simulation(Swarm, { input: [Stick], players: 1 })

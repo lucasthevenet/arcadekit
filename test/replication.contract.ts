@@ -1,7 +1,7 @@
 import { Effect, type Option, Schema } from "effect"
 import { Input, Message, Node, Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import type { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 
 class Reset extends Message.make("Reset") {}
 const Pad = Input.actions("Track", {
@@ -20,9 +20,9 @@ const plan = contract.project(TrackGame, {
   shared: commit => commit.tick, owner: (commit, { member }) => `${member} ${commit.model.ready}`,
   entities: () => ["mint" as const], id: id => id, interest: () => () => true, entity: (id, commit) => commit.model[id]
 })
-export const options: SessionHost.Options = { match: "test", signature: "1", replication: plan }
+export const room = Room.open(TrackGame, { name: "test", shows: plan })
 // The view stands for the match, so a page that has it needs nothing of the game.
-const watching = Session.add("Race", Session.replica(contract, { room: "mint" }))
+const watching = Session.watch("Race", contract, { at: Session.room("mint") })
 declare const watched: Effect.Success<typeof watching>
 type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A

@@ -54,7 +54,7 @@ export interface Frame {
   readonly random: Random
   /** The strongest value any member gave each action, by action id. */
   readonly input: Readonly<Record<string, number>>
-  /** One entry per roster slot, with that member's routed action values. */
+  /** One entry per player in slot order, with that member's routed action values. */
   readonly seats: readonly {
     readonly slot: number
     readonly player: Id
