@@ -45,9 +45,9 @@ import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Schema } from "effect"
 
 const Drive = Input.actions("Drive", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Gas: Input.axis([Input.keys("KeyS", "KeyW")]),
-  Fire: Input.button([Input.key("Space")])
+  Steer: Input.axis(),
+  Gas: Input.axis(),
+  Fire: Input.button()
 })
 class Wrecked extends Message.make("Wrecked", { player: Schema.String }) {}
 
@@ -295,9 +295,13 @@ class MatchView extends Node.Service<MatchView>()("MatchView", {
   })
 }) {}
 
+const DriveKeys = Input.bind(Drive, {
+  Steer: [Input.keys("KeyA", "KeyD")], Gas: [Input.keys("KeyS", "KeyW")], Fire: [Input.key("Space")]
+})
+
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { input: [Drive] }).pipe(
-    Effect.provide([Rapier2D.layer, Canvas.layer]), Effect.scoped
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element).pipe(
+    Effect.provide([Rapier2D.layer, Canvas.layer, Input.layer(DriveKeys)]), Effect.scoped
   )
 )
 ```

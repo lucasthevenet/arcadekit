@@ -88,7 +88,7 @@ import { Seat } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 
 const Keys = Input.actions("Keys", {
-  Enter: Input.button([Input.key("Enter")]), Help: Input.button([Input.key("KeyH")])
+  Enter: Input.button(), Help: Input.button()
 })
 
 class Menu extends Node.Service<Menu>()("Menu", {

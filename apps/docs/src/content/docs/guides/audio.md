@@ -11,7 +11,7 @@ import { Input, Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 
-const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Race", { Boost: Input.button() })
 class Boosted extends Message.make("Boosted") {}
 class Finished extends Message.make("Finished") {}
 
@@ -52,6 +52,7 @@ A page hears what a session announces once, when it is confirmed. A tick the ses
 import { Layer } from "effect"
 import { Browser, WebAudio } from "arcadekit/browser"
 
+const PadKeys = Input.bind(Pad, { Boost: [Input.key("Space")] })
 const PracticeView = Browser.node(Practice, h => h.main("Listen"))
 
 export const play = (element: HTMLElement) =>
@@ -59,7 +60,7 @@ export const play = (element: HTMLElement) =>
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
     yield* Audio.prepare(finish)
-    return yield* Browser.run(PracticeView, element, { input: [Pad] })
+    return yield* Browser.run(PracticeView, element).pipe(Effect.provide(Input.layer(PadKeys)))
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 

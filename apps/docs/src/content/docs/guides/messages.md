@@ -26,7 +26,7 @@ A node offers what `make` returns. A method is an Effect in there, or a function
 import { Effect, Schema } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 
-const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
+const Sail = Input.actions("Sail", { Boost: Input.button() })
 
 class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.gen(function*() {

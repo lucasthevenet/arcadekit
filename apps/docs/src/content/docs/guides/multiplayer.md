@@ -12,8 +12,8 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 
 const Pad = Input.actions("Race", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Dash: Input.button([Input.key("Space")])
+  Move: Input.axis(),
+  Dash: Input.button()
 })
 
 class Car extends Node.Service<Car>()("Car", {
@@ -46,7 +46,7 @@ The page opens the match in a room, and a layer supplies the link to the server.
 ```ts
 import { Transport } from "arcadekit/transport"
 
-const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
+const Door = Input.actions("Door", { Enter: Input.button() })
 
 class Online extends Node.Service<Online>()("Online", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
@@ -94,7 +94,7 @@ A [room](/guides/server/#let-a-machine-in) says all but the last, and your serve
 Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the room has a player for each of them.
 
 ```ts
-const Chair = Input.actions("Chair", { Swap: Input.button([Input.key("KeyP"), Input.pad("Start")]) })
+const Chair = Input.actions("Chair", { Swap: Input.button() })
 
 class Couch extends Node.Service<Couch>()("Couch", {
   make: Effect.gen(function*() {
@@ -323,8 +323,8 @@ Some rules need all players at the same moment. In a fighting game, two punches 
 
 ```ts
 const Fists = Input.actions("Fists", {
-  Punch: Input.button([Input.key("KeyF")]),
-  Guard: Input.button([Input.key("KeyG")])
+  Punch: Input.button(),
+  Guard: Input.button()
 })
 
 class Duel extends Node.Service<Duel>()("Duel", {
@@ -428,6 +428,8 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const RaceView = Browser.node(Race, h => h.main())
 
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Dash: [Input.key("Space")] })
+
 const practice = Effect.scoped(Effect.gen(function*() {
   const room = yield* Room.open(TrackGame, { name: "practice" })
   const links: TestNetwork.Link[] = []
@@ -438,7 +440,7 @@ const practice = Effect.scoped(Effect.gen(function*() {
     yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
     return link.client
   })
-  const open = Story.run(RaceView, { input: [Pad] }).pipe(Effect.provideService(Session.Transport, { connect }))
+  const open = Story.run(RaceView).pipe(Effect.provide(Input.layer(PadKeys)), Effect.provideService(Session.Transport, { connect }))
   const coral = yield* open
   const mint = yield* open
 
@@ -512,7 +514,7 @@ const far = Room.open(TrackGame, { name: "far-away", maxPrediction: 24 })
 const pausable = Room.open(TrackGame, { name: "practice", pause: { seconds: 30 } })
 
 // In the page
-const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
+const Menu = Input.actions("Menu", { Pause: Input.button() })
 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {

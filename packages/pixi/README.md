@@ -5,9 +5,9 @@ PixiJS for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install with
 `Pixi.layer` draws the nodes of `Draw2D`, and they look as they do with `Canvas.layer`:
 
 ```ts
+import { Input, Node } from "arcadekit"
 import { Pixi } from "@arcadekit/pixi"
 import { Effect } from "effect"
-import { Node } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 
 class RinkView extends Node.Service<RinkView>()("RinkView", {
@@ -15,8 +15,9 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
     Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#52dfc4" })
 }) {}
 
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-const run = Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Pixi.layer), Effect.scoped)
+const run = Browser.run(page, element).pipe(Effect.provide([Pixi.layer, Input.layer(PadKeys)]), Effect.scoped)
 ```
 
 Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/).

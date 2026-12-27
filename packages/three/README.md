@@ -5,9 +5,9 @@ Three.js for [Arcadekit](https://github.com/lucasthevenet/arcadekit). Install wi
 `Three.layer` draws the nodes of `Draw3D`:
 
 ```ts
+import { Input, Node } from "arcadekit"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Effect } from "effect"
-import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 class RinkView extends Node.Service<RinkView>()("RinkView", {
@@ -19,8 +19,9 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
   })
 }) {}
 
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-const run = Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Three.layer), Effect.scoped)
+const run = Browser.run(page, element).pipe(Effect.provide([Three.layer, Input.layer(PadKeys)]), Effect.scoped)
 ```
 
 Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/).

@@ -5,11 +5,13 @@ topics: [quality]
 
 ```ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pixi } from "@arcadekit/pixi"
 import { Pad, Rink, RinkGame } from "./rink"
+
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 
 const quality = Quality.adaptive({ budgetMs: 16.67, window: 30 })
 
@@ -22,8 +24,8 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 }) {}
 
 export const play = (element: HTMLElement) =>
-  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
-    Effect.provide(Pixi.configure({ resolution: quality.resolution }).layer), Effect.scoped
+  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element).pipe(
+    Effect.provide([Pixi.configure({ resolution: quality.resolution }).layer, Input.layer(PadKeys)]), Effect.scoped
   )
 ```
 

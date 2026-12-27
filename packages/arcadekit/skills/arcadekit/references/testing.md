@@ -135,7 +135,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 
 ## Check the real screens and controls
 
-`Story.run(view, { input })` runs the whole page headless, with its menus, bindings and services. Pass the same `input` the entry uses.
+`Story.run(view)` runs the whole page headless, with its menus, bindings and services. Give it the same tables of keys as the entry.
 
 | Method | What it does |
 | --- | --- |
@@ -155,9 +155,10 @@ import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Boat } from "../src/run/boat.ts"
 import { Helm, Menu } from "../src/run/controls.ts"
+import { HelmKeys, MenuKeys } from "../src/web/keys.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
+const open = Story.run(CampaignScreen).pipe(Effect.provide(Input.layer(HelmKeys, MenuKeys)))
 
 it.effect("the real keys depart, steer, and pause without moving the boat", () =>
   Effect.gen(function*() {

@@ -51,8 +51,8 @@ export class Beacon extends Node.Service<Beacon>()("Beacon", {
 
 | Kind | Use |
 | --- | --- |
-| `Input.axis([...sources])` | A value from -1 to 1, such as steering |
-| `Input.button([...sources])` | Anything on or off. Leave out the sources for a button that is only on the page. |
+| `Input.axis({ steps? })` | A value from -1 to 1, such as steering |
+| `Input.button({ repeat?, global? })` | Anything on or off |
 
 What carries data, such as the item to buy, is a message of the player: `class Buy extends Message.player("Shop.Buy", { item: Schema.String }) {}`. A view sends `new Buy({ item })`. If a key could do it, it is an input. If it carries data, it is a message.
 
@@ -60,23 +60,36 @@ What carries data, such as the item to buy, is a message of the player: `class B
 // src/run/controls.ts
 import { Input } from "arcadekit"
 
-const left = { x: 0, y: 0, width: 0.5, height: 1 }
-const right = { ...left, x: 0.5 }
-
 export const Helm = Input.actions("Helm", {
-  Steer: Input.axis([
-    Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
-  ]),
-  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.click({ zone: right })])
+  Steer: Input.axis(),
+  Lamp: Input.button()
 })
 export const Menu = Input.actions("Menu", {
-  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
-  Pause: Input.button([Input.key("Escape"), Input.pad("Start")])
+  Confirm: Input.button(),
+  Switch: Input.button(),
+  Pause: Input.button()
 })
 ```
 
-A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. A button that a player sees holds its action with `h.hold`, which is better than a zone under it. Read [Input and local players](https://arcadekit.dev/guides/input/).
+The rules name no device. Say beside the page which keys drive each action, and import that file only from the entry and the tests of the page.
+
+```ts
+// src/web/keys.ts
+import { Input } from "arcadekit"
+import { Helm, Menu } from "../run/controls.ts"
+
+export const HelmKeys = Input.bind(Helm, {
+  Steer: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })],
+  Lamp: [Input.key("Space"), Input.pad("South"), Input.pointerDown()]
+})
+export const MenuKeys = Input.bind(Menu, {
+  Confirm: [Input.key("Enter"), Input.pad("South")],
+  Switch: [Input.key("Tab"), Input.pad("Right")],
+  Pause: [Input.key("Escape"), Input.pad("Start")]
+})
+```
+
+Every action needs a line. `[]` is for a button that only the page has. The [entry](./layout.md) gives the tables to `Input.layer`, and a page that lacks one does not compile. For touch, a button or a wheel that a player sees [holds its action](./browser.md). Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Put nodes together
 

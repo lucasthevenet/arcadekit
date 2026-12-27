@@ -11,7 +11,7 @@ Consider a race that advances one unit per tick. A boost adds twelve units, cost
 import { Effect, Schema } from "effect"
 import { Input, Message, Node } from "arcadekit"
 
-const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Race", { Boost: Input.button() })
 class Boosted extends Message.make("Boosted") {}
 class CoolingDown extends Message.make("CoolingDown") {}
 class Finished extends Message.make("Finished", { runId: Schema.String, ticks: Schema.Int }) {}
@@ -83,13 +83,17 @@ The test reads what the root returns from `make`. If a rule deep in the tree is 
 
 ## Test a whole page
 
-`Story.run` takes the view of a page. Menus, bindings, matches and services all run. Nothing is painted.
+`Story.run` takes the view of a page. Give it the same layer as the page, so that `tap` finds the real keys. Menus, bindings, matches and services all run. Nothing is painted.
 
 ```ts
 import { Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
-const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
+const Keys = Input.actions("Keys", { Pause: Input.button() })
+const controls = Input.layer(
+  Input.bind(Pad, { Boost: [Input.key("Space")] }),
+  Input.bind(Keys, { Pause: [Input.key("KeyP")] })
+)
 
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
@@ -102,7 +106,7 @@ class Screen extends Node.Service<Screen>()("Screen", {
 const ScreenView = Browser.node(Screen, h => h.main(h.button.on("click", Keys.Pause).children("Pause")))
 
 it.effect("stands still while it is paused", () => Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(ScreenView, { input: [Pad, Keys] })
+  const story = yield* Story.run(ScreenView).pipe(Effect.provide(controls))
   yield* story.tick(10)
   yield* story.tap(0, Input.key("KeyP"))
   const before = yield* story.look(Race, race => race.distance)

@@ -12,7 +12,7 @@ import { Effect, Option } from "effect"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
-const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Race", { Boost: Input.button() })
 
 class Runner extends Node.Service<Runner>()("Runner", {
   make: Effect.gen(function*() {
@@ -36,7 +36,7 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const RaceGame = Node.simulation(Race, { input: [Pad] })
 
-const Keys = Input.actions("Hud", { Help: Input.button([Input.key("KeyH")]) })
+const Keys = Input.actions("Hud", { Help: Input.button() })
 
 class Hud extends Node.Service<Hud>()("Hud", {
   make: Effect.fn(function*({ match }: { readonly match: Session.MatchOf<typeof RaceGame> }) {
@@ -79,8 +79,12 @@ class Page extends Node.Service<Page>()("Page", {
 
 const PageView = Browser.node(Page, h => h.main(...h.nodes(HudView)))
 
+const Left = [Input.bind(Pad, { Boost: [Input.key("Space")] }), Input.bind(Keys, { Help: [Input.key("KeyH")] })] as const
+const Right = [Input.bind(Pad, { Boost: [Input.key("Enter")] }), Input.bind(Keys, { Help: [Input.key("KeyJ")] })] as const
+const controls = Input.layerSeats([{ controls: Left }, { controls: Right }])
+
 export const play = (element: Element) =>
-  Effect.runFork(Effect.scoped(Browser.run(PageView, element, { input: [RaceGame, Keys], seats: 2 })))
+  Effect.runFork(Browser.run(PageView, element).pipe(Effect.provide(controls), Effect.scoped))
 ```
 
 A [seat](/guides/input/#several-players-on-one-machine) is a place at this machine. `Seat.each` with `in` gives a branch to each seat that plays in the match. In a room the HUDs come once the room has said who plays whom. Every node in such a branch has the controls of its seat.

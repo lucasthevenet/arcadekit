@@ -30,7 +30,7 @@ import { Asset } from "arcadekit/assets"
 import { Draw2D } from "arcadekit/browser"
 import { Bird } from "./bird"
 
-const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
+const Wings = Input.actions("Wings", { Flap: Input.button() })
 
 class Flyer extends Node.Service<Flyer>()("Flyer", {
   make: Effect.gen(function*() {

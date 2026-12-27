@@ -17,7 +17,7 @@ Another action of the same group that has the new key gets the old one, so no ac
 
 - `keys.listen(action)` adds a key to a button. It replaced everything that drove the action, so a new key took the gamepad away. It no longer takes an axis, which had no key left afterwards. Pass one of its slots.
 - `keys.reset` is a function: `keys.reset()` for everything, or `keys.reset(action)` for one action.
-- The buttons of a mouse have names: `Input.click("Right")`, with the other options after the name. The option `button` took a number, and 1 was the right one and 2 the middle one. A saved binding keeps the numbers that the browser gives them.
+- The buttons of a mouse have names: `Input.pointerDown("Right")`. The option `button` took a number, and 1 was the right one and 2 the middle one. A saved binding keeps the numbers that the browser gives them.
 
 An axis that a player lost in this way gets its declared keys back. The saved form stays the same, and holds only what differs from the defaults.
 

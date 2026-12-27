@@ -53,8 +53,8 @@ A hero that walks and jumps is a kinematic body. Call `body.slide(velocity)` onc
 import { Input } from "arcadekit"
 
 const Walk = Input.actions("Walk", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Jump: Input.button([Input.key("Space")])
+  Move: Input.axis(),
+  Jump: Input.button()
 })
 const outline = Body.kinematic({ shape: Shape.capsule(0.8, 0.3) })
 

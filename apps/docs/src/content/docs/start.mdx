@@ -76,9 +76,11 @@ Run the test with `pnpm add -D vitest` followed by `pnpm exec vitest run`. You c
 
 ```ts
 import { Effect, Fiber } from "effect"
-import { Node } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Game, GemRun, Pad, gems } from "./game"
+
+const PadKeys = Input.bind(Pad, { Jump: [Input.key("Space"), Input.pointerDown()] })
 
 class GemRunView extends Node.Service<GemRunView>()("GemRunView", {
   make: Effect.fn(function*({ runner, collected }: Node.Observed<typeof GemRun>) {
@@ -98,11 +100,11 @@ class GemRunView extends Node.Service<GemRunView>()("GemRunView", {
 const app = document.querySelector("#app")!
 app.replaceChildren()
 const page = Browser.game(Game, GemRunView, { size: [320, 84] })
-const game = Effect.runFork(Browser.run(page, app, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+const game = Effect.runFork(Browser.run(page, app).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped))
 if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
 ```
 
-`Browser.game` makes a page of this game, and `Canvas.layer` draws the shapes. `Browser.run` samples the keyboard, mouse or touch screen on each tick.
+`Browser.game` makes a page of this game, and `Canvas.layer` draws the shapes. `Input.bind` says what makes the runner jump: the Space bar, or a click or a tap on the canvas. `Browser.run` reads them on each tick.
 
 Run `pnpm dev` and open the URL Vite prints. Click or tap the canvas to jump, or press **Space**. The runner starts another lap after reaching the finish.
 

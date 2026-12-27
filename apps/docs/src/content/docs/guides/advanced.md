@@ -39,8 +39,8 @@ import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
 const Runner = Input.actions("Runner", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  Jump: Input.button([Input.key("Space")])
+  Move: Input.axis(),
+  Jump: Input.button()
 })
 const seats = TestDevices.seats({ actions: [Runner] })
 seats.at(1, d => d.key("KeyD", true).tap("Space"))

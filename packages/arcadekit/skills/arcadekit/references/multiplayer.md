@@ -2,16 +2,16 @@
 
 ## Several players on one device
 
-Pass `seats: 2` to `Browser.run`. Every seat of the page plays in a match, or those that `playing` of `Session.add` names. `playing` is an Effect of a list of seats, read before every tick, so a second player can join later. `[]` watches. This is the same at home and in a room. Give an action other keys for a second player on the same keyboard. Pair gamepads with seats through `pads: { 0: 0, 1: 1 }` on `Browser.run`. An unpaired seat reads every gamepad.
+Give `Input.layerSeats` one entry for each seat, in place of `Input.layer`. Every seat of the page plays in a match, or those that `playing` of `Session.add` names. `playing` is an Effect of a list of seats, read before every tick, so a second player can join later. `[]` watches. This is the same at home and in a room. Each seat needs a table for every action, and two seats can share one, such as that of a menu. `pad` is the slot of the gamepad of the seat. A seat without it reads every gamepad.
 
 ```ts
+// src/web/keys.ts
 import { Input } from "arcadekit"
+import { Helm } from "../run/controls.ts"
 
-export const Helm = Input.actions("Helm", {
-  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], {
-    seats: { 1: [Input.keys("KeyA", "KeyD")] }
-  })
-})
+const Arrows = Input.bind(Helm, { Steer: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")] })
+const Letters = Input.bind(Helm, { Steer: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")] })
+export const controls = Input.layerSeats([{ controls: [Arrows], pad: 0 }, { controls: [Letters], pad: 1 }])
 ```
 
 Decide who a node listens to.
@@ -99,12 +99,13 @@ Test the rules over a slow link without a socket. Open the room and one page for
 // test/crew.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { Node, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Helm } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
+import { HelmKeys } from "../src/web/keys.ts"
 
 /** A page with nothing but the shared run. */
 class Deck extends Node.Service<Deck>()("Deck", {
@@ -122,8 +123,8 @@ it.effect("both crew members see the same run although the pilot's link is slow"
       const link = yield* TestNetwork.pair({ latency })
       links.push(link)
       yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
-      return yield* Story.run(DeckView, { input: [Helm] }).pipe(
-        Effect.provideService(Session.Transport, { connect: () => Effect.succeed(link.client) })
+      return yield* Story.run(DeckView).pipe(
+        Effect.provide(Input.layer(HelmKeys)), Effect.provideService(Session.Transport, { connect: () => Effect.succeed(link.client) })
       )
     })
     const pilot = yield* board(3), keeper = yield* board(0)

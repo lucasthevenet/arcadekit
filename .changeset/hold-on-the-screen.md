@@ -15,4 +15,4 @@ It lasts from when a pointer goes down on the element until that pointer lifts, 
 
 `UI.control` takes `hold` as well: a button with `role: "button"`, and an axis with `role: "image"`. A sampler of `Input.sampler` has `hold(action, value)`, for a host of your own.
 
-Use it in place of a `zone` that lies under a button, and of `pointerdown` and `pointerup` handlers that keep what is held in a node. `zone` still works. See [holding an action with an element](https://arcadekit.dev/guides/input/#hold-an-action-with-an-element).
+Use it in place of a zone that lies under a button, and of `pointerdown` and `pointerup` handlers that keep what is held in a node. See [holding an action with an element](https://arcadekit.dev/guides/input/#hold-an-action-with-an-element).

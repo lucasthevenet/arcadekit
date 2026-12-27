@@ -164,7 +164,7 @@ class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 }) {}
 
 const playWithKeys = (element: Element) =>
-  Effect.runFork(Browser.run(PageView, element, { input: [UI.Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+  Effect.runFork(Browser.run(PageView, element).pipe(Effect.provide([Canvas.layer, Input.layer(UI.DefaultKeys)]), Effect.scoped))
 ```
 
 | A player has | What it does |
@@ -173,7 +173,7 @@ const playWithKeys = (element: Element) =>
 | A gamepad, or arrows and Enter | Moves the focus to the next control that way and uses it, with the actions of `UI.Keys` |
 | Tab, or a screen reader | Goes through elements that lie where the controls are drawn, which nobody sees |
 
-List `UI.Keys` in the `input` of the page. Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
+`UI.DefaultKeys` is the table for `UI.Keys`. Give it to `Input.layer`, or [write your own](/guides/input/#say-which-keys-do-it). Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
 
 - **A menu holds the focus while it holds back the keys.** Use `Seat.anyone.capture("all")`, which also stops every press outside of it, or `Seat.anyone.capture([UI.Keys])`. The first control gets the focus, or the one whose `focus` you yield in `make`. It is where it was before when the menu is gone.
 - **Without such a node, arrows belong to the game.** Only Tab, a screen reader or `focus` gives a control of a HUD the focus, and then `Enter` and `Space` use it and do not fire.
@@ -190,7 +190,7 @@ A button with `hold` keeps an action of the game down for as long as a player pr
 
 ```ts
 const Drive = Input.actions("Drive", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Brake: Input.button([Input.key("KeyS")])
+  Steer: Input.axis(), Brake: Input.button()
 })
 
 const pedals = Effect.gen(function*() {

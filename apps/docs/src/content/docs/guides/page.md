@@ -25,9 +25,9 @@ import { Effect, Schema } from "effect"
 import { Input, Message, Node, Seat, Session } from "arcadekit"
 
 const Pad = Input.actions("Relay", {
-  Boost: Input.button([Input.key("Space")]),
-  Pause: Input.button([Input.key("KeyP")]),
-  Confirm: Input.button([Input.key("Enter")])
+  Boost: Input.button(),
+  Pause: Input.button(),
+  Confirm: Input.button()
 })
 
 class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
@@ -157,8 +157,10 @@ const RunView = Browser.node(Run, h => h.main(
 ))
 const AppView = Browser.node(AppScene, h => h.div(...h.nodes(TitleView, RunView)))
 
+const PadKeys = Input.bind(Pad, { Boost: [Input.key("Space")], Pause: [Input.key("KeyP")], Confirm: [Input.key("Enter")] })
+
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(AppView, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(AppView, element).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped)
 )
 ```
 
@@ -214,7 +216,7 @@ The next tick hears it like a key, unless something captures it.
 
 ## Give each person a part of the page
 
-A **seat** is a place at this machine. It has devices and key bindings of its own, and `seats` of `Browser.run` says how many there are. Part of a page can belong to a seat, as [a part of a game belongs to a player](/guides/nodes/#give-each-player-a-branch).
+A **seat** is a place at this machine. It has devices and key bindings of its own, and [`Input.layerSeats`](/guides/input/#several-players-on-one-machine) says how many there are. Part of a page can belong to a seat, as [a part of a game belongs to a player](/guides/nodes/#give-each-player-a-branch).
 
 ```ts
 class Panel extends Node.Service<Panel>()("Panel", {
@@ -390,7 +392,7 @@ What comes later in the tree is in front. `Run` adds its menu before the race, s
 import { Story } from "arcadekit/testing"
 
 const walkthrough = Effect.gen(function*() {
-  const story = yield* Story.run(AppView, { input: [Pad] })
+  const story = yield* Story.run(AppView).pipe(Effect.provide(Input.layer(PadKeys)))
   const distance = story.look(Race, race => race.distance)
   yield* story.press(0, Pad.Confirm)
   yield* story.tick(10)
