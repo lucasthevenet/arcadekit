@@ -18,9 +18,8 @@ export function notice(frame: Dock) {
     frame,
     get title() { return title.textContent },
     say(why: string, next: string) {
-      // The panel asks again and again, and a screen reader reads a text that is set as a new one.
-      if (title.textContent !== why) title.textContent = why
-      if (hint.textContent !== next) hint.textContent = next
+      title.textContent = why
+      hint.textContent = next
     }
   }
 }

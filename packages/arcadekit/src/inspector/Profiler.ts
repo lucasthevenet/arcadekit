@@ -122,10 +122,12 @@ export interface Handle {
   readonly stop: Effect.Effect<void>
 }
 
+/** An option has a value that cannot be. */
 export class Unavailable extends Data.TaggedError("ProfilerUnavailable")<{ readonly cause: unknown }> {}
 
 /**
- * Watch one session or one mounted page until the scope closes. No DOM and no replay encoding is needed.
+ * Watch one session or one mounted page until the scope closes, beside any other tool that does. No DOM and no replay
+ * encoding is needed.
  *
  * @example
  * ```ts

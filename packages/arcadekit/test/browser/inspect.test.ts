@@ -188,6 +188,19 @@ it.live("follows a game that another tool watches already, and both go on when t
     expect(yield* ticksOf(panel.profile)).toEqual([3, 4])
   }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
 
+it.live("says why it cannot show a game, which goes on, and follows the next one", () =>
+  Effect.gen(function*() {
+    const panel = yield* Inspector.Inspector
+    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
+    yield* panel.watch({ ...session, get state(): never { throw new Error("It has no state") } })
+    expect(text("content")).toContain("The inspector failed on this game")
+    expect(text("content")).toContain("It has no state")
+    expect(yield* Effect.flip(panel.profile)).toBeInstanceOf(Inspector.ReadFailed)
+    expect((yield* session.tick()).tick).toBe(1)
+    yield* Browser.attach(KioskView, yield* mount)
+    expect(text("content")).toContain("Kiosk")
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+
 it.live("says why a session has no nodes while its room is silent", () =>
   Effect.gen(function*() {
     class Lobby extends Node.Service<Lobby>()("Lobby", {

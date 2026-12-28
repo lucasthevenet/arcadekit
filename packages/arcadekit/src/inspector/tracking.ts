@@ -339,10 +339,11 @@ export function track(source: Source, options: TrackOptions = {}) {
   /** Let go of everything this tool watches, and of nothing another one does. */
   function close() {
     if (closed) return
-    flush()
     closed = true
+    // It lets go first, so a commit that cannot be read does not leave it in the ticks of the game.
     for (const leave of leaves) leave()
     for (const { leave } of watched.values()) leave()
+    flush()
     watched.clear()
   }
 

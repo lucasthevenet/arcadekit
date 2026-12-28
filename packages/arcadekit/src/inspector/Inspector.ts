@@ -11,7 +11,6 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
-import { Watched } from "../internal/errors.js"
 import { Sources } from "../internal/sources.js"
 import type { Recording } from "../replay/recording.js"
 import type * as Collisions from "./Collisions.js"
@@ -103,7 +102,7 @@ export class Inspector extends Context.Service<Inspector, Service>()("arcadekit/
 /** One registration. A game that is registered twice waits behind itself. */
 interface Game {
   readonly source: Source
-  /** Why the panel failed on this game other than by another tool watching it. It is not asked again. */
+  /** Why the panel failed on this game. It is not asked again. */
   broken?: string
 }
 
@@ -115,13 +114,9 @@ interface Followed {
   readonly view: ReturnType<typeof panel>
 }
 
-/** How long the panel waits before it asks a game again that another tool watched. */
-const retryMs = 250
-
 function attach(options: Options) {
   const doc = options.document ?? globalThis.document
-  const win = doc?.defaultView
-  if (!doc?.body || !win) throw new Error("Expected a mounted browser document")
+  if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
   sizeOf(options)
   const placement: Placement = { open: options.open ?? false, corner: options.position ?? "BottomRight" }
   /** Every game there is, in the order in which they came. */
@@ -143,33 +138,24 @@ function attach(options: Options) {
     }
   }
 
-  /** Follow the first game that lets the panel in, or say why there is none. It never throws into the host of one. */
+  /** Follow the first game that the panel can show, or say why there is none. It never throws into the host of one. */
   function follow() {
     if (stopped) return
-    let why = "Nothing to inspect", next = "The panel follows a game as soon as one runs."
     for (const game of games) {
-      if (game.broken === undefined) {
-        try {
-          followed = open(game)
-          idle?.frame.remove()
-          idle = undefined
-          return
-        } catch (cause) {
-          if (cause instanceof Watched) {
-            why = "Another tool watches this game"
-            next = `${cause.message}. The panel follows the game when that tool stops.`
-            continue
-          }
-          game.broken = cause instanceof Error ? cause.message : String(cause)
-        }
-      }
-      if (why === "Nothing to inspect") {
-        why = "The inspector failed on this game"
-        next = game.broken
+      if (game.broken !== undefined) continue
+      try {
+        followed = open(game)
+        idle?.frame.remove()
+        idle = undefined
+        return
+      } catch (cause) {
+        game.broken = cause instanceof Error ? cause.message : String(cause)
       }
     }
     idle ??= notice(dock(doc, placement))
-    idle.say(why, next)
+    const [first] = games
+    if (first?.broken === undefined) idle.say("Nothing to inspect", "The panel follows a game as soon as one runs.")
+    else idle.say("The inspector failed on this game", first.broken)
   }
 
   function leave() {
@@ -214,15 +200,10 @@ function attach(options: Options) {
   }
 
   follow()
-  // No tool says when it lets go of a game, so the panel asks.
-  const retry = win.setInterval(() => {
-    if (!followed && [...games].some(game => game.broken === undefined)) follow()
-  }, retryMs)
   return {
     service, sources,
     stop() {
       stopped = true
-      win.clearInterval(retry)
       leave()
       idle?.frame.remove()
       idle = undefined
@@ -234,8 +215,8 @@ function attach(options: Options) {
  * A panel over the games of a program. `Browser.run` and `Browser.attach` find it in the services they are given, so
  * nothing else changes in a page that is inspected. A session that no page holds joins with the `watch` of the service.
  *
- * The panel follows the first game, and the next one when that is over. A game that another tool watches, such as a
- * `Profiler`, runs on, and the panel says so until the tool stops.
+ * The panel shows one game at a time: the first, and the next one when that is over. Other tools, such as a `Profiler`,
+ * can watch the same game.
  *
  * @example
  * ```ts
