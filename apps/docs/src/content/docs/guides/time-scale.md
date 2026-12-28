@@ -11,6 +11,8 @@ Your own `Node.process` follows when it multiplies by `Node.delta`. Code such as
 
 A punch stops both fighters for a tenth of a second. The rest of the match goes on.
 
+For a fight, use [`HitStop`](/guides/hit-stop/). It also holds the knockback until the stop ends, and shortens hits that follow each other. This is how a stop works inside.
+
 ```ts
 import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
