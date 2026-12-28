@@ -22,7 +22,7 @@ export const sections = {
     "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "controls", "ui", "accessibility", "quality"
   ],
   "Gameplay": [
-    "inventory", "abilities", "dialogue", "progression", "turns"
+    "inventory", "abilities", "hit-stop", "dialogue", "progression", "turns"
   ],
   "Runtime and storage": [
     "save", "replay", "worker", "outbox"
