@@ -11,6 +11,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
+import { Watched } from "../internal/errors.js"
 import { Sources } from "../internal/sources.js"
 import type { Recording } from "../replay/recording.js"
 import type * as Collisions from "./Collisions.js"
@@ -102,6 +103,8 @@ export class Inspector extends Context.Service<Inspector, Service>()("arcadekit/
 /** One registration. A game that is registered twice waits behind itself. */
 interface Game {
   readonly source: Source
+  /** Why the panel failed on this game other than by another tool watching it. It is not asked again. */
+  broken?: string
 }
 
 /** The game that the panel follows, and everything that goes when it does. */
@@ -145,14 +148,24 @@ function attach(options: Options) {
     if (stopped) return
     let why = "Nothing to inspect", next = "The panel follows a game as soon as one runs."
     for (const game of games) {
-      try {
-        followed = open(game)
-        idle?.frame.remove()
-        idle = undefined
-        return
-      } catch (cause) {
-        why = "Another tool watches this game"
-        next = `${cause instanceof Error ? cause.message : String(cause)}. The panel follows the game when that tool stops.`
+      if (game.broken === undefined) {
+        try {
+          followed = open(game)
+          idle?.frame.remove()
+          idle = undefined
+          return
+        } catch (cause) {
+          if (cause instanceof Watched) {
+            why = "Another tool watches this game"
+            next = `${cause.message}. The panel follows the game when that tool stops.`
+            continue
+          }
+          game.broken = cause instanceof Error ? cause.message : String(cause)
+        }
+      }
+      if (why === "Nothing to inspect") {
+        why = "The inspector failed on this game"
+        next = game.broken
       }
     }
     idle ??= notice(dock(doc, placement))
@@ -202,7 +215,9 @@ function attach(options: Options) {
 
   follow()
   // No tool says when it lets go of a game, so the panel asks.
-  const retry = win.setInterval(() => { if (!followed && games.size > 0) follow() }, retryMs)
+  const retry = win.setInterval(() => {
+    if (!followed && [...games].some(game => game.broken === undefined)) follow()
+  }, retryMs)
   return {
     service, sources,
     stop() {

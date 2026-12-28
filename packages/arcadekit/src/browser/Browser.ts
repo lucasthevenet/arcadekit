@@ -13,7 +13,7 @@ import { pointerButtons } from "../input/mouse.js"
 import { Devices } from "../input/Devices.js"
 import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
-import type { TickFailed, Unavailable } from "../internal/errors.js"
+import { type TickFailed, type Unavailable, Watched } from "../internal/errors.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
@@ -499,7 +499,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       },
       step() { due++ },
       watch(listener) {
-        if (listener !== undefined && watching !== undefined) throw new Error("A tool already watches this host")
+        if (listener !== undefined && watching !== undefined) throw new Watched({ what: "host" })
         watching = listener
         shown = undefined
         // A tool counts the ticks it watched, so what ran before it came is not in its first frame.

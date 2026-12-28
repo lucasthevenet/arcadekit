@@ -16,7 +16,7 @@ import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
-import { PolicyBusy, TickFailed } from "../errors.js"
+import { PolicyBusy, TickFailed, Watched } from "../errors.js"
 import { crowd, encodeProps, type Game, listed, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
 import { load, save } from "./checkpoint.js"
@@ -362,7 +362,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
       frozen = next
     },
     watch(open) {
-      if (open !== undefined && watching !== undefined) throw new Error("A tool already watches this session")
+      if (open !== undefined && watching !== undefined) throw new Watched({ what: "session" })
       watching = open
     },
     tick(frames = {}, home) {

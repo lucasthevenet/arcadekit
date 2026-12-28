@@ -63,6 +63,13 @@ export class Refused extends Data.TaggedError("Refused")<{
 }
 
 /** The policies of a session fell further behind than its queue holds. */
+/** A development tool watches this game already, and one at a time can. */
+export class Watched extends Data.TaggedError("Watched")<{ readonly what: "host" | "session" }> {
+  override get message() {
+    return `A tool already watches this ${this.what}`
+  }
+}
+
 export class PolicyBusy extends Data.TaggedError("PolicyBusy") {}
 
 /** The code of a game failed during a tick. */
