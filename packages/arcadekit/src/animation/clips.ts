@@ -1,6 +1,7 @@
 /** What an animation is as data: sheets, clips, and how the state of what plays them goes on from tick to tick. */
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
+import { exact, Ticks } from "../internal/node/time.js"
 import type { ValueCodec } from "../internal/protocol.js"
 
 export type Region = readonly [x: number, y: number, width: number, height: number]
@@ -114,8 +115,11 @@ export interface Definition<K extends string, M extends string, L extends Layer<
   /** How many ticks a clip takes. */
   readonly duration: (clip: K) => number
   readonly play: (state: State<K>, clip: K, options?: PlayOptions) => State<K>
-  /** Go on by one tick. `speed` says how much of a tick that is for each clip. */
-  readonly step: (state: State<K>, speed?: (clip: K) => number) => {
+  /**
+   * Go on by one tick, or by a part of one, or by several. `speed` says how fast that is for each clip, and does not
+   * change how long it fades in.
+   */
+  readonly step: (state: State<K>, speed?: (clip: K) => number, ticks?: number) => {
     readonly state: State<K>
     /** The markers it passed, in their order. */
     readonly markers: readonly M[]
@@ -157,7 +161,7 @@ function define<K extends string, M extends string, L extends Layer<K>>(
 
   const natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   const track = Schema.Struct({
-    clip: Schema.Literals(names), time: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), blend: natural, faded: natural
+    clip: Schema.Literals(names), time: Ticks, blend: natural, faded: Ticks
   }).check(Schema.makeFilter(({ clip, time }) => {
     const { loop, ticks } = rule(clip)
     return loop || time <= ticks
@@ -172,11 +176,11 @@ function define<K extends string, M extends string, L extends Layer<K>>(
 
   const enter = (state: readonly Track<K>[], clip: K, blend: number): State<K> =>
     freeze([{ clip, time: 0, blend, faded: 0 }, ...blend > 0 ? state : []])
-  function onwards({ clip, time, blend, faded }: Track<K>, speed: number): Track<K> {
+  function onwards({ clip, time, blend, faded }: Track<K>, speed: number, by: number): Track<K> {
     if (!(speed >= 0 && speed < Infinity)) throw new RangeError(`Invalid speed ${speed} of ${clip}`)
-    const { loop, ticks } = rule(clip), fading = faded + 1 < blend
+    const { loop, ticks } = rule(clip), shown = exact(faded + by), fading = shown < blend, to = exact(time + speed * by)
     return {
-      clip, time: loop ? time + speed : Math.min(ticks, time + speed), blend: fading ? blend : 0, faded: fading ? faded + 1 : 0
+      clip, time: loop ? to : Math.min(ticks, to), blend: fading ? blend : 0, faded: fading ? shown : 0
     }
   }
   /** The markers after one time and up to another, which may be several turns of a loop apart. */
@@ -198,9 +202,9 @@ function define<K extends string, M extends string, L extends Layer<K>>(
       const { blend: own } = rule(clip), ticks = count(blend ?? own)
       return state[0].clip === clip && !restart ? state : enter(state, clip, ticks)
     },
-    step(state, speed = () => 1) {
+    step(state, speed = () => 1, by = 1) {
       const [{ clip, time }] = state, { loop, ticks, next } = rule(clip)
-      const tracks = state.map(track => onwards(track, speed(track.clip)))
+      const tracks = state.map(track => onwards(track, speed(track.clip), by))
       const now = tracks.slice(0, tracks.findIndex(({ blend }) => blend === 0) + 1), to = now[0]!.time
       const ended = !loop && time < ticks && to === ticks
       return Object.freeze({

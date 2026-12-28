@@ -60,6 +60,29 @@ it.live("draws what follows the game on a canvas, frame by frame", () => Effect.
   yield* until(() => expect(pixel(50, 60)).toEqual([0, 0, 0, 0]))
 }).pipe(Effect.scoped))
 
+it.live("gives a frame the seconds of its node, and none while that stands still", () => Effect.gen(function*() {
+  const seen: Record<string, number[]> = { full: [], half: [], still: [] }
+  class Sparks extends Node.Service<Sparks>()("Sparks", {
+    make: ({ of }: { readonly of: string }) => Node.frame(seconds => Effect.sync(() => void seen[of]!.push(seconds)))
+  }) {}
+  class Sky extends Node.Service<Sky>()("Sky", {
+    make: Effect.gen(function*() {
+      yield* Sparks.add("Full", { of: "full" })
+      yield* Node.box("Slow", Node.timeScale(0.5), Sparks.add("Half", { of: "half" }))
+      yield* Node.box("Stopped", Node.timeScale(0), Sparks.add("Still", { of: "still" }))
+    })
+  }) {}
+  const surface = Browser.surface(Sky, { size: [10, 10] }), element = document.body.appendChild(document.createElement("div"))
+  yield* Effect.addFinalizer(() => Effect.sync(() => element.remove()))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.node(Sky, h => h.main(h.viewport(surface, { label: "Sky" }))), element), Canvas.layer))
+  yield* Effect.promise(() => vi.waitFor(() => expect(seen.full!.filter(seconds => seconds > 0).length).toBeGreaterThan(5), { timeout: 5000 }))
+  const { full, half, still } = seen
+  expect(half).toEqual(full!.slice(0, half!.length).map(seconds => seconds * 0.5))
+  // Nothing goes by before the first tick has asked how fast it goes.
+  expect(still!.every(seconds => seconds === 0)).toBe(true)
+  expect(still!.length).toBeLessThan(full!.length)
+}).pipe(Effect.scoped))
+
 const black = [0, 0, 0], white = [255, 255, 255], red = [255, 0, 0], lime = [0, 255, 0], blue = [0, 0, 255]
 
 it.live("rounds a rectangle, draws a line inside its edge, and ends the fill where that begins", () => Effect.gen(function*() {

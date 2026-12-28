@@ -50,7 +50,7 @@ import { jsonOf } from "../internal/json.js"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
 import { type Holder, hold } from "../internal/node/mode.js"
 import { type Playback, playbackOf, type Step } from "../internal/node/playback.js"
-import { ticksIn } from "../internal/node/time.js"
+import { exact, Ticks, ticksIn, timeIn } from "../internal/node/time.js"
 import { Channel, type Current, type Live, Making, pathOf, type Run } from "../internal/node/tree.js"
 import type { Given } from "../Mode.js"
 import type { Deferred, Open, Wiring } from "../Node.js"
@@ -163,15 +163,15 @@ export interface Options<P extends string, G extends string> {
   readonly groups?: Readonly<Record<G, Duration.Input>>
 }
 
-const tick = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 /** Cooldowns are the tick they end at, and charges are counted from the tick at which one began to come back. So nothing changes while time passes. */
 type Ledger = typeof Ledger.Type
 const Ledger = Schema.Struct({
   pools: Schema.Record(Schema.String, Schema.Finite),
-  ready: Schema.Record(Schema.String, tick),
-  groups: Schema.Record(Schema.String, tick),
+  ready: Schema.Record(Schema.String, Ticks),
+  groups: Schema.Record(Schema.String, Ticks),
   /** Only of an ability that does not have all of them. */
-  charges: Schema.Record(Schema.String, Schema.Struct({ count: tick, since: tick }))
+  charges: Schema.Record(Schema.String, Schema.Struct({ count, since: Ticks }))
 })
 
 /** The mode in which nothing is cast. A name with a slash cannot be mistaken for that of an ability. */
@@ -199,7 +199,7 @@ function check(node: Live, options: Options<string, string>, rules: Readonly<Rec
 }
 
 function offer(holder: Holder, options: Options<string, string>, abilities: (kit: Kit<any, any>) => Readonly<Record<string, Rule>>) {
-  const { node } = holder, { tree } = node, pools = options.pools ?? {}, groups = options.groups ?? {}
+  const { node } = holder, { tree } = node, time = timeIn(node), pools = options.pools ?? {}, groups = options.groups ?? {}
   const ledger = cellOf<Ledger>(node, {
     pools: Object.fromEntries(Object.entries(pools).map(([name, { max, start = max }]) => [name, start])), ready: {}, groups: {}, charges: {}
   }, jsonOf(Ledger))
@@ -213,17 +213,17 @@ function offer(holder: Holder, options: Options<string, string>, abilities: (kit
 
   /** The charges there are at this tick, and since when the next one comes back. */
   const chargesAt = (now: Ledger, ability: string, { max, every }: NonNullable<Rule["charges"]>) => {
-    const { count, since } = now.charges[ability] ?? { count: max, since: tree.tick }
+    const { count, since } = now.charges[ability] ?? { count: max, since: time.now }
     if (every === undefined || count >= max) return { count, since }
-    const each = ticks(every), back = Math.floor((tree.tick - since) / each)
-    return { count: Math.min(max, count + back), since: since + back * each }
+    const each = ticks(every), back = Math.floor(exact(time.now - since) / each)
+    return { count: Math.min(max, count + back), since: exact(since + back * each) }
   }
   const keep = (now: Ledger, ability: string, max: number, count: number, since: number): Ledger["charges"] => {
     const { [ability]: _, ...others } = now.charges
     return count >= max ? others : { ...others, [ability]: { count, since } }
   }
   const nextOf = ({ max, every }: NonNullable<Rule["charges"]>, { count, since }: { readonly count: number; readonly since: number }) =>
-    count >= max || every === undefined ? undefined : seconds(since + ticks(every) - tree.tick)
+    count >= max || every === undefined ? undefined : seconds(exact(since + ticks(every) - time.now))
 
   const casting = Effect.flatMap(holder.now, (ability): Effect.Effect<{
     readonly ability: string; readonly data: unknown; readonly at: number; readonly left: number
@@ -237,7 +237,7 @@ function offer(holder: Holder, options: Options<string, string>, abilities: (kit
     const now = yield* ledger.get, busy = yield* casting
     if (busy) return { _tag: "Busy", ability: busy.ability, left: busy.left === Infinity ? null : busy.left }
     const until = Math.max(now.ready[ability] ?? 0, group === undefined ? 0 : now.groups[group] ?? 0)
-    if (until > tree.tick) return { _tag: "Cooldown", left: seconds(until - tree.tick) }
+    if (until > time.now) return { _tag: "Cooldown", left: seconds(exact(until - time.now)) }
     if (charges) {
       const there = chargesAt(now, ability, charges)
       if (there.count === 0) return { _tag: "NoCharges", left: nextOf(charges, there) ?? null }
@@ -252,10 +252,10 @@ function offer(holder: Holder, options: Options<string, string>, abilities: (kit
     const { cost = {}, cooldown, group, charges } = ruleOf(ability), there = charges && chargesAt(now, ability, charges)
     return {
       pools: Object.fromEntries(Object.entries(now.pools).map(([pool, has]) => [pool, has - (cost[pool] ?? 0)])),
-      ready: cooldown === undefined ? now.ready : { ...now.ready, [ability]: tree.tick + ticks(cooldown) },
-      groups: group === undefined ? now.groups : { ...now.groups, [group]: tree.tick + ticks(groups[group]!) },
+      ready: cooldown === undefined ? now.ready : { ...now.ready, [ability]: exact(time.now + ticks(cooldown)) },
+      groups: group === undefined ? now.groups : { ...now.groups, [group]: exact(time.now + ticks(groups[group]!)) },
       // A charge that is on its way comes when it was going to.
-      charges: there ? keep(now, ability, charges.max, there.count - 1, there.count === charges.max ? tree.tick : there.since) : now.charges
+      charges: there ? keep(now, ability, charges.max, there.count - 1, there.count === charges.max ? time.now : there.since) : now.charges
     }
   })
   const stop = (ability: string, completed: boolean) => Effect.andThen(holder.go(idle), ended.emit({ ability, completed }))

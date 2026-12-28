@@ -178,7 +178,8 @@ export function world<
         }
       }
     })
-    const asked = yield* Node.state<typeof Asked.Type>([], { schema: Asked })
+    // An answer takes as long as it takes, however fast time goes in here.
+    const asked = yield* Node.state<typeof Asked.Type>([], { schema: Asked }), dt = yield* Node.delta
     const near = Effect.map(around, areas => new Set(areas.flatMap(area => index.overlap(area as never))))
 
     yield* Node.connect(Node.told(Arrived), ({ id, map }) => Effect.gen(function*() {
@@ -191,7 +192,7 @@ export function world<
       yield* nodes.add({ ...own, id, map })
     }))
     yield* Node.process(Effect.gen(function*() {
-      const wanted = yield* near, tick = yield* Node.tick, wait = patience / (yield* Node.delta)
+      const wanted = yield* near, tick = yield* Node.tick, wait = patience / dt
       yield* nodes.free(id => !wanted.has(id))
       const here = yield* nodes.ids, before = yield* asked.get
       const waiting = before.filter(({ at }) => tick - at < wait), late = before.filter(({ id, at }) => tick - at >= wait && wanted.has(id))

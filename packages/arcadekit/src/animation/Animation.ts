@@ -46,6 +46,7 @@
 import * as Effect from "effect/Effect"
 import { jsonOf } from "../internal/json.js"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
+import { paced, timeOf } from "../internal/node/time.js"
 import { adopt, Channel, type Current, Making } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 import type { Definition, Layer, PlayOptions, Pose, State } from "./clips.js"
@@ -87,25 +88,26 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
   name: string, clips: Definition<K, M, L>, { speed = () => 1 }: Options<K, R> = {}
 ): Effect.Effect<Player<K, M, L>, never, Making | Current | Deferred<R>> => {
   const make = () => Effect.map(Making, (node): Player<K, M, L> => {
-    const { tree } = node, state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
+    const { tree } = node, time = timeOf(node), state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
     const signal = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
     const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
     /** What a page showed at the last tick. A page never goes back, so this need not be a state. */
     let before = clips.initial
-    node.processes.push(Effect.gen(function*() {
+    node.processes.push(paced(node, Effect.gen(function*() {
       const now = before = yield* state.get, speeds = new Map<K, number>()
       for (const { clip } of now) {
         const own = speed(clip)
         speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
       }
-      const next = clips.step(now, clip => speeds.get(clip)!)
+      const next = clips.step(now, clip => speeds.get(clip)!, time.pace)
       yield* state.set(next.state)
       for (const mark of next.markers) yield* markers.get(mark)!.emit()
       if (next.ended !== null) yield* ended.emit(next.ended)
-    }))
+    })))
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
-      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier ? before : now, tree.dt)),
+      // One that stood still in the last tick is where it was, so nothing lies between.
+      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier && time.pace > 0 ? before : now, tree.dt)),
       play: (clip, options) => state.update(now => clips.play(now, clip, options)),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }

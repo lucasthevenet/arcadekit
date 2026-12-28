@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { jsonOf } from "../internal/json.js"
 import { cellOf } from "../internal/node/cell.js"
-import { ticksIn } from "../internal/node/time.js"
+import { exact, paced, Ticks, ticksIn, timeIn } from "../internal/node/time.js"
 import { Making, within } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 
@@ -247,7 +247,7 @@ export interface Options<R = never> {
 
 /** Where a tree stands. */
 type Cursor = typeof Cursor.Type
-const Cursor = Schema.Struct({ active: Schema.NullOr(Schema.String), elapsed: Schema.Int })
+const Cursor = Schema.Struct({ active: Schema.NullOr(Schema.String), elapsed: Ticks })
   .check(Schema.makeFilter(({ active, elapsed }) => active === null ? elapsed === 0 : elapsed > 0))
 const json = jsonOf(Cursor)
 const root: Cursor = Object.freeze({ active: null, elapsed: 0 })
@@ -274,7 +274,7 @@ export const make = <Name extends string, R, R2 = never>(
         throw new TypeError(`No task of this behavior tree is named ${found.active}`)
       }
     })
-    const active = Effect.map(cursor.get, now => now.active as Name | null)
+    const active = Effect.map(cursor.get, now => now.active as Name | null), time = timeIn(node)
     // A tool names a cell by what the node offers of it.
     node.reads[cursor.at] = active
     // Nothing outlives a tick in here, so there is nothing for a rollback to put back.
@@ -287,13 +287,13 @@ export const make = <Name extends string, R, R2 = never>(
         Effect.flatMap(status => {
           const name = status === "Running" ? own.active : null
           if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
-          return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
+          return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? exact(now.elapsed + time.pace) : time.pace })
         }),
         Effect.ensuring(Effect.sync(() => { visit = undefined }))
       )
     })
     // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
-    node.processes.push((options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void>)
+    node.processes.push(paced(node, (options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void>))
     return {
       active,
       elapsed: Effect.map(cursor.get, now => now.elapsed * node.tree.dt),
