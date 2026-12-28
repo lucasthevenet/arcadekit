@@ -415,7 +415,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       }
       release = () => copy.traverse(child => {
         if (child instanceof T.SkinnedMesh) child.skeleton.dispose()
-        if (child instanceof T.InstancedMesh) child.dispose()
+        if (child instanceof T.InstancedMesh || child instanceof T.Light) child.dispose()
       })
       break
     }
