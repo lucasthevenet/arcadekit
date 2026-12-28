@@ -119,6 +119,10 @@
       "types": "./dist/inspector/index.d.ts",
       "import": "./dist/inspector/index.js"
     },
+    "./inspect": {
+      "types": "./dist/inspect/index.d.ts",
+      "import": "./dist/inspect/index.js"
+    },
     "./replication": {
       "types": "./dist/replication/index.d.ts",
       "import": "./dist/replication/index.js"

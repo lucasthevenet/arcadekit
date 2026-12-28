@@ -66,6 +66,6 @@ export type Source = Simulation | Host
 export interface Sources {
   readonly register: (source: Source) => () => void
 }
-export const Sources: Context.Reference<Sources> = Context.Reference<Sources>("arcadekit/Inspector/Sources", {
+export const Sources: Context.Reference<Sources> = Context.Reference<Sources>("arcadekit/Inspect/Sources", {
   defaultValue: () => ({ register: () => () => {} })
 })
