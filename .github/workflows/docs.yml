@@ -29,7 +29,7 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - name: Build guides, API reference and games
+      - name: Build guides and API reference
         env:
           ASTRO_TELEMETRY_DISABLED: "1"
         run: pnpm run docs:build

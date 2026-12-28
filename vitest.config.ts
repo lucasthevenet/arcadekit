@@ -13,8 +13,8 @@ const drawing = {
     "packages/three/test/browser/lighting.test.ts", "packages/vgpu/test/browser/vgpu.test.ts"
   ]
 }
-/** The packages and the examples hold their own tests. The root holds those that compare or combine packages. */
-const tests = (name: string) => [`{packages,examples}/*/test/${name}`, `test/${name}`]
+/** The packages hold their own tests. The root holds those that compare or combine packages. */
+const tests = (name: string) => [`packages/*/test/${name}`, `test/${name}`]
 
 export default defineConfig({
   test: {

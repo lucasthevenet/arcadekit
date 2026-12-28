@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "node scripts/generate.ts && node scripts/games.ts",
+    "generate": "node scripts/generate.ts",
     "dev": "pnpm run generate && astro dev",
     "build": "pnpm run generate && astro check && astro build && node scripts/verify.ts",
     "preview": "astro preview",
