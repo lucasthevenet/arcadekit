@@ -53,6 +53,8 @@ export function dock(owner: Document, options: Pick<Options, "open" | "position"
     if (!open) corners.hidePopover()
     main.hidden = !open
     el("launcher").hidden = open
+    // A minimized window would keep the keys from the game.
+    if (!open) host.blur()
     place()
     shown(open)
   }
