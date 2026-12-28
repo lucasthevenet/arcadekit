@@ -25,8 +25,8 @@ class Telescope extends Node.Service<Telescope>()("Telescope", {
 /** The sky, which gives up resolution when drawing it takes too long. */
 class Sky extends Node.Service<Sky>()("Sky", {
   make: Effect.fnUntraced(function*({ display }: Shown) {
-    // A one millisecond budget: drawing the stars of one region stays under it, drawing all 2400 crosses it.
-    const auto = Quality.adaptive({ window: 8, budgetMs: 1 })
+    // Drawing the stars of one region stays far under this on any machine. The test sees to it that all 2400 cross it.
+    const auto = Quality.adaptive({ window: 8, budgetMs: 8 })
     // A renderer asks for its resolution outside the tree, so this is a variable and not a state.
     let drawn = { resolution: auto.resolution(), cost: 0, stars: 0 }
     yield* Node.frame(() => Effect.gen(function*() {
