@@ -104,8 +104,9 @@ it.live("pauses, steps and resumes the page that the panel shows", () => Effect.
   yield* until(() => expect(panels()).toHaveLength(1))
   expect(yield* call("wait", { tick: 5 })).toMatchObject({ met: true })
   const { tick } = yield* call("pause")
-  yield* until(() => expect(at("#tick").textContent).toContain("Tick " + tick))
-  expect(at("#status").textContent).toMatch(/Paused/i)
+  // The panel may have drawn this tick already, while it was live.
+  yield* until(() => expect(at("#status").textContent).toMatch(/Paused/i))
+  expect(at("#tick").textContent).toContain("Tick " + tick)
   expect(yield* call("list_games")).toMatchObject([{ game: "Street", paused: true, at: tick, matches: [{ path: "Page/Street/Match" }] }])
   expect((yield* call("wait", { tick: tick + 1 })).error).toContain("Call step or resume")
 

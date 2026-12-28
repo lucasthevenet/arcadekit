@@ -11,7 +11,7 @@ import { Current, Here, type Kind, pageOf } from "./internal/node/tree.js"
 import type { Match } from "./internal/page/match.js"
 import { chosen, following, named, sat } from "./internal/page/seats.js"
 import type { Sent } from "./Message.js"
-import type { Class, Either, Making, Observed, OnPage, Open, Owned } from "./Node.js"
+import type { Class, Connects, Either, Making, Observed, OnPage, Open, Owned } from "./Node.js"
 import type * as Player from "./Player.js"
 
 /**
@@ -55,7 +55,7 @@ export const all: Effect.Effect<readonly Id[], never, Current | OnPage> =
 type Played = Pick<Match<any>, "~arcadekit/Match" | "mine">
 /** One whose game runs on this machine, alone or together with others, so its nodes are here. */
 type Opened = Pick<Match<any>, "~arcadekit/Match" | "mine" | "read">
-type Wire<Shape, R> = { readonly wire?: (branch: Shape, seat: Id) => Effect.Effect<void, never, R> }
+type Wire<Shape, R> = { readonly wire?: (branch: Shape, seat: Id) => Effect.Effect<void, never, R> & Connects<R> }
 type Given<Props> = {} extends Props ? { readonly props?: (seat: Id) => Props } : { readonly props: (seat: Id) => Props }
 /** What a branch still asks for, below something that gives it a seat. */
 type Branch<Self, R> = Exclude<Open<Self, R>, Either<Owned | Me>>

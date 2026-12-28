@@ -56,9 +56,34 @@ const modes = (names: Readonly<Record<string, Effect.Effect<unknown, never, any>
     yield* Node.process(Effect.flatMap(Effect.all([now.get, phase.now]), ([to, at]) => to === at ? Effect.void : phase.go(to)) as Effect.Effect<void>)
   })
 
+/** Only `make` has what these need, and a type says so. This is for a program that has no types. */
+class Dot extends Node.Service<Dot>()("Dot", { make: Effect.succeed({}) }) {}
+it.each<readonly [name: string, call: Effect.Effect<unknown, never, any>]>([
+  ["Audio.cue", Audio.cue({} as never, sound("thud"))],
+  ["Audio.mix", Audio.mix(Audio.master, { gain: 0.5 })],
+  ["Audio.inStep", Audio.inStep()],
+  ["Audio.ears2D", Audio.ears2D],
+  ["Audio.ears3D", Audio.ears3D]
+])("%s names itself and where it belongs when a group or a handler calls it", async (name, call) => {
+  const says = `${name} works only in the \`make\` of a node`
+  await refused(Effect.gen(function*() {
+    const dots = yield* Node.group("Dots", Dot, (() => call) as never)
+    yield* Node.after("10 millis", dots.spawn())
+  }), says)
+  await refused(Node.after("10 millis", call as Effect.Effect<void>), says)
+})
+
 describe("a mix", () => {
   const hall = Audio.bus("hall", { reverb: { impulse: sound("hall") } }), room = Audio.bus("room")
   const music = Audio.bus("music", { gain: 0.8, lowpass: 4000, sends: [{ to: room, gain: 0.3 }] })
+
+  it("may ask for all nodes of a class from its first tick on", async () => {
+    await heardOn(Effect.gen(function*() {
+      yield* Audio.mix(music, { gain: Effect.map(Node.all(Dot), all => all.length === 2 ? 0.5 : 1) })
+      yield* Dot.add("One")
+      yield* Dot.add("Two")
+    }), ({ buses }) => Effect.sync(() => expect(buses()).toMatchObject([{ bus: "music", gain: 0.4 }])))
+  })
 
   it("changes a bus while its node is there, and leaves it as it was", async () => {
     const mode = box("Play")

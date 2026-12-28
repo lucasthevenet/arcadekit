@@ -4,7 +4,7 @@ import * as Random from "effect/Random"
 import { type Heard, type OnPage } from "../../Node.js"
 import * as Node2D from "../../Node2D.js"
 import * as Node3D from "../../Node3D.js"
-import { type Channel, type Current, type Live, Making, pageOf, type Run, type Space, type Tree, within } from "../node/tree.js"
+import { type Channel, type Current, type Live, type Making, making, pageOf, type Run, type Space, type Tree, within } from "../node/tree.js"
 import { followedBy, isAbsent, speakerOf } from "../page/follow.js"
 import { gainOf, guessed, looking } from "./ask.js"
 import { type Desk, Mixer } from "./desk.js"
@@ -56,7 +56,7 @@ function spots(desk: Desk, node: Live, shot: Firings): ReadonlyMap<Space<any>, (
 export const cueing = (
   signal: Heard<unknown> | Effect.Effect<Heard<unknown>, never, any>, clip: Clip | readonly Clip[], shot: Firings
 ): Effect.Effect<void, never, Current | Making | OnPage | Mixer> => Effect.gen(function*() {
-  const desk = yield* Mixer, node: Live = yield* Making, { tree } = node, seq = tree.seq++
+  const desk = yield* Mixer, node = yield* making("Audio.cue"), { tree } = node, seq = tree.seq++
   pageOf(node)
   if (node.guessed) throw guessed(node)
   const tracks = (Array.isArray(clip) ? clip as readonly Clip[] : [clip as Clip]).map(clip =>

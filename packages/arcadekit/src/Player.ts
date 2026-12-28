@@ -8,7 +8,7 @@ import { kept, picked } from "./internal/node/branches.js"
 import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
 import { captured, didAny, didOf, telling, valuesOf } from "./internal/node/controls.js"
 import { Current, type Kind, Me as Owner, rest } from "./internal/node/tree.js"
-import type { Accepts, Class, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
+import type { Accepts, Class, Connects, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
 
 /**
  * Who somebody is in one match. It is theirs across reconnects. A room gives each newcomer an id that nobody had before
@@ -116,12 +116,12 @@ export interface Branches<out Shape> {
   readonly renew: (player: Id) => Effect.Effect<void>
 }
 
-export interface EachOptions<in Shape, out R = never> {
+export interface EachOptions<in Shape, R = never> {
   /**
    * Connects to the signals of a branch, as the last argument of `Node.group` does. It runs again after a rollback, so it
    * cannot read or change the rest of the game.
    */
-  readonly wire?: (branch: Shape, player: Info) => Effect.Effect<void, never, R>
+  readonly wire?: (branch: Shape, player: Info) => Effect.Effect<void, never, R> & Connects<R>
 }
 
 /**

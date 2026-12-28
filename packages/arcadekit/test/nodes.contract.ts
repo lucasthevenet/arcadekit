@@ -4,6 +4,8 @@
  */
 import { Context, Effect, type Layer, Option, Schema, type Scope } from "effect"
 import { Input, Message, Node, Node2D, Player, Policy, Seat, Session } from "arcadekit"
+import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat } from "arcadekit/math"
 import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
@@ -63,6 +65,33 @@ Session.run(Node.simulation(arena, { accepts: [Pick] }), { props: { size: 3 } })
 Session.run(Node.simulation(arena, { input: [Pad] }), { props: { size: 3 } })
 // @ts-expect-error a gun alone has no arena above it
 Session.run(Node.simulation(Gun, { input: [Pad], accepts: [Pick] }), { props: { player: "0" as Player.Id } })
+
+/** A member that joins is wired: its signals can be heard, but what only `make` declares belongs in the class of the member. */
+class Bell extends Node.Service<Bell>()("Bell", {
+  make: Effect.map(Node.signal<number>(), rung => ({ rung }))
+}) {}
+const chime = Asset.sound("/chime.ogg")
+class Tower extends Node.Service<Tower>()("Tower", {
+  make: Effect.gen(function*() {
+    const count = yield* Node.state(0)
+    yield* Node.group("Heard", Bell, bell => Node.connect(bell.rung, n => count.set(n)))
+    yield* Node.group("Named", Bell, Effect.fn(function*(bell) { yield* Node.connect(bell.rung, n => count.set(n)) }))
+    // @ts-expect-error a cue is declared in `make`
+    yield* Node.group("Cued", Bell, bell => Audio.cue(bell.rung, chime))
+    // @ts-expect-error and so is a state
+    yield* Node.group("Kept", Bell, () => Effect.asVoid(Node.state(0)))
+    // @ts-expect-error also when it is one of several things
+    yield* Node.group("Both", Bell, Effect.fn(function*(bell) {
+      yield* Node.connect(bell.rung, n => count.set(n))
+      yield* Node.process(Effect.void)
+    }))
+    // @ts-expect-error a branch of a player is wired in the same way
+    yield* Player.each("Players", Bell, { wire: () => Node.process(Effect.void) })
+    // @ts-expect-error and one of a seat
+    yield* Seat.each("Seats", Bell, { wire: () => Node.process(Effect.void) })
+  })
+}) {}
+void Tower
 
 const Stray = Node.implement(Node.Contract<{ readonly Stray: true }, void>()("Stray"), {
   make: Node.process(Effect.flatMap(Arena, arena => arena.shake(1)))

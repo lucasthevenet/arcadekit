@@ -73,6 +73,23 @@ describe("a mode", () => {
     expect(seen.at(-1)!.log).toEqual(["calm", "Calm>Chase", "run", "Chase>Chase", "run", "Run>Rest", "rest"])
   })
 
+  it("can ask for all nodes of a class as the game begins", () => {
+    class Hill extends Node.Service<Hill>()("Hill", {
+      make: Effect.gen(function*() {
+        const { log, say } = yield* journal
+        yield* Mode.make<{ Dawn: void }>()("Time", "Dawn", () => ({
+          Dawn: Mode.enter(Effect.flatMap(Node.all(Shield), all => say(`${all.length} shields`)))
+        }))
+        yield* Shield.add("Left")
+        yield* Shield.add("Right")
+        return { log }
+      })
+    }) {}
+    const Hills = Node.simulation(Hill, { players: 1 })
+    expect(through(Hills, Hill, quiet(1), hill => hill.log)).toEqual([["2 shields"]])
+    everywhere(Hills, quiet(3))
+  })
+
   it("goes on the same from every checkpoint and after every rollback", () => everywhere(Game, script))
 
   const refuses = (what: RegExp, make: Effect.Effect<unknown, never, any>) => {

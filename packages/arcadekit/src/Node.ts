@@ -100,6 +100,11 @@ export interface Later<in out R> {
 }
 /** What connecting a handler that needs `R` asks of `make`. */
 export type Deferred<R> = R extends Current ? never : R extends Later<any> ? R : Later<R>
+/**
+ * What a group does for a member connects handlers. It runs again after a rollback, so what only `make` can declare belongs
+ * in the class of the member.
+ */
+export type Connects<R> = Making extends R ? { readonly "~arcadekit/Missing": "Call this in the `make` of the member" } : unknown
 type Inside = Current | Making | Wiring
 /** What a node of this class, with all below it, still asks for. */
 export type Open<Self, R> = Exclude<R, Inside | Later<Self>>
@@ -418,14 +423,14 @@ export const part = <Self, Shape>(
 })
 
 /**
- * Every node of this class in the game, in tree order.
+ * Every node of this class in the game, in tree order. On a page, one that is still being made is not in it.
  *
  * @category Tree
  * @since 1.0.0-alpha.3
  */
 export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
   Effect.map(Current, node => {
-    const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed)
+    const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
     const guess = tree.page && those.find(it => it.guessed || followedOf(it))
     if (guess) heed(guess)
     return those.map(it => it.shape!.of as Shape)
@@ -489,7 +494,7 @@ export interface Group<Props, Shape> {
  */
 export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never>(
   name: string, type: Class<Self, Offered, Props, R, string, Shape>,
-  each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2>
+  each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2> & Connects<R2>
 ): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2> =>
   gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (holder, living): Group<Props, Shape> => {
     const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))

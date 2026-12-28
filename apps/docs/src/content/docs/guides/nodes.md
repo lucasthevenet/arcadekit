@@ -168,7 +168,7 @@ A box only holds. The `Node.process` above is one of `TankView`, and so is all e
 | `shells.find(shell => shell.from.y > 0)` | The first member whose props pass, as an `Option` |
 | `shells.free(shell => shell.from.y > 0)` | Ends every member whose props pass |
 | `shells.free()` | Ends every member |
-| `Node.group("Shells", Shell, (shell, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
+| `Node.group("Shells", Shell, (shell, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal). What else a member has, such as its state or an `Audio.cue`, belongs in the `make` of its class |
 
 A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a press, a timer or another `Node.process`.
 

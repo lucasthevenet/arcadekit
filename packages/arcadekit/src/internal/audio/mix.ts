@@ -3,7 +3,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type { Bound } from "../../browser/Renderer.js"
 import type { OnPage } from "../../Node.js"
-import { type Live, Making, pageOf, type Run, within } from "../node/tree.js"
+import { type Making, making, pageOf, type Run, within } from "../node/tree.js"
 import { followedBy } from "../page/follow.js"
 import { cutoffOf, gainOf, guessed, pathIn, secondsOf, surely } from "./ask.js"
 import { Asking } from "./buses.js"
@@ -22,7 +22,7 @@ const now = <A>(value: Bound<A>): Run<A> => (Effect.isEffect(value) ? value : Ef
 export const mixing = (
   bus: Bus | Master, { gain = 1, lowpass, sends = [], fade = 0 }: Mixing
 ): Effect.Effect<void, never, Making | OnPage | Mixer> => Effect.gen(function*() {
-  const desk: Desk = yield* Mixer, { buses } = desk, node: Live = yield* Making, { tree } = node, seconds = secondsOf("fade", fade)
+  const desk: Desk = yield* Mixer, { buses } = desk, node = yield* making("Audio.mix"), { tree } = node, seconds = secondsOf("fade", fade)
   pageOf(node)
   if (node.guessed) throw guessed(node)
   buses.use(bus)

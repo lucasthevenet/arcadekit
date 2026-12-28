@@ -2,7 +2,7 @@
 import * as Effect from "effect/Effect"
 import type { Bound } from "../../browser/Renderer.js"
 import type { OnPage } from "../../Node.js"
-import { type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
+import { type Live, type Making, making, pageOf, pathOf, type Run } from "../node/tree.js"
 import { followedBy } from "../page/follow.js"
 import { checked, guessed, pathIn } from "./ask.js"
 import { Cursor } from "./cursor.js"
@@ -64,7 +64,7 @@ export function stepOf(node: Live): Step | undefined {
 }
 
 export const stepping = (rate: Bound<number>): Effect.Effect<void, never, Making | OnPage | Mixer> => Effect.gen(function*() {
-  const desk = yield* Mixer, node: Live = yield* Making, { tree } = node
+  const desk = yield* Mixer, node = yield* making("Audio.inStep"), { tree } = node
   pageOf(node)
   if (node.guessed) throw guessed(node)
   if (steps.has(node)) throw new TypeError(`${pathOf(node)} keeps its sounds in step already`)
