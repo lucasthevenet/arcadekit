@@ -464,6 +464,43 @@ it.live("a sound is at the side and as loud as its place says, and moves there w
   expect(Math.max(jump(left.slice(from)), jump(right.slice(from)))).toBeLessThan(0.01)
 }))
 
+it.live.each(["clip", "stream"])("a %s that plays changes after what the device has rendered, so it goes without a click", kind => Effect.gen(function*() {
+  const output = yield* recorded, { context, left } = output, { sampleRate } = context, x = box(-4)
+  const address = yield* Effect.acquireRelease(
+    Effect.sync(() => URL.createObjectURL(new Blob([wav(new Int16Array(5 * sampleRate).fill(32767), sampleRate)], { type: "audio/wav" }))),
+    url => Effect.sync(() => URL.revokeObjectURL(url))
+  )
+  /** How far ahead of the clock each change begins. The device renders a whole block while the clock says when that began. */
+  const ahead: number[] = [], { setValueAtTime } = AudioParam.prototype
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      const phase = yield* Mode.make<{ On: void; Off: void }>()("Phase", "On", () => ({
+        On: Node.box("Source", Node3D.bind(Effect.map(x.get, x => ({ x, y: 0, z: 0 }))), Audio.Sound.add("One", {
+          clip: kind === "clip" ? one : Audio.stream(address), loop: true, from: Audio.point3D({ near: 2, far: 42 })
+        })),
+        Off: Effect.void
+      }))
+      yield* Node.process(Effect.suspend(() => x.now === 0 ? phase.go("Off") : Effect.void))
+    }))
+    yield* Effect.promise(() => vi.waitFor(() => expect(loudest(left)).toBeGreaterThan(0.47), 5000))
+    vi.spyOn(AudioParam.prototype, "setValueAtTime").mockImplementation(function(this: AudioParam, value, at) {
+      ahead.push(at - context.currentTime)
+      return Reflect.apply(setValueAtTime, this, [value, at])
+    })
+    for (const next of [-20, 0]) {
+      const before = ahead.length
+      x.now = next
+      yield* Effect.sleep(300)
+      expect(ahead.length).toBeGreaterThan(before)
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  expect(Math.min(...ahead)).toBeGreaterThan(128 / sampleRate)
+  expect(Math.abs(left.at(-1)!)).toBeLessThan(0.01)
+  // It has the same value all along once it is there.
+  expect(jump(left.slice(left.findIndex(sample => sample > 0.47)))).toBeLessThan(0.02)
+}))
+
 it.live("a hidden source that comes near is on the same sample as one that was near all along", () => Effect.gen(function*() {
   const output = yield* recorded, x = box(-900)
   yield* Effect.gen(function*() {
