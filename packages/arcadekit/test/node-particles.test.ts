@@ -115,6 +115,18 @@ describe("particles of a node", () => {
     }))
   })
 
+  it("go on for a node that stands still", () => {
+    class Fire extends Node.Service<Fire>()("Fire", {
+      make: Effect.andThen(Node.timeScale(0), Draw2D.Particles.add("Flames", { ...still, rate: 1, lifetime: [3, 3] }))
+    }) {}
+    return inPage(Fire, (story, seen) => Effect.gen(function*() {
+      yield* story.tick(2)
+      expect(seen()).toHaveLength(2)
+      yield* story.tick(3)
+      expect(seen()).toHaveLength(3)
+    }))
+  })
+
   it("flow at a rate that is asked for on each tick, and can be hidden while they go on", () => {
     let rate = 0, visible = true
     class Fire extends Node.Service<Fire>()("Fire", {

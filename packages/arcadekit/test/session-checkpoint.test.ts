@@ -110,9 +110,9 @@ describe("a checkpoint", () => {
     "props with a field too many": state => { first(state).props = { player: "0", cap: 9, cheat: 1 } },
     "a value too few": state => { clerk(state).cells.pop() },
     "a value too many": state => { clerk(state).cells.push(1) },
-    "a timer already due": state => { clerk(state).cells[2] = { left: 0, every: 0 } },
+    "a timer already due": state => { clerk(state).cells[2] = { since: 5, due: 5, every: 0 } },
     "a timer that is none": state => { clerk(state).cells[2] = "soon" },
-    "a timer with a field too many": state => { clerk(state).cells[2] = { left: 3, every: 0, cheat: true } },
+    "a timer with a field too many": state => { clerk(state).cells[2] = { since: 5, due: 9, every: 0, cheat: true } },
     "a part that nothing uses": state => { state.tree["servers"] = { Physics9D: null } }
   }
 

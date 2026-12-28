@@ -343,7 +343,7 @@ const rules: readonly Sabotage[] = [
     edits: [["drawing.chosen() <= last", "drawing.chosen() < last && last < 0"]] },
   { rule: "a camera moves before what it looks at", breaks: "goes after everything else has moved", file: "internal/node/tree.ts",
     edits: [["        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n", ""],
-      ["        for (const count of running) yield* count()\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const count of running) yield* count()\n"]] },
+      ["        for (const timer of running) {\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const timer of running) {\n"]] },
   { rule: "smoothing forgets that the goal moved during the tick", breaks: "lags behind an even way", file: cameras,
     edits: [["goal * (1 - behind) + was * (behind - left)", "goal * (1 - left) + 0 * was * behind"]] },
   { rule: "a snap is as slow as the smoothing", breaks: "goes there at once after a snap", file: cameras,
@@ -580,6 +580,18 @@ const rules: readonly Sabotage[] = [
     file: "internal/node/tree.ts", edits: [["  node.tree.suspect()\n", ""]] },
   { rule: "what a timer does later is no guess", breaks: "does not pass for confirmed: a timer", file: "internal/node/tree.ts",
     edits: [["      recall(node, cell)\n", ""]] },
+  { rule: "what a node does in a time that a prediction gave it is no guess", breaks: "does not pass for confirmed: a process of a node that it made faster",
+    file: "internal/node/tree.ts", edits: [["  if (clock) recall(clock.node, clock.line)\n", "  if (clock) recall(clock.node, -1)\n"]] },
+  { rule: "the time of a node below one that a prediction made faster is a fact", breaks: "does not pass for confirmed: a node below one that it made faster",
+    file: "internal/node/scale.ts", edits: [["const guess = tree.guess || around", "const guess = tree.guess && at === node || around"], ["!== undefined && unsure(around.node, around.line)", "!== undefined && unsure(around.node, -1)"]] },
+  { rule: "particles stand still with their node", breaks: "go on for a node that stands still", file: particles,
+    edits: [["{ run: step, always: true }", "{ run: step }"]] },
+  { rule: "a list on a page waits while its node stands still", breaks: "slows and stops its own nodes, and a list still follows", file: "Node.ts",
+    edits: [["{ run: compare, always: true }", "{ run: compare }"]] },
+  { rule: "a frame has all of its seconds for a slow node", breaks: "slows and stops its own nodes, and a list still follows", file: page,
+    edits: [["frame(seconds * (stepOf(node) / whole))", "frame(seconds * ((stepOf(node) * 0 + whole) / whole))"]] },
+  { rule: "a frame runs for a node that stands still", breaks: "slows and stops its own nodes, and a list still follows", file: page,
+    edits: [["node.frames.length > 0 && stepOf(node) > 0", "node.frames.length > 0"]] },
   { rule: "the end of a tween is no guess", breaks: "does not pass for confirmed: the end of a tween", file: "timeline/Tween.ts",
     edits: [["      recall(node, cell.at)\n", "      recall(node, -1)\n"]] },
   { rule: "what a timeline calls is no guess", breaks: "does not pass for confirmed: a call of a timeline", file: "internal/node/playback.ts",
@@ -736,7 +748,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot keeps its voice", breaks: "plays to its end when its node is gone", file: desk,
     edits: [["      this.shots.delete(holder)\n      this.give(holder)\n    }\n    for", "      this.shots.delete(holder)\n    }\n    for"]] },
   { rule: "nobody looks after a shot whose node is gone", breaks: "plays to its end when its node is gone", file: desk,
-    edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
+    edits: [["    root.processes.push({ run: Effect.sync(() => this.beat(tree)), always: true })\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,
@@ -811,7 +823,7 @@ const suites = [
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
-  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts"
+  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts", "packages/arcadekit/test/time-scale.test.ts"
 ]
 
 const pages = [

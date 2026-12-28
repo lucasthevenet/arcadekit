@@ -60,12 +60,14 @@ import type { Action, Group as Actions, IdsOf } from "./input/actions.js"
 import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
+import { stepOf, whole } from "./internal/node/clock.js"
+import { countdownOf } from "./internal/node/countdown.js"
+import { scaleOf, type TimeScale } from "./internal/node/scale.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Current, fill, heed, type Kind, type Live, Making, pathOf, recallClock, rest,
   Wiring, within
 } from "./internal/node/tree.js"
-import { ticksIn } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -77,6 +79,7 @@ import type * as Message from "./Message.js"
 
 export { NodeFailed } from "./internal/errors.js"
 export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
+export type { TimeScale } from "./internal/node/scale.js"
 export type { View } from "./internal/node/tree.js"
 export {
   /** The node whose code runs. Everything that acts on "this node" asks for it. */
@@ -312,11 +315,14 @@ export const connect = <A, R, R2 = never>(
 /**
  * Do something on every tick. A node runs before its children, and children run in the order they were added.
  *
+ * It runs once in a tick, however fast time passes for the node, so what it does over time goes by {@link delta}. While
+ * time stands still for the node it does not run.
+ *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+  Effect.map(Making, node => void node.processes.push({ run: Effect.asVoid(effect) as Effect.Effect<void> })) as never
 
 /**
  * The number of this tick. The first one is 1. A page counts its own.
@@ -326,15 +332,57 @@ export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Eff
  */
 export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
 
-/** Seconds one tick stands for. */
-export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
+/**
+ * The seconds that pass for this node in this tick: those of a tick, times the {@link timeScale} of the node and of those
+ * above it. Ask for it in a handler each time, because it changes.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const delta: Effect.Effect<number, never, Current | InTick> = Effect.map(Current, node => {
+  const { dt } = rest(node)
+  recallClock(node)
+  return dt * (stepOf(node) / whole)
+})
 
-/** A countdown in the time of the match. */
+/**
+ * Give this node a scale for its time: 1 is as usual, at 0.5 everything takes twice as long, and at 0 it stands still. It
+ * is for the node and all below it: timers, timelines, tweens, abilities, animations, behavior trees, bodies, ECS worlds,
+ * {@link process} and {@link delta}.
+ *
+ * Each call is one cause. The causes of a node multiply, and so do those of all nodes above. So a hit stop and a slow
+ * spell each have their own, and neither ends the other. A scale goes from 0 to 100.
+ *
+ * A change counts from the next tick on, for every node alike. A node that stands still hears signals, presses and
+ * messages as before. Its own timers and processes wait, so they cannot start it again. A `hold` does.
+ *
+ * {@link tick}, `Random` and `Clock` stay those of the match. In a mode it is the scale of what the mode declares.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * export class Fighter extends Node.Service<Fighter>()("Fighter", {
+ *   make: Effect.gen(function*() {
+ *     const stop = yield* Node.timeScale(), spell = yield* Node.timeScale(), charge = yield* Node.state(0)
+ *     yield* Node.process(Effect.flatMap(Node.delta, seconds => charge.update(now => now + seconds)))
+ *     return { charge: charge.get, hit: stop.hold(0, "80 millis"), slow: spell.set(0.5), free: spell.set(1) }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const timeScale = (scale = 1): Effect.Effect<TimeScale, never, Making> => Effect.map(Making, node => scaleOf(node, scale))
+
+/** A countdown in the time of its node. */
 export interface Timer {
   /** Start it, or start it over. Without a time it takes the one it was declared with. */
   readonly start: (duration?: Duration.Input) => Effect.Effect<void>
   readonly stop: Effect.Effect<void>
-  /** Seconds until it is due, and zero when it is stopped. */
+  /** Seconds of the node until it is due, and zero when it is stopped. */
   readonly left: Effect.Effect<number>
 }
 
@@ -342,20 +390,8 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
   readonly duration?: Duration.Input
   readonly every?: boolean
   readonly started?: boolean
-}): Effect.Effect<Timer, never, Making | Deferred<R>> => Effect.map(Making, node => {
-  const { tree } = node, { duration = 0, every = false, started = false } = given
-  const from = (time: Duration.Input): Countdown => {
-    const left = ticksIn(tree, time)
-    return { left, every: every ? left : 0 }
-  }
-  const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
-  node.timers.push({ cell: cell.at, run: Effect.asVoid(effect) as Effect.Effect<void> })
-  return {
-    start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
-    stop: cell.set(null),
-    left: Effect.map(cell.get, now => (now?.left ?? 0) * tree.dt)
-  }
-}) as never
+}): Effect.Effect<Timer, never, Making | Deferred<R>> =>
+  Effect.map(Making, node => countdownOf(node, node, Effect.asVoid(effect) as Effect.Effect<void>, given)) as never
 
 /**
  * Do something once, this long after the node joined. The timer it returns can be stopped, or started again.
@@ -788,7 +824,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
       }))
     })
     holder.join = props => tree.mount(kind, "#", props, holder)
-    holder.processes.push(compare)
+    holder.processes.push({ run: compare, always: true })
     // The node that has the list is ready then.
     return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })
@@ -828,8 +864,9 @@ export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Curren
 })
 
 /**
- * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
- * page shows in HTML follows with the next tick.
+ * Do something before each frame of the display, with the seconds that passed for this node since the last one, such as
+ * moving sparks. While time stands still for the node it does not run. What the page shows in HTML follows with the next
+ * tick.
  *
  * @category Pages
  * @since 1.0.0-alpha.3

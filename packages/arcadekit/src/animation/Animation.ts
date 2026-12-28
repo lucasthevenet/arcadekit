@@ -92,7 +92,7 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
     /** What a page showed at the last tick. A page never goes back, so this need not be a state. */
     let before = clips.initial
-    node.processes.push(Effect.gen(function*() {
+    node.processes.push({ run: Effect.gen(function*() {
       const now = before = yield* state.get, speeds = new Map<K, number>()
       for (const { clip } of now) {
         const own = speed(clip)
@@ -102,7 +102,7 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
       yield* state.set(next.state)
       for (const mark of next.markers) yield* markers.get(mark)!.emit()
       if (next.ended !== null) yield* ended.emit(next.ended)
-    }))
+    }) })
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
       pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier ? before : now, tree.dt)),

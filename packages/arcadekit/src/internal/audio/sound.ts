@@ -127,7 +127,7 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     own.join(step)
   }))
 
-  node.processes.push(Effect.gen(function*() {
+  node.processes.push({ always: true, run: Effect.gen(function*() {
     if (told) return
     desk.beat(tree)
     // While its game node is only a guess it has not begun, and once every machine agrees on the end it is over.
@@ -184,7 +184,7 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     } else own.waits = true
     own.gain = loud
     own.look = next
-  }))
+  }) })
   node.undo.push(() => {
     const end = () => own.leave(fade)
     if (followed?.mayReturn()) desk.keep({ followed, path, held: own, end })

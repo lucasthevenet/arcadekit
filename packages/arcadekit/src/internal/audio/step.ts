@@ -71,10 +71,10 @@ export const stepping = (rate: Bound<number>): Effect.Effect<void, never, Making
   const followed = followedBy(node), path = followed ? pathIn(node) : ""
   const step = (followed && desk.resume(followed, path, (held): held is Step => held instanceof Step)) ?? new Step(desk)
   steps.set(node, step)
-  node.processes.push(Effect.suspend(() => {
+  node.processes.push({ always: true, run: Effect.suspend(() => {
     desk.beat(tree)
     return Effect.map((Effect.isEffect(rate) ? rate : Effect.succeed(rate)) as Run<number>, rate => step.beat(checked("rate", rate, 1e-6)))
-  }))
+  }) })
   // The clock goes on without a node, and the layers that are kept go by it.
   node.undo.push(() => { if (followed?.mayReturn()) desk.keep({ followed, path, held: step, end: () => {} }) })
 })

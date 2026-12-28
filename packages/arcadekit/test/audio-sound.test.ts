@@ -86,6 +86,20 @@ describe("a sound", () => {
     }))
   })
 
+  it("goes on for a node that stands still", async () => {
+    let over = false
+    await heardOn(Effect.gen(function*() {
+      yield* Node.timeScale(0)
+      const { ended } = yield* Audio.Sound.add("Bell", { clip: sound("bell") })
+      yield* Node.connect(ended, () => Effect.sync(() => { over = true }))
+    }), (tick, heard) => Effect.gen(function*() {
+      yield* tick(30)
+      expect([told(heard), over]).toEqual([["bell Start"], false])
+      yield* tick(32)
+      expect(over).toBe(true)
+    }))
+  })
+
   it("holds its place while it does not play, and moves on while it is silent", async () => {
     const playing = box(true), gain = box(1)
     await heardOn(Effect.gen(function*() {

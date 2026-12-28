@@ -31,6 +31,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
+import { type Clock as Counting, stepOf, type Timed, timeOf } from "./clock.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
@@ -222,16 +223,31 @@ export interface Control<P = any> {
   away?: boolean
 }
 
-export interface Clocked {
-  readonly cell: number
+/** What a node runs on each tick. */
+export interface Process {
   readonly run: Run
+  /** For upkeep that has to go on while no time passes for the node, such as a list that follows its items. */
+  readonly always?: true
 }
 
-/** The state of a countdown, in ticks. A stopped one is null. */
+export interface Clocked {
+  readonly node: Live
+  /** What has the clock that it goes by, which is the node itself for all but the end of a `hold`. */
+  readonly by: Timed
+  readonly cell: number
+  readonly run: Run
+  /** What it was when the tick began. */
+  found?: Countdown
+  /** The tick that has counted it last. */
+  turn?: object | undefined
+}
+
+/** The state of a countdown, in parts of the clock that counts it: when it began, when it is due, and how long after that again. A stopped one is null. */
 export type Countdown = typeof Countdown.Type
-export const Countdown = Schema.NullOr(Schema.Struct({
-  left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-}))
+const parts = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+export const Countdown = Schema.NullOr(Schema.Struct({ since: parts, due: parts, every: parts }).check(
+  Schema.makeFilter(({ since, due }) => due > since || "A countdown takes time")
+))
 
 export class Live {
   /** Null until the node is made. */
@@ -249,9 +265,11 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
+  /** The clock that it goes by: its own, or that of the nearest node above that has one. Without one it goes with the match. */
+  clock: Counting | undefined
   /** What it does with the controls of a player. */
   readonly drives: Drive[] = []
   /** What it does with the axes that a match is sent. */
@@ -288,6 +306,7 @@ export class Live {
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
     this.guessed = tree.guess
+    this.clock = parent?.clock
   }
 }
 
@@ -395,6 +414,10 @@ export function heed(node: Live) {
 /** The same for a cell, whenever it is read. */
 export function recall(node: Live, at: number) {
   if (node.guesses?.has(at)) heed(node)
+}
+/** The same for a clock, by whatever goes by it. */
+export function recallClock({ clock }: Timed) {
+  if (clock) recall(clock.node, clock.line)
 }
 /** Say that a cell is set. When that follows from a prediction, so does the value from now on. */
 export function mark(node: Live, at: number, guess = node.tree.guess) {
@@ -909,7 +932,8 @@ export class Tree {
   /**
    * Bots work their controls. Players leave, their branches end, new players get theirs, and players join. Then messages
    * and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick has its first
-   * turn in the next one, whatever it was that added it.
+   * turn in the next one, whatever it was that added it. A node for which no time passes hears all of that, and only its
+   * timers and processes wait.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -923,10 +947,10 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), running: Clocked[] = []
     for (const node of there) for (const timer of node.timers) {
-      const now = node.cells[timer.cell] as Countdown
-      if (now) running.push(() => this.count(node, timer, now))
+      timer.found = node.cells[timer.cell] as Countdown
+      if (timer.found) running.push(timer)
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
@@ -952,11 +976,18 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const count of running) yield* count()
+        for (const timer of running) {
+          timer.turn = this.beat
+          if (timer.found!.due <= timeOf(timer.by)) yield* this.ring(timer)
+        }
         for (const node of there) {
           if (node.processes.length === 0) continue
-          const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
+          const started = timer?.now(), stands = stepOf(node) === 0
+          for (const { run, always } of node.processes) if (always) yield* within(node, () => run)
+          else if (!stands) yield* within(node, () => {
+            recallClock(node)
+            return run
+          })
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -972,15 +1003,24 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>): Run {
-    // One that was stopped, or started over since the tick began, is another countdown.
-    if (node.freed || node.cells[cell] !== now) return Effect.void
-    touch(node)
-    const left = now.left - 1
-    node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
-    return left > 0 ? Effect.void : within(node, () => {
-      recall(node, cell)
-      return run
+  /** Run what a countdown is for. In a fast tick that may be several times. */
+  private ring({ node, by, cell, run, found = null }: Clocked): Run {
+    let now = found
+    return Effect.whileLoop({
+      // One that was stopped, or started over since the tick began, is another countdown.
+      while: () => now !== null && !node.freed && node.cells[cell] === now && now.due <= timeOf(by),
+      body: () => {
+        const { due, every } = now!
+        touch(node)
+        // It goes on from when it was due and not from now, or a fast clock would lose time.
+        node.cells[cell] = now = every > 0 ? { since: due, due: due + every, every } : null
+        return within(node, () => {
+          recall(node, cell)
+          recallClock(by)
+          return run
+        })
+      },
+      step: () => {}
     })
   }
 

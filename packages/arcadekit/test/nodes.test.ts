@@ -450,9 +450,11 @@ it("says which functions a node had called when it fails", async () => {
 })
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
-  const Nosy = only("Nosy", () => Effect.asVoid(Player.all as Effect.Effect<unknown, never, never>))
-  const nosy = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Nosy))))
-  expect(String(nosy)).toContain("While a node is made, it cannot look at the rest of the game")
+  for (const question of [Player.all, Node.delta]) {
+    const Nosy = only("Nosy", () => Effect.asVoid(question as Effect.Effect<unknown, never, never>))
+    const nosy = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Nosy))))
+    expect(String(nosy)).toContain("While a node is made, it cannot look at the rest of the game")
+  }
 
   const Counter = only("Counter", Effect.fnUntraced(function*() {
     const count = yield* Node.state(0)

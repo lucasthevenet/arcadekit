@@ -22,11 +22,12 @@ import { TickFailed } from "../errors.js"
 import { isPress, isTold, level } from "../input.js"
 import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
+import { stepOf, whole } from "../node/clock.js"
 import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { acting } from "../said.js"
-import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { contextOf, type Kind, type Live, pathOf, type Page as Host, recallClock, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
@@ -263,8 +264,11 @@ export function page<E = never, R = never>(
         broken ??= { cause }
       }
     },
-    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
-      Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
+    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0 && stepOf(node) > 0), node =>
+      Effect.forEach(node.frames, frame => within(node, () => {
+        recallClock(node)
+        return frame(seconds * (stepOf(node) / whole))
+      }), { discard: true }), { discard: true })),
     frame(past) {
       const { modal } = route(tree, last, tree.spent, globals)
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }

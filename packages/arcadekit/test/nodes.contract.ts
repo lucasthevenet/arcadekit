@@ -289,3 +289,30 @@ class Late extends Node.Service<Late>()("Late", {
 }) {}
 // @ts-expect-error a box is made with its node, and not later
 Session.run(Node.simulation(Late))
+
+// The seconds of a tick change with the time scale of a node, so `make` cannot ask once and keep them.
+class Keeps extends Node.Service<Keeps>()("Keeps", {
+  make: Effect.gen(function*() {
+    const seconds = yield* Node.delta, age = yield* Node.state(0)
+    yield* Node.process(age.update(now => now + seconds))
+  })
+}) {}
+class Asks extends Node.Service<Asks>()("Asks", {
+  make: Effect.gen(function*() {
+    const age = yield* Node.state(0), scale = yield* Node.timeScale(0.5)
+    yield* Node.process(Effect.flatMap(Node.delta, seconds => age.update(now => now + seconds)))
+    yield* Node.connect(scale.over, () => scale.set(1))
+    // @ts-expect-error a hold ends by itself, and nobody else says so
+    void scale.over.emit
+    return { scale }
+  })
+}) {}
+Session.run(Node.simulation(Asks))
+Browser.run(Browser.node(Asks, h => h.main()), at) satisfies Runs
+// @ts-expect-error `make` has no tick
+Session.run(Node.simulation(Keeps))
+// @ts-expect-error nor has that of a page
+Browser.run(Browser.node(Keeps, h => h.main()), at) satisfies Runs
+class Rescales extends Node.Service<Rescales>()("Rescales", { make: () => Node.process(Node.timeScale(2)) }) {}
+// @ts-expect-error a scale is declared while the node is made, and set in a handler
+Session.run(Node.simulation(Rescales))

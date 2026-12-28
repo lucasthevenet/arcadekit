@@ -47,9 +47,10 @@ class Walker extends Node.Service<Walker>()("Walker", {
   })
 }) {}
 /** Everybody sees `reach` to both sides. */
-const landOf = (reach: number) => {
+const landOf = (reach: number, scale = 1) => {
   class Overworld extends Node.Service<Overworld>()("Overworld", {
     make: Effect.gen(function*() {
+      if (scale !== 1) yield* Node.timeScale(scale)
       const walkers = yield* Player.each("Walkers", Walker), visits = yield* Node.state(0)
       const sections = yield* Land.stream("Sections", Section, {
         around: Effect.flatMap(walkers.all, Effect.forEach(({ x }) => Effect.map(x, x => Bounds2.make(Vec2.make(x - reach, 5), Vec2.make(x + reach, 5))))),
@@ -157,6 +158,16 @@ describe("a game that streams a world", () => {
     waiting()
     story.tick(1300)
     expect([ids(), waiting()]).toEqual(["9", ""])
+  }))
+
+  it.effect("goes on in a world that stands still, and waits as long for an answer", () => Effect.gen(function*() {
+    const { story, ids, waiting, bring } = yield* alone(landOf(200, 0))
+    story.tick(600)
+    expect(waiting()).toBe("0123")
+    story.tick()
+    expect(waiting()).toBe("4567")
+    bring("4", "5")
+    expect([ids(), waiting()]).toEqual(["45", "89"])
   }))
 
   it.effect("drops a map when nobody is near its section any more, and takes it when somebody came back", () => Effect.gen(function*() {

@@ -11,6 +11,8 @@ const provided = "is that of the nodes below, also of those that join later, and
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
+const countdown = "internal/node/countdown.ts"
+const scale = "internal/node/scale.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
 const branches = "internal/node/branches.ts"
@@ -19,6 +21,13 @@ const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
+
+/** Where the timers of a tick run. */
+const ringing = `        for (const timer of running) {
+          timer.turn = this.beat
+          if (timer.found!.due <= timeOf(timer.by)) yield* this.ring(timer)
+        }
+`
 
 /** Titles that several rules name. */
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
@@ -54,12 +63,11 @@ const rules: readonly Sabotage[] = [
   ] },
   { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
     ["        yield* mail\n", ""],
-    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
+    [ringing, `        yield* mail\n${ringing}`]
   ] },
   { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const count of running) yield* count()\n", ""],
-    ["        for (const [name, { step }] of this.serving()) {",
-      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
+    [ringing, ""],
+    ["        for (const [name, { step }] of this.serving()) {", `${ringing}        for (const [name, { step }] of this.serving()) {`]
   ] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
@@ -168,11 +176,8 @@ const rules: readonly Sabotage[] = [
       "const kept = (node: Live) => node.children.filter(it => !it.freed)"]] },
   { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
     edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
-  { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
-    ["        for (const count of running) yield* count()\n",
-      "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
-      "          if (now) yield* this.count(node, timer, now)\n        }\n"]
-  ] },
+  { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: countdown,
+    edits: [["since = timeOf(by)\n", "since = timeOf(by) - (tree.beat ? stepOf(by) : 0)\n"]] },
   { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
     edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
   { rule: "a node that ended still hears", breaks: ends, file: tree, edits: [
@@ -186,16 +191,46 @@ const rules: readonly Sabotage[] = [
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
-    edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
-  { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
-    edits: [["    const left = ticksIn(tree, time)\n    return { left,",
-      "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
-  { rule: "a timer that starts again keeps the time it had", breaks: "moves when it starts again", file: "Node.ts",
+    edits: [["now = every > 0 ?", "now = every < 0 ?"]] },
+  { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: countdown,
+    edits: [["since = timeOf(by)\n", "since = 0 * timeOf(by)\n"]] },
+  { rule: "a timer that starts again keeps the time it had", breaks: "moves when it starts again", file: countdown,
     edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
-  { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: "Node.ts",
+  { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: countdown,
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
   { rule: "a timer may have no end", breaks: "needs an end", file: time,
     edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
+
+  // Time scales
+  { rule: "a change of the scale counts at once", breaks: "counts from the next tick for both", file: scale,
+    edits: [["rate, last: stepOf(at) }", "rate, last: rate }"]] },
+  { rule: "a change of the scale forgets what has passed", breaks: "goes on from where it was when the scale changes halfway", file: scale,
+    edits: [["at: timeOf(at), since: tree.tick, rate,", "at: tree.tick * rate, since: tree.tick, rate,"]] },
+  { rule: "a node that stands still goes on processing", breaks: "timers, processes and seconds go at 0 / 1", file: tree,
+    edits: [["stands = stepOf(node) === 0", "stands = stepOf(node) < 0"]] },
+  { rule: "a fast tick rings a timer once", breaks: "rings a timer once for each period", file: tree,
+    edits: [["        node.cells[cell] = now = every > 0 ? { since: due, due: due + every, every } : null\n",
+      "        node.cells[cell] = every > 0 ? { since: due, due: due + every, every } : null\n        now = null\n"]] },
+  { rule: "an interval goes on from the tick and not from when it was due", breaks: "timers, processes and seconds go at 3 / 1", file: tree,
+    edits: [["? { since: due, due: due + every, every }", "? { since: due, due: timeOf(by) + every, every }"]] },
+  { rule: "a hold counts by the clock of its own node", breaks: "goes back to what was set", file: scale,
+    edits: [["get clock() { return clock.around }", "get clock() { return clock }"]] },
+  { rule: "a hold tells its end when it is cut short", breaks: "ends without a word when the scale is set", file: scale,
+    edits: [["held.set(null), hold.stop, count]", "held.set(null), count]"]] },
+  { rule: "a later cause takes the place of an earlier one", breaks: "multiplies the causes of a node", file: scale,
+    edits: [["reduce((all, one) => all * one, 1)", "reduce((_, one) => one, 1)"]] },
+  { rule: "a scale ends the one above", breaks: "multiplies the causes of a node", file: scale,
+    edits: [["Math.round(rateOf(around) * factors", "Math.round(whole * factors"]] },
+  { rule: "a node that was added before the scale keeps the usual time", breaks: "does not matter where in `make` it is declared", file: scale,
+    edits: [["    at.children.forEach(take)\n", ""]] },
+  { rule: "a scale is any number", breaks: "is refused below 0, above 100", file: scale,
+    edits: [["if (scale >= 0 && scale <= most) return scale", "if (scale !== most + 1) return scale"]] },
+  { rule: "a timer says too early that a tick is over", breaks: "has this tick ahead until the timers have run", file: countdown,
+    edits: [["tree.beat && timer.turn !== tree.beat && now.since !== time ? stepOf(by) : 0", "tree.beat && now.since === -1 ? stepOf(by) : 0"]] },
+  { rule: "a clock is written although nothing changes", breaks: "is not written by time that passes", file: scale,
+    edits: [["rate !== lineOf(clock).rate\n", "rate !== -1\n"]] },
+  { rule: "`make` may keep the seconds of its tick", breaks: "refuses what a node could not repeat", file: "Node.ts",
+    edits: [["  const { dt } = rest(node)\n", "  const { dt } = node.tree\n"]] },
 
   // Members and what they do
   { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
@@ -388,7 +423,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
     edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
-    edits: [["left: Schema.Int.check(Schema.isGreaterThan(0))", "left: Schema.Int"]] },
+    edits: [["due > since || ", "due >= since || "]] },
   { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
     edits: [["decode && codec ? jsonOf(codec).decode(saved.props) : saved.props",
       "decode && codec ? jsonOf(codec).decode(saved.props) && saved.props : saved.props"]] },
@@ -548,6 +583,6 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

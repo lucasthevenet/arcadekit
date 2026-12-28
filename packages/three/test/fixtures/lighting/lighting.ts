@@ -4,8 +4,8 @@ import { Input, Node, Seat, Session } from "arcadekit"
 /** The mill turns on its own. */
 class Mill extends Node.Service<Mill>()("LanternHill", {
   make: Effect.fnUntraced(function*() {
-    const angle = yield* Node.state(0), dt = yield* Node.delta
-    yield* Node.process(angle.update(at => at + dt * .7))
+    const angle = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => angle.update(at => at + dt * .7)))
     return { angle: angle.get }
   })
 }) {}

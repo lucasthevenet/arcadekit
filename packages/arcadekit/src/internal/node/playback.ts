@@ -153,7 +153,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     Effect.andThen(cell.set({ at, since, over: true }), arrive(due, true))
   const begin: Run = Effect.suspend(() => length === 0 ? end(0, null, callsAt(0)) : arrive(callsAt(0), false))
 
-  node.processes.push(Effect.suspend(() => {
+  node.processes.push({ run: Effect.suspend(() => {
     turn = tree.beat
     recall(node, cell.at)
     const { at, since, over } = cursor()
@@ -167,7 +167,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
       ...callsAt(time), ...(loop && time === length ? callsAt(0) : [])
     ]
     return !loop && time === length ? end(length, tree.tick, due) : arrive(due, false)
-  }))
+  }) })
 
   const sample = ({ initial, segments }: Track, time: number) => {
     const at = segments.findIndex(it => it.end > time), next = segments[at]

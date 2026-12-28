@@ -77,6 +77,14 @@ const isMine = (owner: string | null) => owner === "0"
 class Toast extends Node.Service<Toast>()("Toast", {
   make: ({ mine = false }: { readonly mine?: boolean }) => Effect.map(Node.state(mine), mine => ({ mine: mine.get }))
 }) {}
+class Below extends Node.Service<Below>()("Below", {
+  make: Effect.gen(function*() {
+    const mine = yield* Node.state(false)
+    yield* Node.timeScale(2)
+    yield* Node.process(mine.set(true))
+    return { mine: mine.get }
+  })
+}) {}
 class Row extends Node.Service<Row>()("Row", { make: (row: Node.Reading<string>) => Effect.succeed({ row }) }) {}
 
 const Spark = Component.struct("Spark", { heat: Field.f32() }), Hot = Prefab.make("Hot", { spark: Spark })
@@ -141,6 +149,23 @@ const guesses: Record<string, Keep> = {
     const show = yield* Timeline.make({ play: Timeline.sequence(Timeline.wait("20 millis"), Timeline.call(mine.set(true))), autoplay: false })
     yield* Node.connect(taken, by => isMine(by) ? show.play : Effect.void)
     return mine.get
+  }),
+  "a process of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const mine = yield* Node.state(false), scale = yield* Node.timeScale(0)
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    yield* Node.process(mine.set(true))
+    return mine.get
+  }),
+  "a timer of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const mine = yield* Node.state(false), scale = yield* Node.timeScale(0)
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    yield* Node.after("10 millis", mine.set(true))
+    return mine.get
+  }),
+  "a node below one that it made faster": ({ taken }) => Effect.gen(function*() {
+    const scale = yield* Node.timeScale(0), below = yield* Below.add("Below")
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    return below.mine
   }),
   "a mode": ({ taken }) => Effect.gen(function*() {
     const phase = yield* Mode.make<{ Lost: void; Won: void }>()("Phase", "Lost", () => ({ Lost: Effect.void, Won: Effect.void }))
@@ -240,6 +265,13 @@ describe("what a page keeps of a prediction", () => {
       yield* Node.connect(taken, () => lost.set(true))
       yield* Node.connect(taken.confirmed, by => Effect.andThen(lost.set(by === "1"), settled.set(true)))
       return Effect.flatMap(settled.get, settled => settled ? lost.get : Effect.succeed(false))
+    }),
+    "a process of a node that a fact made faster": ({ taken }) => Effect.gen(function*() {
+      const lost = yield* Node.state(false), scale = yield* Node.timeScale(0)
+      yield* Node.connect(taken, () => scale.set(0.5))
+      yield* Node.connect(taken.confirmed, by => scale.set(by === "1" ? 1 : 0))
+      yield* Node.process(Effect.flatMap(Node.delta, seconds => lost.set(seconds > 0.01)))
+      return lost.get
     }),
     "a member that a fact added": ({ taken }) => Effect.gen(function*() {
       const toasts = yield* Node.group("Toasts", Toast)

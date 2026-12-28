@@ -6,7 +6,7 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import type { Kind, Live } from "../internal/node/tree.js"
+import { type Kind, type Live, Making } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
 import type { Bounds2 } from "../math/Bounds2.js"
 import type { Bounds3 } from "../math/Bounds3.js"
@@ -161,6 +161,7 @@ export function world<
   const Arrived = Message.authority(`${name}.Arrived`, props)
 
   const stream = (group: string, type: Kind, { around, props: more = () => ({}) }: Options) => Effect.gen(function*() {
+    const { processes, tree } = yield* Making
     const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, living) => {
       const idOf = (node: Live) => (node.props as { readonly id: string }).id
       return {
@@ -187,8 +188,9 @@ export function world<
       const given = more(id), own = Effect.isEffect(given) ? yield* given as Run<object> : given
       yield* nodes.add({ ...own, id, map })
     }))
-    yield* Node.process(Effect.gen(function*() {
-      const wanted = yield* near, tick = yield* Node.tick, wait = patience / (yield* Node.delta)
+    // A load takes its time, whatever time passes for this node.
+    processes.push({ always: true, run: Effect.gen(function*() {
+      const wanted = yield* near, { tick } = tree, wait = patience / tree.dt
       yield* nodes.free(id => !wanted.has(id))
       const here = yield* nodes.ids, before = yield* asked.get
       const waiting = before.filter(({ at }) => tick - at < wait), late = before.filter(({ id, at }) => tick - at >= wait && wanted.has(id))
@@ -199,7 +201,7 @@ export function world<
       if (next.length > 0 || waiting.length + late.length < before.length) {
         yield* asked.set([...waiting, ...late.filter(({ id }) => !next.includes(id)), ...next.map(id => ({ id, at: tick }))])
       }
-    }))
+    }) })
     return nodes.offers
   })
 

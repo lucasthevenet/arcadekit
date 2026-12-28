@@ -293,7 +293,7 @@ export const make = <Name extends string, R, R2 = never>(
       )
     })
     // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
-    node.processes.push((options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void>)
+    node.processes.push({ run: (options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void> })
     return {
       active,
       elapsed: Effect.map(cursor.get, now => now.elapsed * node.tree.dt),
