@@ -69,7 +69,10 @@ export interface Rigid<B, V, P, M> extends Touch {
   readonly definition: State<B>
   /** Add an impulse, which the next step applies. Only a dynamic body takes one. */
   readonly push: (impulse: Partial<M>) => Effect.Effect<void>
-  /** Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. */
+  /**
+   * Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. Under a `Node.timeScale` it
+   * goes as far as the time of its node does.
+   */
   readonly slide: (velocity: V, options?: SlideOptions<V>) => Effect.Effect<Slide<V>>
 }
 
@@ -78,7 +81,7 @@ export interface Area<P> extends Touch {
   readonly pose: State<P>
 }
 
-interface Row<B> {
+interface Row<B> extends Physics.Timed {
   readonly entity: Entity.Ref
   readonly body: B
   readonly pose: Record<string, number>
@@ -153,7 +156,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
           if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
           return {
-            entity: entityOf(refOf(node)), body: definition(), pose: at,
+            entity: entityOf(refOf(node)), body: definition(), pose: at, rate: node.time.step,
             velocity: { ...velocity ? node.cells[velocity.at] as M : still } as Record<string, number>,
             impulse: { ...impulse ? node.cells[impulse.at] as M : still } as Record<string, number>
           }
@@ -168,12 +171,13 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           touch(node)
           node.cells[at] = Object.freeze(value)
         }
-        rows.forEach(({ pose, velocity }, i) => {
+        rows.forEach(({ pose, velocity, impulse }, i) => {
           const node = nodes[i]!, part = partOf(node)!
           if (!part.velocity) return
           put(node, node.place!.cell!, posed(pose))
           put(node, part.velocity.at, velocity)
-          put(node, part.impulse!.at, still)
+          // The solver has cleared what it applied. A body that stands still keeps it for when it goes on.
+          put(node, part.impulse!.at, impulse)
         })
         return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
           const one = tree.byId.get(a.index), two = tree.byId.get(b.index)
@@ -244,11 +248,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
-          const motion = Option.getOrUndefined(frameOf(tree).moveCharacter(
-            entityOf(refOf(node)), scaled(wanted, tree.dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
+          const seconds = node.time.step * tree.dt
+          const motion = seconds === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
+            entityOf(refOf(node)), scaled(wanted, seconds), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
           ))
-          // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
-          const left = motion ? scaled(motion.movement, 1 / tree.dt) : scaled(wanted, 1)
+          // The solver meets a body on the tick after it joined. Until then nothing can be in its way, nor while it stands still.
+          const left = motion ? scaled(motion.movement, 1 / seconds) : scaled(wanted, 1)
           return Effect.as(velocity.update(now => ({ ...now, ...left })), {
             velocity: left, grounded: motion?.grounded ?? false,
             collisions: motion?.collisions.map(({ entity, ...hit }) => ({ ...hit, node: nodeRef(entity) })) ?? []

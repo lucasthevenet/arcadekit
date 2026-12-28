@@ -99,3 +99,51 @@ it("runs bodies in space, and goes on from a checkpoint the same way", () => Eff
   expect(bumps).toBeGreaterThan(0)
   expect(other.checkpoint()).toBe(story.checkpoint())
 }).pipe(Effect.provide(Rapier3D.layer))))
+
+it("moves bodies by the time of their node, and holds them still without a new touch", () => Effect.runPromise(Effect.gen(function*() {
+  const Hero = only("Hero", Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 5 })
+    yield* Node.process(body.slide({ x: 6, y: 0 }))
+    return Effect.map(body.pose.get, ({ x }) => x)
+  }))
+  const Crate = only("Crate", Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(Body.dynamic({ shape: Shape.box(1, 1), friction: 0 }), { x: 0, y: 0.5 })
+    const log = yield* Node.state<readonly string[]>([])
+    yield* Node.connect(body.entered, () => log.update(all => [...all, "in"]))
+    yield* Node.connect(body.exited, () => log.update(all => [...all, "out"]))
+    return { x: Effect.map(body.pose.get, ({ x }) => x), log: log.get, kick: body.push({ x: 2 }) }
+  }))
+  const Game = Node.simulation(only("Stage", Effect.fnUntraced(function*() {
+    const speed = yield* Node.state(1)
+    yield* Wall.add("Floor", { x: 0, y: -0.5, w: 100, h: 1 })
+    const [hero, crate] = yield* Node.box("World", Node.timeScale(speed.get),
+      Effect.all([Hero.add("Hero"), Crate.add("Crate")]))
+    // Half speed from tick 61, a stop from 121 to 180 with a kick in it, then full speed.
+    yield* Node.after("1 second", speed.set(0.5))
+    yield* Node.after("2 seconds", speed.set(0))
+    yield* Node.after("2500 millis", crate.kick)
+    yield* Node.after("3 seconds", speed.set(1))
+    return { hero, x: crate.x, log: crate.log }
+  })))
+  const story = yield* Story.simulate(Game), other = yield* Story.simulate(Game)
+  const read = () => story.read(stage => Effect.all(stage))
+  story.tick(60)
+  const { hero: full } = read()
+  expect(full).toBeCloseTo(6, 1)
+  story.tick(60)
+  const slowed = read()
+  expect(slowed.hero - full).toBeCloseTo(3, 1)
+  story.tick(60)
+  // The kick waits, and the hero does not go on with the speed it had.
+  expect(read()).toEqual(slowed)
+  story.tick(60)
+  expect(read().hero - slowed.hero).toBeCloseTo(6, 1)
+  // It leaves at 2 a second, and a friction of 0.25 with the floor stops it.
+  expect(read().x).toBeCloseTo(2 ** 2 / (2 * 0.25 * 9.81), 1)
+  expect(read().log).toEqual(["in"])
+
+  other.tick(150)
+  other.restore(other.checkpoint())
+  other.tick(90)
+  expect(JSON.stringify(other.checkpoint())).toBe(JSON.stringify(story.checkpoint()))
+}).pipe(Effect.provide(Rapier2D.layer))))
