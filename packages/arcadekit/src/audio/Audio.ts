@@ -195,7 +195,7 @@ export const point3D = (reach: Reach<Node3D.At> = {}): Point => pointOf(Node3D.s
  * @category Places
  * @since 1.0.0-alpha.3
  */
-export const ears2D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> = hearing(Node2D.space)
+export const ears2D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> = hearing(Node2D.space, "Audio.ears2D")
 /**
  * Hear space from this node and not from its camera, such as from a driver. The ears turn with the node, and look along -z
  * of it as a camera does.
@@ -203,7 +203,7 @@ export const ears2D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixe
  * @category Places
  * @since 1.0.0-alpha.3
  */
-export const ears3D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> = hearing(Node3D.space)
+export const ears3D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> = hearing(Node3D.space, "Audio.ears3D")
 
 /** Where a sound comes from: a place in a picture, or two sides without one. */
 type Side<Pan> =

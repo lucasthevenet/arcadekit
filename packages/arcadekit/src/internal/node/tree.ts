@@ -353,6 +353,13 @@ export class Current extends Context.Service<Current, Live>()("arcadekit/Node/Cu
 /** Present while `make` runs. State, children and handlers can only be declared there. */
 export class Making extends Context.Service<Making, Live>()("arcadekit/Node/Making") {}
 
+/** The node that is made. Without one, `call` says where it belongs. */
+export const making = (call: string): Effect.Effect<Live, never, Making> => Effect.map(Effect.serviceOption(Making), node => {
+  if (Option.isSome(node)) return node.value
+  throw new TypeError(`${call} works only in the \`make\` of a node, and not in a handler or in what a group does for each member. ` +
+    "For a member, call it in the `make` of its class")
+}) as Effect.Effect<Live, never, Making>
+
 /** Where the children go that are added while `make` runs: to the node that is made, or into a box that it fills. */
 export class Into extends Context.Service<Into, Live>()("arcadekit/Node/Into") {}
 
@@ -722,7 +729,7 @@ export class Tree {
       if (parent) {
         parent.children.push(node)
         if (parent.shape) touch(parent)
-      }
+      } else this.root = node
       this.byId.set(node.id, node)
       this.order = undefined
       this.making++
@@ -1118,7 +1125,7 @@ export class Tree {
     const codec = kind?.props
     const props = decode && codec ? jsonOf(codec).decode(saved.props) : saved.props
     const made = parent ? parent.join!(props, saved.owner && Object.freeze(saved.owner))
-      : Effect.tap(this.mount(kind!, saved.name, props, undefined), root => Effect.sync(() => { this.root = root }))
+      : this.mount(kind!, saved.name, props, undefined)
     return Effect.map(made, node => {
       if (!decode && !this.fits(node, saved)) throw new TypeError(`${pathOf(node)} is made in another way than it was`)
       this.put(node, saved, decode)
@@ -1246,7 +1253,7 @@ export function opened(
   kind: Kind, props: unknown, services: Context.Context<never>, options: Start
 ): Tree {
   const tree = new Tree(services, options)
-  tree.root = tree.now(tree.mount(kind, kind.key, props, undefined))
+  tree.now(tree.mount(kind, kind.key, props, undefined))
   return tree
 }
 

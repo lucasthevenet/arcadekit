@@ -183,7 +183,7 @@ export function page<E = never, R = never>(
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
-  tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
+  tree.now(tree.mount(kind, "Page", props, undefined))
   const root = tree.root.children[0]!
   const bindings = tree.root.shape!.of as Every
 

@@ -1,6 +1,6 @@
 /** How a sound with a place is heard: how much of it is left at the ears of its picture, and from which side it comes. */
 import * as Effect from "effect/Effect"
-import { type Live, Making, pageOf, type Run, type Space, within } from "../node/tree.js"
+import { type Live, type Making, making, pageOf, type Run, type Space, within } from "../node/tree.js"
 import type { OnPage } from "../../Node.js"
 import * as Node2D from "../../Node2D.js"
 import { cameraIn, partOf, pictureOf } from "../page/cameras.js"
@@ -30,8 +30,8 @@ export function reaching({ space, near, far, at }: Point, spot: Spot | undefined
 }
 
 /** Hear a space from the node that is being made. */
-export const hearing = (space: Space<any>): Effect.Effect<void, never, Making | OnPage | Mixer> => Effect.gen(function*() {
-  const { ears } = yield* Mixer, node: Live = yield* Making
+export const hearing = (space: Space<any>, call: string): Effect.Effect<void, never, Making | OnPage | Mixer> => Effect.gen(function*() {
+  const { ears } = yield* Mixer, node = yield* making(call)
   pageOf(node)
   ears.set(node, space)
   node.undo.push(() => ears.delete(node))
