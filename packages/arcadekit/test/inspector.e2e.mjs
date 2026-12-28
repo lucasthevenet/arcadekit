@@ -278,6 +278,41 @@ test("scrub and export a recorded game", async ({ browser }) => {
   await dispose()
 })
 
+test("two panels on one page, of which one goes back and the other stays live", async ({ browser }) => {
+  const { page, advance, dispose } = await setup(browser, "rink")
+  const drawn = () => page.evaluate(() => [game.pixel(158), game.pixel(180)])
+  await advance(0)
+  await page.locator("[data-arcadekit-surface]").focus()
+  await page.keyboard.down("ArrowRight")
+  await page.evaluate(() => game.remount())
+  await advance(70)
+  await advance(120)
+  const [one, other] = [0, 1].map(n => page.locator("iframe[title='Arcadekit inspector']").nth(n).contentFrame())
+  for (const ui of [one, other]) {
+    await ui.locator("#launcher").click()
+    await ui.getByText("Tick 8", { exact: true }).waitFor()
+  }
+  await one.locator("#pause").click()
+  await advance(2000)
+  assert.deepEqual(await drawn(), [0, 255])
+  await one.locator("#cursor").evaluate(slider => {
+    slider.value = "3"
+    slider.dispatchEvent(new Event("input"))
+  })
+  // Longer than the other panel takes to refresh.
+  await page.waitForTimeout(250)
+  await advance(3000)
+  assert.deepEqual(await drawn(), [255, 0])
+  assert.equal(await other.locator("#tick").innerText(), "Tick 8")
+
+  // Both have the same clock, so either of them starts the game again.
+  await other.locator("#pause").click()
+  await advance(4000)
+  await advance(4017)
+  assert.ok((await page.evaluate(() => game.state()))[0] > 8)
+  await dispose()
+})
+
 test("show whose branch a node is in", async ({ browser }) => {
   const { ui, tick, dispose } = await setup(browser, "track")
   await tick(1)

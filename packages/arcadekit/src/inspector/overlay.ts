@@ -60,6 +60,8 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   let error = ""
   let rendered = -1
   let opened: Opened | undefined
+  /** Whether the page draws an earlier tick because this panel asked it to. */
+  let rewound = false
 
   /** The entry the panel shows. While it follows live, that is whatever the tracker has settled by now. */
   function current(): Entry | undefined {
@@ -188,11 +190,15 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     el("count").textContent = String(count)
   }
 
-  /** Stop the game on the tick the panel holds and draw its sessions there. An opened file leaves the game alone. */
+  /**
+   * Stop the game on the tick the panel holds and draw its sessions there. An opened file leaves the game alone, and so
+   * does a panel that follows live, because another tool may have stopped it on a tick of its own.
+   */
   function rewind() {
     const browsing = held && opened === undefined
-    if (live === undefined || !(browsing || live.clock.paused)) return
+    if (live === undefined || !(browsing || rewound)) return
     const past = browsing && tick < tracked.latest ? current()?.commits : undefined
+    rewound = past !== undefined
     try {
       live.clock.pause(past)
     } catch {
@@ -237,6 +243,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   function resume() {
     held = false
     opened = undefined
+    rewound = false
     error = ""
     live?.clock.resume()
     view.reset()

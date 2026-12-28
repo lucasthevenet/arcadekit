@@ -70,7 +70,7 @@ export async function rink() {
       return end.checkpoint === match().checkpoint()
     })),
     remount: async () => {
-      replacement = (await inspect(scope)).inspector
+      replacement = (await inspect(scope, { position: "TopLeft" })).inspector
       await inside(replacement.watch(game))
     },
     replacement: () => Effect.runPromise(replacement.profile)
