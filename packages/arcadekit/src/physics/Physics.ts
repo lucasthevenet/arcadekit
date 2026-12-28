@@ -76,6 +76,14 @@ export interface Frame<V, P, S> extends Queries<V, P, S> {
   readonly contacts: readonly Contact[]
 }
 
+/**
+ * How many ticks go by for a body in one tick of its world. Without it that is 1. Its velocity and its impulse come in the
+ * time of the world already, so what is left for a solver is gravity, damping, and that a body at 0 is held where it is.
+ */
+export interface Paced {
+  readonly pace?: number
+}
+
 /** One entity in a solver: the body it was built from and the handles the solver gave it. */
 export interface Link<B> {
   readonly entity: Entity.Ref
