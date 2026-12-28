@@ -25,7 +25,7 @@ import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type 
 import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
-import { overheard, registered } from "../internal/sources.js"
+import { type Controls, overheard, registered } from "../internal/sources.js"
 import { join, type Watchers } from "../internal/watchers.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
@@ -346,6 +346,8 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
   readonly read: <A>(what: (page: Shape) => A | Effect.Effect<A, never, any>) => A
   /** Stop, step and resume the clock, and watch what each display frame cost. */
   readonly clock: Clock
+  /** Hold actions and send messages for the seats of the page, as a tool that plays does. */
+  readonly controls: Controls
   /** One beat: sample the devices, run the page, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
@@ -521,11 +523,15 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         return join(watchers, listener)
       }
     }
-    yield* registered({ page, clock }, view.name)
+    const controls: Controls = {
+      seats: input.seats.length, actions, hold: seats.hold, tell: (seat, message) => page.act(message, String(seat))
+    }
+    yield* registered({ page, clock, controls }, view.name)
     return {
       page,
       read: page.read,
       clock,
+      controls,
       tick,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {

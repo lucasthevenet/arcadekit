@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream"
 import * as Tool from "effect/ai/Tool"
 import { type Answers, ask } from "./answers.js"
 import type { Json } from "./json.js"
-import { handlers, Tools } from "./tools.js"
+import { handlers, pageTools } from "./tools.js"
 
 interface ModelContext {
   readonly registerTool: (tool: {
@@ -30,12 +30,13 @@ export function modelContext(doc: Document | undefined): ModelContext | undefine
   return typeof modelContext?.registerTool === "function" ? modelContext : undefined
 }
 
-/** Offer every tool until the scope closes. */
-export const offer = (to: ModelContext, answers: Answers): Effect.Effect<void, never, Scope.Scope> => Effect.gen(function*() {
-  const kit = yield* Tools.pipe(Effect.provide(handlers(Tools, (tool, params) => ask(answers, tool, params))))
+/** Offer the tools until the scope closes, and with `input` those that play too. */
+export const offer = (to: ModelContext, answers: Answers, input: boolean): Effect.Effect<void, never, Scope.Scope> => Effect.gen(function*() {
+  const tools = pageTools(input)
+  const kit = yield* tools.pipe(Effect.provide(handlers(tools, (tool, params) => ask(answers, tool, params))))
   const run = Effect.runPromiseExitWith(yield* Effect.context<never>()), closed = yield* Effect.abortSignal
   /** A browser may answer at once or later, and one that refuses a tool still has the others. */
-  const register = async (tool: (typeof Tools.tools)[keyof typeof Tools.tools]) => to.registerTool({
+  const register = async (tool: (typeof kit.tools)[keyof typeof kit.tools]) => to.registerTool({
     name: "arcadekit_" + tool.name,
     description: Tool.getDescription(tool) ?? "",
     inputSchema: Tool.getJsonSchema(tool),

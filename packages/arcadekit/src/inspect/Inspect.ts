@@ -19,7 +19,7 @@ import type { Page, Simulation } from "../internal/sources.js"
 import type { Inspection } from "../internal/world.js"
 import { decode, over, type Recording } from "../replay/recording.js"
 
-export { type Held, type Host, install, type Leave, type Page, type Simulation, type Source, Sources } from "../internal/sources.js"
+export { type Controls, type Held, type Host, install, type Leave, type Page, type Simulation, type Source, Sources } from "../internal/sources.js"
 export type { Probe, SystemClock } from "../internal/kernel/records.js"
 export type { Cell, Inside, Inspected, Metrics } from "../internal/node/look.js"
 export type { Geometry, Inspection } from "../internal/world.js"

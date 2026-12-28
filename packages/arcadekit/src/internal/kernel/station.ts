@@ -4,11 +4,12 @@
  * The browser host puts real devices in front of these; a story drives them directly. Both see the same frames,
  * which is why a story that taps a physical button exercises the routing a player would.
  */
-import type { Binding } from "../../input/actions.js"
+import type { Action, Binding, LevelOf } from "../../input/actions.js"
 import { key as keyOf, pad as padOf, padAxis, sourcesOf } from "../../input/actions.js"
 import { type Frame, neutral } from "../../input/frame.js"
 import type { Waiting } from "../../input/rebinding.js"
-import { type Sampler, sampler } from "../../input/sampler.js"
+import { type Hold, type Sampler, sampler } from "../../input/sampler.js"
+import { beside } from "../input.js"
 import { partsOf } from "../parts.js"
 import type { Exchangeable } from "../../input/slots.js"
 import type { GamepadState } from "../../input/Devices.js"
@@ -19,6 +20,8 @@ export interface Stations {
   readonly seats: readonly Sampler[]
   /** Raw frames for one host tick. A seat waiting for a binding is mute. */
   readonly frames: (pads?: Parameters<Sampler["sample"]>[0]) => Record<string, Frame>
+  /** Hold an action for a tool. It stays held when the window loses the focus, which lets go of what the devices hold. */
+  readonly hold: <const A extends Action>(seat: number, action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
   /** Tell every sampler when a rebind changed what it reads. */
   readonly refresh: () => void
   /** Hand what a seat just used to it: an answer while it listens, nothing otherwise. Says whether it listened. */
@@ -80,6 +83,8 @@ export function stations({ listening, changed, answer }: Bound, { actions, defau
   /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
   const answered = new Set<number>()
   const seats = places.map((place, seat) => sampler({ ...place, seat, bindings }))
+  /** What tools hold, by seat. No device drives these, and a page that no tool plays has none. */
+  const tools = new Map<number, Sampler>()
 
   const points = () => own.flatMap(action => {
     const buttons = seats.flatMap((_, seat) => sourcesOf(defaults, action, seat, bindings)).flatMap(it => it._tag === "PointerDown" ? [it.button] : [])
@@ -99,10 +104,17 @@ export function stations({ listening, changed, answer }: Bound, { actions, defau
       const waiting = listening()
       const frames: Record<string, Frame> = {}
       for (const [seat, station] of seats.entries()) {
-        const frame = station.sample(pads)
+        const own = station.sample(pads), tool = tools.get(seat)
+        const frame = tool ? beside(own, tool.sample()) : own
         frames[String(seat)] = answered.delete(seat) || waiting?.seat === seat ? neutral : frame
       }
       return frames
+    },
+    hold(seat, action, value) {
+      if (!places[seat]) throw new RangeError(`There is no seat ${seat} at this machine, which has ${places.length}`)
+      const tool = tools.get(seat) ?? sampler({ controls: [{ actions, bindings: [] }], seat })
+      tools.set(seat, tool)
+      return tool.hold(action, value)
     },
     refresh() {
       const now = changed()

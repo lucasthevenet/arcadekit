@@ -11,6 +11,9 @@ import type * as Logger from "effect/Logger"
 import { CurrentLoggers } from "effect/References"
 import type * as Scope from "effect/Scope"
 import type { Clock } from "../browser/Browser.js"
+import type { Action, LevelOf } from "../input/actions.js"
+import type { Hold } from "../input/sampler.js"
+import type { FromPlayer, Sent } from "../Message.js"
 import type { Recording } from "../replay/recording.js"
 import type { Program } from "./kernel/program.js"
 import type { Link, Probe, State, SystemClock } from "./kernel/records.js"
@@ -34,6 +37,8 @@ export interface Held {
   readonly link: Link
   /** Nothing while the room is silent, and nothing for a match that another machine runs. */
   readonly running: Simulation | undefined
+  /** The messages that it takes from a player, by tag. */
+  readonly accepts: ReadonlyMap<string, FromPlayer>
 }
 
 /** One running page: a tree of nodes that belongs to this machine and keeps no past, and the sessions in it. */
@@ -47,10 +52,28 @@ export interface Page {
   readonly watch: (timer: () => SystemClock | undefined) => () => void
 }
 
-/** A mounted page and the clock it runs on. `Browser.attach` answers with one. */
+/**
+ * What a tool does in the place of a person at this machine. It joins what the devices do before a node hears any of it, so
+ * it is routed, recorded and rolled back like a key.
+ */
+export interface Controls {
+  readonly seats: number
+  /** Every action that the layers of the page have. */
+  readonly actions: readonly Action[]
+  /**
+   * Hold an action from the next tick on, until `end`. It stays held when the window loses the focus. Several calls between
+   * two ticks are of the same tick.
+   */
+  readonly hold: <const A extends Action>(seat: number, action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
+  /** Send a message with the next tick, to each match that accepts it. */
+  readonly tell: (seat: number, message: Sent) => void
+}
+
+/** A mounted page, the clock it runs on and its controls. `Browser.attach` answers with one. */
 export interface Host {
   readonly page: Page
   readonly clock: Clock
+  readonly controls: Controls
 }
 
 /**

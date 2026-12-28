@@ -17,6 +17,7 @@
  * | `pause`, `step`, `resume` | stop the clock of a page, run some ticks, and let it run on |
  * | `wait` | let a game run until a tick, a log or an event |
  * | `save_file` | write a checkpoint, a recording or a profile to a file |
+ * | `list_actions`, `play` | with `input: true`, what a person can do, and doing it for exact ticks |
  */
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer"
 import * as Effect from "effect/Effect"
@@ -30,7 +31,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Socket from "effect/socket/Socket"
 import { createServer } from "node:http"
 import type { File } from "../agent/answers.js"
-import { handlers, instructions, ServerTools } from "../agent/tools.js"
+import { handlers, instructions, serverTools } from "../agent/tools.js"
 import { decodeToServer, defaultPort as port, encodeCall, urlOf } from "../agent/wire.js"
 import { save } from "./files.js"
 import { type Programs, programs } from "./programs.js"
@@ -49,6 +50,8 @@ export interface Options {
   readonly port?: number
   /** How many programs to keep the logs of after they closed. Defaults to 5. A page that is loaded anew is another one. */
   readonly keep?: number
+  /** Let an agent play: hold actions and send messages as a person does. Defaults to false. */
+  readonly input?: boolean
 }
 
 /**
@@ -86,10 +89,10 @@ const links = (all: Programs) => HttpRouter.add("GET", "/link", Effect.gen(funct
   return HttpServerResponse.empty()
 }).pipe(Effect.scoped))
 
-const mcp = (all: Programs) => McpServer.layerHttp({
-  name: "arcadekit-devtools", version: "1.0.0", instructions, path: "/mcp",
+const mcp = (all: Programs, input: boolean, tools = serverTools(input)) => McpServer.layerHttp({
+  name: "arcadekit-devtools", version: "1.0.0", instructions: instructions(input), path: "/mcp",
   protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
-  registrations: McpServer.toolkit(ServerTools).pipe(Layer.provide(handlers(ServerTools, (tool, params) =>
+  registrations: McpServer.toolkit(tools).pipe(Layer.provide(handlers(tools, (tool, params) =>
     tool === "save_file" ? Effect.flatMap(all.ask("file", params), file => save(file as unknown as File)) : all.ask(tool, params))))
 }).pipe(Layer.orDie)
 
@@ -114,7 +117,7 @@ const mcp = (all: Programs) => McpServer.layerHttp({
  */
 export const layer = (options: Options = {}): Layer.Layer<never, HttpServerError.ServeError> => Layer.suspend(() => {
   const all = programs(options.keep ?? 5)
-  return HttpRouter.serve(Layer.mergeAll(links(all), mcp(all)), { disableLogger: true, disableListenLog: true }).pipe(
+  return HttpRouter.serve(Layer.mergeAll(links(all), mcp(all, options.input ?? false)), { disableLogger: true, disableListenLog: true }).pipe(
     Layer.provide(NodeHttpServer.layer(createServer, { port: options.port ?? defaultPort, host: "127.0.0.1" }))
   )
 })

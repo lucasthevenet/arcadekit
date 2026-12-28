@@ -108,22 +108,54 @@ export const Tools = Toolkit.make(
     }))
 )
 
+/** Where an action is held: a number for an axis, true for a button that is down, and both ends of a vector. */
+const Level = Schema.Union([Schema.Boolean, Schema.Finite, Schema.Struct({ x: Schema.Finite, y: Schema.Finite })])
+
+/** To play is to do what a person does, so an agent gets these two only when the options say `input: true`. */
+export const PlayTools = Toolkit.make(
+  reads(make("list_actions",
+    "Lists what a person can do in a game: the actions of the page, such as an axis to steer or a button to jump, and the " +
+    "messages that each match takes, with the JSON Schema of their data. Ask for it before play.", { game })),
+  moves(make("play",
+    "Plays a game: runs `steps` one after the other, each for an exact number of ticks. A step says everything that is held " +
+    "during it, and what it leaves out is let go. The game hears it like a key, so a recording has it too. A paused game " +
+    "runs these ticks and stands still again, which gives you time to look. A game that runs goes on running. To see what " +
+    "came of it, ask list_activity `from` the tick in the answer.", {
+      game,
+      seat: optional(Schema.Int, "Which seat of this machine plays. 0 by default."),
+      steps: Schema.Array(Schema.Struct({
+        ticks: optional(whole(1, 600), "How many ticks this step takes. 1 by default, which is a tap of a button."),
+        hold: optional(Schema.Record(Schema.String, Level),
+          "By action id: true for a button, -1 to 1 for an axis, {\"x\", \"y\"} for a vector. A button that the step before held " +
+          "too is one long press. To press it again, put a step without it between them."),
+        send: optional(Schema.Array(Schema.Struct({ message: Schema.String, data: Schema.optionalKey(Schema.Json) })),
+          "Messages to send in the first tick of this step, by name, with the data that list_actions describes.")
+      })).annotate({ description: "At most 100 steps, and 600 ticks in all." })
+    }))
+)
+
 /** The server can also write a file. A page cannot. */
-export const ServerTools = Toolkit.merge(Tools, Toolkit.make(moves(make("save_file",
+const FileTools = Toolkit.make(moves(make("save_file",
   "Writes a checkpoint, a recording or a profile to a new file and returns its path. A checkpoint resumes a session, and a " +
   "recording replays in a test. A match has a recording only when it was started with `record: true`.", {
     game, match: only, tick,
     kind: Schema.Literals(["checkpoint", "recording", "profile"])
-  }))))
+  })))
 
-export type Name = keyof typeof Tools.tools
-export type Params<K extends keyof typeof ServerTools.tools> = Tool.Parameters<(typeof ServerTools.tools)[K]>
+const inPage = Toolkit.merge(Tools, PlayTools), inServer = Toolkit.merge(inPage, FileTools)
+export type Name = keyof typeof inPage.tools
+export type Params<K extends keyof typeof inServer.tools> = Tool.Parameters<(typeof inServer.tools)[K]>
 
-export const instructions =
+/** The tools of a page, and those of a server. The types always have the two that play, and only `input` adds them. */
+export const pageTools = (input: boolean) => input ? inPage : Tools as unknown as typeof inPage
+export const serverTools = (input: boolean) => input ? inServer : Toolkit.merge(Tools, FileTools) as unknown as typeof inServer
+
+export const instructions = (input: boolean): string =>
   "Reads and pauses a running Arcadekit game in development. Start with list_games. read_logs, list_activity and " +
   "get_profile tell what happened; list_nodes, get_node, diff_nodes and query_world tell what the game holds, now or at a " +
   "tick that is still kept. pause and step stop the clock to look closer, and wait lets the game run until something " +
-  "happens. Call resume when you are done, because a person may be playing."
+  "happens. " + (input ? "To play yourself, pause the game, ask list_actions what it takes, and give play some steps. " : "") +
+  "Call resume when you are done, because a person may be playing."
 
 /** Answer every tool of a kit in one way. */
 export const handlers = <T extends Record<string, Tool.Any>>(

@@ -3,16 +3,22 @@
  * nobody asks about pays nothing for them.
  */
 import * as Effect from "effect/Effect"
-import type { Session } from "arcadekit"
+import * as Schema from "effect/Schema"
+import type { Input, Message, Session } from "arcadekit"
 import { Inspect } from "arcadekit/inspect"
 import { Replay } from "arcadekit/replay"
 import type { Game, Games, Kept } from "../games.js"
 import type { Log } from "../logs.js"
-import { hostOf, sessionsOf, type Simulation, tickOf } from "../source.js"
+import { type Host, hostOf, sessionsOf, type Simulation, tickOf } from "../source.js"
 import type { Entry } from "../tracking.js"
 import { at as inside, changes, compact, fit, type Json, type Path, plain, room } from "./json.js"
 import { fits, read as readRows, rowOf, says } from "./rows.js"
 import { type Name, type Params, ToolError } from "./tools.js"
+
+type Action = Input.Action
+type Level = Parameters<Input.Hold["move"]>[0]
+/** Where an agent asks to have an action. */
+type Asked = NonNullable<Params<"play">["steps"][number]["hold"]>[string]
 
 const no = (message: string) => new ToolError({ message })
 /** An entry beside other things. Its id is left out, because the server numbers entries in its own way. */
@@ -40,6 +46,75 @@ interface Part {
 export interface File {
   readonly name: string
   readonly text: string
+}
+
+/** What changes before a tick: everything that is held from then on, and the messages that go out with it. */
+interface Step {
+  readonly held: ReadonlyMap<Action, Level>
+  readonly sent: readonly Message.Sent[]
+}
+
+/** The data of a message as a JSON Schema, without the tag, which `play` has as the name of the message. */
+function dataOf(message: Message.FromPlayer): Json {
+  const { _tag, ...fields } = (message as unknown as { readonly fields: Schema.Struct.Fields }).fields
+  const { definitions, schema } = Schema.toJsonSchemaDocument(Schema.Struct(fields), { onExcessProperty: "error" })
+  return plain({ schema, ...(Object.keys(definitions).length > 0 && { definitions }) })
+}
+
+/** Where an agent wants an action, or why it cannot be there. Nothing is held for a button that is up. */
+function levelOf({ control, id }: Action, value: Asked): Level | undefined {
+  const within = (n: number) => {
+    if (Math.abs(n) > 1) throw no(`${id} goes from -1 to 1, and not to ${n}.`)
+    return n
+  }
+  switch (control._tag) {
+    case "Button":
+      if (typeof value !== "boolean") throw no(`${id} is a button. Hold it with true.`)
+      return value ? 1 : undefined
+    case "Axis":
+      if (typeof value !== "number") throw no(`${id} is an axis. Hold it at a number from -1 to 1.`)
+      return within(value)
+    case "Vector":
+      if (typeof value !== "object") throw no(`${id} is a vector. Hold it at {"x", "y"}, each from -1 to 1.`)
+      return { x: within(value.x), y: within(value.y) }
+    default: {
+      const never: never = control
+      throw no(`${id} is of a kind that these tools do not know: ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+/** The steps by the tick before which each starts. All of it is checked here, so a mistake in the last one moves nothing. */
+function planned({ controls, page }: Host, seat: number, steps: Params<"play">["steps"]) {
+  if (seat < 0 || seat >= controls.seats) throw no(`There is no seat ${seat}. The page has ${controls.seats}, and the first is 0.`)
+  if (steps.length === 0 || steps.length > 100) throw no("Give 1 to 100 `steps`.")
+  const actions = new Map(controls.actions.map(action => [action.id, action]))
+  const messages = new Map([...page.sessions.values()].flatMap(({ accepts }) => [...accepts]))
+  const plan = new Map<number, Step>()
+  let ticks = 0
+  for (const { hold = {}, send = [], ticks: lasts = 1 } of steps) {
+    const held = new Map<Action, Level>()
+    for (const [id, value] of Object.entries(hold)) {
+      const action = actions.get(id)
+      if (!action) throw no(`There is no action ${JSON.stringify(id)}. ${actions.size ? "There is " + quoted(actions.keys()) + "." : "The page has none."}`)
+      const level = levelOf(action, value)
+      if (level !== undefined) held.set(action, level)
+    }
+    const sent = send.map(({ data, message: tag }) => {
+      const message = messages.get(tag)
+      if (!message) throw no(`No match takes a message ${JSON.stringify(tag)}. ${messages.size ? "There is " + quoted(messages.keys()) + "." : "They take none."}`)
+      try {
+        return Schema.decodeUnknownSync(Schema.toCodecJson(message), { onExcessProperty: "error" })(
+          { ...data as object | undefined, _tag: tag }) as Message.Sent
+      } catch (cause) {
+        throw no(`The data does not fit ${tag}: ${(cause as Error).message}`)
+      }
+    })
+    plan.set(ticks, { held, sent })
+    ticks += lasts
+  }
+  if (ticks > 600) throw no(`These steps take ${ticks} ticks, and one call plays 600 at most.`)
+  return { plan, ticks }
 }
 
 /** What the server asks for beside the tools. */
@@ -173,8 +248,30 @@ export function answers(games: Games, hidden: () => boolean): Answers {
     return kept
   }
   const awake = () => { if (hidden()) throw no("The tab of the game is hidden, and a hidden page runs no ticks. Bring it to the front.") }
+  /** Wait until all of these ticks have run, or the page runs no more of them. It fails when the game ends first. */
+  const until = (game: Game, ticks: number, ran: () => number) => Effect.gen(function*() {
+    const begun = Date.now()
+    let last = 0, moved = begun
+    while (last < ticks && !game.over && Date.now() - moved < stall && Date.now() - begun < longest) {
+      yield* Effect.sleep(10)
+      const now = ran()
+      if (now > last) moved = Date.now()
+      last = now
+    }
+    // It fails with how the game ended.
+    if (game.over) yield* read(() => clockOf(game))
+    return last
+  })
   const online = ({ source }: Game) => [...hostOf(source)?.page.sessions.values() ?? []].some(({ link }) => link.room !== null)
     ? "Other machines play a match of this page, and go on without this one." : undefined
+
+  /** The page of a game that somebody can play. */
+  function playable(game: Game): Host {
+    const host = hostOf(game.source)
+    if (!host) throw no("Nobody sits at this game, because no page runs it. Play on the page of a player who joined it.")
+    clockOf(game)
+    return host
+  }
 
   return {
     list_games: () => read(() => [...games.all, ...games.over].map(summary)),
@@ -332,16 +429,8 @@ export function answers(games: Games, hidden: () => boolean): Answers {
         kept.cursor.run("agent", ticks)
         return { game, kept, start }
       })
-      const { tracked } = kept, begun = Date.now()
-      let ran = 0, moved = begun
-      while (ran < ticks && !game.over && Date.now() - moved < stall && Date.now() - begun < longest) {
-        yield* Effect.sleep(10)
-        const now = Math.max(0, tracked.latest - Math.max(start, 0))
-        if (now > ran) moved = Date.now()
-        ran = now
-      }
-      // It fails with how the game ended.
-      if (game.over) yield* read(() => clockOf(game))
+      const { tracked } = kept
+      const ran = yield* until(game, ticks, () => Math.max(0, tracked.latest - Math.max(start, 0)))
       return compact({
         game: game.name, paused: true, ran, tick: tracked.latest,
         note: ran < ticks ? `The page ran only ${ran} of ${ticks} ticks in time. The rest may still run.` : online(game)
@@ -387,6 +476,67 @@ export function answers(games: Games, hidden: () => boolean): Answers {
         game: game.name, met: found !== undefined, tick: game.over?.tick ?? keptOf(game).tracked.latest, found,
         ended: game.over && compact({ tick: game.over.tick, cause: game.over.cause })
       }))
+    }),
+
+    list_actions: ({ game: name }) => read(() => {
+      const game = gameOf(name), { controls, page } = playable(game)
+      return {
+        game: game.name, seats: controls.seats,
+        actions: controls.actions.map(({ control, id }) => compact({
+          action: id, kind: control._tag.toLowerCase(), repeats: control._tag === "Button" && control.repeat ? true : undefined
+        })),
+        messages: [...page.sessions].flatMap(([match, { accepts }]) =>
+          [...accepts.values()].map(message => ({ match, message: message.tag, data: dataOf(message) })))
+      }
+    }),
+
+    play: ({ game: name, seat = 0, steps }) => Effect.gen(function*() {
+      const { game, host, kept, plan, ticks } = yield* read(() => {
+        const game = gameOf(name), host = playable(game)
+        awake()
+        return { game, host, kept: keptOf(game), ...planned(host, seat, steps) }
+      })
+      const { cursor, tracked } = kept, holds = new Map<Action, Input.Hold>()
+      let ran = 0, from: number | undefined
+      const change = ({ held, sent }: Step) => {
+        for (const [action, hold] of holds) {
+          if (held.has(action)) continue
+          hold.end()
+          holds.delete(action)
+        }
+        for (const [action, level] of held) {
+          const hold = holds.get(action)
+          if (hold) hold.move(level)
+          else holds.set(action, host.controls.hold(seat, action, level))
+        }
+        for (const message of sent) host.controls.tell(seat, message)
+      }
+      const nothing: Step = { held: new Map(), sent: [] }
+      // The next step starts between two ticks, so each one lasts exactly as long as it says.
+      const playing = Effect.acquireRelease(Effect.sync(() => {
+        change(plan.get(0)!)
+        return host.clock.watch({
+          ticked(tick) {
+            if (ran === ticks) return
+            from ??= tick
+            ran++
+            const next = ran === ticks ? nothing : plan.get(ran)
+            if (next) change(next)
+          }
+        })
+      }), leave => Effect.sync(() => {
+        leave()
+        change(nothing)
+      }))
+      yield* Effect.scoped(Effect.andThen(playing, Effect.suspend(() => {
+        if (cursor.paused) cursor.run("agent", ticks)
+        return until(game, ticks, () => ran)
+      })))
+      return compact({
+        game: game.name, paused: cursor.paused, ran, from, tick: tracked.latest,
+        note: ran < ticks ? `The page ran only ${ran} of ${ticks} ticks in time. Everything is let go now.`
+          : cursor.paused ? online(game) : undefined
+      })
     }),
 
     file: ({ game: name, kind, match, tick }) => read(() => {

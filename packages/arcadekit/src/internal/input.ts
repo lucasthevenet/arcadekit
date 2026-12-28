@@ -34,6 +34,27 @@ export function restOf({ actions, turned }: Frame, action: string): number {
   return typeof at === "number" ? at : level(actions[action])
 }
 
+/**
+ * What two sources did for one seat in the same tick. The stronger one says where an axis stands, and a button is down when
+ * either holds it. One that is held already is not pressed again by the other.
+ */
+export function beside(own: Frame, other: Frame): Frame {
+  const actions: Record<string, Entry> = { ...own.actions }, turned: Record<string, number> = { ...own.turned }
+  for (const [action, entry] of Object.entries(other.actions)) {
+    const before = actions[action], rest = turned[action]
+    if (isPress(entry)) {
+      const was = isPress(before) ? before : { held: false, pressed: false }
+      actions[action] = { held: was.held || entry.held, pressed: was.pressed || (entry.pressed && !was.held) }
+    } else if (typeof entry === "number") {
+      if (Math.abs(entry) > Math.abs(level(before))) {
+        actions[action] = entry
+        delete turned[action]
+      } else if (rest !== undefined && Math.abs(entry) > Math.abs(rest)) turned[action] = entry
+    }
+  }
+  return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups: own.groups })
+}
+
 type Turn = readonly [action: string, by: number]
 
 const turnsIn = (frame: Frame): readonly Turn[] =>
