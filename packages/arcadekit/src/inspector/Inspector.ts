@@ -13,6 +13,7 @@ import type * as Scope from "effect/Scope"
 import type { Recording } from "../replay/recording.js"
 import type * as Collisions from "./Collisions.js"
 import type * as Profiler from "./Profiler.js"
+import { dock } from "./dock.js"
 import { panel } from "./overlay.js"
 import type { Source } from "./source.js"
 import { track } from "./tracking.js"
@@ -62,19 +63,14 @@ export interface Handle {
 function attach(source: Source, options: Options): Handle {
   const doc = options.document ?? globalThis.document
   if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
-  const host = doc.createElement("iframe")
-  host.title = "Arcadekit inspector"
-  host.dataset.arcadekitInspector = ""
-  host.style.cssText = "position:fixed;z-index:2147483647;border:0;margin:0;padding:0;color-scheme:normal;" +
-    "box-shadow:0 12px 48px #03081350,0 2px 8px #03081338;"
   const tracked = track(source, { ...options, log: true })
+  const window = dock(doc, { open: options.open ?? false, corner: options.position ?? "BottomRight" })
   let view: ReturnType<typeof panel> | undefined
   try {
-    doc.body.append(host)
-    view = panel(host, source, tracked, options)
+    view = panel(window, source, tracked, options)
   } catch (cause) {
     tracked.close()
-    host.remove()
+    window.remove()
     throw cause
   }
 
@@ -87,8 +83,8 @@ function attach(source: Source, options: Options): Handle {
       catch: cause => new ReadFailed({ cause })
     })
   return {
-    open: Effect.sync(() => view?.show(true)),
-    close: Effect.sync(() => view?.show(false)),
+    open: Effect.sync(() => view && window.show(true)),
+    close: Effect.sync(() => view && window.show(false)),
     checkpoint: read(it => it.checkpoint()),
     recording: read(it => it.recording()),
     profile: read(it => it.report()),

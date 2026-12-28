@@ -1,9 +1,8 @@
 /**
  * The inspector panel of a game: the transport, the tick window, the tabs and the exports.
  *
- * It lives in an iframe of its own so the page's styles, fonts and scripts cannot reach it, and it reads a window the
- * tracker retains, so scrubbing never asks the game to run a tick again. The page draws the selected tick from the
- * same window.
+ * It reads a window the tracker retains, so scrubbing never asks the game to run a tick again. The page draws the
+ * selected tick from the same window.
  */
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -15,12 +14,11 @@ import { inspected } from "../internal/node/look.js"
 import { View } from "../internal/node/tree.js"
 import { decode, encode, over, type Recording } from "../replay/recording.js"
 import { charts } from "./profileView.js"
-import { frame as markup } from "./shell.js"
 import type { Options } from "./Inspector.js"
 import { overlay as collisionOverlay } from "./collisionOverlay.js"
+import type { Dock } from "./dock.js"
 import { icon } from "./icons.js"
 import { hostOf, nodesOf, sessionsOf, type Simulation, type Source } from "./source.js"
-import { styles } from "./styles.js"
 import type { Entry, Tracked } from "./tracking.js"
 import { type Frame, type Tab, views } from "./views.js"
 
@@ -43,24 +41,14 @@ const silent: Readonly<Record<Link["status"], string>> = {
   refused: "The room said no, or the versions differ."
 }
 
-export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked, options: Options) {
-  const win = host.ownerDocument.defaultView!
-  const doc = host.contentDocument!
-  const style = doc.createElement("style")
-  style.textContent = styles
-  doc.head.append(style)
-  doc.body.innerHTML = markup
-  const el = (id: string) => doc.getElementById(id)!
+export function panel(dock: Dock, source: Source, tracked: Tracked, options: Options) {
+  const { doc, el, main, owner } = dock
+  const win = owner.defaultView!
   const button = (id: string) => el(id) as HTMLButtonElement
-  const main = doc.querySelector("main")!
   const filters = doc.querySelector<HTMLElement>(".filters")!
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
   const picker = doc.querySelector<HTMLSelectElement>("#session")!
   const file = doc.querySelector<HTMLInputElement>("#file")!
-  const corner = button("position")
-  const corners = el("corners")
-  const choices = [...corners.querySelectorAll("button")]
-  corner.value = options.position ?? "BottomRight"
   const live = hostOf(source)
   const hz = live?.clock.hz ?? options.hz ?? 60
 
@@ -112,7 +100,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   })
   // The overlay belongs to the page, over the game's own canvas, not to the panel's own document.
   const collisions = options.collisions === undefined ? undefined
-    : collisionOverlay(host.ownerDocument, options.collisions, () => {
+    : collisionOverlay(owner, options.collisions, () => {
       if (opened) return { tick, games: [opened.state(tick).game] }
       const commits = [...entryAt(tick)?.commits.values() ?? []], page = live?.page.tree
       return { tick, games: [...page ? [new View(page, page.image)] : [], ...commits.map(({ game }) => game)] }
@@ -121,24 +109,6 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     goto(target)
     render()
   })
-
-  function place() {
-    for (const choice of choices) {
-      const selected = choice.value === corner.value
-      choice.setAttribute("aria-pressed", String(selected))
-      choice.autofocus = selected
-    }
-    const top = corner.value.startsWith("Top")
-    const left = corner.value.endsWith("Left")
-    const box = host.style
-    box.top = top ? "12px" : "auto"
-    box.bottom = top ? "auto" : "12px"
-    box.left = left ? "12px" : "auto"
-    box.right = left ? "auto" : "12px"
-    box.width = main.hidden ? "108px" : "min(468px, 100vw - 24px)"
-    box.height = main.hidden ? "40px" : "min(630px, 100dvh - 24px)"
-    box.borderRadius = main.hidden ? "20px" : "14px"
-  }
 
   /** The parts to choose between, with the page first. The select hides itself when there is only one. */
   function sessions() {
@@ -254,11 +224,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     collisions?.paint()
   }
 
-  function show(open: boolean) {
-    if (!open) corners.hidePopover()
-    main.hidden = !open
-    el("launcher").hidden = open
-    place()
+  function shown(open: boolean) {
     collisions?.show(open)
     if (open) render()
     else {
@@ -392,36 +358,6 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     render()
   }
 
-  el("launcher").onclick = () => {
-    show(true)
-    el("pause").focus()
-  }
-  el("close").onclick = () => show(false)
-  // The browser dismisses an outside click inside the iframe. Dismiss on a return to the game too.
-  doc.defaultView!.onblur = () => corners.hidePopover()
-  corners.addEventListener("focusout", event => {
-    const next = event.relatedTarget as Node | null
-    if (next && next !== corner && !corners.contains(next)) corners.hidePopover()
-  })
-  for (const [index, choice] of choices.entries()) {
-    choice.onclick = () => {
-      corner.value = choice.value
-      corners.hidePopover()
-      place()
-    }
-    choice.onkeydown = event => {
-      const row = index < 2 ? 0 : 2
-      const col = index % 2
-      const target = event.key === "ArrowLeft" ? row : event.key === "ArrowRight" ? row + 1 :
-        event.key === "ArrowUp" ? col : event.key === "ArrowDown" ? col + 2 : undefined
-      if (target === undefined) return
-      event.preventDefault()
-      choices[target]!.focus()
-    }
-  }
-  doc.onkeydown = event => {
-    if (!main.hidden && event.key === "Escape" && !corners.matches(":popover-open")) show(false)
-  }
   for (const name of tabs) {
     el(name).onclick = () => {
       tab = name
@@ -489,7 +425,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   el("checkpoint").onclick = () => download("checkpoint")
   el("replay").onclick = () => download("replay")
   el("report").onclick = () => download("profile")
-  show(options.open ?? false)
+  dock.start(shown)
 
   // A live panel refreshes on its own, slower than the game, and never under a press on the rows a refresh replaces.
   // The profile keeps its controls.
@@ -500,7 +436,6 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   }, 100)
 
   return {
-    show,
     report: () => tracked.report(),
     checkpoint: () => export_("checkpoint"),
     recording: () => need(chosen().session.recording(), "This session does not record"),
@@ -508,7 +443,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       win.clearInterval(timer)
       collisions?.show(false)
       live?.clock.resume()
-      host.remove()
+      dock.remove()
       entries = []
     }
   }
