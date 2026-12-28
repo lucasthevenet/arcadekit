@@ -17,6 +17,7 @@ import { room as roomFormat } from "../internal/formats.js"
 import { type Closed, compiledOf, type Game, type Placement, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { declare } from "../internal/kernel/session.js"
 import { type Greeting, receiveGreeting } from "../internal/kernel/wire.js"
+import { overheard, Sources } from "../internal/sources.js"
 import type { Info } from "../Player.js"
 import type * as Policy from "../Policy.js"
 import type { Recording } from "../replay/recording.js"
@@ -245,7 +246,7 @@ export function open<S extends Shape, GR, E = never, R = never>(
   const {
     name, props, seed, fill = 0, grace = 0, reserve = [], resume, shows, maxPrediction, confirmationDelay, pause, policies, record
   } = options as Options<E, R, Game<S, GR>> & { readonly props?: unknown }
-  return Effect.gen(function*() {
+  return overheard(Effect.gen(function*() {
     if (!Number.isSafeInteger(fill) || fill < 0) throw new RangeError("Expected `fill` to be a whole number of players")
     if (!Number.isFinite(grace) || grace < 0) throw new RangeError("Expected `grace` to be a number of seconds")
     const { version, players = places, rate = 60 } = compiledOf(game)
@@ -265,8 +266,10 @@ export function open<S extends Shape, GR, E = never, R = never>(
       }
     )
     yield* Effect.addFinalizer(() => host.close)
+    const sources = yield* Sources
+    yield* Effect.acquireRelease(Effect.sync(() => sources.register(host.session, name)), leave => Effect.sync(leave))
     return roomOf<E, R, S>(name, host, shows?.view ?? { name: game.name, version }, shows !== undefined)
-  }).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
+  })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 
 function roomOf<E, R, S extends Shape>(
@@ -319,4 +322,4 @@ function roomOf<E, R, S extends Shape>(
  */
 export const pace = <E, R, S extends Shape>(
   { name, rate, advance }: Room<E, R, S>, options: Tick.Options = {}
-): Effect.Effect<never, TickFailed | E, R> => paced({ room: name, rate, advance }, options)
+): Effect.Effect<never, TickFailed | E, R> => overheard(paced({ room: name, rate, advance }, options))

@@ -146,7 +146,9 @@ del { color: var(--muted) }
 .number { color: #8fc2ff }
 .boolean, .Transition { color: var(--accent) }
 .string, .Emitted { color: ${green} }
-.Input { color: var(--ink) }
+.Input, .Log { color: var(--ink) }
+.Warn { color: var(--gold) }
+.Error, .Fatal { color: #ff9c9c }
 .log { padding-inline: 5px; border-bottom-color: var(--edge); border-radius: 0; font-size: 12px }
 .log[aria-expanded=true] { background: var(--panel) }
 .log .muted:first-child { min-width: 45px; flex-shrink: 0 }

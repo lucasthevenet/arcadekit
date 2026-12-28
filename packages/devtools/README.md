@@ -19,6 +19,6 @@ const run = Browser.run(GameView, element).pipe(
 )
 ```
 
-You can pause and step the game, read every node, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel runs in the page and sends nothing anywhere. See [Inspect a running game](https://arcadekit.dev/guides/inspector/).
+You can pause and step the game, read every node, message, log and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel runs in the page and sends nothing anywhere. See [Inspect a running game](https://arcadekit.dev/guides/inspector/).
 
 `Profiler.attach(session)` measures ticks, nodes, systems, memory and traffic without a panel, for a bench or a test. `Collisions.lines` gives the outlines of the physics solvers. See [Inspector and profiling](https://arcadekit.dev/guides/profiling/).

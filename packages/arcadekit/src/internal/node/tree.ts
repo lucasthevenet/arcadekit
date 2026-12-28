@@ -497,6 +497,8 @@ export interface Start extends Born {
   readonly plays?: Tags | undefined
   /** Whether the game is for one player, whose all of it then is. */
   readonly solo?: boolean | undefined
+  /** Set for a second tree of a game, which only makes again what the game has made. */
+  readonly copy?: boolean | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -582,6 +584,7 @@ export class Tree {
   echoes: Echo[] = []
   readonly services: Context.Context<never>
   readonly page: Page | undefined
+  readonly copy: boolean
   readonly globals: ReadonlySet<string>
   readonly actions: Start["actions"]
   readonly plays: Tags
@@ -630,6 +633,7 @@ export class Tree {
     this.tick = options.tick
     this.random = options.random
     this.page = options.page
+    this.copy = options.copy ?? false
     this.globals = options.globals ?? new Set()
     this.actions = options.actions
     this.plays = options.plays ?? new Set<string>()
@@ -1190,7 +1194,7 @@ export class Tree {
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
     const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
-      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, ...view.image.root.born!
+      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, ...view.image.root.born!
     })
     if (other.at !== view) {
       other.at = undefined

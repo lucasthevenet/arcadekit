@@ -11,7 +11,7 @@ import type { Session } from "arcadekit"
 import type { Browser } from "arcadekit/browser"
 import { Inspect } from "arcadekit/inspect"
 import type { Frame, Memory, Network, Options, Part, Report, Tick, Timing } from "./Profiler.js"
-import { hostOf, sessionsOf, type Simulation, type Source, tickOf } from "./source.js"
+import { hostOf, hzOf, sessionsOf, type Simulation, type Source, tickOf } from "./source.js"
 
 /** One row of the activity log. The kinds are the ones the panel filters by. */
 export interface Item {
@@ -91,6 +91,13 @@ const fields = [
 export interface TrackOptions extends Options {
   /** Keep the activity log. A profiler alone does not need it. */
   readonly log?: boolean
+  /** Keeps what the nodes log, by the page or the session they are in. */
+  readonly logs?: {
+    /** This is the page or the session at a path. `tick` turns its own count into the one of the window. */
+    readonly claim: (home: object, at: string, tick: (own: number) => number) => void
+    /** A session runs again from this tick on, by its own count. */
+    readonly rewind: (home: object, tick: number) => void
+  }
 }
 
 /** How many ticks and frames to keep. It throws for a number that no window can have. */
@@ -103,7 +110,7 @@ export function sizeOf({ maxTicks = 300 }: Options): number {
 export function track(source: Source, options: TrackOptions = {}) {
   const limit = sizeOf(options)
   const host = hostOf(source)
-  const budgetMs = 1000 / (host?.clock.hz ?? options.hz ?? 60)
+  const budgetMs = 1000 / hzOf(source, options.hz)
   const clock = options.now ?? (() => performance.now())
   const heapUsed = options.heapUsed ?? heap
   const keep = options.log ?? false
@@ -241,7 +248,7 @@ export function track(source: Source, options: TrackOptions = {}) {
       run = { tick, into, from, rows: [] }
       into.runs.push(run)
       open.set(tick, run)
-    }
+    } else options.logs?.rewind(Inspect.homeOf(session), tick)
     run.from = from
     run.rows.length = 0
     one.last = run
@@ -273,6 +280,8 @@ export function track(source: Source, options: TrackOptions = {}) {
       if (watched.has(at)) continue
       const one: Watched = { session, open: new Map(), last: undefined, leave: session.watch(() => begin(at, one)) }
       watched.set(at, one)
+      options.logs?.claim(Inspect.homeOf(session), at,
+        own => host === undefined ? own : one.last?.into.tick ?? tickOf(source))
     }
   }
 
@@ -299,6 +308,7 @@ export function track(source: Source, options: TrackOptions = {}) {
     }),
     host.page.watch(() => timing(draft(stamp()), ""))
   ]
+  if (host !== undefined) options.logs?.claim(Inspect.homeOf(host.page), "", own => own)
   attach()
 
   /** Let go of everything this tool watches, and of nothing another one does. */
@@ -358,6 +368,10 @@ export function track(source: Source, options: TrackOptions = {}) {
       flush()
       const now = tickOf(source)
       return [...entries.keys()].reduce((newest, tick) => tick <= now ? Math.max(newest, tick) : newest, -1)
+    },
+    /** The oldest tick in the window. */
+    get oldest(): number | undefined {
+      return entries.size ? Math.min(...entries.keys()) : undefined
     },
     clear() {
       // A committed tick nobody has read yet would come back with the next report.

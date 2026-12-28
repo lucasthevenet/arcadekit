@@ -5,6 +5,9 @@
  * sees its error or requirement types, so neither appears here, and one function serves both shapes.
  */
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import type * as Logger from "effect/Logger"
+import { CurrentLoggers } from "effect/References"
 import type { Clock } from "../browser/Browser.js"
 import type { Recording } from "../replay/recording.js"
 import type { Program } from "./kernel/program.js"
@@ -46,8 +49,6 @@ export interface Page {
 export interface Host {
   readonly page: Page
   readonly clock: Clock
-  /** What a tool calls the page, when it is not the class of its root node. */
-  readonly name?: string
 }
 
 /**
@@ -64,8 +65,16 @@ export type Source = Simulation | Host
  * default, so a tool that follows games provides its own. It must not throw, because that would stop the game.
  */
 export interface Sources {
-  readonly register: (source: Source) => () => void
+  /** The name is what a tool calls the game, when that is not the class of the root node or the name of the program. */
+  readonly register: (source: Source, name?: string) => () => void
+  /** Hears what the games log, beside the loggers that the program has. */
+  readonly logger?: Logger.Logger<unknown, void>
 }
 export const Sources: Context.Reference<Sources> = Context.Reference<Sources>("arcadekit/Inspect/Sources", {
   defaultValue: () => ({ register: () => () => {} })
 })
+
+/** Let the tools hear what is logged in here, by the nodes of a game that is opened in it too. */
+export const overheard = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Sources, ({ logger }) => logger === undefined ? effect
+    : Effect.updateService(effect, CurrentLoggers, loggers => new Set([...loggers, logger])))

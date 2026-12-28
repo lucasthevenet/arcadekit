@@ -25,7 +25,7 @@ import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type 
 import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
-import { Sources } from "../internal/sources.js"
+import { overheard, Sources } from "../internal/sources.js"
 import { join, type Watchers } from "../internal/watchers.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
@@ -370,7 +370,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
   view: V, element: Element, ...given: Given<V, Options<E, PR>>
 ): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
   const options = (given[0] ?? {}) as Options<E, PR> & { readonly props?: unknown }
-  return reported(Effect.gen(function*() {
+  return overheard(reported(Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
     // Older than the page below, so it closes after every surface on it.
@@ -522,7 +522,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       }
     }
     const sources = yield* Sources
-    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock, ...(view.name !== undefined && { name: view.name }) })), leave => Effect.sync(leave))
+    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock }, view.name)), leave => Effect.sync(leave))
     return {
       page,
       read: page.read,
@@ -552,7 +552,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
+  }))) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
 }
 
 /**
@@ -581,7 +581,7 @@ export function run<V extends Root<unknown>, E = never, PR = never>(
 export function drive<E, PR>(
   handle: Handle<E, PR>, element: Element, options: Pick<Options<E, PR>, "clock"> = {}
 ): Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR> {
-  return reported(Effect.gen(function*() {
+  return overheard(reported(Effect.gen(function*() {
     const win = element.ownerDocument.defaultView!
     const clock = Tick.driver(options.clock ?? sixty)
     const next = animationFrame(win)
@@ -596,5 +596,5 @@ export function drive<E, PR>(
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.
       if (failed) return yield* failed._tag === "PaintFailed" ? Effect.die(failed) : Effect.fail(failed)
     }))
-  })) as Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR>
+  }))) as Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR>
 }

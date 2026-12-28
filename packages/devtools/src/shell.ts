@@ -54,7 +54,7 @@ export const frame = `
     <input type="search" id="query" placeholder="Filter by name or node" aria-label="Filter activity"/>
     <select id="kind" aria-label="Activity kind">
       <option value="">All activity</option><option>Input</option>
-      <option>Emitted</option><option>Transition</option>
+      <option>Emitted</option><option>Transition</option><option>Log</option>
     </select>
   </div>
   <div id="content" tabindex="0"></div>
