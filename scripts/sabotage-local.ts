@@ -787,6 +787,8 @@ const rules: readonly Sabotage[] = [
     edits: [["if (followed?.mayReturn()) desk.keep", "if (followed?.mayReturn() && !tree.page) desk.keep"]] },
   { rule: "a bus changes in one step", breaks: "a mix without a fade is there when the sounds of its tick start", file: web, page: true,
     edits: [["level, Math.max(seconds, soft), ahead", "level, seconds, ahead"]] },
+  { rule: "a sound starts at full gain and then goes to its place", breaks: "a stream is as loud as its place says from its first sample", file: web, page: true,
+    edits: [["gain: seconds > 0 ? now.near : next.near", "gain: now.near"]] },
   { rule: "a sound changes in what the device has rendered already", breaks: "a clip that plays changes after what the device has rendered", file: web, page: true,
     edits: [["? Math.max(soon() - soft, rendered()) :", "? context.currentTime :"]] },
   { rule: "a sound starts before its bus has changed", breaks: "a mix without a fade is there when the sounds of its tick start", file: web, page: true,

@@ -25,7 +25,8 @@ export function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "e
     } else {
       from = to
       // A ramp counts from the event before it. Without one at this moment that is the last change, and the ramp jumps.
-      param.setValueAtTime(from, now)
+      // A step needs none, and Chromium would play this value for one sample.
+      if (ms > 0) param.setValueAtTime(from, now)
     }
     to = value
     start = now
@@ -50,12 +51,12 @@ export function insert(from: AudioNode, node: AudioNode, to: AudioNode) {
   from.disconnect(to)
 }
 
-/** Open at first. At half the sample rate it changes nothing, so it can join a sound that is playing. */
-export function lowpass(ctx: AudioContext) {
+/** Open, unless it is told otherwise. At half the sample rate it changes nothing, so it can join a sound that is playing. */
+export function lowpass(ctx: AudioContext, first = Infinity) {
   const node = ctx.createBiquadFilter()
   const highest = ctx.sampleRate / 2
   node.type = "lowpass"
-  node.frequency.value = highest
+  node.frequency.value = Math.min(first, highest)
   // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
   const fade = fader(ctx, node.frequency, "exponential")
   return { node, fade: (frequency: number, ms: number, at?: number) => fade(Math.min(frequency, highest), ms, at) }

@@ -61,17 +61,18 @@ function output(context: AudioContext, source: AudioNode, { gain, fade, at, look
   let now: Look = { near: 1, pan: look.pan, lowpass: undefined }
   source.connect(level).connect(side).connect(bus)
   if (fade > 0) rise(gain, fade * 1000, at)
+  /** Without seconds it is how the sound starts. Then a new node is made so, or its first samples would be without it. */
   const show = (next: Look, seconds: number, at?: number) => {
     if (next.near !== now.near) {
       if (!way) {
-        const node = new GainNode(context)
+        const node = new GainNode(context, { gain: seconds > 0 ? now.near : next.near })
         way = { node, fade: fader(context, node.gain) }
         insert(level, node, side)
       }
       way.fade(next.near, seconds * 1000, at)
     }
     if (next.pan !== now.pan) turn(next.pan, seconds * 1000, at)
-    if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context)).node, level)
+    if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context, seconds > 0 ? now.lowpass : next.lowpass)).node, level)
     if (next.lowpass !== now.lowpass) filter?.fade(next.lowpass ?? Infinity, seconds * 1000, at)
     now = next
   }
