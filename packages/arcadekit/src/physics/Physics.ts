@@ -76,6 +76,15 @@ export interface Frame<V, P, S> extends Queries<V, P, S> {
   readonly contacts: readonly Contact[]
 }
 
+/** The time of one body in a step. */
+export interface Timed {
+  /**
+   * How much of the step goes by for this body. Absent means 1, and at 0 it stands still. The velocity and the impulse
+   * of a row are the body's own, in its own time.
+   */
+  readonly rate?: number
+}
+
 /** One entity in a solver: the body it was built from and the handles the solver gave it. */
 export interface Link<B> {
   readonly entity: Entity.Ref
@@ -112,7 +121,8 @@ export interface Solver<Settings, B, Rows, V, P, S> {
   readonly version: string
   /**
    * Advance a world by one tick of `dt` seconds. `previous` is `undefined` on its first tick. The rows come in entity
-   * order. Apply their impulses and clear them, then write the new poses and velocities back.
+   * order. Apply their impulses and clear them, then write the new poses and velocities back. A row with a `rate` of 0
+   * keeps its velocity and its impulse for when it goes on.
    */
   readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number) => Snapshot<B>
   /** Check that the bytes and the links fit together, and answer queries about them. Throws when they do not. */

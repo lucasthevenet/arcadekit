@@ -48,3 +48,51 @@ export function reconcile<B extends Material, Row extends { readonly entity: Ent
   })
   return { links, colliders, retired }
 }
+
+/** What a rate changes on a native body of either dimension. */
+interface Paced {
+  effectiveInvMass(): { readonly x: number }
+  invMass(): number
+  lockTranslations(locked: boolean, wake: boolean): void
+  lockRotations(locked: boolean, wake: boolean): void
+  gravityScale(): number
+  setGravityScale(scale: number, wake: boolean): void
+  linearDamping(): number
+  setLinearDamping(damping: number): void
+  angularDamping(): number
+  setAngularDamping(damping: number): void
+  wakeUp(): void
+}
+
+interface Forces {
+  readonly gravityScale?: number
+  readonly linearDamping?: number
+  readonly angularDamping?: number
+  readonly lockRotation?: boolean
+}
+
+/**
+ * Let `rate` of each step go by for a dynamic body. What the last step set is read from the body itself, so a restored
+ * world goes on the same way.
+ */
+export function pace(
+  rb: Paced, { gravityScale = 1, linearDamping = 0, angularDamping = 0, lockRotation = false }: Forces, rate: number
+) {
+  // Rapier drops the contacts between two fixed bodies, so a frozen body stays dynamic and has its axes locked.
+  const frozen = rate === 0
+  if (frozen !== (rb.effectiveInvMass().x === 0 && rb.invMass() !== 0)) {
+    rb.lockTranslations(frozen, true)
+    rb.lockRotations(frozen || lockRotation, true)
+  }
+  // The velocity goes with the rate, and so does the time in which gravity adds to it.
+  const gravity = Math.fround(gravityScale * rate * rate)
+  if (rb.gravityScale() !== gravity) rb.setGravityScale(gravity, true)
+  const linear = Math.fround(linearDamping * rate), angular = Math.fround(angularDamping * rate)
+  if (rb.linearDamping() !== linear) rb.setLinearDamping(linear)
+  if (rb.angularDamping() !== angular) rb.setAngularDamping(angular)
+  // A slowed body looks like one at rest and would fall asleep in the air.
+  if (rate !== 1 && !frozen) rb.wakeUp()
+}
+
+/** A velocity or an impulse as the solver takes it. A velocity divided by the rate comes back as the same f32. */
+export const paced = (velocity: number, rate: number) => rate === 1 ? velocity : Math.fround(velocity * rate)

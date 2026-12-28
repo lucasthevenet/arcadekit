@@ -43,9 +43,12 @@ const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Que
   read: { body: Body.Config },
   write: { pose: Body.Pose, velocity: Body.Velocity, impulse: Body.Impulse }
 })
+export type Row = Query.Row<typeof bodies> & Physics.Timed
 /** The bodies of a world as a solver reads and writes them, in entity order. */
-export type Rows = Query.Rows<typeof bodies>
-export type Row = Query.Row<typeof bodies>
+export interface Rows {
+  readonly count: number
+  readonly forEach: (visit: (row: Row) => undefined) => undefined
+}
 export type Link = Physics.Link<Body.Definition>
 export type Snapshot = Physics.Snapshot<Body.Definition>
 export type Restored = Physics.Restored<Vector, Pose, Shape.Shape>
