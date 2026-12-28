@@ -26,6 +26,32 @@ test("capacity, motion, fractional emission, exact expiry and slot reuse", () =>
   e.step()
   assert.throws(() => e.write(row, 0), /Inactive/)
 })
+test("ten steps of a tenth of a tick are one tick, however it is slowed, turned and fed", () => {
+  const go = (steps: number) => {
+    const e = Particles.make({ ...config, capacity: 20, lifetime: [9, 9], drag: .5, spin: [1, 1], rate: 2 })
+    e.burst(Vec2.zero, 1)
+    // The first step brings it to its speed.
+    e.step(undefined, 0, 0)
+    for (let i = 0; i < steps * 2; i++) e.step(undefined, 0, 1 / steps)
+    const [{ rotation, alpha }] = rows(e) as [Particles.Quad]
+    for (let i = 0; i < steps * 2; i++) e.step(Vec2.zero, 2, 1 / steps)
+    return { rotation, alpha, born: e.count - 1 }
+  }
+  const one = go(1), tenths = go(10)
+  assert.ok(Math.abs(one.rotation - tenths.rotation) < 1e-9 && Math.abs(one.alpha - tenths.alpha) < 1e-9)
+  assert.deepEqual([one.born, tenths.born], [4, 4])
+  // The speed after a tick is the same too, so the way of the next whole tick is.
+  const next = (steps: number) => {
+    const e = Particles.make({ ...config, lifetime: [9, 9], drag: .5 })
+    e.burst(Vec2.zero, 1)
+    for (let i = 0; i < steps; i++) e.step(undefined, 0, 1 / steps)
+    const from = rows(e)[0]!.x
+    e.step()
+    return rows(e)[0]!.x - from
+  }
+  assert.ok(Math.abs(next(1) - next(10)) < 1e-9)
+  for (const by of [-1, NaN, Infinity]) assert.throws(() => Particles.make(config).step(undefined, 0, by), /Invalid particle step/)
+})
 test("compaction never updates a moved row twice and reset reproduces the same run", () => {
   const e = bloom(600).sparks
   function run() {

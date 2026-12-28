@@ -49,7 +49,7 @@ export function make(config: Config) {
     burst: pool.burst,
     /** A number that a particle keeps for as long as it lives, and that no other one ever has. Its index can change. */
     id: pool.id,
-    /** Take one step on. With a place, `rate` particles are born there. */
+    /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
     step: pool.step,
     /** Write one particle. `alpha` is how far the display is from the last tick to this one. */
     write(out: Billboard, index: number, alpha = 1) {

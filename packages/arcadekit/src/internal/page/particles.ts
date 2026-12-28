@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect"
 import type { Bound, Content } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
 import { type Live, Making, pageOf, type Run, type Seen, touch } from "../node/tree.js"
+import { timeIn } from "../node/time.js"
 import { type Drawer, drawing, reading } from "./drawing.js"
 import { standing } from "./standing.js"
 
@@ -27,7 +28,7 @@ export interface Emitting<in At> {
 export interface Emitter<in P> {
   readonly count: number
   readonly burst: (at: P, amount: number) => number
-  readonly step: (at?: P, rate?: number) => void
+  readonly step: (at?: P, rate?: number, by?: number) => void
 }
 
 /** Something that emits, as far as a node decides about it. Its `rate` is asked for on each tick. */
@@ -42,7 +43,7 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
     make: (config: Omit<C, "rate">) => E, whole: (at: At) => P,
     draw: (renderer: S, key: string, emitter: E, look: Now<Omit<C, "rate">>) => Content<N>
   ) => ({ rate = 0, ...props }: C): Effect.Effect<Emitting<At>, never, Making | OnPage | I> => Effect.gen(function*() {
-    const renderer = yield* service, node: Live = yield* Making, { space } = renderer.stage
+    const renderer = yield* service, node: Live = yield* Making, { space } = renderer.stage, time = timeIn(node)
     pageOf(node)
     const emitter = make(props), look = reading<object>(props)
     let bursts: { readonly amount: number; readonly at: At | undefined }[] = []
@@ -51,10 +52,12 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
     let drained = false
     const over = () => emitter.count === 0 && bursts.length === 0
     const step: Run = Effect.map(Effect.isEffect(rate) ? rate as Effect.Effect<number> : Effect.succeed(rate as number), rate => {
+      // Nothing is on its way while time stands still, and bursts wait until it goes on.
+      if (time.pace === 0) return emitter.step(undefined, 0, 0)
       const now = bursts, flows = rate !== 0 && !drained && waiting.size === 0
       bursts = []
       const at = flows || now.length > 0 ? standing(space, node, 1) as P | undefined : undefined
-      emitter.step(flows ? at : undefined, rate)
+      emitter.step(flows ? at : undefined, rate, time.pace)
       if (at) for (const one of now) emitter.burst(one.at ? space.compose(at, whole(one.at)) : at, one.amount)
       if (waiting.size > 0 && over()) {
         drained = true
