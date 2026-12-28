@@ -50,32 +50,41 @@ function reverberating(context: AudioContext, { impulse, wet = 1, dry = 0 }: Rev
   return { input, echo: { node, impulse, state: "empty" as const } }
 }
 
-/** The nodes that a voice of any kind has: source, low-pass and distance once it asks for them, gain, pan, and then the bus. */
-function output(context: AudioContext, source: AudioNode, { gain, fade, at, look }: Start, bus: AudioNode) {
+/**
+ * The nodes that a voice of any kind has: source, low-pass and distance once it asks for them, gain, pan, and then the bus.
+ * What changes while it plays begins at `ahead`.
+ */
+function output(context: AudioContext, source: AudioNode, { gain, fade, at, look }: Start, bus: AudioNode, ahead: () => number) {
   const level = new GainNode(context, { gain: fade > 0 ? 0 : gain }), side = new StereoPannerNode(context, { pan: look.pan })
   const rise = fader(context, level.gain), turn = fader(context, side.pan)
   let filter: Faded<BiquadFilterNode> | undefined, way: Faded<GainNode> | undefined
   let now: Look = { near: 1, pan: look.pan, lowpass: undefined }
   source.connect(level).connect(side).connect(bus)
   if (fade > 0) rise(gain, fade * 1000, at)
-  const show = (next: Look, seconds: number) => {
+  /** Without seconds it is how the sound starts. Then a new node is made so, or its first samples would be without it. */
+  const show = (next: Look, seconds: number, at?: number) => {
     if (next.near !== now.near) {
       if (!way) {
-        const node = new GainNode(context)
+        const node = new GainNode(context, { gain: seconds > 0 ? now.near : next.near })
         way = { node, fade: fader(context, node.gain) }
         insert(level, node, side)
       }
-      way.fade(next.near, seconds * 1000)
+      way.fade(next.near, seconds * 1000, at)
     }
-    if (next.pan !== now.pan) turn(next.pan, seconds * 1000)
-    if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context)).node, level)
-    if (next.lowpass !== now.lowpass) filter?.fade(next.lowpass ?? Infinity, seconds * 1000)
+    if (next.pan !== now.pan) turn(next.pan, seconds * 1000, at)
+    if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context, seconds > 0 ? now.lowpass : next.lowpass)).node, level)
+    if (next.lowpass !== now.lowpass) filter?.fade(next.lowpass ?? Infinity, seconds * 1000, at)
     now = next
   }
   show(look, 0)
   return {
-    gain: (gain: number, seconds: number) => rise(gain, seconds * 1000),
-    look: (look: Look) => show(look, glide),
+    /** Says when it is there. */
+    gain: (gain: number, seconds: number) => {
+      const at = ahead()
+      rise(gain, seconds * 1000, at)
+      return at + seconds
+    },
+    look: (look: Look) => show(look, glide, ahead()),
     disconnect: () => {
       source.disconnect()
       side.disconnect()
@@ -175,7 +184,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
     seconds: buffer.duration,
     play: (start): Voice => {
       const { loop, rate, at, offset } = start, source = new AudioBufferSourceNode(context, { buffer, loop, playbackRate: rate })
-      const { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
+      const { gain, look, disconnect } = output(context, source, start, strip(start.bus).input, ahead)
       source.start(at, offset)
       source.onended = disconnect
       return {
@@ -186,8 +195,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
             source.stop()
             return disconnect()
           }
-          gain(0, seconds)
-          source.stop(context.currentTime + seconds)
+          source.stop(gain(0, seconds))
         },
         // It plays its last samples and then disconnects itself.
         done: () => {}
@@ -230,7 +238,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
         // A new source sets the speed back.
         media.defaultPlaybackRate = 1
         rate(start.rate)
-        const source = context.createMediaElementSource(media), { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
+        const source = context.createMediaElementSource(media), { gain, look, disconnect } = output(context, source, start, strip(start.bus).input, ahead)
         const played: Played = {
           go: gesture => {
             if (end !== undefined) return
@@ -255,8 +263,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
           gain, look, rate, done: played.release,
           stop: seconds => {
             if (!running()) return played.release()
-            gain(0, seconds)
-            setTimeout(played.release, seconds * 1000)
+            setTimeout(played.release, (gain(0, seconds) - context.currentTime) * 1000)
           },
           stream: { place: () => ready ? media.currentTime : offset, end: () => end }
         }
@@ -308,6 +315,11 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
     if (next < past) next = Math.ceil((past + 0.03) * sampleRate / block) * block / sampleRate
     return next
   }
+  /**
+   * When what is heard already changes, in time for the sounds that start in this tick. It is never in what is rendered, or
+   * the first part of a fade would be missing, and that is a click. While the clock stands still nothing is ahead of it.
+   */
+  const ahead = () => running() ? Math.max(soon() - soft, rendered()) : context.currentTime
   const driver: Driver = {
     state, clock: () => now, soon, ready,
     beat: () => {
@@ -315,8 +327,8 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
       next = 0
     },
     level: (bus, level, seconds) => running()
-      // Without a fade it is there when the sounds of this tick start. While the clock stands still it is there at once.
-      ? show(bus, strip(bus), level, Math.max(seconds, soft), Math.max(soon() - soft, rendered())) : show(bus, strip(bus), level, 0),
+      // While the clock stands still it is there at once.
+      ? show(bus, strip(bus), level, Math.max(seconds, soft), ahead()) : show(bus, strip(bus), level, 0),
     load: ref => "kind" in ref ? Effect.succeed(stream(ref.url)) : Effect.flatMap(store.acquire(ref), sound => Effect.map(
       Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
     ))
