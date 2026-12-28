@@ -116,11 +116,15 @@ browserTest("inspector", async open => {
   await click("replay")
   await ui.getByText("This session does not record").waitFor()
 
-  // The panel minimizes to its launcher and leaves the game running.
+  // The panel minimizes to its launcher, leaves the game running and gives the keyboard back to it.
   await click("close")
   await ui.locator("#launcher").waitFor()
-  await page.locator("[data-arcadekit-surface]").focus()
   await page.keyboard.press("Space")
   await page.getByRole("status").getByText("3 dispatched · 1 refused").waitFor()
+  await click("launcher")
+  await page.keyboard.press("Escape")
+  await ui.locator("#launcher").waitFor()
+  await page.keyboard.press("Space")
+  await page.getByRole("status").getByText("4 dispatched · 1 refused").waitFor()
   await page.close()
 }, { from: import.meta.url })
