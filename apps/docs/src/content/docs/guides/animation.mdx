@@ -81,6 +81,8 @@ class Tired extends Node.Service<Tired>()("Tired", {
 
 Give a walk the speed of what walks, and its feet do not slide. At 0 a clip stands still. It cannot play backwards. A fade takes as many ticks at any speed.
 
+The player also goes by the [time of its node](/guides/time/#slow-stop-or-speed-up-time), and there the fade slows down too. The two multiply.
+
 ## Models
 
 `Animation.model` has the clips of a glTF model by the names they have in it. Each says its length, because the game never loads the model. `Draw3D.Model` takes the pose as its `clips`. Read [Animate a model](/guides/renderers/#animate-a-model).

@@ -118,6 +118,8 @@ The pause menu above is one node, and it does both halves of a pause.
 
 Leave `frozen` out for a menu that lets the race run on behind it. An online match belongs to everybody in it, so there `frozen` asks the room to [pause it for all](/guides/multiplayer/#pause-a-match-together).
 
+To stop or slow a part of the match by a rule of the game, such as a hit stop, use [`Node.timeScale`](/guides/time/#slow-stop-or-speed-up-time).
+
 The [input guide](/guides/input/#decide-who-receives-input) has more about captures.
 
 ## Show the page

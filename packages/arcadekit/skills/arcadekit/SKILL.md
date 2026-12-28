@@ -51,6 +51,7 @@ For more specific requirements, see the following references.
 | Something others may want to know | A `Node.signal`. The node that emits it does not know who listens. |
 | An outcome the page or a policy needs | `Node.announce(message)`, with the message in `emits`. The page hears `match.heard(Message)`. |
 | A menu that takes over the controls | A node of the page with `Seat.anyone.capture("all")`. Everything outside it reads neutral input while it exists. |
+| Slow motion or a hit stop | `Node.timeScale` in the node that slows down. |
 | A pause | `frozen` on `Session.add`. The clock of that session stops. In a room it asks the host, which allows a pause with `pause: { seconds }`. |
 | A save or a request | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
 | A sound | `Audio.cue(match.heard(Message), clip)` for what happens, `Audio.Sound.add` for what goes on, both in a node of the page. |

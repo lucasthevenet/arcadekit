@@ -124,12 +124,13 @@ export const play = (element: Element) =>
 | A contract in its own file, so that two scenes can know each other | `Node.Contract` and `Node.implement` |
 | `model`, `$.model`, `$.set`, `$.evolve` | One `Node.state(initial)` for each value, with `get`, `set` and `update`. It takes a `schema` only for a value JSON does not hold |
 | `init` | `make`, which declares the states, children and handlers |
-| `step`, `$.dt` | `Node.process(effect)`, `Node.delta` |
+| `step`, `$.dt` | `Node.process(effect)`, and `Node.delta` in it. `make` cannot ask for `Node.delta` |
 | `$.tick` | `Node.tick` |
 | `on: { Boost: $ => … }`, `$.player` | `Node.connect(Input.pressed(Pad.Boost), …)` in [the branch of a player](/guides/nodes/#give-each-player-a-branch), or `Player.anyone.pressed(Pad.Boost)`, whose value is `{ by }` |
 | `$.input.Steer` | `yield* Input.read(Pad)` in `Node.process`, in the branch of a player |
 | `$.seats` | `Player.all`, and `Player.of(id).read(Pad)` for each of them |
 | `$.after(key, ticks, message)`, `$.every` | `Node.after`, `Node.every` and `Node.timer`, with a time such as `"250 millis"` |
+| A subtree that stops while its siblings go on | [`Node.timeScale`](/guides/time/#slow-stop-or-speed-up-time) in the node, at a scale of 0 |
 | `$.random()` | `Random` of Effect |
 | `children` that are always there, `Scene.child` | `yield* Turret.add("Turret", props)` in `make` |
 | `children` that depend on the model, or a list with keys | `Node.group`, with `spawn` and `free` |
@@ -681,7 +682,6 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
 - Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
 - A sound without a page. A page can be one node.
-- One subtree that stops while its siblings go on. Freeze the whole match, or skip the work in `Node.process`.
 
 ## Names only alpha 2 had
 

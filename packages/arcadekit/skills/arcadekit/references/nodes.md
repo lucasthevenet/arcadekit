@@ -164,6 +164,7 @@ export const RunGame = Node.simulation(Run, {
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Slow motion, a hit stop, a spell that stops time | `const time = yield* Node.timeScale()` in the node that slows, with all below it. Then `time.set(0.5)`, or `time.hold(0, "100 millis")` and `time.over`. Add what goes on, such as the score, beside that node. |
 | Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
@@ -200,6 +201,8 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 A signal is heard at once, before `emit` returns. A change is visible to every handler that runs later in the tick. Here a lamp pressed on the last tick lights the beacon, because presses come before timers.
 
 A timer counts from the tick after the one that started it, and waits at least one tick. Durations are rounded to ticks, so `"250 millis"` is 15 ticks at 60 per second.
+
+Below a `Node.timeScale` all of this goes by the scaled time: `Node.delta`, timers, timelines, tweens, abilities, animations, behavior trees, bodies and worlds. A change counts from the next tick. At 0 no `Node.process` runs there, but presses, messages and signals are still heard. `Node.tick`, `Clock` and `Random` are those of the match. Ask for `Node.delta` in a handler. It is not there in `make`.
 
 ## Mistakes to avoid
 

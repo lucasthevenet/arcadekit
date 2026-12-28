@@ -102,6 +102,16 @@ class Mine extends Node.Service<Mine>()("Mine", {
 
 A body that is freed does not send `exited`. To count what is on a scale, ask for `touching`.
 
+### Slow a body
+
+A body goes by the [time of its node](/guides/time/#slow-stop-or-speed-up-time). At half speed a thrown ball flies along the same arc in twice as many ticks. `velocity` stays the speed in the ball's own time, so you read and set it as usual.
+
+At a scale of 0 the body stays where it is, and what hits it bounces off. It keeps its velocity and its contacts, and a `push` waits until time goes on.
+
+Bodies with different scales still touch each other in the same solver step. A hit between them, and a joint that holds them together, is approximate. The springs and motors of joints are not scaled.
+
+The solver takes the step of the fastest body. With a body at 3, all contacts are as coarse as with ticks three times as long. A slow body never falls asleep while it has any velocity, so a large pile of slow bodies costs more than a usual one. A fixed body has no time of its own.
+
 ## Notice what comes near
 
 `Body2D.area` makes a node a shape that notices bodies and stops none of them. It has `entered`, `exited` and `touching` like a body. An area is placed relative to the node above, so the reach of a guard goes where the guard goes.
@@ -207,7 +217,7 @@ A session uses the solver of the program that opened it. When that program ends,
 | Member | What it does |
 | --- | --- |
 | `version` | Names the solver and its version. It is saved with every game, and one saved by another version is refused. |
-| `step(settings, previous, rows, dt)` | Advances the bodies by one tick. It writes poses and velocities to `rows` and returns a snapshot. `previous` is `undefined` on the first tick. |
+| `step(settings, previous, rows, dt)` | Advances the bodies by one tick. It writes poses and velocities to `rows` and returns a snapshot. `previous` is `undefined` on the first tick. A row with a `speed` below 1 goes on by that part of `dt`, and at 0 it stays where it is. |
 | `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. |
 
 A snapshot is plain data: the version, the solver's bytes, the link from each body to the solver's own, and the contacts. Never change a snapshot you returned. A rollback steps from it again.
