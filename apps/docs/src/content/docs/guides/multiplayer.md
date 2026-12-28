@@ -21,8 +21,8 @@ class Car extends Node.Service<Car>()("Car", {
     const x = yield* Node.state(0)
     yield* Node.connect(Input.pressed(Pad.Dash), () => x.update(x => x + 6))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Input.read(Pad)
-      yield* x.update(x => x + Move)
+      const { Move } = yield* Input.read(Pad), dt = yield* Node.delta
+      yield* x.update(x => x + 60 * Move * dt)
     }))
     return { x: x.get }
   })

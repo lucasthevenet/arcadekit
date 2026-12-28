@@ -29,9 +29,9 @@ const Court = Scene.simulation({
   name: "Court", input: Pad, model: Schema.Struct({ y: Schema.Finite, speed: Schema.Finite })
 })
 const CourtLogic = Court.logic({
-  init: () => ({ y: 90, speed: 2 }),
+  init: () => ({ y: 90, speed: 120 }),
   on: { Turn: $ => $.evolve({ speed: speed => -speed }) },
-  step: $ => $.evolve({ y: y => Math.max(20, Math.min(160, y + $.model.speed)) })
+  step: $ => $.evolve({ y: y => Math.max(20, Math.min(160, y + $.model.speed * $.dt)) })
 })
 const CourtView = Canvas.scene(CourtLogic).make({
   size: [320, 180],
@@ -64,10 +64,10 @@ const Keys = Input.actions("Page", { Pause: Input.button() })
 
 class Court extends Node.Service<Court>()("Court", {
   make: Effect.gen(function*() {
-    const y = yield* Node.state(90), speed = yield* Node.state(2)
+    const y = yield* Node.state(90), speed = yield* Node.state(120)
     yield* Node.connect(Input.pressed(Pad.Turn), () => speed.update(speed => -speed))
     yield* Node.process(Effect.gen(function*() {
-      const step = yield* speed.get
+      const step = (yield* speed.get) * (yield* Node.delta)
       yield* y.update(y => Math.max(20, Math.min(160, y + step)))
     }))
     return { y: y.get }

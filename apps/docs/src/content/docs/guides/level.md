@@ -106,7 +106,8 @@ class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.make(100, 100))
     yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Input.read(Pad), next = Vec2.add(yield* at.get, Vec2.scale(Walk, 4))
+      const { Walk } = yield* Input.read(Pad), dt = yield* Node.delta
+      const next = Vec2.add(yield* at.get, Vec2.scale(Walk, 240 * dt))
       // Wait at the border until the next section is there.
       if (yield* (yield* Overworld).isThere(next.x < 1024 ? "mine" : "lake")) yield* at.set(next)
     }))

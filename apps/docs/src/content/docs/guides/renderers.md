@@ -93,7 +93,7 @@ import { Node2D } from "arcadekit"
 class Buoy extends Node.Service<Buoy>()("Buoy", {
   make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     const place = yield* Node2D.place(at)
-    yield* Node.process(place.update(pose => ({ ...pose, angle: pose.angle + 0.01 })))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(pose => ({ ...pose, angle: pose.angle + 0.6 * dt }))))
   })
 }) {}
 class Bay extends Node.Service<Bay>()("Bay", {

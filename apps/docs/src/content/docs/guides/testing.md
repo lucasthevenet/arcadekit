@@ -5,7 +5,7 @@ topics: [testing]
 
 `Story.simulate` runs a game without a browser. It is an Effect that opens a story, so write the test with `it.effect` from `@effect/vitest`. The story itself is synchronous. Time moves only when the test says so.
 
-Consider a race that advances one unit per tick. A boost adds twelve units, costs one of two charges and then loads for half a second.
+Consider a race that advances 60 units per second, which is one per tick. A boost adds twelve units, costs one of two charges and then loads for half a second.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -21,7 +21,7 @@ class Race extends Node.Service<Race>()("Race", {
   make: Effect.fn(function*({ runId }: { readonly runId: string }) {
     const distance = yield* Node.state(0), charges = yield* Node.state(2)
     const loading = yield* Node.timer("500 millis")
-    const finished = Effect.map(distance.get, distance => distance === 100)
+    const finished = Effect.map(distance.get, distance => distance >= 100)
 
     yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* finished) || (yield* charges.get) === 0) return
@@ -33,7 +33,8 @@ class Race extends Node.Service<Race>()("Race", {
     }))
     yield* Node.process(Effect.gen(function*() {
       if (yield* finished) return
-      yield* distance.update(n => n + 1)
+      const dt = yield* Node.delta
+      yield* distance.update(n => n + 60 * dt)
       if (yield* finished) yield* Node.announce(new Finished({ runId, ticks: yield* Node.tick }))
     }))
 

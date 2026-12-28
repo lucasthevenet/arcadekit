@@ -79,9 +79,9 @@ class Car extends Node.Service<Car>()("Car", {
     yield* Node.connect(Input.pressed(Drive.Fire), () => turret.fire)
     yield* Node.connect(health.died, () => Effect.andThen(Node.announce(new Wrecked({ player })), Node.free))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer, Gas } = yield* Input.read(Drive)
-      const { angle } = yield* body.pose.get
-      yield* body.push({ x: Math.cos(angle) * Gas * 0.5, y: Math.sin(angle) * Gas * 0.5, angular: Steer * 0.06 })
+      const { Steer, Gas } = yield* Input.read(Drive), dt = yield* Node.delta
+      const { angle } = yield* body.pose.get, thrust = 30 * Gas * dt
+      yield* body.push({ x: Math.cos(angle) * thrust, y: Math.sin(angle) * thrust, angular: 3.6 * Steer * dt })
     }))
     return { player, health: health.points, me: yield* Node.self }
   })
@@ -149,7 +149,8 @@ class TankView extends Node.Service<TankView>()("TankView", {
     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
       yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
       yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
-      yield* Node.process(heat.update(value => value * 0.95))
+      // A twentieth of the heat is left after a second.
+      yield* Node.process(Effect.flatMap(Node.delta, dt => heat.update(value => value * 0.05 ** dt)))
     }))
   })
 }) {}

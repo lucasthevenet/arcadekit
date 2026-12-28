@@ -18,7 +18,7 @@ import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 class Mill extends Node.Service<Mill>()("Mill", {
   make: Effect.gen(function*() {
     const angle = yield* Node.state(0)
-    yield* Node.process(angle.update(angle => angle + 0.02))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => angle.update(angle => angle + 1.2 * dt)))
     return { angle: angle.get }
   })
 }) {}

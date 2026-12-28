@@ -22,7 +22,7 @@ class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),
   make: Effect.fn(function*({ course }) {
     const x = yield* Node.state(course.start)
-    yield* Node.process(x.update(x => x + course.speed))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => x.update(x => x + course.speed * dt)))
     return { x: x.get }
   })
 }) {}
