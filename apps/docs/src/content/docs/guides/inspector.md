@@ -36,7 +36,7 @@ A page is a tree of nodes, and some of them hold a match. The picker beside the 
 | Tab | What to look for |
 | --- | --- |
 | **Nodes** | Select a node to see its states, its pose, its props and the link of a match it holds. A state goes by the name `make` returns it under. One that a node keeps to itself goes by its place, such as `State 2`. Changed scalar fields show the preceding value. The root of a match also shows what the game `shows`, the seed, the roster and the random state. |
-| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a message of a player, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. Select a row to read its data. |
+| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a message of a player, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. **Log** shows what a node logged with `Effect.log` and the like, with its level. Select a row to read its data. |
 | **World** | Select a node that holds an [ECS world](/guides/ecs/). Enter an entity index or step between live entities. Inspect its generation, components and relations, and the resources and systems of the world. |
 | **Profile** | Select a slow tick, see which nodes and systems took the time and compare display frames, memory and network samples. |
 
@@ -60,11 +60,30 @@ export const stepped = Effect.gen(function*() {
 }).pipe(Effect.scoped, Effect.provide(DevTools.layer({ open: true })))
 ```
 
-Such a session has no display frames and no clock of its own, so the transport only browses what the panel has seen.
+Such a session has no display frames and no clock of its own, so the transport only browses what the panel has seen. Its budget is the time of one tick at the rate of its game, unless you set `hz`.
+
+## Read the logs
+
+What your nodes log is in **Activity**, beside the input and the messages of the same tick. You need no logger for it, and the loggers of your program go on as before. `yield* devtools.logs` returns the last thousand entries of all the games, oldest first:
+
+```ts
+import { Effect } from "effect"
+import { DevTools } from "@arcadekit/devtools"
+
+export const warnings = Effect.gen(function*() {
+  const devtools = yield* DevTools.DevTools
+  const logs = yield* devtools.logs
+  return logs.filter(({ level }) => level === "Warn" || level === "Error")
+})
+```
+
+Each entry has the name of its game, the path of the match and of the node, and the tick in the timeline of that game. When a rollback runs a tick again, the entries of the new run take the place of the old ones, so you read each tick once. The entries of a game stay after it ends. The log also has what no node said, such as why a page or a room stopped. Those entries have no `game` and no `node`, so only `devtools.logs` shows them.
+
+The level that your program sets decides here too. With `References.MinimumLogLevel` at `"Warn"`, nothing below a warning is kept. A `Redacted` value stays hidden.
 
 ## Several games and several tools
 
-The panel lists every game that runs under its layer: each page, and each session that you give to `devtools.watch`. The picker groups the parts by game. A page goes by the class of its root node, a page that `Browser.game` made by the name of its game, and a session by the name of its program. When two games share a name, the later one gets a number, such as `Depot 2`. With more than one game, each part in the picker names its game, such as `Depot · Page`, so the closed picker still says which game you read.
+The panel lists every game that runs under its layer: each page, each room that `Room.open` opens, and each session that you give to `devtools.watch`. The picker groups the parts by game. A page goes by the class of its root node, a page that `Browser.game` made by the name of its game, a room by its own name, and a session by the name of its program. When two games share a name, the later one gets a number, such as `Depot 2`. With more than one game, each part in the picker names its game, such as `Depot · Page`, so the closed picker still says which game you read.
 
 Pick a part of another game to switch the timeline, the tabs, and the exports to that game. The panel keeps the last ticks of every game, so you also see those that ran before you picked it. Each game counts its own ticks and has its own timeline. The tab stays the same. If you paused the game that you leave, it resumes.
 
@@ -74,7 +93,7 @@ Any number of tools can watch the same game, and `arcadekit/inspect` has what th
 
 ## Export what you see
 
-The panel holds the last `maxTicks` ticks of each game (default 300), their commits and their timings, even when minimized. Lower it for memory-heavy worlds or many games. **Clear** starts a new window at the live tick and leaves a paused game paused. Nothing is measured while no tool watches, so a page without the panel pays one call per tick and allocates nothing.
+The panel holds the last `maxTicks` ticks of each game (default 300), their commits and their timings, even when minimized. Lower it for memory-heavy worlds or many games. **Clear** starts a new window at the live tick, drops the logs of that game and leaves a paused game paused. Nothing is measured while no tool watches, so a page without the panel pays one call per tick and allocates nothing.
 
 - **Checkpoint** downloads the selected tick of the selected match, or of the first one while **Page** is selected. `yield* devtools.checkpoint` returns the same JSON, which `Session.local` accepts as `resume`.
 - **Replay** downloads what the match recorded. `yield* devtools.recording` returns a `Replay.Recording` for `Replay.verify` or `Replay.run`. A match only records when the page was started with `record: true`.
