@@ -28,7 +28,7 @@ Both development and production first build the library packages and generate th
 - For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
 - Wrap the demo in [Example](src/components/examples/Example.astro) for a shared sound preference and feedback on range inputs and Reset. Call [`sound`](src/components/examples/sounds.ts) from a control handler or when playback crosses an event. Keep it out of simulation and drawing code so scrubbing doesn’t replay game events.
 - The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.
-- Add a hosted game to [games.ts](src/games.ts) with its URL, ending in a slash. The gallery loads the 16:9 `cover.webp` from that URL.
+- Add a hosted game to [games.ts](src/games.ts) with its URL and a 16:9 cover. The cover can come from the game’s site or from [public/covers](public/covers/).
 - Keep generated files out of commits. The generators own `src/content/docs/api/` and `src/generated/`.
 
 ## Document an API
