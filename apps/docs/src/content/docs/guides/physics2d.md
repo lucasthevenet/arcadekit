@@ -211,3 +211,5 @@ A session uses the solver of the program that opened it. When that program ends,
 | `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. |
 
 A snapshot is plain data: the version, the solver's bytes, the link from each body to the solver's own, and the contacts. Never change a snapshot you returned. A rollback steps from it again.
+
+A row of a node with a [time scale](/guides/time-scale/) has a `pace`, which is how many ticks go by for that body in this step. Its `velocity` and `impulse` are already in the time of the match. Multiply its gravity by `pace` squared and its damping by `pace`, keep it awake below 1, and hold it in place at 0.

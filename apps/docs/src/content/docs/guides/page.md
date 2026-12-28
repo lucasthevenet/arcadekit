@@ -117,7 +117,7 @@ The pause menu above is one node, and it does both halves of a pause.
 - `Seat.anyone.capture("all")` holds every control back from what is outside of the menu, as long as the menu exists. The race needs no flag that says "do not listen".
 - `frozen` stops the clock of the match. It is an Effect that is read before every tick, so it follows the group: while there is a menu, the match stands still.
 
-Leave `frozen` out for a menu that lets the race run on behind it. An online match belongs to everybody in it, so there `frozen` asks the room to [pause it for all](/guides/multiplayer/#pause-a-match-together).
+Leave `frozen` out for a menu that lets the race run on behind it. An online match belongs to everybody in it, so there `frozen` asks the room to [pause it for all](/guides/multiplayer/#pause-a-match-together). To stop only a part of a match, use a [time scale](/guides/time-scale/#let-a-part-go-on).
 
 The [input guide](/guides/input/#decide-who-receives-input) has more about captures.
 

@@ -56,7 +56,7 @@ A time is rounded to whole ticks, and it is at least one tick. It counts from th
 
 A timer belongs to its node and ends with it. It stands still while the match is [paused](/guides/page/#pause-a-match), and a [checkpoint](/guides/save/) keeps it.
 
-For something that changes all the time, such as a position, use `Node.process` and multiply a speed per second by `Node.delta`. The game then plays at the same speed with any `clock`.
+For something that changes all the time, such as a position, use `Node.process` and multiply a speed per second by `Node.delta`. The game then plays at the same speed with any `clock`, and follows [slow motion](/guides/time-scale/).
 
 `yield* Node.tick` is the number of this tick, and the first one is 1. Use it to remember when something happened, or to do something on every third tick. A page counts its own ticks.
 
