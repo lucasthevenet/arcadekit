@@ -39,7 +39,7 @@ export const mixing = (
     for (const { to, gain } of sends) all.set(to, Math.max(gainOf(yield* now(gain)), all.get(to) ?? 0))
     buses.ask(asking, { gain: loud, lowpass: muffled === undefined ? Infinity : cutoffOf(muffled), sends: all }, seconds)
   })
-  node.processes.push(beat)
+  node.processes.push({ run: beat, always: true })
   // It counts from this tick on. A mode that is left lets go at the end of the tick, so nothing is heard between two of them.
   yield* tree.later(() => within(node, () => beat))
   node.undo.push(() => {

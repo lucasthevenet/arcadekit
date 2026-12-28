@@ -62,10 +62,10 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest, type Run,
   Wiring, within
 } from "./internal/node/tree.js"
-import { ticksIn } from "./internal/node/time.js"
+import { scaled, stepFor, ticksIn } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -310,13 +310,14 @@ export const connect = <A, R, R2 = never>(
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Do something on every tick. A node runs before its children, and children run in the order they were added.
+ * Do something on every tick. A node runs before its children, and children run in the order they were added. While a
+ * {@link timeScale} stops the node, this does not run.
  *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+  Effect.map(Making, node => void node.processes.push({ run: Effect.asVoid(effect) as Effect.Effect<void> })) as never
 
 /**
  * The number of this tick. The first one is 1. A page counts its own.
@@ -326,10 +327,66 @@ export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Eff
  */
 export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
 
-/** Seconds one tick stands for. */
-export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
+/**
+ * Seconds this tick stands for in the time of this node. A {@link timeScale} makes that more or less. While a node is made
+ * it is what a tick stands for at normal speed.
+ */
+export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt * stepFor(node))
 
-/** A countdown in the time of the match. */
+/**
+ * Slow, stop or speed up this node and all below it. At 0.5 time goes half as fast for them, at 0 it stands still, and at
+ * 2 it goes twice as fast. {@link delta}, timers, timelines, tweens, abilities, animations, behavior trees, ECS worlds and
+ * kinematic bodies follow. Input, sound, particles, cameras and dynamic bodies go on at the speed of the game.
+ *
+ * `scale` is a number, or an Effect that is asked once in each tick, before anything else runs. So a change counts from the
+ * next tick on. It is asked while time stands still too, which is how time starts again. A timer in a node that stands still
+ * does not run either, so keep the timer that ends a stop in a node above.
+ *
+ * At 0 no {@link process}, timer or {@link frame} of the node runs, and what it connects still does. At any other scale
+ * {@link process} runs once in each tick, and a timer that comes due more than once in a tick runs as often.
+ *
+ * Scales multiply: a node goes at its own scale times that of the node above. What this gives says how fast that is, where 1
+ * is normal. While a node is made that is always 1. Offer it, and the node of a page that follows this one can stand still
+ * with it: `Node.timeScale(fighter.pace)`.
+ *
+ * In the `own` of a {@link box} it is for what is added in the box. What `inside` declares is of the node that writes it, and
+ * keeps the time of that one. A mode has the time of its node.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ *
+ * export const Pad = Input.actions("Pad", { Strike: Input.button() })
+ *
+ * class Fighter extends Node.Service<Fighter>()("Fighter", {
+ *   make: Effect.gen(function*() {
+ *     const x = yield* Node.state(0)
+ *     yield* Node.process(Effect.flatMap(Node.delta, seconds => x.update(x => x + 60 * seconds)))
+ *     return { x: x.get }
+ *   })
+ * }) {}
+ *
+ * // A strike stops the fighter for a tenth of a second.
+ * export class Ring extends Node.Service<Ring>()("Ring", {
+ *   make: Effect.gen(function*() {
+ *     const stop = yield* Node.timer("100 millis")
+ *     yield* Node.connect(Input.pressed(Pad.Strike), () => stop.start())
+ *     const own = Node.timeScale(Effect.map(stop.left, left => left > 0 ? 0 : 1))
+ *     return yield* Node.box("Stage", own, Fighter.add("Fighter"))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const timeScale = <R = never>(
+  scale: number | Effect.Effect<number, never, R>
+): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> =>
+  Effect.map(Making, node => scaled(node, scale as number | Run<number>)) as never
+
+/** A countdown in the time of its node. */
 export interface Timer {
   /** Start it, or start it over. Without a time it takes the one it was declared with. */
   readonly start: (duration?: Duration.Input) => Effect.Effect<void>
@@ -788,7 +845,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
       }))
     })
     holder.join = props => tree.mount(kind, "#", props, holder)
-    holder.processes.push(compare)
+    holder.processes.push({ run: compare, always: true })
     // The node that has the list is ready then.
     return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })
@@ -830,6 +887,8 @@ export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Curren
 /**
  * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
  * page shows in HTML follows with the next tick.
+ *
+ * The seconds are those of the node. A {@link timeScale} makes them more or less, and at 0 this does not run.
  *
  * @category Pages
  * @since 1.0.0-alpha.3

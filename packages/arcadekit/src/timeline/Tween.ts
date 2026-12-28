@@ -26,7 +26,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
 import { ticksIn } from "../internal/node/time.js"
-import { Channel, Making, recall } from "../internal/node/tree.js"
+import { Channel, Making, paceOf, recall } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
 /** The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. */
@@ -97,7 +97,7 @@ export interface Tween<A> {
   readonly arrived: Heard<void>
 }
 
-/** On the way from one value to another since a tick. One that stands still takes no ticks. */
+/** On the way from one value to another since a time of its node. One that stands still takes no ticks. */
 interface Glide<A> {
   readonly from: A
   readonly to: A
@@ -119,23 +119,23 @@ export const make: {
 } = <A>(initial: A, mix: (from: A, to: A, t: number) => A = Scalar.lerp as never): Effect.Effect<Tween<A>, never, Making> =>
   Effect.map(Making, node => {
     const { tree } = node
-    const still = (value: A): Glide<A> => ({ from: value, to: value, since: tree.tick, ticks: 0, ease: "linear" })
+    const still = (value: A): Glide<A> => ({ from: value, to: value, since: paceOf(node).now(), ticks: 0, ease: "linear" })
     const cell = cellOf(node, still(initial))
     const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
     const now = ({ from, to, since, ticks, ease }: Glide<A>) => {
-      const time = tree.tick - since - (1 - tree.alpha)
+      const pace = paceOf(node), time = pace.now() - since - (1 - tree.alpha) * pace.step()
       return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
     }
-    node.processes.push(Effect.suspend(() => {
+    node.processes.push({ run: Effect.suspend(() => {
       recall(node, cell.at)
-      const { since, ticks } = node.cells[cell.at] as Glide<A>
-      return ticks > 0 && tree.tick === since + ticks ? arrived.emit() : Effect.void
-    }))
+      const { since, ticks } = node.cells[cell.at] as Glide<A>, pace = paceOf(node), late = pace.now() - since - ticks
+      return ticks > 0 && late >= 0 && late < pace.step() ? arrived.emit() : Effect.void
+    }) })
     return {
       get: Effect.map(cell.get, now), set: value => Effect.suspend(() => cell.set(still(value))), arrived,
       to: (value, duration, ease = "linear") => Effect.suspend(() => {
         curve(ease)
-        return cell.update(last => ({ from: now(last), to: value, since: tree.tick, ticks: ticksIn(tree, duration), ease }))
+        return cell.update(last => ({ from: now(last), to: value, since: paceOf(node).now(), ticks: ticksIn(tree, duration), ease }))
       })
     }
   })

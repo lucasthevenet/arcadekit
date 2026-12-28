@@ -107,6 +107,41 @@ describe("a sound", () => {
     }))
   })
 
+  it("is heard the same while the time of its node stands still, as a cue, a mix and sounds in step are", async () => {
+    const music = Audio.bus("music", { gain: 0.8 })
+    const heardAt = async (scale: number) => {
+      const gain = box(1), rate = box(1), loud = box(1), ends: string[] = [], all: Audio.Trace[] = []
+      class Still extends Node.Service<Still>()("Still", {
+        make: Effect.fnUntraced(function*({ rang }: { readonly rang: Node.Heard<void> }) {
+          const { ended } = yield* Audio.Sound.add("Hum", { clip: sound("hum"), gain: gain.get })
+          yield* Node.connect(ended, () => Effect.sync(() => void ends.push("hum")))
+          yield* Audio.cue(rang, sound("bell"))
+          yield* Audio.mix(music, { gain: loud.get })
+          yield* Audio.inStep({ rate: rate.get })
+          for (const name of ["one", "two"]) yield* Audio.Sound.add(name, { clip: sound(name), loop: true, bus: music })
+        })
+      }) {}
+      await heardOn(Effect.gen(function*() {
+        const rang = yield* Node.signal()
+        yield* Node.after("200 millis", rang.emit())
+        yield* Node.box("Slow", Node.timeScale(scale), Still.add("Still", { rang }))
+      }), (tick, heard) => Effect.gen(function*() {
+        yield* tick(20)
+        gain.now = 0.5
+        rate.now = 2
+        loud.now = 0.25
+        yield* tick(100)
+        all.push(...heard)
+      }))
+      return { all, ends }
+    }
+    const still = await heardAt(0)
+    expect(still).toEqual(await heardAt(1))
+    expect(still.ends).toEqual(["hum"])
+    expect(told(still.all)).toEqual(expect.arrayContaining(["hum Start", "hum End", "bell Start", "bell End", "one Start", "two Start"]))
+    expect(new Set(still.all.map(({ _tag }) => _tag))).toEqual(new Set(["Start", "Bus", "Gain", "Rate", "End"]))
+  })
+
   it("tells its voice what changed, and only that", async () => {
     const gain = box(1), rate = box(1), pan = box(0), lowpass = box<number>(20_000)
     await heardOn(Audio.Sound.add("Hum", {

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Message from "../../Message.js"
 import { type Signal, signalOf } from "../../internal/node/cell.js"
 import {
-  adopt, Channel, type Kind, Making, mark, pathOf, reach, recall, rest, touch, type Current
+  adopt, Channel, type Kind, Making, mark, paceOf, pathOf, reach, recall, rest, touch, type Current
 } from "../../internal/node/tree.js"
 import { worldKey } from "../../internal/node/look.js"
 import { draw, hash } from "../../internal/kernel/records.js"
@@ -75,7 +75,7 @@ export function hold<V, W>(
     node.parts.set(worldKey, plan)
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
     node.codecs.push({ encode: world.encode, decode: world.decode })
-    node.processes.push(Effect.sync(() => {
+    node.processes.push({ run: Effect.sync(() => {
       const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {
         const own = Object.fromEntries(actions.map(action =>
@@ -83,7 +83,7 @@ export function hold<V, W>(
         return { slot, player: player as Id, input: own }
       })
       const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: tree.dt, seats, timer: beat.timer,
+        services, tick: tree.tick, dt: tree.dt * paceOf(node).step(), seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),
@@ -92,7 +92,7 @@ export function hold<V, W>(
       }
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
-    }))
+    }) })
 
     return {
       view: Effect.sync(() => {

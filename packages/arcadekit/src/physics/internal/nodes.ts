@@ -12,7 +12,7 @@ import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../.
 import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import {
-  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree
+  Channel, type Codec, Current, type Live, Making, paceOf, pathOf, reach, rest, type Server, type Space, touch, type Tree
 } from "../../internal/node/tree.js"
 import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
@@ -54,7 +54,7 @@ export interface SlideOptions<V> extends Omit<Physics.CharacterOptions<V>, "excl
   readonly exclude?: Ref
 }
 export interface Slide<V> {
-  /** The velocity that is left after what stood in the way. */
+  /** The velocity that is left after what stood in the way. While time stands still that is all of it. */
   readonly velocity: V
   readonly grounded: boolean
   readonly collisions: readonly { readonly node: Ref; readonly normal: V; readonly point: V }[]
@@ -69,7 +69,10 @@ export interface Rigid<B, V, P, M> extends Touch {
   readonly definition: State<B>
   /** Add an impulse, which the next step applies. Only a dynamic body takes one. */
   readonly push: (impulse: Partial<M>) => Effect.Effect<void>
-  /** Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. */
+  /**
+   * Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. The velocity is in the
+   * time of the node, so a body with a `Node.timeScale` of 0.5 goes half as far.
+   */
   readonly slide: (velocity: V, options?: SlideOptions<V>) => Effect.Effect<Slide<V>>
 }
 
@@ -80,6 +83,8 @@ export interface Area<P> extends Touch {
 
 interface Row<B> {
   readonly entity: Entity.Ref
+  /** What part of its velocity it goes at in this step. */
+  readonly pace: number
   readonly body: B
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
@@ -123,6 +128,8 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     return typeof value === "object" && value !== null ? same(value, other as object) : value === other
   })
   const partOf = (node: Live) => node.parts.get(key) as BodyPart | undefined
+  const scaled = <A extends object>(by: A, k: number) =>
+    Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as A
 
   const define = (settings: Settings) =>
     frames<Settings, B, any, V, F, S, string, Id>({ name: `${key}.Frame`, dimension, engine, settings, body: schema })
@@ -146,15 +153,19 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
       measure: () => frame[PhysicsDebug](server.value as Frame),
       step: Effect.suspend(() => {
-        const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
+        const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id), { guess } = tree
         const rows = nodes.map((node): Row<B> => {
-          const { definition, velocity, impulse } = partOf(node)!
+          const { definition, velocity, impulse } = partOf(node)!, body = definition()
+          // The solver takes one step for the whole game. A body that the game moves goes by the time of its node all the
+          // same. On a page that may be a prediction, which says nothing of what comes after this.
+          const pace = body.kind === "kinematic" ? paceOf(node).step() : 1
+          tree.guess = guess
           const at = flat(poseOf(node, space))
           // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
           if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
           return {
-            entity: entityOf(refOf(node)), body: definition(), pose: at,
-            velocity: { ...velocity ? node.cells[velocity.at] as M : still } as Record<string, number>,
+            entity: entityOf(refOf(node)), pace, body, pose: at,
+            velocity: scaled(velocity ? node.cells[velocity.at] as M : still, pace) as Record<string, number>,
             impulse: { ...impulse ? node.cells[impulse.at] as M : still } as Record<string, number>
           }
         })
@@ -168,11 +179,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           touch(node)
           node.cells[at] = Object.freeze(value)
         }
-        rows.forEach(({ pose, velocity }, i) => {
+        rows.forEach(({ pose, velocity, pace }, i) => {
           const node = nodes[i]!, part = partOf(node)!
           if (!part.velocity) return
           put(node, node.place!.cell!, posed(pose))
-          put(node, part.velocity.at, velocity)
+          // The game keeps the velocity it gave, and goes on with that at full speed.
+          if (pace === 1) put(node, part.velocity.at, velocity)
           put(node, part.impulse!.at, still)
         })
         return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
@@ -242,13 +254,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           return sum as M
         }),
         slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
-          const scaled = (by: V, k: number) =>
-            Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
+          const time = tree.dt * paceOf(node).step()
           const motion = Option.getOrUndefined(frameOf(tree).moveCharacter(
-            entityOf(refOf(node)), scaled(wanted, tree.dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
+            entityOf(refOf(node)), scaled(wanted, time), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
           ))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
-          const left = motion ? scaled(motion.movement, 1 / tree.dt) : scaled(wanted, 1)
+          const left = motion && time > 0 ? scaled(motion.movement, 1 / time) : scaled(wanted, 1)
           return Effect.as(velocity.update(now => ({ ...now, ...left })), {
             velocity: left, grounded: motion?.grounded ?? false,
             collisions: motion?.collisions.map(({ entity, ...hit }) => ({ ...hit, node: nodeRef(entity) })) ?? []

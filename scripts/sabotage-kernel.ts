@@ -43,6 +43,8 @@ const forged = "refuses a checkpoint in which a branch belongs to somebody who i
 const bots = "internal/node/bots.ts"
 const parts = "internal/parts.ts"
 const said = "internal/said.ts"
+const often = "comes due as often as its time has passed"
+const trembles = "shows a node in the time of that node, and nothing trembles"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -186,7 +188,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
-    edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
+    edits: [["= due === 0 || every > 0 ? {", "= due === 0 ? {"]] },
   { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
     edits: [["    const left = ticksIn(tree, time)\n    return { left,",
       "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
@@ -196,6 +198,37 @@ const rules: readonly Sabotage[] = [
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
   { rule: "a timer may have no end", breaks: "needs an end", file: time,
     edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
+
+  // The time of a node
+  { rule: "a tenth of a tick is a hair less", breaks: "counts a tenth without an error that adds up", file: time,
+    edits: [["Math.ceil(above().step() * scale / grain)", "Math.floor(above().step() * scale / grain)"]] },
+  { rule: "time adds up with the errors of its parts", breaks: "is due after six ticks of it", file: time,
+    edits: [["Math.ceil(above().step() * scale / grain)", "above().step() * scale / grain"]] },
+  { rule: "an interval loses what is over", breaks: often, file: tree,
+    edits: [["left: left + due * every - step }", "left: due > 0 ? every : left - step }"]] },
+  { rule: "an interval runs once in a fast tick", breaks: often, file: tree,
+    edits: [["Math.floor((step - left) / every) + 1", "1"]] },
+  { rule: "a fast interval cannot be stopped in the middle", breaks: "runs no more in a tick in which its own handler stops it", file: tree,
+    edits: [["node.cells[cell] === next", "next !== undefined"]] },
+  { rule: "a tick has two speeds", breaks: "is asked once a tick, before anything else runs", file: tree, edits: [
+    ["        for (const { pace } of paces) yield* pace!.begin\n", ""],
+    ["        for (const count of running) yield* count()\n",
+      "        for (const { pace } of paces) yield* pace!.begin\n        for (const count of running) yield* count()\n"]
+  ] },
+  { rule: "a scale forgets those above it", breaks: "is that of the nodes above times its own", file: time,
+    edits: [["above().step() * scale / grain", "scale / grain"]] },
+  { rule: "a node goes on by itself while its time stands still", breaks: "lets a node hear while it stands still", file: tree,
+    edits: [["always || paceOf(node).step() > 0", "always || paceOf(node).step() >= 0"]] },
+  { rule: "a node is made at the speed of the moment", breaks: "is a normal one while a node is made", file: time,
+    edits: [["node.tree.making > 0 || node.tree.wiring !== undefined ? 1 : paceOf", "paceOf"]] },
+  { rule: "a timeline runs only what a tick falls on", breaks: "runs each call once and in order at a speed", file: playback,
+    edits: [["first + at > before && first + at <= time", "first + at === time"]] },
+  { rule: "a clip that is stopped trembles", breaks: trembles, file: "animation/Animation.ts",
+    edits: [["tree.earlier && paceOf(node).step() > 0 ?", "tree.earlier ?"]] },
+  { rule: "a frame goes by the time of the page", breaks: trembles, file: "internal/page/page.ts",
+    edits: [["frame(seconds * step)", "frame(seconds)"]] },
+  { rule: "a list that is read stops with the time of its node", breaks: "goes on with what it reads of a list", file: "Node.ts",
+    edits: [["{ run: compare, always: true }", "{ run: compare }"]] },
 
   // Members and what they do
   { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
@@ -388,7 +421,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
     edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
-    edits: [["left: Schema.Int.check(Schema.isGreaterThan(0))", "left: Schema.Int"]] },
+    edits: [["left: Schema.Finite.check(Schema.isGreaterThan(0))", "left: Schema.Finite"]] },
   { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
     edits: [["decode && codec ? jsonOf(codec).decode(saved.props) : saved.props",
       "decode && codec ? jsonOf(codec).decode(saved.props) && saved.props : saved.props"]] },
@@ -487,13 +520,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a call cannot send its timeline elsewhere", breaks: "lets its calls send it elsewhere", file: playback,
     edits: [["if (node.freed || next !== now && !waits) return", "if (node.freed || waits) return"]] },
   { rule: "a page draws a timeline where it was at the last tick", breaks: "a page draws both on their way", file: playback,
-    edits: [["const behind = 1 - tree.alpha", "const behind = 0 * tree.alpha"]] },
+    edits: [["since - (1 - tree.alpha) * step()", "since - 0 * step()"]] },
   { rule: "a tween that turns around jumps", breaks: "turns around from where it is", file: "timeline/Tween.ts",
     edits: [["{ from: now(last), to: value", "{ from: last.to, to: value"]] },
 
   // Abilities
   { rule: "a new cast delays the charge that is on its way", breaks: "gets its charges back one by one", file: "abilities/Ability.ts",
-    edits: [["there.count === charges.max ? tree.tick : there.since", "tree.tick"]] },
+    edits: [["there.count === charges.max ? time() : there.since", "time()"]] },
   { rule: "an ability is paid for before it is refused", breaks: "pays from every pool at once", file: "abilities/Ability.ts",
     edits: [["      if (no) return yield* Effect.fail(no)\n      yield* pay(ability)\n",
       "      yield* pay(ability)\n      if (no) return yield* Effect.fail(no)\n"]] },
@@ -548,6 +581,6 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

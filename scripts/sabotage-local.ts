@@ -42,6 +42,7 @@ const hides = "hides a node with all below it, or lets what is behind them throu
 const layered = "draws a layer over the rest, where the camera does not move it"
 const current = "is the one that was chosen last, and the one before it when that is gone or nowhere"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
+const unmoved = "is heard the same while the time of its node stands still"
 const placedOnce = "has one place, and is part of a page"
 
 const rules: readonly Sabotage[] = [
@@ -429,6 +430,8 @@ const rules: readonly Sabotage[] = [
     edits: [["Effect.sync(() => { waiting.delete(done) })", "Effect.sync(() => { drained = waiting.has(done) })"]] },
   { rule: "a node is empty while a burst is still to come", breaks: "can be waited for by a node that then ends itself", file: particles,
     edits: [["emitter.count === 0 && bursts.length === 0", "emitter.count === 0 || bursts.length < 0"]] },
+  { rule: "particles stop with the time of their node", breaks: "go on while the time of their node stands still", file: particles,
+    edits: [["{ run: step, always: true }", "{ run: step }"]] },
   { rule: "a burst does not turn with its place", breaks: "leave in the direction of the node, and a burst from a place beside it", file: particles,
     edits: [["one.at ? space.compose(at, whole(one.at)) : at", "one.at ? whole(one.at) : at"]] },
   { rule: "a view changes the page while it is drawn", breaks: "cannot be emitted while the page is drawn", file: particles,
@@ -580,6 +583,10 @@ const rules: readonly Sabotage[] = [
     file: "internal/node/tree.ts", edits: [["  node.tree.suspect()\n", ""]] },
   { rule: "what a timer does later is no guess", breaks: "does not pass for confirmed: a timer", file: "internal/node/tree.ts",
     edits: [["      recall(node, cell)\n", ""]] },
+  { rule: "what a predicted time makes due is no guess", breaks: "does not pass for confirmed: a timer that goes by a predicted time",
+    file: "internal/node/tree.ts", edits: [["    if (this.guess && !guess) mark(node, cell, true)\n", ""]] },
+  { rule: "a predicted time makes a guess of the next timer", breaks: "is not taken for one: a timer beside one that goes by a predicted time",
+    file: "internal/node/tree.ts", edits: [["    this.guess = guess\n    if (step === 0)", "    if (step === 0)"]] },
   { rule: "the end of a tween is no guess", breaks: "does not pass for confirmed: the end of a tween", file: "timeline/Tween.ts",
     edits: [["      recall(node, cell.at)\n", "      recall(node, -1)\n"]] },
   { rule: "what a timeline calls is no guess", breaks: "does not pass for confirmed: a call of a timeline", file: "internal/node/playback.ts",
@@ -615,6 +622,10 @@ const rules: readonly Sabotage[] = [
     edits: [["if (node.guessed) throw guessed(node)", "if (node.guessed && !tree.page) throw guessed(node)"]] },
   { rule: "the end of a sound follows from how it sounds", breaks: "does not mark what follows from the end of a sound", file: sound,
     edits: [["    // Whether it is heard.", "    yield* asked\n    // Whether it is heard."]] },
+  { rule: "a sound stops with the time of its node", breaks: unmoved, file: sound, edits: [["{ always: true, run: Effect.gen(", "{ run: Effect.gen("]] },
+  { rule: "a mix stops with the time of its node", breaks: unmoved, file: mix, edits: [["{ run: beat, always: true }", "{ run: beat }"]] },
+  { rule: "sounds in step stop with the time of their node", breaks: unmoved, file: step,
+    edits: [["{ always: true, run: Effect.suspend(", "{ run: Effect.suspend("]] },
   { rule: "a sound that is held goes on in silence", breaks: "holds its place while it does not play", file: sound,
     edits: [["else if (!wants) this.cursor.hold(this.desk.driver.clock())", "else if (!wants) this.cursor.go(this.desk.driver.clock())"]] },
   { rule: "a silent sound keeps its voice", breaks: "holds its place while it does not play", file: sound,
@@ -736,7 +747,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot keeps its voice", breaks: "plays to its end when its node is gone", file: desk,
     edits: [["      this.shots.delete(holder)\n      this.give(holder)\n    }\n    for", "      this.shots.delete(holder)\n    }\n    for"]] },
   { rule: "nobody looks after a shot whose node is gone", breaks: "plays to its end when its node is gone", file: desk,
-    edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
+    edits: [["    root.processes.push({ run: Effect.sync(() => this.beat(tree)), always: true })\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,

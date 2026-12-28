@@ -6,7 +6,7 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import type { Kind, Live } from "../internal/node/tree.js"
+import { Current, type Kind, type Live } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
 import type { Bounds2 } from "../math/Bounds2.js"
 import type { Bounds3 } from "../math/Bounds3.js"
@@ -188,7 +188,8 @@ export function world<
       yield* nodes.add({ ...own, id, map })
     }))
     yield* Node.process(Effect.gen(function*() {
-      const wanted = yield* near, tick = yield* Node.tick, wait = patience / (yield* Node.delta)
+      // The authority takes as long to load a map, however fast time goes in the game.
+      const wanted = yield* near, { tree: { tick, dt } } = yield* Current, wait = patience / dt
       yield* nodes.free(id => !wanted.has(id))
       const here = yield* nodes.ids, before = yield* asked.get
       const waiting = before.filter(({ at }) => tick - at < wait), late = before.filter(({ id, at }) => tick - at >= wait && wanted.has(id))

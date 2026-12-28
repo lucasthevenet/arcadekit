@@ -142,6 +142,21 @@ const guesses: Record<string, Keep> = {
     yield* Node.connect(taken, by => isMine(by) ? show.play : Effect.void)
     return mine.get
   }),
+  "a timer that goes by a predicted time": ({ owner }) => Effect.gen(function*() {
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    const mine = yield* Node.state(false)
+    yield* Node.after("20 millis", mine.set(true))
+    return mine.get
+  }),
+  "a process that goes by a predicted time": ({ owner }) => Effect.gen(function*() {
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    const mine = yield* Node.state(false)
+    yield* Node.process(mine.set(true))
+    return mine.get
+  }),
+  "how fast its time goes": ({ owner }) => Effect.gen(function*() {
+    return Effect.map(yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0)), speed => speed > 0)
+  }),
   "a mode": ({ taken }) => Effect.gen(function*() {
     const phase = yield* Mode.make<{ Lost: void; Won: void }>()("Phase", "Lost", () => ({ Lost: Effect.void, Won: Effect.void }))
     yield* Node.connect(taken, by => phase.go(isMine(by) ? "Won" : "Lost"))
@@ -245,6 +260,18 @@ describe("what a page keeps of a prediction", () => {
       const toasts = yield* Node.group("Toasts", Toast)
       yield* Node.connect(taken.confirmed, () => toasts.spawn({}))
       return Effect.map(toasts.all, toasts => toasts.length > 0)
+    }),
+    "a timer beside one that goes by a predicted time": ({ owner }) => Effect.gen(function*() {
+      class Glow extends Node.Service<Glow>()("Glow", { make: Node.every("20 millis", Effect.void) }) {}
+      class Late extends Node.Service<Late>()("Late", {
+        make: Effect.gen(function*() {
+          const late = yield* Node.state(false), soon = yield* Node.timer("100 millis", late.set(true))
+          yield* Node.connect(Seat.anyone.pressed(Pad.Grab), () => soon.start())
+          return { late: late.get }
+        })
+      }) {}
+      yield* Node.box("Fast", Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 2 : 1)), Glow.add("Glow"))
+      return (yield* Late.add("Late")).late
     }),
     "a press at this machine": ({ taken }) => Effect.gen(function*() {
       const glow = yield* Node.state(false), pressed = yield* Node.state(false)

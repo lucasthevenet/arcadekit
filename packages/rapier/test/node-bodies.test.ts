@@ -99,3 +99,45 @@ it("runs bodies in space, and goes on from a checkpoint the same way", () => Eff
   expect(bumps).toBeGreaterThan(0)
   expect(other.checkpoint()).toBe(story.checkpoint())
 }).pipe(Effect.provide(Rapier3D.layer))))
+
+it("moves a kinematic body in the time of its node, which keeps its velocity", () => Effect.runPromise(Effect.gen(function*() {
+  // One that goes on by itself, one that slides, and one that only the solver moves.
+  const Lift = only("Lift", () => Effect.map(Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 0, vx: 6 }),
+    ({ pose, velocity }) => ({ x: Effect.map(pose.get, ({ x }) => x), speed: Effect.map(velocity.get, ({ x }) => x) })))
+  const Hero = only("Hero", Effect.fnUntraced(function*() {
+    const { slide, pose } = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 10 })
+    const speed = yield* Node.state(0)
+    const go = Effect.flatMap(slide({ x: 6, y: 0 }), ({ velocity }) => speed.set(velocity.x))
+    yield* Node.process(go)
+    return { x: Effect.map(pose.get, ({ x }) => x), speed: speed.get, go }
+  }))
+  const Rock = only("Rock", () => Effect.map(Body2D.make(Body.dynamic({ shape: Shape.box(1, 1) }), { x: 0, y: 20, vx: 6 }),
+    ({ pose, velocity }) => ({ x: Effect.map(pose.get, ({ x }) => x), speed: Effect.map(velocity.get, ({ x }) => x) })))
+  const Game = Node.simulation(only("Shaft", Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+    // The hero stops at 1.53. A slow step to 1.5 is still free, and one at full speed from there would not be.
+    yield* Wall.add("Wall", { x: 2.53, y: 10, w: 1, h: 4 })
+    const scale = yield* Node.state(1)
+    const all = yield* Node.box("Slow", Node.timeScale(scale.get), Effect.all([Lift.add("Lift"), Hero.add("Hero"), Rock.add("Rock")]))
+    yield* Node.process(Effect.flatMap(Node.tick, tick => tick === 10 ? scale.set(0.5) : tick === 20 ? scale.set(0)
+      // Somebody else can ask it to slide while its time stands still.
+      : tick === 25 ? all[1].go : tick === 30 ? scale.set(1) : Effect.void))
+    return Effect.all(all.map(({ x, speed }) => Effect.all([x, speed])))
+  })))
+  const story = yield* Story.simulate(Game)
+  const near = (...rows: readonly (readonly [x: number, speed: number])[]) => rows.map(row => row.map(n => expect.closeTo(n, 3)))
+  const read = () => story.read(all => all)
+  story.tick(10)
+  expect(read()).toEqual(near([1, 6], [1, 6], [1, 6]))
+  story.tick(10)
+  expect(read()).toEqual(near([1.5, 6], [1.5, 6], [2, 6]))
+  story.tick(10)
+  expect(read()).toEqual(near([1.5, 6], [1.5, 6], [3, 6]))
+  const saved = story.checkpoint()
+  story.tick(10)
+  expect(read()).toEqual([...near([2.5, 6]), [expect.closeTo(1.53, 1), expect.closeTo(0, 1)], ...near([4, 6])])
+  const end = story.checkpoint()
+  story.restore(saved)
+  story.tick(10)
+  expect(story.checkpoint()).toBe(end)
+}).pipe(Effect.provide(Rapier2D.layer))))

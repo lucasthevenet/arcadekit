@@ -227,10 +227,25 @@ export interface Clocked {
   readonly run: Run
 }
 
+/** Something a node does on each tick. */
+export interface Process {
+  readonly run: Run
+  /** It goes on while the time of its node stands still, as what plays a sound does. */
+  readonly always?: true
+}
+
+/** The time of a node and of all below it, in ticks at normal speed. */
+export interface Pace {
+  /** How many have passed. Without a scale it is the number of the tick. */
+  readonly now: () => number
+  /** How many this tick stands for: 1 at normal speed, 0 while time stands still. */
+  readonly step: () => number
+}
+
 /** The state of a countdown, in ticks. A stopped one is null. */
 export type Countdown = typeof Countdown.Type
 export const Countdown = Schema.NullOr(Schema.Struct({
-  left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  left: Schema.Finite.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
 
 export class Live {
@@ -249,8 +264,10 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
+  /** Its own time, when it has one. `begin` settles how fast that goes in the tick that begins. */
+  pace: (Pace & { readonly begin: Run }) | undefined
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
   readonly drives: Drive[] = []
@@ -363,6 +380,13 @@ export class Wiring extends Context.Service<Wiring, { readonly owner: Live }>()(
 export const givenTo = (node: Live) => Context.omit(Current, Making, Into, Wiring)(node.services as Context.Context<any>)
 
 export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.parent)}/${node.name}` : node.name
+
+/** The time that a node goes by: that of the nearest node, from this one up, that has its own. */
+export function paceOf(node: Live): Pace {
+  const { tree } = node
+  if (tree.paced) for (let at: Live | undefined = node; at; at = at.parent) if (at.pace) return at.pace
+  return tree.pace
+}
 
 /**
  * Before the state of a node is read or changed. Two things would not have the same answer after a rollback: a node that
@@ -612,6 +636,10 @@ export class Tree {
   seq = 0
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
+  /** Whether any node ever had a time of its own, so that there is something to look for. */
+  paced = false
+  /** The time without a scale. */
+  readonly pace: Pace = { now: () => this.tick, step: () => 1 }
   focus: Focus | undefined
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
@@ -623,6 +651,7 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
+  private pacing: readonly Live[] | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
@@ -827,7 +856,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = undefined
+    this.held = this.tended = this.pacing = this.driving = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -848,6 +877,12 @@ export class Tree {
   private tenders(): readonly Live[] {
     if (this.order && this.tended) return this.tended
     return this.tended = this.nodes().filter(node => node.tend !== undefined)
+  }
+
+  /** The nodes with a time of their own, each before those below it. */
+  private paces(): readonly Live[] {
+    if (this.order && this.pacing) return this.pacing
+    return this.pacing = this.nodes().filter(node => node.pace !== undefined)
   }
 
   /** The bots, in the order in which they joined. */
@@ -907,9 +942,9 @@ export class Tree {
   // -------------------------------------------------------------------------------------------------------------------
 
   /**
-   * Bots work their controls. Players leave, their branches end, new players get theirs, and players join. Then messages
-   * and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick has its first
-   * turn in the next one, whatever it was that added it.
+   * Bots work their controls, and each time scale is asked. Players leave, their branches end, new players get theirs, and
+   * players join. Then messages and presses arrive, then timers, then every node, then the servers. What joins or starts
+   * during a tick has its first turn in the next one, whatever it was that added it.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -923,7 +958,7 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), paces = this.paces(), running: (() => Run)[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown
       if (now) running.push(() => this.count(node, timer, now))
@@ -938,6 +973,8 @@ export class Tree {
         }
         this.spent = routing.spent
         beat.done?.(done)
+        // Before anything else runs, so that one tick never has two speeds. A node comes after those it goes by.
+        for (const { pace } of paces) yield* pace!.begin
         // Whoever hears that somebody left can still ask what they had.
         for (const player of gone) yield* this.channel("left").tell(player)
         for (const group of tenders) if (!group.freed) yield* group.tend!(players)
@@ -956,7 +993,9 @@ export class Tree {
         for (const node of there) {
           if (node.processes.length === 0) continue
           const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
+          for (const { run, always } of node.processes) {
+            yield* within(node, () => always || paceOf(node).step() > 0 ? run : Effect.void)
+          }
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -975,12 +1014,23 @@ export class Tree {
   private count(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>): Run {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
+    const { guess } = this, step = paceOf(node).step(), { left, every } = now
+    // What goes by a predicted time is predicted itself. The timers after it need not be.
+    if (this.guess && !guess) mark(node, cell, true)
+    this.guess = guess
+    if (step === 0) return Effect.void
     touch(node)
-    const left = now.left - 1
-    node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
-    return left > 0 ? Effect.void : within(node, () => {
-      recall(node, cell)
-      return run
+    /** How often it comes due in this tick. An interval that goes fast does so more than once. */
+    let due = left > step ? 0 : every > 0 ? Math.floor((step - left) / every) + 1 : 1
+    // An interval keeps what is over, so that it never falls behind.
+    const next = node.cells[cell] = due === 0 || every > 0 ? { ...now, left: left + due * every - step } : null
+    return due === 0 ? Effect.void : Effect.whileLoop({
+      while: () => due-- > 0 && !node.freed && node.cells[cell] === next,
+      body: () => within(node, () => {
+        recall(node, cell)
+        return run
+      }),
+      step: () => {}
     })
   }
 

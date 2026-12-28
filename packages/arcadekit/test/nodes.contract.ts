@@ -115,6 +115,31 @@ const Handlers = Node.implement(Node.Contract<{ readonly Handlers: true }, void>
 // @ts-expect-error a handler declares state
 Session.run(Node.simulation(Handlers))
 
+// A time scale is declared like state, and asks for what is above when a tick begins.
+class Weather extends Node.Contract<Weather, { readonly wind: Effect.Effect<number> }>()("Weather") {}
+class Kite extends Node.Service<Kite>()("Kite", {
+  make: Effect.fnUntraced(function*() {
+    const pace: Effect.Effect<number> = yield* Node.timeScale(Effect.flatMap(Weather, weather => weather.wind))
+    // @ts-expect-error how fast time goes is a number
+    yield* Node.timeScale(Effect.succeed("slow"))
+    return { pace }
+  })
+}) {}
+const Sky = Node.implement(Weather, {
+  make: Effect.fnUntraced(function*() {
+    const wind = yield* Node.state(1)
+    yield* Kite.add("Kite")
+    yield* Node.box("Slow", Node.timeScale(wind.get), Kite.add("Kite"))
+    return { wind: wind.get }
+  })
+})
+Session.run(Node.simulation(Sky))
+// @ts-expect-error a kite alone has no weather above it
+Session.run(Node.simulation(Kite))
+class Brake extends Node.Service<Brake>()("Brake", { make: () => Node.after("1 second", Node.timeScale(0.5)) }) {}
+// @ts-expect-error a time scale is made with its node, and not later
+Session.run(Node.simulation(Brake))
+
 // State keeps its type, and an event its data.
 const Table = Node.implement(Node.Contract<{ readonly Table: true }, void>()("Table"), {
   make: Effect.fnUntraced(function*() {
