@@ -180,9 +180,9 @@ Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings an
 
 Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verify` runs every tick and compares each checkpoint. `Replay.run(game, recording, { at })` stops at one tick. `Replay.diff` finds where two recordings part. Replaying starts no effects.
 
-For local debugging, import `Inspector` from `arcadekit/inspector`. Provide `Inspector.layer({ open: true })` to `Browser.run` beside the other layers of the page. You can pause and step the game, read every node, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away with its layer.
+For local debugging, install `@arcadekit/devtools` and import `DevTools` from it. Provide `DevTools.layer({ open: true })` to `Browser.run` beside the other layers of the page. You can pause and step the game, read every node, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away with its layer.
 
-Open **Profile** to select a slow tick and see its nodes and ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profiler.attach(session)` and `yield* profile.snapshot`. `Profiler.traffic()` counts transport packets without storing them. See the [profiling guide](https://arcadekit.dev/guides/profiling/).
+Open **Profile** to select a slow tick and see its nodes and ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profiler.attach(session)` and `yield* profile.snapshot`. `Profiler.traffic()` counts transport packets without storing them. `arcadekit/inspect` has what these tools read, for a tool of your own. See the [profiling guide](https://arcadekit.dev/guides/profiling/).
 
 ## Compose the page
 
