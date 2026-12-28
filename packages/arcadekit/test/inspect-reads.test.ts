@@ -2,7 +2,7 @@
  * What a tool reads through `arcadekit/inspect`, without a tool. The panel and the profiler that are built on it are
  * checked in `packages/devtools/test`.
  */
-import { Effect, Logger } from "effect"
+import { Cause, Effect, Exit, Logger } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Inspect } from "arcadekit/inspect"
@@ -124,6 +124,23 @@ describe("Sources", () => {
     )
     expect(own).toEqual([["hung"]])
     expect(heard).toHaveLength(1)
+  }))
+
+  it.effect("that are installed get the games that are provided with none, and how each ended", () => Effect.gen(function*() {
+    const { heard, inside, names } = listening(), left: unknown[] = []
+    const leave = Inspect.install({
+      register: (_, name) => exit => left.push([name, Exit.isSuccess(exit) || Cause.pretty(exit.cause)]),
+      logger: Logger.make(({ message }) => { left.push(message) })
+    })
+    yield* Effect.scoped(Room.open(TowerGame, { name: "quiet" }))
+    yield* Effect.exit(Effect.scoped(Effect.andThen(Room.open(TowerGame, { name: "loud" }), Effect.die(new Error("cracked")))))
+    expect(left).toEqual([["hung"], ["quiet", true], ["hung"], ["loud", expect.stringContaining("cracked")]])
+    yield* Effect.scoped(Room.open(TowerGame, { name: "own" })).pipe(inside)
+    expect(names).toEqual(["own", "own left"])
+    expect(heard).toHaveLength(1)
+    leave()
+    yield* Effect.scoped(Room.open(TowerGame, { name: "late" }))
+    expect(left).toHaveLength(4)
   }))
 
   it.effect("have a room by its name for as long as it is open", () => Effect.gen(function*() {

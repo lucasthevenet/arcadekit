@@ -15,7 +15,7 @@ const button = (id: string, title: string, glyph: Parameters<typeof icon>[0]) =>
   `<button class="icon" id="${id}" aria-label="${title}" title="${title}">${icon(glyph)}</button>`
 
 export const frame = `
-<button id="launcher" aria-label="Open Arcadekit inspector">${mark} Inspect</button>
+<button id="launcher" aria-label="Open Arcadekit inspector">${mark} <span id="launch">Inspect</span></button>
 <main hidden aria-label="Arcadekit inspector">
   <header>
     ${mark}<strong>Arcadekit</strong><span class="subtitle">Inspector</span>

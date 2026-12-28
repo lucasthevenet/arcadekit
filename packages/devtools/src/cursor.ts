@@ -7,6 +7,9 @@ import type { Tracked } from "./tracking.js"
 
 export type Cursor = ReturnType<typeof cursorOf>
 
+/** Who moved it last: a person in the panel, or an agent. Each lets go only of what it holds itself. */
+export type Hand = "panel" | "agent"
+
 export function cursorOf(source: Source, tracked: Tracked) {
   const clock = hostOf(source)?.clock
   let held: number | undefined
@@ -15,6 +18,7 @@ export function cursorOf(source: Source, tracked: Tracked) {
   /** Whether the game stands still because of this cursor. */
   let stopped = false
   let undrawn = false
+  let hand: Hand | undefined
   let moves = 0
 
   /** The held tick. A bare session runs on, and when the window has left the tick behind, the oldest one takes over. */
@@ -47,14 +51,24 @@ export function cursorOf(source: Source, tracked: Tracked) {
     rewound = false
     stopped = false
     undrawn = false
+    hand = undefined
   }
 
   /** Stop at a tick of the window, or where it is now. It stays where it is for a tick that the window does not hold. */
-  function hold(tick = where() ?? newest()) {
+  function hold(by: Hand, tick = where() ?? newest()) {
+    hand = by
     const found = entryAt(tick) !== undefined
     held = found ? tick : where() ?? newest()
     draw()
     return found
+  }
+
+  /** Run this many ticks after the newest one, and stand still again. They run with the next frames of the page. */
+  function run(by: Hand, ticks: number) {
+    hand = by
+    held = undefined
+    draw()
+    for (let i = 0; i < ticks; i++) clock?.step()
   }
 
   /** Go on, also when another tool stopped the game. */
@@ -73,17 +87,13 @@ export function cursorOf(source: Source, tracked: Tracked) {
     /** Counts how often it moved, for a tool that shows it. */
     get moves() { return moves },
     hold,
+    run,
     resume,
     /** One tick back or forward. After the newest one, a page runs one more. A bare session has no clock to ask. */
-    step(by: 1 | -1) {
-      const tick = (where() ?? newest()) + by
-      if (by === -1 || clock === undefined || entryAt(tick) !== undefined) {
-        hold(tick)
-        return
-      }
-      held = undefined
-      draw()
-      clock.step()
+    step(by: Hand, way: 1 | -1) {
+      const tick = (where() ?? newest()) + way
+      if (way === 1 && clock !== undefined && entryAt(tick) === undefined) run(by, 1)
+      else hold(by, tick)
     },
     /** Follow the newest tick after the window was cleared. A game that stands still goes on standing still. */
     clear() {
@@ -91,8 +101,9 @@ export function cursorOf(source: Source, tracked: Tracked) {
       if (rewound) draw()
       else moves++
     },
-    /** Let go of the game. One that another tool stopped stays as it is. */
-    release() {
+    /** Let go of the game, or only when this hand holds it. One that another tool stopped stays as it is. */
+    release(by?: Hand) {
+      if (by !== undefined && hand !== undefined && hand !== by) return
       if (stopped) resume()
       else follow()
     }

@@ -9,7 +9,7 @@ The inspector comes in a package of its own. Install the version that matches yo
 pnpm add -D @arcadekit/devtools@alpha
 ```
 
-Provide `DevTools.layer` beside the other layers of your page during development. The page finds it there, whatever the view draws, and nothing else in your program changes. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
+Provide `DevTools.layer` beside the other layers of your page during development. The page finds it there, whatever the view draws, and nothing else in your program changes. The panel runs in a local iframe and needs no server or network connection. A [coding agent can read the same games](/guides/agents/), and with Vite one plugin adds both. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
 
 ```ts
 import { Effect, Layer } from "effect"

@@ -4,7 +4,7 @@
  */
 import { strict as assert } from "node:assert"
 import { readFile } from "node:fs/promises"
-import { browserTest } from "../../arcadekit/test/example-browser.mjs"
+import { browserTest, soon } from "../../arcadekit/test/example-browser.mjs"
 
 browserTest("inspector", async open => {
   const page = await open()
@@ -22,6 +22,8 @@ browserTest("inspector", async open => {
   // A panel is empty until the first tick it watches.
   await content.getByText("Sorter").first().waitFor()
 
+  // The test goes to the tick of a dispatch, and from there back four more.
+  await soon(async () => assert.ok(Number((await ui.locator("#tick").innerText()).replace("Tick ", "")) > 5))
   // Three dispatches: two the session accepts and one it refuses.
   await page.locator("[data-arcadekit-surface]").focus()
   await page.keyboard.press("Space")

@@ -239,7 +239,7 @@ export function panel(
 
   function leave() {
     shut()
-    cursor.release()
+    cursor.release("panel")
   }
 
   function download(kind: "checkpoint" | "replay" | "profile") {
@@ -307,7 +307,7 @@ export function panel(
   function goto(target: number) {
     error = ""
     if (opened === undefined) {
-      cursor.hold(target)
+      cursor.hold("panel", target)
       return
     }
     const wanted = Math.min(opened.last, Math.max(opened.first, target))
@@ -321,7 +321,7 @@ export function panel(
 
   function step(by: 1 | -1) {
     if (opened) goto(opened.tick + by)
-    else cursor.step(by)
+    else cursor.step("panel", by)
     render()
   }
 
@@ -340,7 +340,7 @@ export function panel(
   on("kind", "change", filter)
   on("pause", "click", () => {
     if (opened || cursor.paused) resume()
-    else cursor.hold()
+    else cursor.hold("panel")
     render()
   })
   on("previous", "click", () => step(-1))
@@ -387,6 +387,8 @@ export function panel(
   // A live panel refreshes on its own, slower than the game, and never under a press on the rows a refresh replaces.
   // The profile keeps its controls.
   const timer = win.setInterval(() => {
+    // An agent can stop the game while the panel is minimized, and then the launcher says why it stands still.
+    el("launch").textContent = cursor.paused ? "Paused" : "Inspect"
     if (main.hidden || (tab !== "profile" && view.active)) return
     if (!opened && (cursor.held === undefined || cursor.moves !== moves)) render()
     else {
@@ -399,6 +401,7 @@ export function panel(
     gone.abort()
     win.clearInterval(timer)
     collisions?.show(false)
+    el("launch").textContent = "Inspect"
     leave()
     el("content").replaceChildren()
   }

@@ -31,7 +31,7 @@ export const sections = {
     "multiplayer", "server", "rooms", "replication"
   ],
   "Testing and debugging": [
-    "testing", "advanced", "inspector", "profiling", "validation", "tests"
+    "testing", "advanced", "inspector", "agents", "profiling", "validation", "tests"
   ],
   "Upgrading": [
     "migration"
