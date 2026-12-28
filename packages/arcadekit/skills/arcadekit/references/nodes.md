@@ -164,6 +164,7 @@ export const RunGame = Node.simulation(Run, {
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Hit stop, slow motion or a pause of a part | `Node.box("Stage", Node.timeScale(scale), inside)`, where `scale` is a number or an Effect. It scales all below, but not sound, particles, input or dynamic bodies. Keep the timer that ends a stop outside of the box. |
 | Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
@@ -190,7 +191,7 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 
 ## Follow a tick in order
 
-1. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
+1. Bots say what they do with their controls, and each `Node.timeScale` is asked. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
 2. Presses and messages, player by player in the order they were made.
 3. Timers that are due.
 4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.

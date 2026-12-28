@@ -547,7 +547,7 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
 - **A lost request is repeated.** A page asks again until the room says that it has heard it. A spectator cannot ask.
 
-Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so everything that moves or counts has to check for the pause itself.
+Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, and a [time scale](/guides/time/#slow-stop-or-speed-up-a-part-of-the-game) of 0 stops the nodes that should stand still.
 
 ## Transport and recovery
 

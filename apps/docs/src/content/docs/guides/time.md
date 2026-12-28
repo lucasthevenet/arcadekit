@@ -54,13 +54,98 @@ A timer that stops itself, like `season`, needs its type written out as `Node.Ti
 
 A time is rounded to whole ticks, and it is at least one tick. It counts from the tick after the one that started the timer. The game runs 60 ticks per second unless the page sets another `clock`. Timers run before `Node.process` in a tick.
 
-A timer belongs to its node and ends with it. It stands still while the match is [paused](/guides/page/#pause-a-match), and a [checkpoint](/guides/save/) keeps it.
+A timer belongs to its node and ends with it. It stands still while the match is [paused](/guides/page/#pause-a-match), it follows the [time scale](#slow-stop-or-speed-up-a-part-of-the-game) of its node, and a [checkpoint](/guides/save/) keeps it.
 
 For something that changes all the time, such as a position, use `Node.process` and multiply a speed per second by `Node.delta`. The game then plays at the same speed with any `clock`.
 
 `yield* Node.tick` is the number of this tick, and the first one is 1. Use it to remember when something happened, or to do something on every third tick. A page counts its own ticks.
 
 `Clock` of Effect gives the time of the match too. `yield* Clock.currentTimeMillis` is the number of milliseconds the match has run. `Effect.sleep` does not work in a node of a game, because a tick has to end.
+
+## Slow, stop or speed up a part of the game
+
+`Node.timeScale` says how fast time goes for a node and all below it. At 0.5 it goes half as fast, at 0 it stands still, and at 2 it goes twice as fast. In this ring a hit stops both fighters for a tenth of a second, while the clock of the round goes on.
+
+```ts
+class Fighter extends Node.Service<Fighter>()("Fighter", {
+  make: Effect.gen(function*() {
+    const x = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.delta, seconds => x.update(x => x + 3 * seconds)))
+    return { x: x.get }
+  })
+}) {}
+
+class Ring extends Node.Service<Ring>()("Ring", {
+  make: Effect.gen(function*() {
+    const stop = yield* Node.timer("100 millis"), round = yield* Node.after("60 seconds", Effect.void)
+    // Here the hit comes after half a second. In a game it is a signal of a fighter.
+    yield* Node.after("500 millis", stop.start())
+
+    const pace = Effect.map(stop.left, left => left > 0 ? 0 : 1)
+    const [red, blue] = yield* Node.box("Stage", Node.timeScale(pace), Effect.all([Fighter.add("Red"), Fighter.add("Blue")]))
+    return { red: red.x, blue: blue.x, left: round.left }
+  })
+}) {}
+
+const second = Effect.gen(function*() {
+  const story = yield* Story.simulate(Node.simulation(Ring))
+  story.tick(60)
+  return story.read(ring => Effect.all([ring.red, ring.left]))
+})
+// The fighter stood still for 6 of the 60 ticks.
+console.log(Effect.runSync(second).map(n => n.toFixed(2))) // ["2.70", "59.00"]
+```
+
+Yield it in `make` for the node itself, or give it to [`Node.box`](/guides/nodes/#put-a-part-of-a-node-into-a-box) for a part of the node. The scale is a number, or an Effect that is asked once in each tick before anything else runs. A change counts from the next tick.
+
+| To get | Write |
+| --- | --- |
+| A stop after a hit | A timer beside the box, as above |
+| Slow motion | A state that a handler sets to 0.3 and a timer sets back to 1 |
+| Time that slows down softly | The value of a [tween](/guides/timeline/) that is declared outside of what it slows down |
+| A pause that the rules decide about | A state that is 0 or 1. To stop the whole match from a menu, use [`frozen`](/guides/page/#pause-a-match) |
+
+**Keep what ends a stop outside of it.** A timer in a node that stands still does not run, so it can never start time again. The scale itself is asked while time stands still.
+
+| Follows the scale | Goes on as before |
+| --- | --- |
+| `Node.delta`, `Node.frame`, timers, timelines and tweens | `Node.tick`, and `Clock` of Effect |
+| Abilities, animations and behavior trees | Presses, messages and signals, and the handlers that hear them |
+| Entity systems, by the seconds they get | Sound and particles |
+| Kinematic bodies and `slide` | Dynamic bodies, since a world has one physics step for all |
+| | Cameras, and a match that a page has below the node |
+
+At 0, `Node.process` does not run. At any other scale it runs once in a tick, and `Node.delta` tells it how much time that is. Ask for `Node.delta` where you use it. In `make` it is always the one of normal speed. A timer that comes due more than once in a fast tick runs as often.
+
+Scales in each other multiply. A box at 0.5 in a node at 0.5 goes at a quarter of the speed.
+
+### Show it on the page
+
+A node of the page has its own time. `Node.timeScale` gives an Effect that says how fast time goes for the node, with all scales above it counted in. Offer it from the game, and let the node that draws the fighter follow it. Then an animation that only the page knows stops with the fighter.
+
+```ts
+class Boxer extends Node.Service<Boxer>()("Boxer", {
+  make: Effect.gen(function*() {
+    const dazed = yield* Node.state(false)
+    const pace = yield* Node.timeScale(Effect.map(dazed.get, dazed => dazed ? 0.25 : 1))
+    return { pace, daze: dazed.set(true) }
+  })
+}) {}
+
+export class BoxerView extends Node.Service<BoxerView>()("BoxerView", {
+  make: Effect.fn(function*(boxer: Node.Observed<typeof Boxer>) {
+    yield* Node.timeScale(boxer.pace)
+    // Timelines, tweens and animations of this view now go as fast as the boxer.
+  })
+}) {}
+```
+
+`boxer.pace` can be a [prediction](/guides/multiplayer/#show-what-is-confirmed-or-predicted), and a prediction may not make a sound. If the view plays a cue from a timer or a marker of its own, let it follow what every machine agrees on:
+
+```ts
+const confirmedPace = (boxer: Node.Observed<typeof Boxer>) =>
+  Node.timeScale(Effect.map(Node.confirmed(boxer.pace), pace => pace ?? 1))
+```
 
 ## Draw random numbers
 
