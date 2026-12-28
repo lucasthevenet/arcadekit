@@ -4,15 +4,26 @@ import { chromiumPath } from "./packages/arcadekit/test/chromium.ts"
 
 /**
  * All pages of one Chromium draw with the same graphics process, and with SwiftShader they mostly wait for it. So the
- * tests that draw the most have two browsers of their own, and any other test runs in a third.
+ * tests that draw the most have two browsers of their own. So does what waits for the first click on a page, because a
+ * click in any file before it would count. Any other test runs in a fourth.
  */
-const drawing = {
+const apart = {
+  "browser-sound": ["packages/arcadekit/test/browser/audio-sound.test.ts"],
   "browser-gpu": ["packages/gpu/test/browser/gpu*.test.ts"],
   "browser-renderers": [
     "test/browser/{renderers,fill,gpu-cost}.test.ts", "packages/gpu/test/browser/draw2d-gpu.test.ts",
     "packages/three/test/browser/lighting.test.ts", "packages/vgpu/test/browser/vgpu.test.ts"
   ]
 }
+/**
+ * Every machine draws with SwiftShader, the graphics card in software that Chromium brings along. So a test meets the same
+ * limits and about the same speed here and on CI. `CARD=real` takes the card of this computer instead.
+ */
+const card = process.env.CARD === "real" ? [] : [
+  "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader",
+  // On Linux, Chromium needs a Vulkan compositor for SwiftShader WebGPU surfaces.
+  ...(process.platform === "linux" ? ["--enable-features=Vulkan,UseSkiaRenderer", "--use-vulkan=swiftshader"] : [])
+]
 /** The packages hold their own tests. The root holds those that compare or combine packages. */
 const tests = (name: string) => [`packages/*/test/${name}`, `test/${name}`]
 
@@ -44,19 +55,15 @@ export default defineConfig({
             provider: playwright({
               launchOptions: {
                 executablePath: chromiumPath,
-                // On Linux, Chromium needs a Vulkan compositor for SwiftShader WebGPU surfaces.
-                args: [
-                  "--enable-unsafe-swiftshader", "--enable-unsafe-webgpu",
-                  ...(process.platform === "linux" ? [
-                    "--enable-features=Vulkan,UseSkiaRenderer", "--use-vulkan=swiftshader",
-                    "--use-angle=swiftshader"
-                  ] : [])
-                ]
+                // Sound goes nowhere, as on CI. What a real device plays, and when it starts, differs between computers.
+                args: ["--enable-unsafe-swiftshader", "--enable-unsafe-webgpu", "--disable-audio-output", ...card]
               }
             }),
             instances: [
-              { browser: "chromium", name: "browser-pages", exclude: Object.values(drawing).flat() },
-              ...Object.entries(drawing).map(([name, include]) => ({ browser: "chromium" as const, name, include }))
+              { browser: "chromium", name: "browser-pages", exclude: Object.values(apart).flat() },
+              ...Object.entries(apart).map(([name, include]) => ({ browser: "chromium" as const, name, include })),
+              // Once more on a card that has no more than WebGPU promises.
+              { browser: "chromium", name: "browser-gpu-weak", include: apart["browser-gpu"], provide: { card: "weak" } }
             ]
           }
         }
