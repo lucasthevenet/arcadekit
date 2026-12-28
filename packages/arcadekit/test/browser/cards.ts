@@ -39,24 +39,22 @@ export function offer(level: Level) {
 }
 
 /**
- * Let the card take at least as long for each draw as one of this level takes for that many pixels. It waits that long, so
- * the time is the same on every computer. Gives back what waits until the card is done.
+ * Let the card take as long for each draw as one of this level takes for that many pixels. That is all it takes: the real
+ * card may be busy with the draws of another file, so its own time is left out. Gives back what waits until it is done.
  */
 export function drag(level: Level, pixels: () => number) {
-  const { submit, onSubmittedWorkDone } = GPUQueue.prototype, { nanosecondsPerPixel } = levels[level]
+  const { submit } = GPUQueue.prototype, { nanosecondsPerPixel } = levels[level]
   /** When the card is done with all that it was given. */
   let free = 0
-  let queue: GPUQueue | undefined
   vi.spyOn(GPUQueue.prototype, "submit").mockImplementation(function(this: GPUQueue, buffers) {
     Reflect.apply(submit, this, [buffers])
-    queue = this
     free = Math.max(free, performance.now()) + pixels() * nanosecondsPerPixel / 1e6
   })
-  vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone").mockImplementation(async function(this: GPUQueue) {
+  const done = async () => {
     const left = free - performance.now()
     if (left > 0) await new Promise(resolve => setTimeout(resolve, left))
-    // The browser says so a little late. That comes after the wait, so it is in every answer and not only in the quick ones.
-    return Reflect.apply(onSubmittedWorkDone, this, [])
-  })
-  return async () => { await queue?.onSubmittedWorkDone() }
+    return undefined
+  }
+  vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone").mockImplementation(done)
+  return done
 }
