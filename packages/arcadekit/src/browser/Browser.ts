@@ -25,6 +25,7 @@ import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type 
 import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
+import { Sources } from "../internal/sources.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
@@ -482,32 +483,35 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       present()
     })
     yield* Effect.orDie(tick)
+    const clock: Clock = {
+      hz: (options.clock ?? sixty).hz,
+      get paused() { return paused },
+      pause(at) {
+        if (!paused) shown = undefined
+        paused = true
+        if (at !== past) present(at)
+      },
+      resume() {
+        if (past !== undefined) present()
+        paused = false
+        due = 0
+        shown = undefined
+      },
+      step() { due++ },
+      watch(listener) {
+        if (listener !== undefined && watching !== undefined) throw new Error("A tool already watches this host")
+        watching = listener
+        shown = undefined
+        // A tool counts the ticks it watched, so what ran before it came is not in its first frame.
+        steps = 0
+      }
+    }
+    const sources = yield* Sources
+    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock })), leave => Effect.sync(leave))
     return {
       page,
       read: page.read,
-      clock: {
-        hz: (options.clock ?? sixty).hz,
-        get paused() { return paused },
-        pause(at) {
-          if (!paused) shown = undefined
-          paused = true
-          if (at !== past) present(at)
-        },
-        resume() {
-          if (past !== undefined) present()
-          paused = false
-          due = 0
-          shown = undefined
-        },
-        step() { due++ },
-        watch(listener) {
-          if (listener !== undefined && watching !== undefined) throw new Error("A tool already watches this host")
-          watching = listener
-          shown = undefined
-          // A tool counts the ticks it watched, so what ran before it came is not in its first frame.
-          steps = 0
-        }
-      },
+      clock,
       tick,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
@@ -553,7 +557,7 @@ export function run<V extends Root<unknown>, E = never, PR = never>(
 
 /**
  * Run a page that `attach` mounted at a fixed rate until the scope closes, which is what `run` does with the handle it
- * keeps. A page that also mounts a development tool attaches, mounts the tool on the handle, and drives it here.
+ * keeps. A page that needs the handle too, such as one that profiles itself, attaches and drives it here.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
