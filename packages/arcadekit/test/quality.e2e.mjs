@@ -17,7 +17,17 @@ browserTest("quality", async open => {
     }, [x, lit])
   await marker(62, true)
 
-  // Drawing all 2400 stars costs more than the budget, so the adaptive resolution drops a step.
+  // Drawing all 2400 stars costs more than the budget, so the adaptive resolution drops a step. Most machines are done
+  // within the budget, so a frame with that many circles waits here for as long as a slow one takes.
+  await page.evaluate(() => {
+    const { arc } = CanvasRenderingContext2D.prototype
+    let frame, circles = 0
+    CanvasRenderingContext2D.prototype.arc = function(...args) {
+      if (frame !== document.timeline.currentTime) [frame, circles] = [document.timeline.currentTime, 0]
+      if (++circles === 2000) for (const end = performance.now() + 16; performance.now() < end;);
+      return arc.apply(this, args)
+    }
+  })
   await page.click("button")
   await page.waitForFunction(() => document.querySelector("output").textContent.includes("2400/2400 stars"))
   await page.waitForFunction(() => document.querySelector("canvas").width < 800)

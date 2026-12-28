@@ -13,6 +13,8 @@ pnpm exec playwright install --no-shell chromium
 pnpm run test:e2e
 ```
 
+The `browser` projects draw with SwiftShader, a graphics card in software that comes with Chromium, and their sound goes nowhere. So a test meets the same card on your computer and on CI. `browser-gpu-weak` runs the tests of `@arcadekit/gpu` once more on a card that offers no more than WebGPU promises. In a test, `offer` and `drag` of `packages/arcadekit/test/browser/cards.ts` give you a strong, a middle or a weak card. Set `CARD=real` to draw with the card of your computer.
+
 `pnpm run test:e2e` runs two Vitest projects, `browser` and `e2e`. Use `pnpm run test:browser` for the first one alone.
 
 - `browser` runs tests directly in Chromium with Vitest Browser Mode and the Playwright provider. It checks canvas input, IndexedDB and graphics recovery.

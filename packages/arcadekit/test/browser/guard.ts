@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, vi } from "@effect/vitest"
+import { inject } from "vitest"
 import { cdp } from "vitest/browser"
+import { offer } from "./cards.ts"
 
-/** Fail every test of the calling file that logs an error or has the graphics driver report one. */
+/**
+ * Fail every test of the calling file that logs an error or has the graphics driver report one. Each test runs on the card
+ * of its project.
+ */
 export function guard() {
+  beforeEach(() => { offer(inject("card") ?? "strong") })
   beforeEach(async () => {
     const errors: string[] = []
     // Driver diagnostics are emitted by Chromium directly, outside the JavaScript console.

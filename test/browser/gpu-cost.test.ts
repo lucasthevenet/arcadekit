@@ -12,6 +12,7 @@ import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
+import { drag, offer } from "../../packages/arcadekit/test/browser/cards.ts"
 import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
 
 guard()
@@ -266,12 +267,16 @@ it.live.each(webgpuCards)(
       expect(after!.gpuCost).toBeLessThan(after!.wall / 3)
     }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("a node that feeds the larger cost to adaptive quality lowers the resolution of a game its shader limits", () =>
+it.live.each([
+  { level: "strong", lowest: 1 }, { level: "middle", lowest: 0.5 }, { level: "weak", lowest: 0.25 }
+] as const)("a node that feeds the larger cost to adaptive quality draws at $lowest of its size on a $level card", ({ level, lowest }) =>
   Effect.gen(function*() {
-    const options: Quality.Options = { budgetMs: 10, window: 5, scales: [0.5, 1] }
+    const options: Quality.Options = { budgetMs: 40, window: 8, scales: [0.25, 0.5, 1] }
     const quality = Quality.adaptive(options), processorOnly = Quality.adaptive(options)
+    offer(level)
+    const done = drag(level, () => { const { width, height } = document.querySelector("canvas")!; return width * height })
     const renderer = webgpu({ resolution: quality.resolution })
-    const work = working(slow)
+    const work = working()
     const sampled: number[] = []
     class Tuned extends Node.Service<Tuned>()("Tuned", {
       make: () => Vgpu.paint(Effect.fnUntraced(function*(h) {
@@ -290,19 +295,20 @@ it.live("a node that feeds the larger cost to adaptive quality lowers the resolu
     expect(sampled).toEqual([0])
     // The canvas comes with the device, after the first frame.
     yield* presentUntil(handle, () => work.readings.at(-1)!.gpuCost !== undefined)
-    const canvas = document.querySelector("canvas")!
-    expect(canvas.width).toBe(256)
-    for (let frame = 0; frame < 40 && quality.resolution() === 1; frame++) {
+    const canvas = document.querySelector("canvas")!, widths: number[] = []
+    // Enough for a decision at each scale. After that it tries a higher one again.
+    for (let frame = 0; frame < 3 * options.window!; frame++) {
       sampled.length = 0
       // A tick alone draws nothing, so it hands the controller no number.
       yield* handle.tick
       expect(sampled).toEqual([])
       present(handle)
-      yield* Effect.promise(renderer.done)
+      widths.push(canvas.width)
+      yield* Effect.promise(done)
       yield* Effect.sleep("8 millis")
     }
-    present(handle)
-    expect(canvas.width).toBe(128)
+    expect(widths[0]).toBe(256)
+    expect(Math.min(...widths)).toBe(256 * lowest)
     expect(processorOnly.resolution()).toBe(1)
   }).pipe(Effect.scoped, Effect.provide(services)))
 
