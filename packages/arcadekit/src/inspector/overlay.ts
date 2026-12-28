@@ -41,8 +41,13 @@ const silent: Readonly<Record<Link["status"], string>> = {
   refused: "The room said no, or the versions differ."
 }
 
-/** Fill the window with one game. What the panel adds to it goes with `dispose`, so the window can take another one. */
-export function panel(dock: Dock, source: Source, tracked: Tracked, options: Options) {
+/**
+ * Fill the window with one game, from a part of it on. `shows` hears which part that is with each draw. What the panel
+ * adds to the window goes with `dispose`, so that the window can take another game.
+ */
+export function panel(
+  dock: Dock, source: Source, tracked: Tracked, options: Options, part: string, shows: (part: string) => void
+) {
   const { doc, el, main, owner } = dock
   const win = owner.defaultView!
   const gone = new AbortController(), { signal } = gone
@@ -50,7 +55,6 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   const on = (id: string, event: string, listener: () => void) => el(id).addEventListener(event, listener, { signal })
   const filters = doc.querySelector<HTMLElement>(".filters")!
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
-  const picker = doc.querySelector<HTMLSelectElement>("#session")!
   const file = doc.querySelector<HTMLInputElement>("#file")!
   const live = hostOf(source)
   const hz = live?.clock.hz ?? options.hz ?? 60
@@ -59,7 +63,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   let entries: readonly Entry[] = []
   let held = false
   let tick = 0
-  let at = ""
+  let at = part
   let error = ""
   /** The newest tick that the timeline shows. */
   let rendered: number | undefined
@@ -118,22 +122,10 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     render()
   })
 
-  /** The parts to choose between, with the page first. The select hides itself when there is only one. */
-  function sessions() {
-    const paths = live === undefined ? [""] : ["", ...live.page.sessions.keys()]
-    const names = paths.map(path => path !== "" ? path : live === undefined ? "Session" : "Page")
-    if (!paths.includes(at)) at = paths[0] ?? ""
-    const same = picker.options.length === paths.length &&
-      paths.every((path, index) => picker.options[index]!.value === path)
-    if (!same) {
-      picker.replaceChildren(...paths.map((path, index) => {
-        const option = doc.createElement("option")
-        option.value = path
-        option.textContent = names[index]!
-        return option
-      }))
-    }
-    picker.value = at
+  /** Say which part the panel shows. A session that is gone leaves its page. */
+  function tell() {
+    if (!live?.page.sessions.has(at)) at = ""
+    shows(at)
   }
 
   function transport() {
@@ -227,7 +219,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
       rendered = tracked.latest
       timeline()
     }
-    sessions()
+    tell()
     rewind()
     transport()
     for (const name of tabs) el(name).setAttribute("aria-pressed", String(tab === name))
@@ -398,12 +390,6 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   }
   on("query", "input", filter)
   on("kind", "change", filter)
-  on("session", "change", () => {
-    at = picker.value
-    opened = undefined
-    view.reset()
-    render()
-  })
   on("pause", "click", () => {
     if (held || opened || live?.clock.paused) resume()
     else {
@@ -464,7 +450,10 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   const timer = win.setInterval(() => {
     if (main.hidden || (tab !== "profile" && view.active)) return
     if (!held && !opened) render()
-    else collisions?.paint()
+    else {
+      tell()
+      collisions?.paint()
+    }
   }, 100)
 
   function dispose() {
@@ -486,6 +475,21 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     report: () => tracked.report(),
     checkpoint: () => export_("checkpoint"),
     recording: () => need(chosen().session.recording(), "This session does not record"),
+    /** The part it shows. */
+    get at() { return at },
+    look(part: string) {
+      at = part
+      opened = undefined
+      view.reset()
+      render()
+    },
+    /** The options with what the user chose since, for the panel of the next game. */
+    get settings(): Options {
+      return {
+        ...options, tab,
+        ...(options.collisions && { collisions: { ...options.collisions, visible: collisions!.enabled } })
+      }
+    },
     dispose
   }
 }

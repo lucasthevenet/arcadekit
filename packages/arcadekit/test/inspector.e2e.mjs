@@ -313,6 +313,49 @@ test("two panels on one page, of which one goes back and the other stays live", 
   await dispose()
 })
 
+test("pick between the games that run under one panel", async ({ browser }) => {
+  const { page, ui, click, tick, advance, dispose } = await setup(browser, "several")
+  const picker = ui.locator("#session"), content = ui.locator("#content")
+  const ticks = () => page.evaluate(() => game.ticks())
+  // A page goes by the class of its root node, and `Browser.game` calls that one `Page`.
+  const games = () => picker.locator("optgroup").evaluateAll(groups =>
+    groups.map(({ label, children }) => [label, children[0].textContent, children.length]))
+  assert.deepEqual(await games(), [["Page", "Page", 2], ["Page 2", "Page", 2], ["Couriers", "Session", 1]])
+  await advance(0)
+  await advance(50)
+  await tick(4)
+
+  // The panel stops one game, and the other two run on.
+  await click("pause")
+  await advance(100)
+  assert.deepEqual(await ticks(), [4, 7])
+  await page.evaluate(() => game.step())
+  await picker.selectOption({ index: 2 })
+  await tick(7)
+  assert.match(await ui.locator("#status").innerText(), /Live/i)
+  assert.equal(await ui.locator("#oldest").innerText(), "2")
+  // Leaving the first rink started it again.
+  await advance(1000)
+  await advance(1017)
+  const [first] = await ticks()
+  assert.ok(first > 4)
+
+  await picker.selectOption({ index: 4 })
+  await tick(1)
+  assert.match(await content.innerText(), /Couriers/)
+  assert.equal(await ui.locator("#pause").getAttribute("title"), "Freeze history")
+
+  // The game on show ends, and the one that came after it takes its place.
+  await picker.selectOption({ index: 2 })
+  await page.evaluate(() => game.close(1))
+  assert.deepEqual((await games()).map(([name]) => name), ["Page", "Couriers"])
+  assert.equal(await picker.evaluate(select => select.selectedOptions[0].parentElement.label), "Couriers")
+  await page.evaluate(() => game.close(0))
+  await picker.waitFor({ state: "hidden" })
+  assert.match(await content.innerText(), /Couriers/)
+  await dispose()
+})
+
 test("show whose branch a node is in", async ({ browser }) => {
   const { ui, tick, dispose } = await setup(browser, "track")
   await tick(1)

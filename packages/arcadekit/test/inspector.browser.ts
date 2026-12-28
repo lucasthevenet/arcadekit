@@ -1,4 +1,4 @@
-/** The pages of `packages/arcadekit/test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, and a bare session. */
+/** The pages of `packages/arcadekit/test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, a bare session, and both. */
 import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { Input, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
@@ -89,6 +89,30 @@ export async function couriers() {
     yield* step
   }))
   return { ...controls(scope, tool), step: () => Effect.runPromise(step) }
+}
+
+/** Two rinks and a bare session under one panel. The display drives both rinks. */
+export async function several() {
+  const clock = display(), scope = Scope.makeUnsafe()
+  const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
+  const tool = await inspect(scope, { open: true })
+  const open = async () => {
+    const own = Scope.forkUnsafe(scope), element = document.body.appendChild(document.createElement("div"))
+    const game = await Effect.runPromise(Scope.provide(Effect.gen(function*() {
+      const game = yield* Browser.attach(RinkView, element)
+      yield* Effect.forkScoped(Browser.drive(game, element))
+      return game
+    }).pipe(Effect.provide([services, Canvas.layer, Input.layer(PadKeys)]), Effect.provide(tool.context)), own))
+    return { tick: () => game.page.tick, close: () => Effect.runPromise(Scope.close(own, Exit.void)) }
+  }
+  const rinks = [await open(), await open()]
+  const session = await inside(Session.run(CouriersGame, { props: { distance: 12 } }))
+  await inside(tool.inspector.watch(session))
+  await clock.settle()
+  return {
+    ...clock, ...controls(scope, tool), ticks: () => rinks.map(({ tick }) => tick()),
+    close: (index: number) => rinks[index]!.close(), step: () => Effect.runPromise(Effect.asVoid(session.tick()))
+  }
 }
 
 /** A game with a branch for each of its two players. */

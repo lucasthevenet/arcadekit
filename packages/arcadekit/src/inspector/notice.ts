@@ -1,4 +1,4 @@
-/** What the window of the inspector says while it has no game to show. */
+/** What the window of the inspector says while it has no game to show. Of the controls, only the picker is left. */
 import type { Dock } from "./dock.js"
 
 export function notice(dock: Dock, title: string, hint: string) {

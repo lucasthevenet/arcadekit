@@ -1,5 +1,5 @@
 /**
- * A local overlay over a running game: the nodes of the page and of each session on it, their ECS worlds, what every
+ * A local overlay over the running games: the nodes of a page and of each session on it, their ECS worlds, what every
  * tick carried, a scrubbable window of commits, the profile, the collision lines, and the checkpoints and recordings it
  * can export. A page keeps no past, so only its sessions go back.
  *
@@ -18,8 +18,9 @@ import type * as Profiler from "./Profiler.js"
 import { dock } from "./dock.js"
 import { notice } from "./notice.js"
 import { panel } from "./overlay.js"
-import type { Source } from "./source.js"
-import { sizeOf, track, type Tracked } from "./tracking.js"
+import { distinct, type Game, picker } from "./picker.js"
+import { nameOf, type Source } from "./source.js"
+import { sizeOf, track } from "./tracking.js"
 import type { Tab } from "./views.js"
 
 export type { Source }
@@ -31,7 +32,7 @@ export interface Options {
   /** Draw the solvers of the selected tick over the game's own canvas. */
   readonly collisions?: Collisions.Options
   readonly position?: "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
-  /** How many ticks to keep. Defaults to 300. */
+  /** How many ticks to keep of each game. Defaults to 300. */
   readonly maxTicks?: number
   /** Simulation steps per second, for the budget. A host says its own rate; a bare session defaults to 60. */
   readonly hz?: number
@@ -48,7 +49,7 @@ export interface Options {
 /** There is no browser document to show the panel in, or an option has a value that cannot be. */
 export class Unavailable extends Data.TaggedError("InspectorUnavailable")<{ readonly cause: unknown }> {}
 
-/** Reading the panel failed: it follows no game, the page runs no session, or a commit could not be encoded. */
+/** Reading the panel failed: it shows no game, the page runs no session, or a commit could not be encoded. */
 export class ReadFailed extends Data.TaggedError("InspectorReadFailed")<{ readonly cause: unknown }> {}
 
 export interface Service {
@@ -62,8 +63,8 @@ export interface Service {
   readonly recording: Effect.Effect<Recording, ReadFailed>
   readonly profile: Effect.Effect<Profiler.Report, ReadFailed>
   /**
-   * Show a game that no `Browser` host runs, such as a session a test steps, until the scope closes. It waits its turn
-   * behind the games that came before it.
+   * Add a game that no `Browser` host runs, such as a session a test steps, until the scope closes. The panel shows it
+   * at once when it has no other game, and lists it in its picker otherwise.
    */
   readonly watch: (source: Source) => Effect.Effect<void, never, Scope.Scope>
 }
@@ -99,85 +100,96 @@ export interface Service {
  */
 export class Inspector extends Context.Service<Inspector, Service>()("arcadekit/Inspector/Inspector") {}
 
-/** One registration. A game that is registered twice waits behind itself. */
-interface Game {
-  readonly source: Source
-  /** Why the panel failed on this game. It is not asked again. */
-  broken?: string
-}
-
-/** The game that the panel follows, and everything that goes when it does. */
-interface Followed {
-  readonly game: Game
-  readonly tracked: Tracked
-  readonly view: ReturnType<typeof panel>
-}
-
 function attach(options: Options) {
   const doc = options.document ?? globalThis.document
   if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
   sizeOf(options)
   /** Every game there is, in the order in which they came. */
   const games = new Set<Game>()
-  let followed: Followed | undefined
-  let stopped = false
   const frame = dock(doc, options)
-
-  function open(game: Game): Followed {
-    const tracked = track(game.source, { ...options, log: true })
-    try {
-      return { game, tracked, view: panel(frame, game.source, tracked, options) }
-    } catch (cause) {
-      tracked.close()
-      throw cause
-    }
-  }
-
-  /** Follow the first game that the panel can show, or say why there is none. It never throws into the host of one. */
-  function follow() {
-    if (stopped) return
-    for (const game of games) {
-      if (game.broken !== undefined) continue
-      try {
-        followed = open(game)
-        return
-      } catch (cause) {
-        game.broken = cause instanceof Error ? cause.message : String(cause)
-      }
-    }
-    const [first] = games
-    if (first?.broken === undefined) {
-      notice(frame, "Nothing to inspect", "The panel follows a game as soon as one runs.")
-    } else notice(frame, "The inspector failed on this game", first.broken)
-  }
+  const parts = picker(frame.doc, games, ({ game, at }) => {
+    if (game === selected && view) view.look(at)
+    else select(game, at)
+  })
+  let selected: Game | undefined
+  /** The panel of the selected game. There is none without a game, or when it failed on this one. */
+  let view: ReturnType<typeof panel> | undefined
+  let settings = options
+  let stopped = false
 
   function leave() {
-    if (!followed) return
-    const { tracked, view } = followed
-    followed = undefined
+    if (!view) return
+    settings = view.settings
     view.dispose()
-    tracked.close()
+    view = undefined
+  }
+
+  /** Show a part of a game, or say why the window shows none. It never throws into the host of the game. */
+  function select(game: Game | undefined, at = "") {
+    leave()
+    selected = game
+    if (game && !("broken" in game.tracked)) {
+      try {
+        view = panel(frame, game.source, game.tracked, settings, at, part => parts.show(game, part))
+        return
+      } catch (cause) {
+        fail(game, cause)
+      }
+    }
+    if (game && "broken" in game.tracked) notice(frame, "The inspector failed on this game", game.tracked.broken)
+    else notice(frame, "Nothing to inspect", "The panel shows a game as soon as one runs.")
+    parts.show(game, "")
+  }
+
+  /** Select the first of these games that the panel does not fail on, or else the first one. */
+  function follow(order: readonly Game[]) {
+    for (const game of order) {
+      select(game)
+      if (view) return
+    }
+    select(order[0])
+  }
+
+  function close({ tracked }: Game) {
+    if (!("broken" in tracked)) tracked.close()
+  }
+
+  /** Give up on a game, which runs on without the inspector. */
+  function fail(game: Game, cause: unknown) {
+    try {
+      close(game)
+    } catch {
+      // It has let go of the game by now. What it could not read is why it failed.
+    }
+    game.tracked = { broken: cause instanceof Error ? cause.message : String(cause) }
   }
 
   const sources: Sources = {
     register(source) {
-      const game: Game = { source }
+      if (stopped) return () => {}
+      const game: Game = {
+        source, name: distinct(nameOf(source), games), tracked: track(source, { ...options, log: true })
+      }
       games.add(game)
-      if (!followed) follow()
+      if (view) parts.show(selected, view.at)
+      else select(game)
       return () => {
+        if (!games.has(game)) return
+        const order = [...games], index = order.indexOf(game)
         games.delete(game)
-        if (followed?.game === game) leave()
-        if (!followed) follow()
+        if (game === selected) follow([...order.slice(index + 1), ...order.slice(0, index)])
+        else parts.show(selected, view?.at ?? "")
+        close(game)
       }
     }
   }
 
   const show = (open: boolean) => Effect.sync(() => { if (!stopped) frame.show(open) })
-  const read = <A>(from: (view: Followed["view"]) => A) =>
+  const read = <A>(from: (view: ReturnType<typeof panel>) => A) =>
     Effect.try({
       try: () => {
-        if (!followed) throw new Error("The panel shows no game")
-        return from(followed.view)
+        if (!view) throw new Error("The panel shows no game")
+        return from(view)
       },
       catch: cause => new ReadFailed({ cause })
     })
@@ -191,12 +203,14 @@ function attach(options: Options) {
       Effect.acquireRelease(Effect.sync(() => sources.register(source)), leave => Effect.sync(leave)))
   }
 
-  follow()
+  select(undefined)
   return {
     service, sources,
     stop() {
       stopped = true
       leave()
+      for (const game of games) close(game)
+      games.clear()
       frame.remove()
     }
   }
@@ -206,8 +220,9 @@ function attach(options: Options) {
  * A panel over the games of a program. `Browser.run` and `Browser.attach` find it in the services they are given, so
  * nothing else changes in a page that is inspected. A session that no page holds joins with the `watch` of the service.
  *
- * The panel shows one game at a time: the first, and the next one when that is over. Other tools, such as a `Profiler`,
- * can watch the same game.
+ * The panel lists every game that runs under the layer and keeps the ticks of each. It shows the one that is selected,
+ * the first to begin with, and the next one when that is over. Other tools, such as a `Profiler`, can watch the same
+ * game.
  *
  * @example
  * ```ts

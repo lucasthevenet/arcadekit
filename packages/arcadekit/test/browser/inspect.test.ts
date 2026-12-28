@@ -1,5 +1,5 @@
 /**
- * The inspector in a real browser: which game it follows, what it says when it follows none, and what it leaves behind.
+ * The inspector in a real browser: which games it lists, what it says when it shows none, and what it leaves behind.
  *
  * The panel's own behaviour over a whole page is checked end to end in `packages/arcadekit/test/inspect.e2e.mjs`. These are the edges a
  * program can hit: two pages under one panel, another tool on a page, a panel that goes before its game, and a tick that
@@ -56,11 +56,16 @@ const panelOf = () => {
 const ticksOf = Effect.map((report: Profiler.Report) => report.ticks.map(({ tick }) => tick))
 const text = (id: string) => panelOf().querySelector("#" + id)!.textContent
 const click = (selector: string) => panelOf().querySelector<HTMLButtonElement>(selector)!.click()
+const visible = (id: string) => panelOf().getElementById(id)!.checkVisibility()
 const opened = () => !panelOf().querySelector("main")!.hidden
-const choose = (session: string) => {
-  const picker = panelOf().querySelector<HTMLSelectElement>("#session")!
-  picker.value = session
-  picker.dispatchEvent(new Event("change"))
+const picker = () => panelOf().querySelector<HTMLSelectElement>("#session")!
+const groups = () => [...picker().querySelectorAll("optgroup")]
+/** Each game in the picker, with its parts. */
+const listed = () => groups().map(group => [group.label, [...group.children].map(part => part.textContent)])
+const choose = (game: string, part: string) => {
+  const option = [...groups().find(group => group.label === game)!.children].find(it => it.textContent === part)
+  picker().selectedIndex = [...picker().options].indexOf(option as HTMLOptionElement)
+  picker().dispatchEvent(new Event("change"))
 }
 
 it.live("shows a page that runs under the layer, and goes when the page does", () =>
@@ -149,7 +154,86 @@ it.live("remembers that it was opened until there is a game", () =>
     expect(opened()).toBe(false)
   }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer()])))
 
-it.live("follows the next page in the same place when the first one closes", () =>
+it.live("lists the parts of every game, and shows the picked one with the ticks it ran unseen", () =>
+  Effect.gen(function*() {
+    const panel = yield* Inspector.Inspector, [window] = frames()
+    const depot = yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
+    const kiosk = yield* Browser.attach(KioskView, yield* mount)
+    const [route] = depot.page.sessions.keys()
+    expect(listed()).toEqual([["Depot", ["Page", route]], ["Kiosk", ["Page"]]])
+    expect(text("content")).toContain("Depot")
+    for (let i = 0; i < 3; i++) yield* kiosk.tick
+    click("#world")
+    click("#pause")
+    expect(depot.clock.paused).toBe(true)
+
+    choose("Kiosk", "Page")
+    // The tab stays, and the game that the panel paused runs on.
+    expect(panelOf().querySelector("#world")!.ariaPressed).toBe("true")
+    expect([depot.clock.paused, kiosk.clock.paused]).toEqual([false, false])
+    click("#nodes")
+    expect(text("content")).toContain("Kiosk")
+    expect(text("content")).not.toContain("Depot")
+    expect(text("tick")).toBe("Tick 4")
+    expect(yield* ticksOf(panel.profile)).toEqual([2, 3, 4])
+
+    for (let i = 0; i < 2; i++) yield* depot.tick
+    choose("Depot", route!)
+    expect(text("content")).toContain("Couriers")
+    expect(yield* ticksOf(panel.profile)).toEqual([2, 3])
+    expect((JSON.parse(yield* panel.checkpoint) as { readonly game: string }).game).toBe("Couriers")
+    expect(frames()).toEqual([window])
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+
+it.live("starts the next game with the choices of the user, and drops a file that was read for the last one", () =>
+  Effect.gen(function*() {
+    yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
+    yield* Browser.attach(KioskView, yield* mount)
+    click("#profile")
+    click("#collisions")
+    const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
+    files.items.add(new File(["no recording"], "route.replay.json", { type: "application/json" }))
+    file.files = files.files
+    file.dispatchEvent(new Event("change"))
+    choose("Kiosk", "Page")
+    expect(panelOf().querySelector("#collisions")!.ariaPressed).toBe("true")
+    yield* Effect.sleep(200)
+    expect(text("notice")).toBe("")
+    expect(picker().title).toBe("Kiosk")
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true, collisions: { surface: () => undefined } })])))
+
+it.live("lists a session that a test steps beside a page", () =>
+  Effect.gen(function*() {
+    const panel = yield* Inspector.Inspector
+    yield* Browser.attach(KioskView, yield* mount)
+    expect(picker().hidden).toBe(true)
+    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
+    yield* panel.watch(session)
+    expect(picker().hidden).toBe(false)
+    expect(listed()).toEqual([["Kiosk", ["Page"]], ["Couriers", ["Session"]]])
+    yield* session.tick()
+    choose("Couriers", "Session")
+    expect(text("content")).toContain("Couriers")
+    expect(yield* ticksOf(panel.profile)).toEqual([1])
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+
+it.live("numbers the games of one name, and a game keeps its name when the other ends", () =>
+  Effect.gen(function*() {
+    const first = yield* Scope.make()
+    yield* Scope.provide(Browser.attach(KioskView, yield* mount), first)
+    yield* Browser.attach(KioskView, yield* mount)
+    yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
+    const names = () => listed().map(([name]) => name)
+    expect(names()).toEqual(["Kiosk", "Kiosk 2", "Depot"])
+    choose("Depot", "Page")
+    // A game that is not shown leaves the picker and nothing else.
+    yield* Scope.close(first, Exit.void)
+    expect(names()).toEqual(["Kiosk 2", "Depot"])
+    expect(text("content")).toContain("Depot")
+    expect(picker().selectedOptions[0]!.parentElement).toBe(groups()[1])
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+
+it.live("shows the next page in the same place when the one it shows closes", () =>
   Effect.gen(function*() {
     const first = yield* Scope.make(), second = yield* Scope.make()
     yield* Scope.provide(Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys))), first)
@@ -185,28 +269,24 @@ it.live("shows a session that a test steps for as long as it is watched", () =>
     expect(text("content")).toContain("Nothing to inspect")
   }).pipe(Effect.scoped, Effect.provide(Inspector.layer({ open: true }))))
 
-it.live("follows a game that another tool watches already, and both go on when the other leaves", () =>
+it.live("shows a game that another tool watches already, and goes on when the other leaves", () =>
   Effect.gen(function*() {
-    const panel = yield* Inspector.Inspector
-    const first = yield* Scope.make(), tool = yield* Scope.make()
-    yield* Scope.provide(Browser.attach(KioskView, yield* mount), first)
-    // The panel shows the first page, so the profiler is the first tool on the second one.
-    const depot = yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
-    const profiler = yield* Scope.provide(Profiler.attach(depot), tool)
-    yield* depot.tick
-    yield* Scope.close(first, Exit.void)
-    expect(text("content")).toContain("Depot")
-    yield* depot.tick
-    expect(yield* ticksOf(profiler.snapshot)).toEqual([2, 3])
-    expect(yield* ticksOf(panel.profile)).toEqual([3])
+    const panel = yield* Inspector.Inspector, tool = yield* Scope.make()
+    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
+    const profiler = yield* Scope.provide(Profiler.attach(session), tool)
+    yield* session.tick()
+    yield* panel.watch(session)
+    yield* session.tick()
+    expect(yield* ticksOf(profiler.snapshot)).toEqual([1, 2])
+    expect(yield* ticksOf(panel.profile)).toEqual([2])
 
     yield* Scope.close(tool, Exit.void)
-    yield* depot.tick
-    expect(yield* ticksOf(profiler.snapshot)).toEqual([2, 3])
-    expect(yield* ticksOf(panel.profile)).toEqual([3, 4])
-  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+    yield* session.tick()
+    expect(yield* ticksOf(profiler.snapshot)).toEqual([1, 2])
+    expect(yield* ticksOf(panel.profile)).toEqual([2, 3])
+  }).pipe(Effect.scoped, Effect.provide(Inspector.layer({ open: true }))))
 
-it.live("says why it cannot show a game, which goes on, and follows the next one", () =>
+it.live("says why it cannot show a game, which goes on, and shows the next one", () =>
   Effect.gen(function*() {
     const panel = yield* Inspector.Inspector
     const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
@@ -216,6 +296,13 @@ it.live("says why it cannot show a game, which goes on, and follows the next one
     expect(yield* Effect.flip(panel.profile)).toBeInstanceOf(Inspector.ReadFailed)
     expect((yield* session.tick()).tick).toBe(1)
     yield* Browser.attach(KioskView, yield* mount)
+    expect(text("content")).toContain("Kiosk")
+    expect(visible("pause")).toBe(true)
+    // The failure stays there to read, with a way back.
+    choose("Couriers", "Session")
+    expect(text("content")).toContain("It has no state")
+    expect(["session", "pause", "load"].map(visible)).toEqual([true, false, false])
+    choose("Kiosk", "Page")
     expect(text("content")).toContain("Kiosk")
   }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
 
@@ -228,11 +315,11 @@ it.live("says why a session has no nodes while its room is silent", () =>
     const handle = yield* Browser.attach(Browser.node(Lobby, h => h.p("Lobby")), element)
     yield* handle.tick
     const [route] = handle.page.sessions.keys()
-    choose(route!)
+    choose("Lobby", route!)
     expect(text("content")).toContain("The room has not answered yet.")
     expect(text("content")).toContain("connecting")
     // The page itself is there all the same.
-    choose("")
+    choose("Lobby", "Page")
     expect(text("content")).toContain("Lobby")
   }).pipe(Effect.scoped, Effect.provide([
     memory, Inspector.layer({ open: true }), Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.never }))
@@ -259,7 +346,7 @@ it.live("says whose a branch is, of the page and of the game", () =>
     }
     const hud = shown("Hud")
     expect(hud).toMatch(/Seat[^]*id1[^]*Player[^]*id"1"[^]*slot1/)
-    choose([...handle.page.sessions.keys()][0]!)
+    choose("Couch", [...handle.page.sessions.keys()][0]!)
     const car = shown("Car")
     expect(car).toMatch(/Player[^]*id"1"[^]*slot1/)
     expect(car).not.toContain("Seat")
@@ -276,7 +363,7 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
     const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* handle.tick
     const [route] = handle.page.sessions.keys(), before = handle.page.sessions.get(route!)!.running!.state
-    choose(route!)
+    choose("Depot", route!)
     const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
     files.items.add(new File([recording], "route.replay.json", { type: "application/json" }))
     file.files = files.files

@@ -10,7 +10,7 @@ import type { Recording } from "../replay/recording.js"
 import type { Program } from "./kernel/program.js"
 import type { Link, Probe, State, SystemClock } from "./kernel/records.js"
 import type { Progress } from "./kernel/timeline.js"
-import type { Tree } from "./node/tree.js"
+import type { Live, Tree } from "./node/tree.js"
 
 /** One running session: its commits, its clock boundary and the two things it can export. */
 export interface Simulation {
@@ -34,6 +34,8 @@ export interface Held {
 /** One running page: a tree of nodes that belongs to this machine and keeps no past, and the sessions in it. */
 export interface Page {
   readonly tree: Tree
+  /** The node that the program gave. */
+  readonly root: Live
   readonly tick: number
   /** By the path of the node that holds each. */
   readonly sessions: ReadonlyMap<string, Held>
