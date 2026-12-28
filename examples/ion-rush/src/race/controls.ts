@@ -5,6 +5,7 @@ export const Pilot = Input.actions("Pilot", {
   Steer: Input.axis({ steps: 127 }),
   Left: Input.button(),
   Right: Input.button(),
+  Accelerate: Input.button(),
   Brake: Input.button(),
   Boost: Input.button()
 })

@@ -58,6 +58,19 @@ nav button {
 nav button:hover { background:#101a2a; color:var(--lime) }
 .icon { width:1.4em; height:1.4em; stroke:currentColor; fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round }
 nav .icon { width:51%; height:51% }
+nav .listen {
+  aspect-ratio:auto; border-radius:2em; display:flex; padding:0 1.1em 0 .8em; font-size:clamp(11px,.86vw,15px);
+  gap:.45em; font-weight:750; letter-spacing:.06em; background:#071020aa; color:var(--lime)
+}
+.listen .icon { width:1.3em; height:1.3em }
+@media (max-width:460px) {
+  nav { gap:6px }
+  nav .listen { aspect-ratio:1; padding:0; justify-content:center }
+  .listen span { display:none }
+}
+@media (max-width:346px) {
+  .title .brand { font-size:12px }
+}
 .menu {
   position:absolute; top:49%; transform:translateY(-50%); left:var(--gutter);
   width:min(34vw,63vh); display:grid; gap:clamp(10px,1.6vh,22px); justify-items:start
@@ -93,9 +106,8 @@ section small { color:var(--lime) }
 h2 { font-size:clamp(28px,4.8vh,50px); letter-spacing:-.04em; line-height:1; margin-bottom:.25em }
 p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-height:1.5; margin-bottom:10px }
 .row { justify-content:space-between; border-bottom:1px solid #ffffff40; padding:7px 0; letter-spacing:.03em; font-size:14px }
-.times { margin-bottom:12px }
-.times .row { padding:13px 0 }
-.times .row:last-child { color:var(--lime) }
+.bindings .row { padding-block:10px }
+.bindings .row:first-child strong { color:var(--lime) }
 .hud {
   pointer-events:none; text-shadow:0 2px 8px #081632bd,0 1px 2px #1517299e;
   background:linear-gradient(#05142494,transparent 22%,transparent 72%,#0206128f);
@@ -171,18 +183,39 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
 .count,.split { top:25%; font-weight:900; font-stretch:125%; color:var(--lime); transform:translateX(-50%) skewX(-12deg) }
 .count { font-size:clamp(70px,14vh,150px) }
 .split { font-size:clamp(16px,2vw,34px) }
+.launch {
+  position:absolute; left:50%; bottom:6%; transform:translateX(-50%); display:flex; align-items:center;
+  gap:.55em; white-space:nowrap; font-size:clamp(11px,1vw,18px); letter-spacing:.06em; font-weight:780;
+  background:#081324d9; padding:.68em 1.2em; border-left:3px solid var(--lime)
+}
+.launch kbd {
+  font:inherit; font-weight:900; text-align:center; min-width:1.75em; line-height:1.7;
+  padding:0 .3em; border-radius:3px; color:var(--night); background:var(--lime); text-shadow:none
+}
 .thumbs { display:none }
 @media (pointer:coarse) {
-  .thumbs { display:flex; bottom:3%; width:100%; justify-content:space-around }
-  .thumbs button { width:21%; height:64px; pointer-events:auto; border-radius:6px; border-color:#fffa; background:#06122177; font-size:14px }
-  .thumbs button:active { background:#0d2440cc }
+  .launch { display:none }
+  .thumbs { display:flex; bottom:3%; left:2%; right:2%; gap:min(1.5vw,12px) }
+  .thumbs button {
+    width:min(16vw,100px); height:clamp(52px,17vh,64px); pointer-events:auto; border-radius:7px;
+    border-color:#fffa; background:#071326bb; font-size:clamp(11px,3.35vw,15px); font-weight:800
+  }
+  .thumbs button:active { background:#e6f4ff; color:var(--night) }
+  .thumbs .left,.thumbs .right { width:min(14vw,104px) }
+  .thumbs .right { margin-right:auto }
   .thumbs .left::before, .thumbs .right::before {
-    content:""; display:inline-block; width:12px; height:12px; border:solid white;
+    content:""; display:inline-block; width:12px; height:12px; border:solid currentColor;
     border-width:0 3px 3px 0; transform:rotate(135deg)
   }
   .thumbs .right::before { transform:rotate(-45deg) }
-  .thumbs button:last-child { background:#dcff33ba; color:black; text-shadow:none }
-  .thumbs button:last-child:active { background:var(--lime) }
+  .thumbs .burst { border-color:#4af5ff; color:#4af5ff; background:#052435dd }
+  .thumbs .burst:active { background:#4af5ff }
+  .thumbs .throttle {
+    width:min(28vw,165px); align-content:center; gap:.24em; color:var(--night);
+    background:var(--lime); border-color:var(--lime); text-shadow:none
+  }
+  .thumbs .throttle small { color:inherit; font-size:.82em; letter-spacing:.16em }
+  .thumbs .throttle:active { background:#fff }
   .map { bottom:25% }
   .telemetry { bottom:23% }
 }
@@ -207,10 +240,9 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .course svg { width:37px }
   .clock { top:14% }
   .map { top:21%; width:75px }
-  .telemetry { left:50%; transform:translateX(-50%); bottom:14% }
+  .telemetry { left:50%; transform:translateX(-50%); bottom:max(14%,calc(3% + 74px)) }
   .standings { gap:.72em; padding-right:.5em }
   .standings > div + div::before { left:-.33em }
-  nav { gap:6px }
 }
 @media (max-height: 520px) {
   .brand,nav { top:3% }
@@ -219,7 +251,7 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   nav { height:32px }
   footer { bottom:3% }
   .menu { width:34vw; gap:9px }
-  .menu .action { height:38px; font-size:12px }
+  .menu .action { height:38px; font-size:12px; width:max(70%,150px); gap:6px; padding-inline:1em }
   h1 { width:min(100%,64vh); margin-bottom:2vh }
   .map { width:80px }
   .standings,.clock { top:3%; font-size:20px }
@@ -227,9 +259,75 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .telemetry small,.telemetry > small { font-size:8px }
   .count { top:20% }
 }
+@media (max-height:680px) {
+  .help { gap:8px }
+  .help .row { padding:7px 0; font-size:13px }
+  .help p { font-size:13px; line-height:1.35; margin-bottom:6px }
+  .help .action { height:40px }
+}
+@media (max-height:520px) and (min-width:520px) {
+  .help { width:min(100%,700px); grid-template-columns:1fr 1.2fr; gap:6px 5vw }
+  .help h2 { grid-column:1 / -1 }
+  .help .bindings { grid-row:span 2 }
+}
 @media (max-width:480px) {
   .clock { top:max(14%,58px) }
 }
+@media (min-aspect-ratio: 4/5) and (max-width:660px) {
+  .launch { left:44%; font-size:10px; gap:.3em; padding:.5em .6em }
+}
 @media (pointer:coarse) and (orientation:landscape) {
   .map,.telemetry { bottom:calc(5% + 64px) }
+}
+
+/* Leave the outside of the turn clear for the aerial camera. */
+.finish {
+  position:absolute; inset:0; display:flex; align-items:center; overflow:auto; touch-action:pan-y;
+  background:linear-gradient(90deg,#030815fa 0%,#050d1fe8 26%,#07102088 40%,transparent 62%)
+}
+.finish section {
+  width:min(35vw,520px); margin:auto 0 auto var(--gutter); gap:clamp(12px,2.6vh,28px);
+  padding:18px 0
+}
+.circuit { display:flex; align-items:center; gap:1em; font-size:clamp(11px,1vw,16px); letter-spacing:.2em }
+.circuit::before {
+  content:""; height:1.1em; width:2.2em; transform:skew(-16deg);
+  background:repeating-conic-gradient(currentColor 0 25%,transparent 0 50%) 0 0 / .55em .55em
+}
+.finish h2 { font-size:min(3.65vw,55px); text-wrap:nowrap; margin:0; text-transform:uppercase; font-weight:940 }
+.result {
+  display:flex; align-items:center; gap:12%; font-size:min(2.94vw,43px);
+  padding:.4em 0 .4em .52em; border-left:.12em solid var(--lime);
+  background:linear-gradient(90deg,#46516985,transparent)
+}
+.result small { color:#d3dded; margin-bottom:.6em }
+.result strong { line-height:1; font-weight:900; letter-spacing:-.035em }
+.result div:first-child strong { color:var(--lime) }
+.result span { font-size:.58em; color:#bdc8dc }
+.times .row { padding:clamp(10px,1.65vh,19px) 0; font-size:clamp(13px,1.12vw,19px) }
+.times small { margin-left:auto; margin-right:1.8em; letter-spacing:.1em }
+.choices { display:flex; gap:4%; padding:0 2% }
+.choices .action { height:clamp(43px,6.6vh,66px); font-size:clamp(11px,1.08vw,17px); padding:0 1em; gap:.5em }
+.choices .action:last-child { width:81%; justify-content:center }
+@media (min-aspect-ratio:4/5) and (max-width:880px) {
+  .finish section { width:43vw; margin-left:4vw }
+  .finish h2 { font-size:4.4vw }
+  .result { font-size:3.6vw }
+  .choices .action { font-size:clamp(10px,1.5vw,13px); padding:0 .65em }
+}
+@media (max-height:520px) {
+  .finish section { gap:2.5vh; padding-block:10px }
+  .times .row { padding:2vh 0; font-size:12px }
+  .choices .action { height:38px }
+}
+@media (max-aspect-ratio:4/5) {
+  .finish {
+    background:linear-gradient(0deg,#030815 5%,#050d1ff0 42%,transparent 66%);
+    align-items:flex-end
+  }
+  .finish section { width:min(86vw,480px); margin:auto auto 0; gap:1.9vh; padding:3vh 0 5vh }
+  .finish h2 { font-size:min(8.5vw,46px) }
+  .result { font-size:min(7vw,38px) }
+  .times .row { padding:1.2vh 0 }
+  .choices .action { height:clamp(40px,6vh,56px); font-size:min(3.2vw,15px) }
 }

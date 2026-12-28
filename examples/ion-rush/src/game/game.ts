@@ -1,6 +1,7 @@
 import { Mode, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
 import { Audio } from "arcadekit/audio"
+import { clips } from "./clips.ts"
 import { Help, Menu } from "./menu.ts"
 import { Platform } from "./platform.ts"
 import { Run } from "./run.ts"
@@ -15,6 +16,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
 
     yield* Mode.make<{ title: void; run: void }>()("Stage", "title", stage => ({
       title: Effect.gen(function* () {
+        yield* Audio.Sound.add("Theme", { clip: clips.menu, loop: true, gain: 0.22, fade: 550 })
         yield* Help.add("Help")
         yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => stage.go("run"))
       }),

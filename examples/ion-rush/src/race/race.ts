@@ -34,9 +34,10 @@ export const RaceScene = Node.implement(Race, {
 
         const dt = yield* Node.delta
         const field = yield* crafts
+        const traffic = [before, ...field]
         const motion = yield* pilot.steer(before, dt)
-        const others = rivals.map(rival => rival.drive(before, field, dt))
-        const active = resolveContacts([before, ...field], [motion, ...others], yield* contacts.get, dt)
+        const others = rivals.map(rival => rival.drive(field[rival.slot]!, traffic, dt))
+        const active = resolveContacts(traffic, [motion, ...others], yield* contacts.get, dt)
         yield* contacts.set(active)
         for (const rival of rivals) yield* rival.commit(others[rival.slot]!)
         const next = yield* pilot.commit(before, motion, ticks)

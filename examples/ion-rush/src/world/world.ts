@@ -2,26 +2,26 @@ import { Draw3D, Three } from "@arcadekit/three"
 import { Node, type Session } from "arcadekit"
 import { Effect } from "effect"
 import { Race } from "../race/craft.ts"
-import { Pilot } from "../race/pilot.ts"
 import type { RaceGame } from "../race/race.ts"
 import { Rival } from "../race/rival.ts"
 import { Art } from "./art.ts"
 import { Chase } from "./chase.ts"
 import { PilotView, RivalView } from "./crafts.ts"
 import { Lens } from "./optics.ts"
+import { presentRace } from "./parade.ts"
 
 // What moves with the race. It provides the race that it shows to the views
 // below it, so they ask for it as the crafts of the game do.
 class RaceView extends Node.Service<RaceView>()("RaceView", {
-  make: (race: Node.Observed<typeof Race>) =>
+  make: (match: Node.Observed<typeof Race>) =>
     Effect.gen(function* () {
       const { flyover } = yield* Art
-      const clock = Node.between(race.clock)
+      const clock = Node.between((yield* Race).clock)
       yield* Three.paint(h => Effect.map(clock, ticks => flyover.draw(h, ticks / 60)))
       yield* Node.follow(Rival, RivalView)
-      yield* Node.follow(Pilot, PilotView)
+      yield* PilotView.add("Pilot")
       yield* Chase.add("Chase")
-    }).pipe(Effect.provideService(Race, race))
+    }).pipe(Effect.provideServiceEffect(Race, presentRace(match)))
 }) {}
 
 // Solstice Canyon, with everyone who races through it.

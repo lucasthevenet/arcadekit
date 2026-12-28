@@ -1,5 +1,7 @@
 import * as T from "three"
+import { laps, length } from "../race/course.ts"
 import { frame } from "./track.ts"
+import { tunnelLight } from "./tunnel.ts"
 
 interface Shot {
   d: number
@@ -36,4 +38,36 @@ export function raceCamera(f: ReturnType<typeof frame>, shot: Shot) {
     rotation: camera,
     fov: 49 + 8 * ready + speed * 0.045 + boost * 7 + (narrow ? 22 : 0)
   }
+}
+
+// The camera sweeps behind the pilot, staying inside the gate supports and
+// dipping under the tunnel lights. Its path follows the same bank as the road.
+export function paradeCamera(distance: number, x: number, width: number, height: number, reducedMotion = false) {
+  // Match the results card, which grows wider on small landscape screens.
+  const aspect = width / height
+  const narrow = aspect <= 4 / 5
+  const compact = !narrow && width <= 880
+  const road = frame(distance)
+  // Pull back to reveal the road, then close in from the other side.
+  // Reduced motion keeps a steady trailing view while the ship flies on.
+  const phase = (distance - laps * length) / 135
+  const pullback = reducedMotion ? 0.6 : (1 - Math.cos(phase * 1.7)) / 2
+  const angle = reducedMotion ? -0.35 : -0.83 * Math.cos(phase + 0.4)
+  const radius = (compact ? 8.2 : 6.7) + 4.6 * pullback
+  const altitude = 6.7 + 1.3 * pullback - 1.4 * tunnelLight(distance % length)
+  const offset = T.MathUtils.clamp(x + radius * Math.sin(angle), -8.5, 8.5)
+  // Keep the same orbit radius when the pilot finishes against a rail.
+  const behind = Math.sqrt(radius ** 2 - (offset - x) ** 2)
+  const eye = road.at(offset, altitude).addScaledVector(road.forward, -behind)
+  const hero = road.at(x, 1.06)
+  const rotation = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(eye, hero, road.up))
+
+  // Move the optical centre away from the results panel. Convert screen
+  // fractions to angles in the camera's local axes so the framing survives
+  // a change of aspect ratio anywhere on the circuit.
+  const tangent = narrow ? Math.max(1.26, 0.66 / aspect) : Math.max(0.51, 0.93 / aspect)
+  const pitch = narrow ? -Math.atan(0.48 * tangent) : 0
+  const yaw = narrow ? 0 : Math.atan((compact ? 0.38 : 0.32) * aspect * tangent)
+  rotation.multiply(new T.Quaternion().setFromEuler(new T.Euler(pitch, yaw, 0)))
+  return { eye, rotation, fov: T.MathUtils.radToDeg(2 * Math.atan(tangent)) }
 }

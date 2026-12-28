@@ -6,7 +6,7 @@ import * as T from "three"
 import { halfWidth } from "../race/course.ts"
 import { impactTicks } from "../race/contacts.ts"
 import { type Flight, Race } from "../race/craft.ts"
-import { boostSpeed, cruiseSpeed } from "../race/pilot.ts"
+import { boostSpeed, cruiseSpeed } from "../race/boost.ts"
 import { Art } from "./art.ts"
 
 // Pre-sample a short impact burst. Indexing by the simulation's remaining
@@ -113,13 +113,7 @@ export class Sparks extends Node.Service<Sparks>()("Sparks", {
 // Only the first craft of a pair draws the burst. The parent follows the
 // banked road, so a positive distance along the course is local negative Z.
 export class Fragments extends Node.Service<Fragments>()("Fragments", {
-  make: Effect.fn(function* ({
-    slot,
-    height
-  }: {
-    readonly slot: number
-    readonly height: Node.Reading<number>
-  }) {
+  make: Effect.fn(function* ({ slot, height }: { readonly slot: number; readonly height: Node.Reading<number> }) {
     const { geometry, material, ages } = (yield* Art).fragments
     const race = yield* Race
     yield* Three.paint(h =>
