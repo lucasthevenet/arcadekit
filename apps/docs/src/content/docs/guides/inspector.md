@@ -60,7 +60,7 @@ Such a session has no display frames and no clock of its own, so the transport o
 
 The panel follows one game. When a program runs more, the panel follows the first and moves on to the next when that one ends. It stays open or minimized, and stays in its corner. While no game runs it says **Nothing to inspect**, and reading it fails with `Inspector.ReadFailed`.
 
-One tool watches a game at a time. `Profiler.attach` on a page that the panel follows fails with `Profiler.Unavailable`. When a profiler was there first, the game runs on and the panel says **Another tool watches this game**. The panel follows the game within a quarter of a second after the profiler stops. If another game is free before that, the panel follows that one.
+Any number of tools can watch the same game. `Profiler.attach` works on a page that the panel follows, and both see the same ticks. One that stops leaves the others measuring. All of them use the one clock of the page, so the last tool that pauses or resumes it decides.
 
 ## Export what you see
 

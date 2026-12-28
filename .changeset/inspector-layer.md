@@ -15,7 +15,7 @@ Browser.run(GameView, element).pipe(
 ```
 
 - The panel follows the first game of a program, and the next one when that ends. It keeps its corner and stays open or minimized.
-- A game that another tool watches, such as a `Profiler`, runs on. The panel says so, and follows the game after that tool stops.
+- Other tools, such as a `Profiler`, can watch the game that the panel follows.
 - `Inspector.Inspector` is the panel as a service, with `open`, `close`, `checkpoint`, `recording` and `profile`. Its `watch` shows a session that you step yourself.
 
 **Breaking:** `Inspector.mount`, `Inspector.layer(source, options)` and `Inspector.Handle` are gone.
@@ -25,4 +25,4 @@ Browser.run(GameView, element).pipe(
 | `Inspector.mount(handle, options)` and `Browser.drive` | `Effect.provide(Inspector.layer(options))` around `Browser.run` |
 | `Inspector.mount(session, options)` | `inspector.watch(session)` on the `Inspector.Inspector` service |
 | `panel.stop` | Close the scope of the layer |
-| `Inspector.Unavailable` when another tool watches the game | A notice in the panel, and `Inspector.ReadFailed` when you read it |
+| `Inspector.Unavailable` when another tool watches the game | Both tools watch it |
