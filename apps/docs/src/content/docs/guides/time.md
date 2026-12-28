@@ -105,16 +105,16 @@ console.log(Effect.runSync(fight)) // [145, 150]
 
 Blue moves 60 in the first second, 30 in the slow one and 60 in the last one. Red stands still for ten ticks of the slow second, which costs it 5.
 
-The scale is asked once, at the start of every tick. A press that changes it counts from the next tick on. Scales multiply, so half speed inside half speed is a quarter.
+The scale is asked once, at the start of every tick, and when the node joins. A press that changes it counts from the next tick on. Scales multiply, so half speed inside half speed is a quarter.
 
 | Follows the scale | Keeps going |
 | --- | --- |
 | `Node.delta`, and `Node.process`, which does not run at 0 | `Node.tick` and `Clock` |
 | `Node.after`, `Node.every`, `Node.timer` and what is `left` of them | Handlers of presses, messages and signals |
 | Timelines, tweens, animations, abilities and `Behavior` | Other nodes, the page, its sound, particles and cameras |
-| Bodies, and the systems of an entity world | Joints, motors and springs |
+| Bodies, and the systems of an entity world | Motors and springs |
 
-- Above 1 a process still runs once per tick, with a larger `Node.delta`. A short `Node.every` can run several times in one tick.
+- Above 1 a process still runs once per tick, with a larger `Node.delta`. A short `Node.every` can run several times in one tick, and timelines and animations play several ticks in one.
 - A handler that runs while its node stands still reads 0 from `Node.delta`.
 - Under a scale, read `Node.delta` in a handler or a process. In `make` it fails, because `make` runs again after a rollback.
 - The velocity of a body is counted in the time of its node. A hit takes effect in the time of the world, so a slowed body that is hit flies off faster when it is back at full speed. A push that a stopped body gets waits until it goes on.

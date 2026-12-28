@@ -77,7 +77,7 @@ class Banner extends Node.Service<Banner>()("Banner", {
 | `Timeline.wait(time)` | Lets time pass. `"Infinity"` waits until the timeline is skipped, sought or ends |
 | `Timeline.to("x", 0, time, ease)` | Moves a value of `from`, from where the timeline has it by then |
 | `Timeline.call(effect)` | Runs an Effect, such as a method of another node, a signal or `Node.announce` |
-| `Timeline.during(time, progress => effect)` | Runs an Effect on every tick of a stretch. `progress` ends at 1 |
+| `Timeline.during(time, progress => effect)` | Runs an Effect on every tick of a stretch. `progress` ends at 1. Above full speed it can run several times in one tick |
 | `Timeline.sequence(...parts)` | One part after another |
 | `Timeline.parallel(...parts)` | All at once, for as long as the longest takes |
 | `Timeline.repeat(3, part)` | A part several times in a row |
