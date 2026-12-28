@@ -2,7 +2,6 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { parse, type DefaultTreeAdapterTypes } from "parse5"
 import { areaFor, areas, domain, guides } from "../src/catalog.ts"
-import { games } from "../src/games.ts"
 import { packageModules, packages, packageSlug } from "../src/packages.ts"
 import modules from "../src/generated/modules.json" with { type: "json" }
 
@@ -75,7 +74,7 @@ for (const entry of readdirSync("dist", { recursive: true, withFileTypes: true }
   const path = file.replaceAll("\\", "/").slice("dist".length).replace(/\/index\.html$/, "/")
   files.add(path)
   if (statSync(file).size > 25 * 1024 * 1024) problems.add("Cloudflare asset exceeds 25 MiB " + path)
-  if (!file.endsWith(".html") || path.startsWith("/play/")) continue
+  if (!file.endsWith(".html")) continue
   headings.set(path, new Map())
   anchors.set(path, new Set())
   inspect(path, parse(readFileSync(file, "utf8")))
@@ -107,7 +106,6 @@ for (const path of headings.keys()) {
   if (!currentPages.has(path)) problems.add("Missing current page in sidebar on " + path)
   if (interactive.has(path) !== marked.has(path)) problems.add("Interactive example and sidebar icon disagree on " + path)
 }
-for (const [id] of games) requireFile(`/play/${id}/`)
 for (const pkg of packages) {
   const index = `/${packageSlug(pkg.name)}/`
   requireFile(index)
@@ -135,4 +133,4 @@ for (const [from, { pathname, hash }] of links) {
   }
 }
 if (problems.size) throw new Error([...problems].join("\n"))
-console.log(`Verified ${headings.size} pages, ${interactive.size} interactive pages, ${total} symbols, ${games.length} playable examples and ${links.length} local links.`)
+console.log(`Verified ${headings.size} pages, ${interactive.size} interactive pages, ${total} symbols and ${links.length} local links.`)

@@ -3,10 +3,10 @@ import Pixel from "./Pixel.astro"
 import { games } from "../games.ts"
 ---
 <div class="not-content games">
-  {games.map(([id, name, text, guide]) => (
+  {games.map(([url, cover, name, text, guide]) => (
     <article>
-      <a class="play" href={`/play/${id}/${import.meta.env.DEV ? "index.html" : ""}`} target="_blank" rel="noopener" aria-label={`Play ${name} in a new tab`}>
-        <img width="1200" height="675" src={`/play/${id}/cover.webp`} alt="" loading="lazy"/>
+      <a class="play" href={url} target="_blank" rel="noopener" aria-label={`Play ${name} in a new tab`}>
+        <img width="1200" height="675" src={cover} alt="" loading="lazy"/>
         <strong><span><Pixel name="play" size={18} /></span>{name}</strong>
       </a>
       <p>{text}</p>

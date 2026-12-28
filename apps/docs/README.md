@@ -1,6 +1,6 @@
 # Arcadekit documentation
 
-The [Astro Starlight](https://starlight.astro.build/) docs have three sections. [Onboarding](src/content/docs/onboarding.mdx) teaches a first game, [Guides](src/content/docs/guides.mdx) lists topics and [Reference](src/content/docs/api.mdx) indexes the public API. The [gallery](src/games.ts) publishes standalone browser builds. The site and its search index are static.
+The [Astro Starlight](https://starlight.astro.build/) docs have three sections. [Onboarding](src/content/docs/onboarding.mdx) teaches a first game, [Guides](src/content/docs/guides.mdx) lists topics and [Reference](src/content/docs/api.mdx) indexes the public API. The [gallery](src/games.ts) links to games hosted on their own sites. The site and its search index are static.
 
 ## Run locally
 
@@ -18,7 +18,7 @@ pnpm run docs:build
 pnpm run docs:preview
 ```
 
-Both development and production first build the library packages and generate the API reference and games. Astro watches guide content and components directly. Restart `docs:dev` after editing JSDoc, package exports, guide titles or topics, or standalone game code to refresh the generated pages and bundles.
+Both development and production first build the library packages and generate the API reference. Astro watches guide content and components directly. Restart `docs:dev` after editing JSDoc, package exports, guide titles or guide topics to refresh the generated pages.
 
 ## Write a guide or example
 
@@ -28,8 +28,8 @@ Both development and production first build the library packages and generate th
 - For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
 - Wrap the demo in [Example](src/components/examples/Example.astro) for a shared sound preference and feedback on range inputs and Reset. Call [`sound`](src/components/examples/sounds.ts) from a control handler or when playback crosses an event. Keep it out of simulation and drawing code so scrubbing doesn’t replay game events.
 - The filename sets the URL. Add a new guide’s slug to the reading order in [the catalog](src/catalog.ts). Set `title` and optionally `topics` in the guide’s frontmatter. For example, `topics: [core, browser]` links the guide to those API entry points in both directions. Use relative paths to link to repository files. The site resolves them to GitHub at build time.
-- Add a standalone game to [games.ts](src/games.ts). The ID matches the game’s workspace directory name. The docs build copies the package’s `dist/` including `cover.webp` to `public/play/<id>/`.
-- Keep generated files out of commits. The generators own `src/content/docs/api/`, `src/generated/` and `public/play/`.
+- Add a hosted game to [games.ts](src/games.ts) with its URL and a 16:9 cover. The cover can come from the game’s site or from [public/covers](public/covers/).
+- Keep generated files out of commits. The generators own `src/content/docs/api/` and `src/generated/`.
 
 ## Document an API
 
@@ -57,7 +57,7 @@ Register packages in `packageGroups` in the [package catalog](src/packages.ts). 
 
 Each public namespace gets its own path under its entry point. For example, `/api/physics/2d/body/` and `/api/physics/3d/body/` have independent imports, symbols and source links. GitHub builds pin source links to the commit being built.
 
-The build type-checks fenced `ts` and `typescript` examples under `@example` as separate modules, so include imports and declarations in each fence. [The site check](scripts/verify.ts) checks the rendered symbol anchors, local links and files, the search index, gallery routes and Cloudflare's per-file size limit.
+The build type-checks fenced `ts` and `typescript` examples under `@example` as separate modules, so include imports and declarations in each fence. [The site check](scripts/verify.ts) checks the rendered symbol anchors, local links and files, the search index and Cloudflare's per-file size limit.
 
 ## Deploy to Cloudflare
 
