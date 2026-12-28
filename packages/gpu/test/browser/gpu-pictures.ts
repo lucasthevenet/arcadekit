@@ -80,9 +80,13 @@ export const play = <G>(picture: Gpu.Picture<G>, { size = screen, settings = {} 
       return shot!
     }),
     show(data: Gpu.Data<G>) {
+      this.draw(data)
+      return Shot.of(canvas())
+    },
+    /** Paint it without a look at the canvas. That look holds the page up until the card is done. */
+    draw(data: Gpu.Data<G>) {
       current = data
       present(handle!, time += 16)
-      return Shot.of(canvas())
     }
   }
 })
