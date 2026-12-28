@@ -2,11 +2,13 @@
  * What a page keeps of a prediction. Its own state is never rolled back, so it has to know that a value came from a tick
  * that may still turn out to be another one. Asked for what is confirmed, it says so, and does not pass the guess on.
  */
-import { Cause, Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Node2D, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Body, Body2D, Shape } from "arcadekit/physics/2d"
+import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Timeline, Tween } from "arcadekit/timeline"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
@@ -56,7 +58,10 @@ const answers = async (keep: Keep, apart = false) => {
       yield* apart ? Apart.add("Apart") : Node.follow(Prize, PrizeView, { in: match })
     })
   }) {}
-  await inRoom(table, Story.run(Browser.node(Page, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys))), ({ story, beat, host }) =>
+  // The solver lasts as long as the page does.
+  const run = Effect.flatMap(Effect.orDie(Layer.build(Rapier2D.layer)), solver =>
+    Story.run(Browser.node(Page, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys)), Effect.provide(solver)))
+  await inRoom(table, run, ({ story, beat, host }) =>
     Effect.gen(function*() {
       // Both grab it. The rival was first, and the page hears of that some ticks later.
       yield* story.hold(0, Pad.Grab, true)
@@ -85,6 +90,19 @@ const Sparks = World.define({ components: [Spark], systems: [] })
 const hot = Query.make({ write: { spark: Spark } })
 const Heat = System.define("Heat", { phase: Phase.motion, query: hot }).make(({ rows, dt }) => { rows.forEach(({ spark }) => { spark.heat += dt }) })
 const Heated = World.define({ components: [Spark], systems: [Heat] })
+
+/** A ball that moves by itself, and hears what it touches. */
+class Ball extends Node.Service<Ball>()("Ball", {
+  make: ({ x, vx, scale = Effect.succeed(1) }: { readonly x: number; readonly vx: number; readonly scale?: Effect.Effect<number> }) => Effect.gen(function*() {
+    const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(1), gravityScale: 0 }), { x, y: 0, vx }), touched = yield* Node.state(false)
+    yield* Node.timeScale(scale)
+    yield* Node.connect(body.entered, () => touched.set(true))
+    return { ...body, touched: touched.get }
+  })
+}) {}
+/** A ball that only goes on while a page thinks that it has the prize. */
+const rolling = (owner: Effect.Effect<string | null>, x = 0) =>
+  Ball.add("Mine", { x, vx: 6, scale: Effect.map(owner, owner => isMine(owner) ? 1 : 0) })
 
 const guesses: Record<string, Keep> = {
   "a world of entities": ({ taken }) => Effect.gen(function*() {
@@ -179,6 +197,17 @@ const guesses: Record<string, Keep> = {
     yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
     const sparks = yield* World.add("Sparks", Heated, world => void world.spawn(Hot, { spark: { heat: 0 } }))
     return Effect.map(sparks.view, sparks => sparks.rows(hot).some(({ spark }) => spark.heat > 0))
+  }),
+  "where a body is under a time scale": ({ owner }) => Effect.map(rolling(owner), ({ pose }) => Effect.map(pose.get, ({ x }) => x > 0)),
+  "how fast a body goes under a time scale": ({ owner }) => Effect.gen(function*() {
+    const ball = yield* rolling(owner)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Grab), () => ball.push({ x: 1 }))
+    return Effect.map(ball.velocity.get, ({ x }) => x > 6)
+  }),
+  "what a body touches under a time scale": ({ owner }) => Effect.gen(function*() {
+    // It begins a hair away from the wall.
+    yield* Ball.add("Wall", { x: 2.02, vx: 0 })
+    return (yield* rolling(owner)).touched
   }),
   "a time scale below another one": ({ owner }) => Effect.gen(function*() {
     let mine: Effect.Effect<boolean> = Effect.succeed(false)
@@ -291,6 +320,11 @@ describe("what a page keeps of a prediction", () => {
       yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0.5))
       yield* Node.connect(taken.confirmed, by => lost.set(by === "1"))
       return lost.get
+    }),
+    "what a body touches beside one whose time follows a prediction": ({ owner }) => Effect.gen(function*() {
+      yield* rolling(owner, -50)
+      yield* Ball.add("Wall", { x: 3, vx: 0 })
+      return (yield* Ball.add("Other", { x: 0, vx: 6 })).touched
     }),
     "a guess that a fact replaced": ({ taken }) => Effect.gen(function*() {
       const lost = yield* Node.state(false), settled = yield* Node.state(false)

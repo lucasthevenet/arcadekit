@@ -1019,11 +1019,8 @@ export class Tree {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.time.stopped || node.cells[cell] !== now) return Effect.void
     touch(node)
-    const { guess } = this
-    this.guess = false
-    const left = now.left - node.time.step
-    if (this.guess) mark(node, cell)
-    this.guess = guess
+    const [step, guess] = this.apart(() => node.time.step), left = now.left - step
+    if (guess) mark(node, cell, true)
     if (left <= 0) return this.due(node, timer, now, left)
     node.cells[cell] = { ...now, left }
     return Effect.void
@@ -1076,6 +1073,14 @@ export class Tree {
    */
   suspect() {
     if (this.busy && !this.agreed && this.making === 0) this.guess = true
+  }
+  /** Read something, and say whether that follows from a prediction. What else runs right now does not by that. */
+  apart<A>(read: () => A): readonly [value: A, guess: boolean] {
+    const { guess: before } = this
+    this.guess = false
+    const value = read(), { guess } = this
+    this.guess = before
+    return [value, guess]
   }
   /** Run something because of a prediction. */
   guessing(run: Run): Run {

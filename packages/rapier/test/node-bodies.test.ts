@@ -147,3 +147,67 @@ it("moves bodies by the time of their node, and holds them still without a new t
   other.tick(90)
   expect(JSON.stringify(other.checkpoint())).toBe(JSON.stringify(story.checkpoint()))
 }).pipe(Effect.provide(Rapier2D.layer))))
+
+it("moves a body by its own time from the tick in which it joins", () => Effect.runPromise(Effect.gen(function*() {
+  const Drone = Node.Service<{ readonly Drone: true }>()("Drone", {
+    make: Effect.fnUntraced(function*({ scale }: { readonly scale: number }) {
+      const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 4 * scale, vx: 6 })
+      yield* Node.timeScale(Effect.succeed(scale))
+      return Effect.map(body.pose.get, ({ x }) => x)
+    })
+  })
+  const Game = Node.simulation(only("Sky", Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+    const drones = yield* Node.group("Drones", Drone)
+    yield* Node.after("1 second", Effect.forEach([0, 0.5, 1, 2], scale => drones.spawn({ scale })))
+    return { at: Effect.flatMap(drones.all, all => Effect.all(all)) }
+  })))
+  const story = yield* Story.simulate(Game)
+  // They join in this tick, and go 6 a second.
+  for (const count of [60, 1]) {
+    story.tick(count)
+    const ticks = count === 60 ? 1 : 2
+    story.read(sky => sky.at).forEach((x, i) => expect(x).toBeCloseTo([0, 0.05, 0.1, 0.2][i]! * ticks, 5))
+  }
+  expect(story.read(sky => sky.at)).toHaveLength(4)
+}).pipe(Effect.provide(Rapier2D.layer))))
+
+it("says what is in the way of a body whose time stands still, and does not move it", () => Effect.runPromise(Effect.gen(function*() {
+  const Hero = only("Hero", Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 0.52 })
+    const seen = yield* Node.state({ grounded: false, touches: 0, x: 6 })
+    return {
+      pose: body.pose.get, velocity: body.velocity.get, seen: seen.get,
+      // Whoever does this need not stand still.
+      run: Effect.flatMap(body.slide({ x: 6, y: -1 }), ({ grounded, collisions, velocity }) =>
+        seen.set({ grounded, touches: collisions.length, x: velocity.x }))
+    }
+  }))
+  const Game = Node.simulation(only("Hall", Effect.fnUntraced(function*() {
+    const speed = yield* Node.state(1)
+    yield* Wall.add("Floor", { x: 0, y: -0.5, w: 40, h: 1 })
+    yield* Wall.add("Wall", { x: 3, y: 0, w: 1, h: 40 })
+    const hero = yield* Node.box("World", Node.timeScale(speed.get), Hero.add("Hero"))
+    yield* Node.process(hero.run)
+    yield* Node.after("1 second", speed.set(0))
+    yield* Node.after("2 seconds", speed.set(1))
+    return hero
+  })))
+  const story = yield* Story.simulate(Game)
+  const read = () => story.read(({ pose, velocity, seen }) => Effect.all({ pose, velocity, seen }))
+  story.tick(60)
+  const there = read()
+  // The face of the wall is at 2.5, and the hero reaches half a meter to each side.
+  expect(there.pose.x).toBeCloseTo(2, 1)
+  expect(there.seen).toMatchObject({ grounded: true })
+  expect(there.seen.touches).toBeGreaterThan(0)
+  story.tick(30)
+  const stopped = read()
+  expect(stopped.pose).toEqual(there.pose)
+  expect(stopped.seen.grounded).toBe(true)
+  expect(stopped.seen.touches).toBeGreaterThan(0)
+  expect(stopped.seen.x).toBeCloseTo(0, 1)
+  expect(stopped.velocity.x).toBeCloseTo(0, 1)
+  story.tick(60)
+  expect(read().pose.x).toBeCloseTo(there.pose.x, 2)
+}).pipe(Effect.provide(Rapier2D.layer))))
