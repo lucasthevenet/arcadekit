@@ -434,4 +434,17 @@ describe("what a node holds", () => {
       { name: "heading", value: 30 }, { name: "ammo", value: 5 }, { name: "State 2", value: "y" }, { name: "Timer", value: null }
     ])
   }))
+  it.effect("says how fast its time goes, and not how that is counted", () => Effect.gen(function*() {
+    class Fan extends Node.Service<Fan>()("Fan", { make: Effect.asVoid(Node.timeScale(0.5)) }) {}
+    class Hall extends Node.Service<Hall>()("Hall", {
+      make: Effect.gen(function*() {
+        const speed = yield* Node.timeScale(0.5)
+        yield* Fan.add("Fan")
+        return { speed }
+      })
+    }) {}
+    const game = yield* Session.run(Node.simulation(Hall))
+    sail(game, 1)
+    expect(Inspect.nodes(game.state.game).map(({ state }) => state)).toEqual([[{ name: "speed", value: 0.5 }], [{ name: "Pace", value: 0.25 }]])
+  }))
 })

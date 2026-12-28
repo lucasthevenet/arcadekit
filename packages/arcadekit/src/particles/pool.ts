@@ -63,7 +63,7 @@ export function pool<At>(
     return rate
   }
   mean(usual)
-  let count = 0, dropped = 0, credit = 0, births = 0, state = seed >>> 0
+  let count = 0, dropped = 0, credit = 0, births = 0, state = seed >>> 0, went = 1
   const column = () => new Float64Array(capacity)
   const place = gravity.map(column), velocity = gravity.map(column)
   const age = column(), life = column(), rotation = column(), spin = column(), tint = column(), ids = column()
@@ -104,11 +104,14 @@ export function pool<At>(
       inside(index)
       return ids[index]!
     },
-    step(at?: At, rate = usual) {
+    /** `by` is how many ticks this step stands for, of which there can be a part. */
+    step(at?: At, rate = usual, by = 1) {
       mean(rate)
+      if (!(by >= 0 && by < Infinity)) throw new RangeError("Invalid particle step")
+      went = by
       if (at && !from(at).every(Number.isFinite)) throw new RangeError("Invalid emitter position")
       for (let i = count - 1; i >= 0; i--) {
-        age[i] = age[i]! + 1
+        age[i] = age[i]! + by
         if (age[i]! < life[i]!) continue
         count--
         if (i !== count) for (const f of fields) f[i] = f[count]!
@@ -116,13 +119,13 @@ export function pool<At>(
       for (let axis = 0; axis < gravity.length; axis++) {
         const p = place[axis]!, v = velocity[axis]!, pull = gravity[axis]!
         for (let i = 0; i < count; i++) {
-          v[i] = v[i]! * (1 - drag) + pull
-          p[i] = p[i]! + v[i]!
+          v[i] = v[i]! * (1 - drag) ** by + pull * by
+          p[i] = p[i]! + v[i]! * by
         }
       }
-      for (let i = 0; i < count; i++) rotation[i] = rotation[i]! + spin[i]!
+      for (let i = 0; i < count; i++) rotation[i] = rotation[i]! + spin[i]! * by
       if (at) {
-        credit += rate
+        credit += rate * by
         const amount = Math.floor(credit)
         credit -= amount
         if (amount) burst(at, amount)
@@ -136,7 +139,7 @@ export function pool<At>(
      */
     look(out: Look, index: number, alpha: number) {
       inside(index)
-      const left = 1 - alpha, then = age[index]! - left, born = then >= 0, t = then / life[index]!
+      const left = (1 - alpha) * went, then = age[index]! - left, born = then >= 0, t = then / life[index]!
       // One that is born at this tick is not there before it.
       out.size = born ? small + (large - small) * t : 0
       out.alpha = born ? first + (last - first) * t : 0
@@ -144,6 +147,6 @@ export function pool<At>(
       out.tint = tint[index]!
       return born ? left : 0
     },
-    reset() { count = dropped = credit = 0; state = seed >>> 0 }
+    reset() { count = dropped = credit = 0; went = 1; state = seed >>> 0 }
   }
 }

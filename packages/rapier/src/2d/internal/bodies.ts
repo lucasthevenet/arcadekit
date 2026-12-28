@@ -2,7 +2,7 @@ import R from "@dimforge/rapier2d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
 import { type Body, Groups, type Joint, type Physics2D, type Shape } from "arcadekit/physics/2d"
-import { reconcile, type Binding as Link } from "../../internal/bodies.js"
+import { pace as setPace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
 export type Binding = Link<Body.Definition>
@@ -57,11 +57,12 @@ function descriptor(j: Joint.Definition) {
 }
 
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics2D.Rows) {
-  const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
+  const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row: Physics2D.Row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
+    const { impulse, pace = 1 } = row
+    setPace(R.RigidBodyType, rb, row.body, pace)
     if (old) push(rb, row)
-    const { impulse } = row
     if (impulse.x || impulse.y || impulse.angular) {
       if (row.body.kind !== "dynamic") throw new TypeError("Only dynamic bodies can receive impulses")
       rb.applyImpulse(impulse, true)

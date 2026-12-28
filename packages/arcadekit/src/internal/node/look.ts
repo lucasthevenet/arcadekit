@@ -1,6 +1,7 @@
 /** What a development tool sees of a tree. */
 import * as Context from "effect/Context"
 import type { Geometry, Plan } from "../world.js"
+import type { Clock } from "./time.js"
 import { Here, type Live, Me, type Owner, type Tree } from "./tree.js"
 
 export interface Metrics {
@@ -30,7 +31,7 @@ export interface Measured {
 
 /** One value a node remembers. */
 export interface Cell {
-  /** What the node offers it as, `Timer` for one, or else the place it was declared at. */
+  /** What the node offers it as, `Timer` or `Pace` for one, or else the place it was declared at. */
   readonly name: string
   readonly value: unknown
 }
@@ -45,7 +46,7 @@ export interface Inspected {
   readonly owner: Owner | undefined
   /** The seat whose branch it is in, on a page. */
   readonly seat: { readonly id: number } | undefined
-  /** What its `Node.state` cells and its timers hold, in the order they were declared. */
+  /** What its `Node.state` cells and its timers hold, and how fast its time goes, in the order they were declared. */
   readonly state: readonly Cell[]
   /** Where it is, for a node of `Node2D` or `Node3D`. */
   readonly pose: unknown
@@ -83,9 +84,10 @@ function cellsOf(node: Live): readonly Cell[] {
       if (typeof value === "object" && value !== null && "get" in value) names.set(value.get, name)
     }
   }
-  const timers = new Set(node.timers.map(it => it.cell))
+  const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
   return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
-    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : `State ${at}`), value
+    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
+    value: at === clock ? (value as Clock).pace : value
   }])
 }
 

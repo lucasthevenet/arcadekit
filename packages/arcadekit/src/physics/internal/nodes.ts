@@ -11,6 +11,7 @@ import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
 import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
+import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
 import {
   Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree
 } from "../../internal/node/tree.js"
@@ -78,7 +79,7 @@ export interface Area<P> extends Touch {
   readonly pose: State<P>
 }
 
-interface Row<B> {
+interface Row<B> extends Physics.Paced {
   readonly entity: Entity.Ref
   readonly body: B
   readonly pose: Record<string, number>
@@ -92,6 +93,7 @@ interface Part<B, M> {
   readonly impulse: (State<M> & { readonly at: number }) | undefined
   readonly entered: Channel
   readonly exited: Channel
+  readonly time: Time
 }
 
 export interface Options<Settings, B, V, P, S, M, F, Id> {
@@ -116,6 +118,9 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   const definitions = jsonOf(schema)
   type BodyPart = Part<B, M>
   type Frame = Physics.Frame<V, F, S>
+  /** A motion in the time of the match, for a body that has another one. The solver keeps 32 bits of it. */
+  const paced = (motion: object, pace: number): Record<string, number> => pace === 1 ? { ...motion } as Record<string, number>
+    : Object.fromEntries(Object.entries(motion as Record<string, number>).map(([name, value]) => [name, Math.fround(value * pace)]))
   type Solving = Server & Measured & { settings: Settings }
 
   const same = (a: object, b: object): boolean => Object.entries(a).every(([name, value]) => {
@@ -148,14 +153,14 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       step: Effect.suspend(() => {
         const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
         const rows = nodes.map((node): Row<B> => {
-          const { definition, velocity, impulse } = partOf(node)!
+          const { definition, velocity, impulse, time: { pace } } = partOf(node)!
           const at = flat(poseOf(node, space))
           // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
           if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
           return {
-            entity: entityOf(refOf(node)), body: definition(), pose: at,
-            velocity: { ...velocity ? node.cells[velocity.at] as M : still } as Record<string, number>,
-            impulse: { ...impulse ? node.cells[impulse.at] as M : still } as Record<string, number>
+            entity: entityOf(refOf(node)), body: definition(), pose: at, pace,
+            velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
+            impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
           }
         })
         const before = server.value as Frame
@@ -168,11 +173,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           touch(node)
           node.cells[at] = Object.freeze(value)
         }
-        rows.forEach(({ pose, velocity }, i) => {
+        rows.forEach(({ pose, velocity, pace = 1 }, i) => {
           const node = nodes[i]!, part = partOf(node)!
-          if (!part.velocity) return
+          // A body that stands still keeps its velocity, and the impulses that wait for it.
+          if (!part.velocity || pace === 0) return
           put(node, node.place!.cell!, posed(pose))
-          put(node, part.velocity.at, velocity)
+          put(node, part.velocity.at, pace === 1 ? velocity : Object.fromEntries(Object.entries(velocity).map(([name, value]) => [name, value / pace])))
           put(node, part.impulse!.at, still)
         })
         return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
@@ -231,7 +237,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       const kind = cellOf(node, definition, definitions)
       const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
       node.parts.set(key, {
-        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited
+        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited, time: timeIn(node)
       } satisfies BodyPart)
       const { tree } = node
       return {
@@ -244,11 +250,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
-          const motion = Option.getOrUndefined(frameOf(tree).moveCharacter(
-            entityOf(refOf(node)), scaled(wanted, tree.dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
+          const dt = deltaOf(node)
+          const motion = dt === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
+            entityOf(refOf(node)), scaled(wanted, dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
           ))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
-          const left = motion ? scaled(motion.movement, 1 / tree.dt) : scaled(wanted, 1)
+          const left = motion ? scaled(motion.movement, 1 / dt) : scaled(wanted, 1)
           return Effect.as(velocity.update(now => ({ ...now, ...left })), {
             velocity: left, grounded: motion?.grounded ?? false,
             collisions: motion?.collisions.map(({ entity, ...hit }) => ({ ...hit, node: nodeRef(entity) })) ?? []
@@ -261,7 +268,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     only(node)
     const pose = placeOf(node, space, at, false)
     const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
-    node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited } satisfies BodyPart)
+    node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited, time: timeIn(node) } satisfies BodyPart)
     return { ...touches(node, entered, exited), pose }
   })
 

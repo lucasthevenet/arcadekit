@@ -48,3 +48,40 @@ export function reconcile<B extends Material, Row extends { readonly entity: Ent
   })
   return { links, colliders, retired }
 }
+
+interface Body {
+  gravityScale(): number
+  setGravityScale(factor: number, wakeUp: boolean): void
+  linearDamping(): number
+  setLinearDamping(factor: number): void
+  angularDamping(): number
+  setAngularDamping(factor: number): void
+  bodyType(): number
+  setBodyType(type: number, wakeUp: boolean): void
+  wakeUp(): void
+}
+export interface Forces {
+  readonly kind: "dynamic" | "kinematic" | "fixed"
+  readonly gravityScale?: number
+  readonly linearDamping?: number
+  readonly angularDamping?: number
+}
+type Types = { readonly Dynamic: number; readonly KinematicVelocityBased: number }
+
+/**
+ * Let a body live at a pace of its own, given that its velocity is in the time of the world. Where time goes half as fast,
+ * a fall takes twice as long, so gravity is a quarter. One that stands still is in the way like a wall. It is kinematic then
+ * and not fixed, because the solver ends the contacts of fixed bodies, and they would begin anew when it goes on.
+ */
+export function pace(types: Types, rb: Body, { kind, gravityScale = 1, linearDamping = 0, angularDamping = 0 }: Forces, pace: number) {
+  if (kind === "fixed") return
+  const type = pace > 0 && kind === "dynamic" ? types.Dynamic : types.KinematicVelocityBased
+  if (rb.bodyType() !== type) rb.setBodyType(type, true)
+  if (kind === "kinematic" || pace === 0) return
+  // The solver puts what moves slowly to sleep. Here that may only be slow because its time is.
+  if (pace < 1) rb.wakeUp()
+  const gravity = Math.fround(gravityScale * pace * pace), linear = Math.fround(linearDamping * pace), angular = Math.fround(angularDamping * pace)
+  if (rb.gravityScale() !== gravity) rb.setGravityScale(gravity, true)
+  if (rb.linearDamping() !== linear) rb.setLinearDamping(linear)
+  if (rb.angularDamping() !== angular) rb.setAngularDamping(angular)
+}

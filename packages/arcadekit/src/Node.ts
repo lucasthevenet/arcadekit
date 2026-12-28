@@ -62,10 +62,10 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
-import { ticksIn } from "./internal/node/time.js"
+import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -315,24 +315,105 @@ export const connect = <A, R, R2 = never>(
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Do something on every tick. A node runs before its children, and children run in the order they were added.
+ * Do something on every tick, except while a {@link timeScale} of 0 stops the node. A node runs before its children, and
+ * children run in the order they were added.
  *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+  Effect.map(Making, node => void node.processes.push(paced(node, Effect.asVoid(effect)))) as never
 
 /**
- * The number of this tick. The first one is 1. A page counts its own.
+ * The number of this tick. The first one is 1. A page counts its own. It says where the match is, so no {@link timeScale}
+ * changes it.
  *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
 
-/** Seconds one tick stands for. */
-export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
+/**
+ * Seconds one tick stands for in this node. A {@link timeScale} changes it from tick to tick, so ask for it where it is
+ * used. In `make` it is always that of a whole tick.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, deltaOf)
+
+/**
+ * Say how fast time goes for this node and all below it: 1 is as in the match, 0.5 is half as fast, and at 0 it stands
+ * still. {@link delta}, timers, timelines, tweens, abilities, behavior trees, animations and bodies all follow. A node that
+ * stands still does not {@link process}, but it still hears signals, presses and messages.
+ *
+ * An Effect is asked at the start of each tick, and that tick goes at what it says. It only reads. Scales of nodes above
+ * one another multiply, and so do several of one node. So a hit stop, a slow motion and a pause need not know of each other.
+ *
+ * What ends a stop must not stand still with it. Declare it in a node above, or in {@link unscaled}.
+ *
+ * It gives back how fast time goes here in this tick, with every scale above it. A page can go as fast as the game with it.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * export class Fighter extends Node.Service<Fighter>()("Fighter", {
+ *   make: Effect.gen(function*() {
+ *     const stop = yield* Node.unscaled(Node.timer("100 millis"))
+ *     yield* Node.timeScale(Effect.map(stop.left, left => left > 0 ? 0 : 1))
+ *     const x = yield* Node.state(0)
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => x.update(x => x + 60 * dt)))
+ *     return { x: x.get, hit: stop.start() }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const timeScale = <R = never>(
+  scale: number | Effect.Effect<number, never, R>
+): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => Effect.map(Making, node => {
+  if (!Effect.isEffect(scale)) paceAt(1, scale)
+  // It starts at the time around it, so it makes no difference what the node declared before this.
+  const around = timeAround(node), time = timeOf(node)
+  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
+  node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
+  // A tool names a cell by what the node offers of it.
+  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
+}) as never
+
+/**
+ * Declare something of this node that its own {@link timeScale} does not reach: a timer, a tween, a process or a child. It
+ * goes with the time around the node, so a time scale further up still counts.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Tween } from "arcadekit/timeline"
+ *
+ * export class World extends Node.Service<World>()("World", {
+ *   make: Effect.gen(function*() {
+ *     const speed = yield* Node.unscaled(Tween.make(1))
+ *     yield* Node.timeScale(speed.get)
+ *     return { slowDown: speed.to(0.2, "300 millis", "outCubic"), goOn: speed.to(1, "500 millis") }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const unscaled = <A, R>(declare: Effect.Effect<A, never, R>): Effect.Effect<A, never, Making | R> =>
+  Effect.flatMap(Making, node => Effect.flatMap(Into, into => {
+    if (into !== node) throw new TypeError(`${pathOf(node)} says Node.unscaled inside of a box. Say it around the box`)
+    const before = node.apart
+    node.apart = true
+    return Effect.ensuring(declare, Effect.sync(() => { node.apart = before }))
+  })) as never
 
 /** A countdown in the time of the match. */
 export interface Timer {
@@ -354,7 +435,7 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
     return { left, every: every ? left : 0 }
   }
   const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
-  node.timers.push({ cell: cell.at, run: Effect.asVoid(effect) as Effect.Effect<void> })
+  node.timers.push({ cell: cell.at, run: timed(node, Effect.asVoid(effect) as Effect.Effect<void>), time: timeIn(node) })
   return {
     start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
     stop: cell.set(null),
@@ -834,8 +915,9 @@ export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Curren
 })
 
 /**
- * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
- * page shows in HTML follows with the next tick.
+ * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. The seconds
+ * are those of this node, and while its time stands still there are no frames. What the page shows in HTML follows with the
+ * next tick.
  *
  * @category Pages
  * @since 1.0.0-alpha.3
@@ -844,7 +926,8 @@ export const frame = <R>(
   effect: (seconds: number) => Effect.Effect<unknown, never, R>
 ): Effect.Effect<void, never, Making | OnPage | Deferred<R>> => Effect.map(Making, node => {
   pageOf(node)
-  node.frames.push(seconds => Effect.asVoid(effect(seconds)) as Effect.Effect<void>)
+  const time = timeIn(node)
+  node.frames.push(seconds => Effect.suspend(() => time.pace === 0 ? Effect.void : Effect.asVoid(effect(seconds * time.pace)) as Effect.Effect<void>))
 }) as never
 
 /**

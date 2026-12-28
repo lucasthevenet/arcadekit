@@ -2,7 +2,7 @@ import R from "@dimforge/rapier3d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
-import { reconcile, type Binding as Link } from "../../internal/bodies.js"
+import { pace as setPace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
 export type Binding = Link<Body.Definition>
@@ -76,11 +76,12 @@ function descriptor(j: Joint.Definition) {
 }
 
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics3D.Rows) {
-  const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
+  const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row: Physics3D.Row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
+    const { impulse, pace = 1 } = row
+    setPace(R.RigidBodyType, rb, row.body, pace)
     if (old) push(rb, row)
-    const { impulse } = row
     const linear = impulse.x || impulse.y || impulse.z
     const torque = impulse.angularX || impulse.angularY || impulse.angularZ
     if (linear || torque) {

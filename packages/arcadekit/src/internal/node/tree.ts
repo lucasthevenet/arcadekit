@@ -33,6 +33,7 @@ import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
+import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
 
@@ -225,12 +226,13 @@ export interface Control<P = any> {
 export interface Clocked {
   readonly cell: number
   readonly run: Run
+  readonly time: Time
 }
 
 /** The state of a countdown, in ticks. A stopped one is null. */
 export type Countdown = typeof Countdown.Type
 export const Countdown = Schema.NullOr(Schema.Struct({
-  left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  left: Ticks.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
 
 export class Live {
@@ -274,6 +276,15 @@ export class Live {
   guesses: Set<number> | undefined
   /** Whether a page added it because of a prediction. */
   readonly guessed: boolean
+  /** Its own clock, if it has a time scale. */
+  scaled: Scaled | undefined
+  /** Whether what it declares right now goes with the time around it, and not with its own. */
+  apart = false
+  /** Whether it goes with the time around its parent. */
+  readonly beside: boolean
+  /** Its time, and the time around it. Each is there once somebody asked. */
+  time: Time | undefined
+  timeAround: Time | undefined
   /** Undone when the node ends. */
   readonly undo: (() => void)[] = []
   /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
@@ -288,6 +299,7 @@ export class Live {
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
     this.guessed = tree.guess
+    this.beside = parent?.apart ?? false
   }
 }
 
@@ -630,6 +642,9 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
+  private wound: readonly Live[] | undefined
+  /** The node of which something runs that goes with the time around it. */
+  apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
@@ -834,7 +849,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = undefined
+    this.held = this.tended = this.driving = this.wound = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -855,6 +870,37 @@ export class Tree {
   private tenders(): readonly Live[] {
     if (this.order && this.tended) return this.tended
     return this.tended = this.nodes().filter(node => node.tend !== undefined)
+  }
+
+  /** The nodes with a clock of their own, each before those below it. */
+  private clocks(): readonly Live[] {
+    if (this.order && this.wound) return this.wound
+    return this.wound = this.nodes().filter(node => node.scaled !== undefined)
+  }
+
+  /**
+   * Let the clock of a node go on by this tick. How fast it goes is asked before anything happens in the tick, so it is
+   * the same for all of it. Whatever is around the node has gone on by then.
+   */
+  private wind(node: Live): Run {
+    const { cell, scales } = node.scaled!
+    const read = within(node, () => {
+      const around = timeAround(node).pace, reading = this.reading
+      let scale = 1
+      this.reading = true
+      return Effect.ensuring(
+        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
+        Effect.sync(() => { this.reading = reading })
+      )
+    })
+    return Effect.map(read, pace => {
+      const was = node.cells[cell] as Kept
+      mark(node, cell, this.learned)
+      if (pace === undefined || pace === was.pace) return
+      const since = this.tick - 1
+      touch(node)
+      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+    })
   }
 
   /** The bots, in the order in which they joined. */
@@ -914,9 +960,9 @@ export class Tree {
   // -------------------------------------------------------------------------------------------------------------------
 
   /**
-   * Bots work their controls. Players leave, their branches end, new players get theirs, and players join. Then messages
-   * and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick has its first
-   * turn in the next one, whatever it was that added it.
+   * Clocks go on. Bots work their controls. Players leave, their branches end, new players get theirs, and players join.
+   * Then messages and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick
+   * has its first turn in the next one, whatever it was that added it.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -930,13 +976,14 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (() => Run)[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown
       if (now) running.push(() => this.count(node, timer, now))
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
+        for (const node of clocks) yield* this.wind(node)
         if (this.bots().length > 0) {
           const frames = yield* this.think(sent)
           done = beat.read(frames)
@@ -979,16 +1026,27 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>): Run {
+  private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
+    const { pace } = time, { left, every } = now
+    if (pace === 0) return Effect.void
     touch(node)
-    const left = now.left - 1
-    node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
-    return left > 0 ? Effect.void : within(node, () => {
-      recall(node, cell)
-      return run
-    })
+    if (left > pace) {
+      node.cells[cell] = { every, left: exact(left - pace) }
+      return Effect.void
+    }
+    /** It was due this long ago. Where time goes fast, that can be long enough for the next turns too. */
+    const due = (ago: number): Run => {
+      const next = node.cells[cell] = every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null
+      const told = within(node, () => {
+        recall(node, cell)
+        return run
+      })
+      if (every === 0 || ago < every) return told
+      return Effect.andThen(told, Effect.suspend(() => node.freed || node.cells[cell] !== next ? Effect.void : due(exact(ago - every))))
+    }
+    return due(exact(pace - left))
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -1067,6 +1125,7 @@ export class Tree {
     this.running = undefined
     this.depth = 0
     this.reading = false
+    this.apart = undefined
     this.restoring = true
     try {
       if (decode || this.fits(this.root, image.root)) this.put(this.root, image.root, decode)

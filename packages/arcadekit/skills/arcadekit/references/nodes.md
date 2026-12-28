@@ -164,6 +164,7 @@ export const RunGame = Node.simulation(Run, {
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Hit stop, slow motion, or a pause of a part | `yield* Node.timeScale(effect)`, for this node and all below it. The Effect gives 0 to stand still and 1 for full speed. Everything timed follows, and your own code when it uses `Node.delta`. Declare what ends the stop in `Node.unscaled(Node.timer(...))`. |
 | Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
@@ -190,10 +191,10 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 
 ## Follow a tick in order
 
-1. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
+1. Every `Node.timeScale` is asked for its pace, which then holds for the whole tick. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
 2. Presses and messages, player by player in the order they were made.
 3. Timers that are due.
-4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.
+4. `Node.process` of the nodes whose time does not stand still, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.
 5. The physics step, and the contacts it found.
 6. The tick commits. Nodes that were freed leave the tree, and announcements leave the game once the tick is confirmed.
 

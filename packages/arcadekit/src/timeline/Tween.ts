@@ -25,7 +25,7 @@
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
-import { ticksIn } from "../internal/node/time.js"
+import { exact, ticksIn, timeIn } from "../internal/node/time.js"
 import { Channel, Making, recall } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
@@ -118,24 +118,25 @@ export const make: {
   <A>(initial: A, mix: (from: A, to: A, t: number) => A): Effect.Effect<Tween<A>, never, Making>
 } = <A>(initial: A, mix: (from: A, to: A, t: number) => A = Scalar.lerp as never): Effect.Effect<Tween<A>, never, Making> =>
   Effect.map(Making, node => {
-    const { tree } = node
-    const still = (value: A): Glide<A> => ({ from: value, to: value, since: tree.tick, ticks: 0, ease: "linear" })
+    const { tree } = node, clock = timeIn(node)
+    const still = (value: A): Glide<A> => ({ from: value, to: value, since: clock.now, ticks: 0, ease: "linear" })
     const cell = cellOf(node, still(initial))
     const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
     const now = ({ from, to, since, ticks, ease }: Glide<A>) => {
-      const time = tree.tick - since - (1 - tree.alpha)
+      const time = exact(clock.now - since) - (1 - tree.alpha) * clock.pace
       return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
     }
     node.processes.push(Effect.suspend(() => {
       recall(node, cell.at)
       const { since, ticks } = node.cells[cell.at] as Glide<A>
-      return ticks > 0 && tree.tick === since + ticks ? arrived.emit() : Effect.void
+      const past = exact(clock.now - since - ticks)
+      return ticks > 0 && past >= 0 && past < clock.pace ? arrived.emit() : Effect.void
     }))
     return {
       get: Effect.map(cell.get, now), set: value => Effect.suspend(() => cell.set(still(value))), arrived,
       to: (value, duration, ease = "linear") => Effect.suspend(() => {
         curve(ease)
-        return cell.update(last => ({ from: now(last), to: value, since: tree.tick, ticks: ticksIn(tree, duration), ease }))
+        return cell.update(last => ({ from: now(last), to: value, since: clock.now, ticks: ticksIn(tree, duration), ease }))
       })
     }
   })

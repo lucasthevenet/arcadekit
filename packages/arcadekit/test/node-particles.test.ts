@@ -379,3 +379,26 @@ it("are born in space where the node is and how it is turned, and stay there", (
     expect(spots).toEqual([[-4.5, 2, -1, 2], [-1.5, 2, -2, 2], [0, 2, -3, 0]].map(spot => spot.map(n => expect.closeTo(n, 6))))
   })).pipe(Effect.provide(Three.layer)))
 })
+
+it("goes at the time scale of its page, and stands still at 0", () => {
+  class Dust extends Node.Service<Dust>()("Dust", {
+    make: Effect.gen(function*() {
+      const dust = yield* Draw2D.Particles.make({ capacity: 5, lifetime: [40, 40], speed: [10, 10], spread: 0, direction: 0, size: [2, 2], opacity: [1, 1] })
+      yield* Node.after("1 millis", dust.burst(1))
+    })
+  }) {}
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      const half = Effect.map(Node.tick, tick => tick <= 2 ? 1 : tick <= 4 ? 0.5 : tick <= 6 ? 0 : 2)
+      yield* Node.box("Slow", Node.timeScale(half), Dust.add("Dust"))
+    })
+  }) {}
+  return inPage(Page, (story, seen) => Effect.gen(function*() {
+    const all: number[][] = []
+    for (let i = 0; i < 8; i++) {
+      yield* story.tick(1)
+      all.push([0, .5, 1].map(alpha => seen(alpha)[0]?.x ?? NaN).map(x => +x.toFixed(6)))
+    }
+    expect(all.slice(1)).toEqual([[0, 5, 10], [10, 12.5, 15], [15, 17.5, 20], [20, 20, 20], [20, 20, 20], [20, 30, 40], [40, 50, 60]])
+  }))
+})
