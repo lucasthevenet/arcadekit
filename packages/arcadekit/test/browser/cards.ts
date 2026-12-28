@@ -46,19 +46,17 @@ export function drag(level: Level, pixels: () => number) {
   const { submit, onSubmittedWorkDone } = GPUQueue.prototype, { nanosecondsPerPixel } = levels[level]
   /** When the card is done with all that it was given. */
   let free = 0
+  let queue: GPUQueue | undefined
   vi.spyOn(GPUQueue.prototype, "submit").mockImplementation(function(this: GPUQueue, buffers) {
     Reflect.apply(submit, this, [buffers])
+    queue = this
     free = Math.max(free, performance.now()) + pixels() * nanosecondsPerPixel / 1e6
   })
-  const wait = async (until: number) => {
-    const left = until - performance.now()
-    if (left > 0) await new Promise(resolve => setTimeout(resolve, left))
-  }
   vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone").mockImplementation(async function(this: GPUQueue) {
-    const until = free
-    await Reflect.apply(onSubmittedWorkDone, this, [])
-    await wait(until)
-    return undefined
+    const left = free - performance.now()
+    if (left > 0) await new Promise(resolve => setTimeout(resolve, left))
+    // The browser says so a little late. That comes after the wait, so it is in every answer and not only in the quick ones.
+    return Reflect.apply(onSubmittedWorkDone, this, [])
   })
-  return () => wait(free)
+  return async () => { await queue?.onSubmittedWorkDone() }
 }
