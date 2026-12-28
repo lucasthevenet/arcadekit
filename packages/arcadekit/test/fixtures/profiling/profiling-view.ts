@@ -146,23 +146,21 @@ const ArcadeView = Browser.node(Arcade, (h, { score }) =>
       )
     )))
 
-export const play = Effect.gen(function*() {
-  const handle = yield* Browser.attach(ArcadeView, panel).pipe(Effect.provide(Input.layer(PadKeys)))
-  yield* Inspector.mount(handle, {
-    open: innerWidth >= 940,
-    tab: "profile",
-    maxTicks: 240,
-    collisions: {
-      surface: () => {
-        const canvas = panel.querySelector("canvas")
-        return canvas === null ? undefined : { canvas, size }
-      },
-      project: ({ x, y }) => ({ x: x * scale, y: y * scale })
-    }
-  })
-  yield* Browser.drive(handle, panel)
-}).pipe(Effect.provide([
-  Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer,
+const Inspected = Inspector.layer({
+  open: innerWidth >= 940,
+  tab: "profile",
+  maxTicks: 240,
+  collisions: {
+    surface: () => {
+      const canvas = panel.querySelector("canvas")
+      return canvas === null ? undefined : { canvas, size }
+    },
+    project: ({ x, y }) => ({ x: x * scale, y: y * scale })
+  }
+})
+
+export const play = Browser.run(ArcadeView, panel).pipe(Effect.provide([
+  Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer, Input.layer(PadKeys), Inspected,
   Layer.provide(Input.layerStore({ key: "pegdrop" }), KeyValueStore.layerMemory)
 ]))
 

@@ -126,12 +126,18 @@ export interface TrackOptions extends Options {
   readonly log?: boolean
 }
 
+/** How many ticks and frames to keep. It throws for a number that no window can have. */
+export function sizeOf({ maxTicks = 300 }: Options): number {
+  if (!Number.isSafeInteger(maxTicks) || maxTicks < 1) throw new RangeError("Expected a positive history size")
+  return maxTicks
+}
+
 /**
- * Watch one source until `close`. Nothing is measured before this is called, and nothing after.
+ * Watch one source until `close`. Nothing is measured before this is called, and nothing after. It throws when another
+ * tool watches the source already.
  */
 export function track(source: Source, options: TrackOptions = {}) {
-  const limit = options.maxTicks ?? 300
-  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive history size")
+  const limit = sizeOf(options)
   const host = hostOf(source)
   const budgetMs = 1000 / (host?.clock.hz ?? options.hz ?? 60)
   const clock = options.now ?? (() => performance.now())

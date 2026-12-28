@@ -5,10 +5,10 @@
  * keeps, the exclusivity the kernel enforces, and the cost of a tick nobody watches. The panel itself is checked in
  * `packages/arcadekit/test/browser/inspect.test.ts`, where there is a document to mount it in.
  */
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
-import { Collisions, Profiler } from "arcadekit/inspector"
+import { Collisions, Inspector, Profiler } from "arcadekit/inspector"
 import { track } from "../dist/inspector/tracking.js"
 import { inspected } from "../dist/internal/node/look.js"
 import { CouriersGame, Dispatch } from "./fixtures/couriers/couriers.ts"
@@ -200,6 +200,13 @@ describe("the inspector's tracker", () => {
     expect(log.entries().at(-1)!.commits.get("")).toBe(game.state)
     expect(log.entries().at(-1)!.nodes[0]!.timings.every(row => row.count === 1)).toBe(true)
     log.close()
+  }))
+})
+
+describe("Inspector.layer", () => {
+  it.effect("is unavailable without a browser document", () => Effect.gen(function*() {
+    const missing = yield* Effect.flip(Effect.scoped(Layer.build(Inspector.layer())))
+    expect(missing).toBeInstanceOf(Inspector.Unavailable)
   }))
 })
 

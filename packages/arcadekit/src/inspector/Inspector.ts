@@ -6,17 +6,20 @@
  * Nothing is sent anywhere and no server is needed. It watches through the probe of a session, so a game
  * nobody inspects pays nothing.
  */
+import * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
+import { Sources } from "../internal/sources.js"
 import type { Recording } from "../replay/recording.js"
 import type * as Collisions from "./Collisions.js"
 import type * as Profiler from "./Profiler.js"
-import { dock } from "./dock.js"
+import { type Dock, dock, type Placement } from "./dock.js"
+import { notice } from "./notice.js"
 import { panel } from "./overlay.js"
 import type { Source } from "./source.js"
-import { track } from "./tracking.js"
+import { sizeOf, track, type Tracked } from "./tracking.js"
 import type { Tab } from "./views.js"
 
 export type { Source }
@@ -42,12 +45,14 @@ export interface Options {
   readonly document?: Document
 }
 
+/** There is no browser document to show the panel in, or an option has a value that cannot be. */
 export class Unavailable extends Data.TaggedError("InspectorUnavailable")<{ readonly cause: unknown }> {}
 
-/** Reading the panel failed: no session was selected, or a commit could not be encoded. */
+/** Reading the panel failed: it follows no game, the page runs no session, or a commit could not be encoded. */
 export class ReadFailed extends Data.TaggedError("InspectorReadFailed")<{ readonly cause: unknown }> {}
 
-export interface Handle {
+export interface Service {
+  /** Expand the panel. Without a game to show, the next one finds it open. */
   readonly open: Effect.Effect<void>
   /** Minimize the panel and resume the game. The window keeps filling. */
   readonly close: Effect.Effect<void>
@@ -56,49 +61,15 @@ export interface Handle {
   /** The recording of the selected session, which has one only when it was opened with `record`. */
   readonly recording: Effect.Effect<Recording, ReadFailed>
   readonly profile: Effect.Effect<Profiler.Report, ReadFailed>
-  /** Detach and discard the window. Also runs at scope exit. */
-  readonly stop: Effect.Effect<void>
-}
-
-function attach(source: Source, options: Options): Handle {
-  const doc = options.document ?? globalThis.document
-  if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
-  const tracked = track(source, { ...options, log: true })
-  const window = dock(doc, { open: options.open ?? false, corner: options.position ?? "BottomRight" })
-  let view: ReturnType<typeof panel> | undefined
-  try {
-    view = panel(window, source, tracked, options)
-  } catch (cause) {
-    tracked.close()
-    window.remove()
-    throw cause
-  }
-
-  const read = <A>(from: (view: ReturnType<typeof panel>) => A) =>
-    Effect.try({
-      try: () => {
-        if (!view) throw new Error("The inspector has stopped")
-        return from(view)
-      },
-      catch: cause => new ReadFailed({ cause })
-    })
-  return {
-    open: Effect.sync(() => view && window.show(true)),
-    close: Effect.sync(() => view && window.show(false)),
-    checkpoint: read(it => it.checkpoint()),
-    recording: read(it => it.recording()),
-    profile: read(it => it.report()),
-    stop: Effect.sync(() => {
-      if (!view) return
-      view.dispose()
-      view = undefined
-      tracked.close()
-    })
-  }
+  /**
+   * Show a game that no `Browser` host runs, such as a session a test steps, until the scope closes. It waits its turn
+   * behind the games that came before it.
+   */
+  readonly watch: (source: Source) => Effect.Effect<void, never, Scope.Scope>
 }
 
 /**
- * Watch a mounted page or a running session until the scope closes.
+ * The panel that `layer` provides, for a program that reads it or gives it a session of its own.
  *
  * @example
  * ```ts
@@ -114,27 +85,174 @@ function attach(source: Source, options: Options): Handle {
  *   })
  * }) {}
  *
- * export const watched = Effect.scoped(Effect.gen(function*() {
+ * export const profile = Effect.gen(function*() {
+ *   const inspector = yield* Inspector.Inspector
  *   const session = yield* Session.run(Node.simulation(Counter))
- *   yield* Inspector.mount(session, { open: true })
+ *   yield* inspector.watch(session)
  *   yield* session.tick()
- * }))
+ *   return yield* inspector.profile
+ * }).pipe(Effect.scoped, Effect.provide(Inspector.layer({ open: true })))
  * ```
  *
  * @category Inspector
  * @since 1.0.0-alpha.3
  */
-export function mount(source: Source, options: Options = {}): Effect.Effect<Handle, Unavailable, Scope.Scope> {
-  return Effect.acquireRelease(
-    Effect.try({ try: () => attach(source, options), catch: cause => new Unavailable({ cause }) }),
-    handle => handle.stop
-  )
+export class Inspector extends Context.Service<Inspector, Service>()("arcadekit/Inspector/Inspector") {}
+
+/** One registration. A game that is registered twice waits behind itself. */
+interface Game {
+  readonly source: Source
+}
+
+/** The game that the panel follows, and everything that goes when it does. */
+interface Followed {
+  readonly game: Game
+  readonly tracked: Tracked
+  readonly frame: Dock
+  readonly view: ReturnType<typeof panel>
+}
+
+/** How long the panel waits before it asks a game again that another tool watched. */
+const retryMs = 250
+
+function attach(options: Options) {
+  const doc = options.document ?? globalThis.document
+  const win = doc?.defaultView
+  if (!doc?.body || !win) throw new Error("Expected a mounted browser document")
+  sizeOf(options)
+  const placement: Placement = { open: options.open ?? false, corner: options.position ?? "BottomRight" }
+  /** Every game there is, in the order in which they came. */
+  const games = new Set<Game>()
+  let followed: Followed | undefined
+  /** In the place of the panel, while it follows no game. */
+  let idle: ReturnType<typeof notice> | undefined
+  let stopped = false
+
+  function open(game: Game): Followed {
+    const tracked = track(game.source, { ...options, log: true })
+    const frame = dock(doc, placement)
+    try {
+      return { game, tracked, frame, view: panel(frame, game.source, tracked, options) }
+    } catch (cause) {
+      frame.remove()
+      tracked.close()
+      throw cause
+    }
+  }
+
+  /** Follow the first game that lets the panel in, or say why there is none. It never throws into the host of one. */
+  function follow() {
+    if (stopped) return
+    let why = "Nothing to inspect", next = "The panel follows a game as soon as one runs."
+    for (const game of games) {
+      try {
+        followed = open(game)
+        idle?.frame.remove()
+        idle = undefined
+        return
+      } catch (cause) {
+        why = "Another tool watches this game"
+        next = `${cause instanceof Error ? cause.message : String(cause)}. The panel follows the game when that tool stops.`
+      }
+    }
+    idle ??= notice(dock(doc, placement))
+    idle.say(why, next)
+  }
+
+  function leave() {
+    if (!followed) return
+    const { frame, tracked, view } = followed
+    followed = undefined
+    view.dispose()
+    frame.remove()
+    tracked.close()
+  }
+
+  const sources: Sources = {
+    register(source) {
+      const game: Game = { source }
+      games.add(game)
+      if (!followed) follow()
+      return () => {
+        games.delete(game)
+        if (followed?.game === game) leave()
+        if (!followed) follow()
+      }
+    }
+  }
+
+  const show = (open: boolean) => Effect.sync(() => (followed ?? idle)?.frame.show(open))
+  const read = <A>(from: (view: Followed["view"]) => A) =>
+    Effect.try({
+      try: () => {
+        if (!followed) throw new Error(idle?.title ?? "The inspector has stopped")
+        return from(followed.view)
+      },
+      catch: cause => new ReadFailed({ cause })
+    })
+  const service: Service = {
+    open: show(true),
+    close: show(false),
+    checkpoint: read(it => it.checkpoint()),
+    recording: read(it => it.recording()),
+    profile: read(it => it.report()),
+    watch: source => Effect.asVoid(
+      Effect.acquireRelease(Effect.sync(() => sources.register(source)), leave => Effect.sync(leave)))
+  }
+
+  follow()
+  // No tool says when it lets go of a game, so the panel asks.
+  const retry = win.setInterval(() => { if (!followed && games.size > 0) follow() }, retryMs)
+  return {
+    service, sources,
+    stop() {
+      stopped = true
+      win.clearInterval(retry)
+      leave()
+      idle?.frame.remove()
+      idle = undefined
+    }
+  }
 }
 
 /**
- * The same panel as a layer, for a page that builds its host in one.
+ * A panel over the games of a program. `Browser.run` and `Browser.attach` find it in the services they are given, so
+ * nothing else changes in a page that is inspected. A session that no page holds joins with the `watch` of the service.
+ *
+ * The panel follows the first game, and the next one when that is over. A game that another tool watches, such as a
+ * `Profiler`, runs on, and the panel says so until the tool stops.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ * import { Inspector } from "arcadekit/inspector"
+ *
+ * class Door extends Node.Service<Door>()("Door", {
+ *   make: Effect.gen(function*() {
+ *     const open = yield* Node.state(false)
+ *     return { open: open.get, toggle: open.update(now => !now) }
+ *   })
+ * }) {}
+ * const DoorView = Browser.node(Door, Effect.fn(function*(h, door) {
+ *   return h.button.on("click", door.toggle).children((yield* door.open) ? "Close" : "Open")
+ * }))
+ *
+ * export const play = (element: Element, debug: boolean) =>
+ *   Browser.run(DoorView, element).pipe(
+ *     Effect.provide(debug ? Inspector.layer({ open: true }) : Layer.empty), Effect.scoped
+ *   )
+ * ```
  *
  * @category Inspector
  * @since 1.0.0-alpha.3
  */
-export const layer = (source: Source, options?: Options) => Layer.effectDiscard(mount(source, options))
+export const layer = (options: Options = {}): Layer.Layer<Inspector, Unavailable> =>
+  Layer.effectContext(Effect.map(
+    Effect.acquireRelease(
+      Effect.try({ try: () => attach(options), catch: cause => new Unavailable({ cause }) }),
+      ({ stop }) => Effect.sync(stop)
+    ),
+    ({ service, sources }) => Context.make(Inspector, service).pipe(Context.add(Sources, sources))
+  ))

@@ -316,13 +316,13 @@ test("step the ECS world of a bare session", async ({ browser }) => {
   await dispose()
 })
 
-test("a tool refuses what it cannot do and lets go when it stops", async ({ browser }) => {
+test("the panel refuses what it cannot do and lets go when its layer does", async ({ browser }) => {
   const errors = []
   const page = await browser.newPage()
   page.on("pageerror", e => errors.push(e.message))
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   assert.deepEqual(await page.evaluate(() => checks.refusals()), {
-    window: "InspectorUnavailable", second: "InspectorUnavailable",
+    window: "InspectorUnavailable", early: "InspectorReadFailed", second: "InspectorReadFailed",
     unrecorded: "InspectorReadFailed", closed: "InspectorReadFailed", tick: 2
   })
   assert.equal(await page.locator("iframe").count(), 0)

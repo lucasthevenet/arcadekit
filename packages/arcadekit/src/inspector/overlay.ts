@@ -443,7 +443,6 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
       win.clearInterval(timer)
       collisions?.show(false)
       live?.clock.resume()
-      dock.remove()
       entries = []
     }
   }
