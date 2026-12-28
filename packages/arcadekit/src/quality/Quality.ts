@@ -24,6 +24,9 @@ export interface Options {
  * Feed measured render costs. With what `Browser.screen` says that is `Math.max(cost, gpuCost ?? 0)`, the slower of the
  * processor and the graphics card. Require extra headroom before moving back up. A cost of zero says that nothing
  * was drawn, as before the first draw of a surface, so it is skipped.
+ *
+ * A level that was too much is tried again after one window, and after twice as many each time that it is too much again.
+ * It is trusted again once it has held for as many windows. `reset` forgets all of that, such as for another scene.
  */
 export function adaptive(options: Options = {}) {
   const scales = [...options.scales ?? [.5, .625, .75, .875, 1]]
@@ -31,7 +34,9 @@ export function adaptive(options: Options = {}) {
   if (!Number.isFinite(budgetMs) || budgetMs <= 0 || !Number.isSafeInteger(window) || window < 1 ||
       !Number.isInteger(initial) || initial < 0 || initial >= scales.length ||
       scales.some((s, i) => !Number.isFinite(s) || s <= (scales[i - 1] ?? 0))) throw new RangeError("Invalid adaptive resolution options")
-  let index = initial, cost = 0, count = 0
+  /** How many windows each level waits before it is tried again. */
+  const waits = scales.map(() => 0)
+  let index = initial, cost = 0, count = 0, sinceFall = 0
   function sample(ms: number) {
     if (!Number.isFinite(ms) || ms < 0) throw new RangeError("Invalid frame cost")
     if (ms === 0) return false
@@ -40,14 +45,23 @@ export function adaptive(options: Options = {}) {
     if (++count < window) return false
     const previous = index
     const average = cost / count
-    if (average > budgetMs * 1.08 && index > 0) index--
-    else if (average < budgetMs * .75 && index < scales.length - 1) index++
+    sinceFall++
+    if (average > budgetMs * 1.08) {
+      if (index > 0) {
+        waits[index] = Math.max(1, waits[index]! * 2)
+        index--
+        sinceFall = 0
+      }
+    } else {
+      waits[index] = Math.max(0, waits[index]! - 1)
+      if (average < budgetMs * .75 && index < scales.length - 1 && sinceFall >= waits[index + 1]!) index++
+    }
     count = cost = 0
     return previous !== index
   }
   return {
     sample, resolution: () => scales[index]!,
-    reset() { index = initial; cost = count = 0 }
+    reset() { index = initial; cost = count = sinceFall = 0; waits.fill(0) }
   }
 }
 
