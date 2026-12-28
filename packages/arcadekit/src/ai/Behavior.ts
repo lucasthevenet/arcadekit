@@ -37,8 +37,8 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { jsonOf } from "../internal/json.js"
 import { cellOf } from "../internal/node/cell.js"
-import { ticksIn } from "../internal/node/time.js"
-import { Making, within } from "../internal/node/tree.js"
+import { partsIn, secondsOf, stepOf } from "../internal/node/clock.js"
+import { Making, type Tree, within } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 
 /** How a task stands after a tick. */
@@ -48,8 +48,8 @@ type Run<R = any> = Effect.Effect<unknown, never, R>
 
 /** One tick of one tree. */
 interface Visit {
-  readonly dt: number
-  /** The task that ran at the end of the last tick, and for how many ticks. */
+  readonly tree: Tree
+  /** The task that ran at the end of the last tick, and for how long, in parts of a tick. */
   readonly from: string | null
   readonly elapsed: number
   /** The task that says it is still running. */
@@ -112,8 +112,8 @@ const known: ReadonlySet<unknown> = new Set<Status>(["Running", "Success", "Fail
  */
 export const action = <const Name extends string, R>(
   name: Name, run: Effect.Effect<Status | void, never, R> | ((elapsed: number) => Effect.Effect<Status | void, never, R>)
-): Task<Name, R> => leaf(name, ({ dt }, elapsed) =>
-  Effect.map(Effect.isEffect(run) ? run : run(elapsed * dt), (status = "Success") => {
+): Task<Name, R> => leaf(name, ({ tree }, elapsed) =>
+  Effect.map(Effect.isEffect(run) ? run : run(secondsOf(tree, elapsed)), (status = "Success") => {
     if (!known.has(status)) throw new TypeError(`${name} gave ${String(status)}, which is not a status`)
     return status as Status
   }))
@@ -126,7 +126,7 @@ export const action = <const Name extends string, R>(
  */
 export const wait = <const Name extends string>(name: Name, duration: Duration.Input): Task<Name> => {
   const time = Duration.fromInputUnsafe(duration)
-  return leaf(name, (visit, elapsed) => Effect.sync(() => elapsed < ticksIn(visit, time) ? "Running" : "Success"))
+  return leaf(name, (visit, elapsed) => Effect.sync(() => elapsed < partsIn(visit.tree, time) ? "Running" : "Success"))
 }
 
 /**
@@ -254,7 +254,7 @@ const root: Cursor = Object.freeze({ active: null, elapsed: 0 })
 
 /**
  * Give the node that is being made a behavior tree. The node goes through it once per tick, in its turn among what the
- * node does with `Node.process`. Its tasks run as this node, whoever calls `restart`.
+ * node does with `Node.process`, and not at all while its time stands still. Its tasks run as this node, whoever calls `restart`.
  *
  * Which task runs is part of every checkpoint. A save that names a task the tree does not have is refused.
  *
@@ -281,13 +281,13 @@ export const make = <Name extends string, R, R2 = never>(
     let visit: Visit | undefined
     const tick = Effect.flatMap(cursor.get, now => {
       const own: Visit = visit = {
-        dt: node.tree.dt, from: now.active, elapsed: now.elapsed, active: null, ran: 0, again: false
+        tree: node.tree, from: now.active, elapsed: now.elapsed, active: null, ran: 0, again: false
       }
       return plan.run(own).pipe(
         Effect.flatMap(status => {
           const name = status === "Running" ? own.active : null
           if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
-          return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
+          return cursor.set(name === null ? root : { active: name, elapsed: (name === now.active ? now.elapsed : 0) + stepOf(node) })
         }),
         Effect.ensuring(Effect.sync(() => { visit = undefined }))
       )
@@ -296,7 +296,7 @@ export const make = <Name extends string, R, R2 = never>(
     node.processes.push({ run: (options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void> })
     return {
       active,
-      elapsed: Effect.map(cursor.get, now => now.elapsed * node.tree.dt),
+      elapsed: Effect.map(cursor.get, now => secondsOf(node.tree, now.elapsed)),
       restart: within(node, () => {
         if (visit) {
           visit.again = true

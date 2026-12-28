@@ -112,6 +112,24 @@ it("speed moves each clip on its own, passes every marker once and leaves the fa
   for (const speed of [-1, NaN, Infinity]) assert.throws(() => Legs.step(Legs.initial, () => speed), RangeError)
 })
 
+it("a part of a tick moves clips and their fades by that much, and parts add up to whole ticks", () => {
+  for (const parts of [3, 7, 10, 24]) {
+    let state = Legs.play(Legs.initial, "Jump")
+    const heard: string[] = []
+    for (let i = 0; i < 4 * parts; i++) state = Legs.step(state, undefined, 1 / parts).state
+    assert.deepEqual(state, [{ clip: "Jump", time: 4, blend: 6, faded: 4 }, { clip: "Walk", time: 4, blend: 0, faded: 0 }], `${parts} parts`)
+    for (let i = 0; i < 38.5 * parts; i++) {
+      const result = Legs.step(state, undefined, 1 / parts)
+      state = result.state
+      if (result.ended) heard.push(result.ended)
+    }
+    assert.deepEqual([heard, state[0].clip], [["Jump"], "Walk"], `${parts} parts`)
+  }
+  assert.deepEqual(Legs.step(Legs.initial, undefined, 50).markers, ["Step", "Step"])
+  assert.deepEqual(Legs.step(Legs.initial, undefined, 0).state, Legs.initial)
+  for (const ticks of [-1, NaN, Infinity]) assert.throws(() => Legs.step(Legs.initial, undefined, ticks), RangeError)
+})
+
 it("mix moves the times and weights, and does not mix a clip with an earlier play of it", () => {
   const start = Legs.play(Legs.initial, "Jump"), one = Legs.step(start).state, two = Legs.step(one).state
   const [jump, walk] = Animation.mix(Legs.pose(one, 1), Legs.pose(two, 1), 0.5)
@@ -151,6 +169,7 @@ it("clips, markers and states that make no sense are rejected", () => {
     [{ ...idle, clip: "Sit", time: 3 }], [{ ...idle, blend: 3, faded: 1 }], [idle, idle], [{ ...idle, blend: 3, faded: 3 }, idle]]) {
     assert.ok(!valid(state), JSON.stringify(state))
   }
+  assert.ok(valid([{ ...idle, blend: 3, faded: 2.5 }, idle]))
 })
 
 const you = Player.Id.make("0")

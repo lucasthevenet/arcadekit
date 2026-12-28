@@ -251,7 +251,7 @@ it.effect("a tool shows the running task under the name that the node offers it 
   const session = yield* Session.run(mindOf(() => Behavior.wait("Idle", "1 second")))
   yield* session.tick()
   const [agent] = Inspect.nodes(session.state.game)
-  assert.deepEqual(agent!.state.at(-1), { name: "active", value: { active: "Idle", elapsed: 1 } })
+  assert.deepEqual(agent!.state.at(-1), { name: "active", value: { active: "Idle", elapsed: 504_000 } })
 }))
 
 it.effect("trees that cannot work are refused", () => Effect.gen(function*() {

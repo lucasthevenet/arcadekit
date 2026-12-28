@@ -46,6 +46,7 @@
 import * as Effect from "effect/Effect"
 import { jsonOf } from "../internal/json.js"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
+import { stepOf, whole } from "../internal/node/clock.js"
 import { adopt, Channel, type Current, Making } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 import type { Definition, Layer, PlayOptions, Pose, State } from "./clips.js"
@@ -78,7 +79,7 @@ export interface Options<K extends string, R> {
 }
 
 /**
- * Add a child that plays these clips. It goes on by one tick after the node that adds it has processed.
+ * Add a child that plays these clips. It goes on after the node that adds it has processed, with the time of that node.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
@@ -98,14 +99,14 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
         const own = speed(clip)
         speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
       }
-      const next = clips.step(now, clip => speeds.get(clip)!)
+      const next = clips.step(now, clip => speeds.get(clip)!, stepOf(node) / whole)
       yield* state.set(next.state)
       for (const mark of next.markers) yield* markers.get(mark)!.emit()
       if (next.ended !== null) yield* ended.emit(next.ended)
     }) })
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
-      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier ? before : now, tree.dt)),
+      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier && stepOf(node) > 0 ? before : now, tree.dt)),
       play: (clip, options) => state.update(now => clips.play(now, clip, options)),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }

@@ -5,6 +5,7 @@
 import { Cause, Effect, Exit, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Node2D, Player, Seat, Session } from "arcadekit"
+import { Ability } from "arcadekit/abilities"
 import { Browser } from "arcadekit/browser"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Timeline, Tween } from "arcadekit/timeline"
@@ -173,6 +174,13 @@ const guesses: Record<string, Keep> = {
     const show = yield* Timeline.make({ from: { x: 0 }, play: Timeline.to("x", 1, "20 millis"), autoplay: true })
     yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
     return Effect.map(show.values.x, x => x > 0.5)
+  }),
+  "an ability of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const scale = yield* Node.timeScale(), cast = yield* Node.state(false)
+    const kit = yield* Ability.make<{ Hit: void }>()("Kit", {}, () => ({ Hit: { cooldown: "10 minutes", cast: Timeline.call(Effect.void) } }))
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 100 : 1))
+    yield* Node.process(Effect.flatMap(cast.get, done => done ? Effect.void : Effect.andThen(cast.set(true), Effect.ignore(kit.cast("Hit")))))
+    return Effect.map(Effect.all([cast.get, kit.refusal("Hit")]), ([cast, no]) => cast && no !== undefined && "left" in no && no.left! < 599)
   }),
   "a node below one that it made faster": ({ taken }) => Effect.gen(function*() {
     const scale = yield* Node.timeScale(0), below = yield* Below.add("Below")

@@ -6,8 +6,12 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Mode, Node, Player } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Ability } from "arcadekit/abilities"
+import { Behavior } from "arcadekit/ai"
+import { Animation } from "arcadekit/animation"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
+import { Timeline } from "arcadekit/timeline"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", { A: Input.button(), B: Input.button(), C: Input.button() })
@@ -384,6 +388,142 @@ describe("a commit", () => {
     // Only the press in tick 3 changes something.
     expect(roots.map(root => roots.indexOf(root))).toEqual([0, 0, 2, 2, 2, 2])
   })
+})
+
+describe("what a node does with its time", () => {
+  type Fraction = readonly [over: number, under: number]
+  // The scale from the start, and the one that a press in tick 3 sets.
+  const changes: readonly (readonly [Fraction, Fraction])[] = [
+    [[0, 1], [0, 1]], [[1, 10], [1, 10]], [[1, 2], [1, 2]], [[1, 3], [1, 3]], [[1, 1], [1, 1]], [[3, 1], [3, 1]],
+    [[1, 1], [1, 2]], [[1, 1], [0, 1]], [[0, 1], [1, 1]], [[3, 1], [1, 3]], [[1, 2], [3, 1]]
+  ]
+  const named = changes.map(both => [both.map(of => of.join(" / ")).join(", then "), ...both] as const)
+  const round = (value: number) => Math.round(value * 1e6) / 1e6
+  /** How much has passed for the node between two ticks, and the first tick in which so much has passed. */
+  const clock = (from: Fraction, to: Fraction) => {
+    // In whole parts of 1 / 30, so that nothing is lost.
+    const parts = (tick: number) => Math.min(tick, 3) * 30 * from[0] / from[1] + Math.max(0, tick - 3) * 30 * to[0] / to[1]
+    const passed = (tick: number, since = 0) => (parts(tick) - parts(since)) / 30
+    return { passed, first: (length: number, since = 0) => range(count).find(tick => tick > since && passed(tick, since) >= length) ?? Infinity }
+  }
+  const count = 60, inputs = [does(Pad.A), does(), does(Pad.B), ...quiet(count - 3)]
+  /** The lines of a diary that come in time, in their order. */
+  const lines = (...all: readonly (readonly [tick: number, what: string])[]) =>
+    all.filter(([tick]) => tick <= count).map(([tick, what]) => `${tick} ${what}`)
+
+  it.each(named)("abilities cool down, get their charges back and are cast at %s", (_, from, to) => {
+    const { passed, first } = clock(from, to)
+    const mage = game(Effect.gen(function*() {
+      const { all, add } = yield* diary, scale = yield* Node.timeScale(from[0] / from[1])
+      const kit = yield* Ability.make<{ Dash: void; Hit: void }>()("Kit", { groups: { arms: ticks(5) } }, () => ({
+        Dash: { charges: { max: 2, every: ticks(4) }, cast: Timeline.call(add("dash")) },
+        Hit: { group: "arms", cooldown: ticks(3), cast: Timeline.sequence(Timeline.wait(ticks(2)), Timeline.call(add("hit"))) }
+      }))
+      yield* on("A", Effect.orDie(Effect.all([kit.cast("Dash"), kit.cast("Dash"), kit.cast("Hit")])))
+      yield* on("B", scale.set(to[0] / to[1]))
+      yield* Node.connect(kit.ended, ({ ability, completed }) => ability === "Hit" ? add(`done ${completed}`) : Effect.void)
+      return { all, dashes: kit.charges("Dash"), refusal: kit.refusal("Hit"), casting: kit.casting }
+    }) as Making<any>)
+    const done = first(2, 1)
+    expect(written(mage, inputs)).toEqual(["1 dash", "1 dash", ...lines([done, "hit"], [done, "done true"])])
+    const inTicks = (seconds: number) => round(seconds * 60)
+    expect(seen(mage, inputs, root => Effect.all([root.dashes, root.refusal, root.casting]) as Effect.Effect<[
+      Ability.Charges, Ability.Refusal | undefined, { readonly at: number; readonly left: number } | undefined
+    ]>).map(([{ count, next }, refusal, casting]) => [
+      count, next && inTicks(next), refusal?._tag, refusal && "left" in refusal ? inTicks(refusal.left!) : undefined, casting && [inTicks(casting.at), inTicks(casting.left)]
+    ])).toEqual(range(count).map(tick => {
+      const past = passed(tick, 1), back = Math.min(2, Math.floor(past / 4))
+      return [
+        back, back < 2 ? round((back + 1) * 4 - past) : undefined,
+        ...past < 2 ? ["Busy", round(2 - past), [round(past), round(2 - past)]]
+          : [...past < 5 ? ["Cooldown", round(5 - past)] : [undefined, undefined], undefined]
+      ]
+    }))
+  })
+
+  it.each(named)("clips play, fade and pass their markers at %s", (_, from, to) => {
+    const { passed, first } = clock(from, to)
+    const Legs = Animation.model({
+      initial: "Walk",
+      clips: { Walk: { ticks: 8, markers: { Step: [2, 6] } }, Jump: { ticks: 5, blend: 4, markers: { Top: 3 }, next: "Walk" } }
+    })
+    const walker = game(Effect.gen(function*() {
+      const { all, add } = yield* diary, scale = yield* Node.timeScale(from[0] / from[1]), legs = yield* Animation.add("Legs", Legs)
+      yield* on("A", legs.play("Jump"))
+      yield* on("B", scale.set(to[0] / to[1]))
+      yield* Node.connect(legs.markers.Step, () => add("step"))
+      yield* Node.connect(legs.markers.Top, () => add("top"))
+      yield* Node.connect(legs.ended, clip => add(`end of ${clip}`))
+      return { all, pose: legs.pose }
+    }) as Making<any>)
+    // It takes its turn after the press, so the jump has all of tick 1. What is left of the tick in which it ends is lost.
+    const landed = first(5), steps = range(count).filter(tick => tick > landed).flatMap(tick => {
+      const heard = (tick: number) => Math.floor((passed(tick, landed) + 2) / 4)
+      return Array.from({ length: heard(tick) - heard(tick - 1) }, () => [tick, "step"] as const)
+    })
+    expect(written(walker, inputs)).toEqual(lines([first(3), "top"], [landed, "end of Jump"], ...steps))
+    expect(seen(walker, inputs, root => root.pose as Effect.Effect<Animation.Pose>).map(pose =>
+      pose.map(({ name, time, weight }) => [name, round(time * 60), round(weight)]))).toEqual(range(count).map(tick => {
+      const past = passed(tick)
+      if (tick >= landed) return [["Walk", round(passed(tick, landed)), 1]]
+      return [
+        ...past > 0 ? [["Jump", round(past), round(Math.min(1, past / 4))]] : [],
+        ...past < 4 ? [["Walk", round(past), round(1 - past / 4)]] : []
+      ]
+    }))
+  })
+
+  it.each(named)("a behavior tree goes through its tasks at %s", (_, from, to) => {
+    const { passed, first } = clock(from, to)
+    const guard = game(Effect.gen(function*() {
+      const { all, add } = yield* diary, scale = yield* Node.timeScale(from[0] / from[1])
+      const mind = yield* Behavior.make(Behavior.sequence(
+        Behavior.action("Begin", add("begin")), Behavior.wait("Rest", ticks(3)),
+        Behavior.action("Work", elapsed => elapsed < 2 / 60 ? Effect.succeed("Running" as const) : add("worked"))
+      ))
+      yield* on("B", scale.set(to[0] / to[1]))
+      return { all, elapsed: mind.elapsed }
+    }) as Making<any>)
+    // A task that begins in a tick has all of it, and is asked again in the next one.
+    const expected: (readonly [number, string])[] = []
+    for (let tick = first(0.001); tick <= count;) {
+      const worked = first(2, first(3, tick - 1)) + 1
+      expected.push([tick, "begin"], [worked, "worked"])
+      tick = worked + 1
+      while (tick <= count && passed(tick, tick - 1) === 0) tick++
+    }
+    expect(written(guard, inputs)).toEqual(lines(...expected))
+    const begun = first(0.001), rested = first(3, begun - 1)
+    expect(seen(guard, inputs, root => root.elapsed as Effect.Effect<number>).slice(0, Math.min(count, rested)).map(it => round(it * 60)))
+      .toEqual(range(Math.min(count, rested)).map(tick => round(passed(tick))))
+  })
+
+  it("a pose of the page does not swing while time stands still", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    let pose: Animation.Pose = []
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.gen(function*() {
+        const scale = yield* Node.timeScale(0.5)
+        const legs = yield* Animation.add("Legs", Animation.model({ initial: "Walk", clips: { Walk: { ticks: 60 } } }))
+        const shown = Node.between(legs.pose, Animation.mix)
+        yield* Canvas.paint(() => Effect.map(shown, now => { pose = now; return null }))
+        return { scale }
+      })
+    }) {}
+    const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view)
+    const drawn = () => [0, 0.5, 1].map(alpha => {
+      story.paint(view, { alpha })
+      return round(pose[0]!.time * 60)
+    })
+    yield* story.tick(4)
+    expect(drawn()).toEqual([1.5, 1.75, 2])
+    yield* story.click(Page, page => page.scale.set(0))
+    expect(drawn()).toEqual([1.5, 1.75, 2])
+    yield* story.tick(2)
+    expect(drawn()).toEqual([2, 2, 2])
+    yield* story.click(Page, page => page.scale.set(3))
+    yield* story.tick()
+    expect(drawn()).toEqual([2, 3.5, 5])
+  })).pipe(Effect.provide(Canvas.layer))))
 })
 
 describe("a page", () => {

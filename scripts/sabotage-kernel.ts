@@ -544,12 +544,25 @@ const rules: readonly Sabotage[] = [
 
   // Abilities
   { rule: "a new cast delays the charge that is on its way", breaks: "gets its charges back one by one", file: "abilities/Ability.ts",
-    edits: [["there.count === charges.max ? tree.tick : there.since", "tree.tick"]] },
+    edits: [["there.count === charges.max ? time() : there.since", "time()"]] },
   { rule: "an ability is paid for before it is refused", breaks: "pays from every pool at once", file: "abilities/Ability.ts",
     edits: [["      if (no) return yield* Effect.fail(no)\n      yield* pay(ability)\n",
       "      yield* pay(ability)\n      if (no) return yield* Effect.fail(no)\n"]] },
   { rule: "any cast can be cancelled", breaks: "stops when it is cancelled", file: "abilities/Ability.ts",
     edits: [[" || ruleOf(ability).interruptible === false", ""]] },
+
+  { rule: "a cooldown goes by the ticks of the match", breaks: "abilities cool down, get their charges back and are cast at 1 / 2", file: "abilities/Ability.ts",
+    edits: [["    return timeOf(node)\n", "    return timeOf({ tree, clock: undefined })\n"]] },
+
+  // Clips and behavior trees
+  { rule: "parts of a tick that a clip plays leave a rest", breaks: "a part of a tick moves clips and their fades by that much", file: "animation/clips.ts",
+    edits: [["even(time + speed * by)", "time + speed * by"]] },
+  { rule: "a fade goes on by whole ticks", breaks: "clips play, fade and pass their markers at 1 / 2", file: "animation/clips.ts",
+    edits: [["seen = even(faded + by)", "seen = even(faded + 1)"]] },
+  { rule: "a pose of the page swings while time stands still", breaks: "a pose of the page does not swing", file: "animation/Animation.ts",
+    edits: [["tree.earlier && stepOf(node) > 0 ?", "tree.earlier ?"]] },
+  { rule: "a task runs for whole ticks", breaks: "a behavior tree goes through its tasks at 1 / 2", file: "ai/Behavior.ts",
+    edits: [["now.elapsed : 0) + stepOf(node)", "now.elapsed : 0) + Math.max(stepOf(node), 504_000)"]] },
 
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
@@ -599,6 +612,6 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/animation.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

@@ -596,6 +596,8 @@ const rules: readonly Sabotage[] = [
     edits: [["      recall(node, cell.at)\n", "      recall(node, -1)\n"]] },
   { rule: "a tween in a time that a prediction gave it is a fact", breaks: "does not pass for confirmed: a tween of a node that it made faster", file: "timeline/Tween.ts",
     edits: [["if (length > 0) recallClock(node)", "if (length < 0) recallClock(node)"]] },
+  { rule: "a cooldown in a time that a prediction gave it is a fact", breaks: "does not pass for confirmed: an ability of a node", file: "abilities/Ability.ts",
+    edits: [["    recallClock(node)\n", "    if (timeOf(node) < 0) recallClock(node)\n"]] },
   { rule: "what a timeline calls is no guess", breaks: "does not pass for confirmed: a call of a timeline", file: "internal/node/playback.ts",
     edits: [["    recall(node, cell.at)\n", "    recall(node, -1)\n"]] },
   { rule: "what a node begins with is no guess", breaks: "does not pass for confirmed: what a node began with", file: "internal/node/cell.ts",
