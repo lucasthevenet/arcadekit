@@ -7,7 +7,7 @@ import { Input, Node, Node3D, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
-import { model } from "../triangle.ts"
+import { model, triangle } from "../triangle.ts"
 
 const memory = Layer.provide(Input.layerStore({ key: "lighting" }), KeyValueStore.layerMemory)
 const size = [64, 64] as const
@@ -297,4 +297,45 @@ it.live("the lights of a glTF model turn and move with each copy", () => Effect.
   copies = { still: { position: [0, 0, 3], rotation: [-Math.PI / 2, 0, 0] } }
   present(handle)
   shines("still", [0, 0, 1], [0, -1, 0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+/** A lamp of every kind that casts a shadow, over a floor that they shine on. */
+const lantern = model({
+  ...triangle, extensionsUsed: ["KHR_lights_punctual"],
+  extensions: { KHR_lights_punctual: { lights: [{ type: "spot", spot: {} }, { type: "directional" }, { type: "point" }] } },
+  scenes: [{ nodes: [0, 1, 2, 3] }], nodes: [{ mesh: 0 }, lit("Spot", 0), lit("Sun", 1), lit("Bulb", 2)]
+})
+
+it.live("a glTF model takes the shadow maps of its lights with it", () => Effect.gen(function*() {
+  let shown = false, device: T.WebGLRenderer | undefined
+  class Stand extends Node.Service<Stand>()("Stand", {
+    make: Effect.fnUntraced(function*() {
+      const lamp = yield* Node.load(lantern)
+      yield* Eye.add("Eye")
+      yield* Draw3D.Plane.add("Wall", { position: [0, 0, -5], scale: 64, lit: true })
+      yield* Three.paint(Effect.fnUntraced(function*(h) {
+        const model = yield* lamp
+        return shown && model ? h.model("lamp", model, { castShadow: true }) : null
+      }))
+      return { ready: Effect.map(lamp, one => one !== undefined) }
+    })
+  }) {}
+  const { layer } = Three.configure({
+    shadows: true,
+    beforeRender: (scene, _, renderer) => {
+      device = renderer
+      scene.traverse(it => { if (it instanceof T.Light) it.castShadow = true })
+    }
+  })
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Stand, { size, until: it => it.ready }), yield* stage), layer)
+  yield* presentUntil(handle, () => device !== undefined)
+  const textures = (show: boolean) => {
+    shown = show
+    present(handle)
+    return device!.info.memory.textures
+  }
+  // The first time also makes what the renderer keeps for good.
+  const first = textures(true), empty = textures(false)
+  expect(first).toBeGreaterThan(empty)
+  for (let i = 0; i < 5; i++) expect([textures(true), textures(false)]).toEqual([first, empty])
 }).pipe(Effect.scoped, Effect.provide(services)))
