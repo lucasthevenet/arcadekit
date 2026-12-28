@@ -50,7 +50,10 @@ export interface Frame {
   /** What the program that opened this simulation was given. */
   readonly services: Context.Context<never>
   readonly tick: number
+  /** The seconds that pass for the node in this tick. */
   readonly dt: number
+  /** Whether its time comes to a multiple of this many ticks, or passes one. */
+  readonly passes: (ticks: number) => boolean
   readonly random: Random
   /** One entry per player in slot order, with the routed number of each action part, by its id. */
   readonly seats: readonly {

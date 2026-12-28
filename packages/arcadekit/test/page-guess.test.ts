@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Node2D, Player, Seat, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Browser } from "arcadekit/browser"
-import { Component, Field, Prefab, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Timeline, Tween } from "arcadekit/timeline"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
@@ -90,6 +90,9 @@ class Row extends Node.Service<Row>()("Row", { make: (row: Node.Reading<string>)
 
 const Spark = Component.struct("Spark", { heat: Field.f32() }), Hot = Prefab.make("Hot", { spark: Spark })
 const Sparks = World.define({ components: [Spark], systems: [] })
+const Glowing = Query.make({ write: { spark: Spark } })
+const Glow = System.define("Glow", { phase: Phase.motion, query: Glowing }).make(({ rows, dt }) => { rows.forEach(({ spark }) => { spark.heat += dt }) })
+const Embers = World.define({ components: [Spark], systems: [Glow] })
 
 const guesses: Record<string, Keep> = {
   "a world of entities": ({ taken }) => Effect.gen(function*() {
@@ -181,6 +184,12 @@ const guesses: Record<string, Keep> = {
     yield* Node.connect(taken, by => scale.set(isMine(by) ? 100 : 1))
     yield* Node.process(Effect.flatMap(cast.get, done => done ? Effect.void : Effect.andThen(cast.set(true), Effect.ignore(kit.cast("Hit")))))
     return Effect.map(Effect.all([cast.get, kit.refusal("Hit")]), ([cast, no]) => cast && no !== undefined && "left" in no && no.left! < 599)
+  }),
+  "a world of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const scale = yield* Node.timeScale(0)
+    const embers = yield* World.add("Embers", Embers, world => { world.spawn(Hot, { spark: { heat: 0 } }) })
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    return Effect.map(embers.view, embers => embers.rows(Glowing)[0]!.spark.heat > 0)
   }),
   "a node below one that it made faster": ({ taken }) => Effect.gen(function*() {
     const scale = yield* Node.timeScale(0), below = yield* Below.add("Below")

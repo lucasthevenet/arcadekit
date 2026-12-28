@@ -73,7 +73,9 @@ export function schedule(
     execute(draft: Draft, frame: Frame) {
       for (const group of phases) {
         for (const system of group.systems) {
-          if (frame.tick % (system.spec.every ?? 1)) continue
+          const { every = 1 } = system.spec
+          // One that runs in every tick has to, however little of one passes, or it would lose that.
+          if (every > 1 && !frame.passes(every)) continue
           if (system.spec.when) {
             const enabled = system.spec.when({ tick: frame.tick, dt: frame.dt })
             if (typeof enabled !== "boolean") throw new TypeError("System condition must return a boolean")

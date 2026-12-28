@@ -12,7 +12,9 @@ import type * as Resource from "./Resource.js"
 import { writesOf } from "./internal/access.js"
 
 export interface Time {
+  /** The tick of the match, however fast time passes for the world. */
   readonly tick: number
+  /** The seconds that pass for the world in this tick. */
   readonly dt: number
 }
 
@@ -35,6 +37,7 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly actions?: Readonly<Record<string, Input.Action>>
   readonly after?: readonly string[]
   readonly before?: readonly string[]
+  /** Run it once in so many ticks of the time that passes for the world. Without this, or with 1, it runs in every tick. */
   readonly every?: number
   readonly when?: (time: Time) => boolean
 }

@@ -10,6 +10,7 @@ import { Ability } from "arcadekit/abilities"
 import { Behavior } from "arcadekit/ai"
 import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { Timeline } from "arcadekit/timeline"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
@@ -496,6 +497,32 @@ describe("what a node does with its time", () => {
     const begun = first(0.001), rested = first(3, begun - 1)
     expect(seen(guard, inputs, root => root.elapsed as Effect.Effect<number>).slice(0, Math.min(count, rested)).map(it => round(it * 60)))
       .toEqual(range(Math.min(count, rested)).map(tick => round(passed(tick))))
+  })
+
+  it.each(named)("the systems of a world run at %s", (_, from, to) => {
+    const { passed } = clock(from, to)
+    const Walk = Component.struct("Walk", { x: Field.f64(), runs: Field.f64(), rare: Field.f64(), tick: Field.f64() })
+    const Walking = Query.make({ write: { walk: Walk } }), Walker = Prefab.make("Walker", { walk: Walk })
+    const Move = System.define("Move", { phase: Phase.motion, query: Walking }).make(({ rows, dt, tick }) => {
+      rows.forEach(({ walk }) => { walk.x += dt, walk.runs++, walk.tick = tick })
+    })
+    const Rare = System.define("Rare", { phase: Phase.motion, query: Walking, after: ["Move"] })
+      .make(({ rows }) => { rows.forEach(({ walk }) => { walk.rare++ }) }).pipe(System.every(4))
+    const Land = World.define({ components: [Walk], systems: [Move, Rare] })
+    const land = game(Effect.gen(function*() {
+      const scale = yield* Node.timeScale(from[0] / from[1])
+      const field = yield* World.add("Field", Land, world => { world.spawn(Walker, { walk: { x: 0, runs: 0, rare: 0, tick: 0 } }) })
+      yield* on("B", scale.set(to[0] / to[1]))
+      return { all: Effect.succeed([]), walk: Effect.map(field.view, view => view.rows(Walking)[0]!.walk) }
+    }))
+    written(land, inputs)
+    let runs = 0, rare = 0, last = 0
+    expect(seen(land, inputs, root => root.walk).map(({ x, ...rest }) => ({ ...rest, x: round(x * 60) }))).toEqual(range(count).map(tick => {
+      if (passed(tick, tick - 1) > 0) runs++, last = tick
+      // At most once in a tick, also when several multiples of four ticks lie in it.
+      if (Math.floor(passed(tick) / 4) > Math.floor(passed(tick - 1) / 4)) rare++
+      return { runs, rare, tick: last, x: round(passed(tick)) }
+    }))
   })
 
   it("a pose of the page does not swing while time stands still", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {

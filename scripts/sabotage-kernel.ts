@@ -564,6 +564,14 @@ const rules: readonly Sabotage[] = [
   { rule: "a task runs for whole ticks", breaks: "a behavior tree goes through its tasks at 1 / 2", file: "ai/Behavior.ts",
     edits: [["now.elapsed : 0) + stepOf(node)", "now.elapsed : 0) + Math.max(stepOf(node), 504_000)"]] },
 
+  // Worlds of entities
+  { rule: "a world has all of its seconds in a slow node", breaks: "the systems of a world run at 1 / 2", file: world,
+    edits: [["dt: tree.dt * (step / whole)", "dt: tree.dt"]] },
+  { rule: "a system without an interval waits for a whole tick", breaks: "the systems of a world run at 1 / 2", file: "ecs/internal/schedule.ts",
+    edits: [["if (every > 1 && !frame.passes(every)) continue", "if (!frame.passes(every)) continue"]] },
+  { rule: "a system with an interval counts the ticks of the match", breaks: "the systems of a world run at 1 / 2", file: world,
+    edits: [["time % (ticks * whole) < step", "tree.tick % ticks < Math.min(time, step)"]] },
+
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
     edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],

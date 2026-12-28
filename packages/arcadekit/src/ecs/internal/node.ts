@@ -2,6 +2,7 @@
 import * as Effect from "effect/Effect"
 import type * as Message from "../../Message.js"
 import { type Signal, signalOf } from "../../internal/node/cell.js"
+import { stepOf, timeOf, whole } from "../../internal/node/clock.js"
 import {
   adopt, Channel, type Kind, Making, mark, pathOf, reach, recall, rest, touch, type Current
 } from "../../internal/node/tree.js"
@@ -82,14 +83,15 @@ export function hold<V, W>(
           [action, tree.hears(node, player, action) ? beat.level(player, action) : 0]))
         return { slot, player: player as Id, input: own }
       })
-      const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: tree.dt, seats, timer: beat.timer,
+      const dice = tree.dice, time = timeOf(node), step = stepOf(node), frame: Frame = {
+        services, tick: tree.tick, dt: tree.dt * (step / whole), passes: ticks => time % (ticks * whole) < step, seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),
         engine(type, read) { if (heard.has(type.tag)) read().forEach(tell) },
         send: tell
       }
+      if (tree.guess) mark(node, 0)
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
     }) })
