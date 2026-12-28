@@ -115,9 +115,9 @@
       "types": "./dist/replay/index.d.ts",
       "import": "./dist/replay/index.js"
     },
-    "./inspector": {
-      "types": "./dist/inspector/index.d.ts",
-      "import": "./dist/inspector/index.js"
+    "./inspect": {
+      "types": "./dist/inspect/index.d.ts",
+      "import": "./dist/inspect/index.js"
     },
     "./replication": {
       "types": "./dist/replication/index.d.ts",
@@ -157,16 +157,13 @@
     }
   },
   "scripts": {
-    "build": "tsc -b && node scripts/inspector-assets.mjs",
+    "build": "tsc -b",
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
     "effect": "^4.2.1"
   },
   "devDependencies": {
-    "@fontsource-variable/geist": "5.3.1",
-    "@fontsource-variable/jetbrains-mono": "5.3.1",
-    "@fontsource/jersey-10": "5.3.1",
     "effect": "4.2.1"
   }
 }

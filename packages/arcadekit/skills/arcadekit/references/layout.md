@@ -10,6 +10,7 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 | --- | --- |
 | Rules, headless play, Canvas 2D, input and testing helpers | `arcadekit` and `effect` |
 | Test runner | `vitest` and `@effect/vitest` as dev dependencies compatible with the installed Effect version |
+| Inspector and profiler | `@arcadekit/devtools` as a dev dependency |
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
 | WebGPU | `@arcadekit/gpu` in a capable browser, or `@arcadekit/vgpu` with `vgpu` for passes of your own |

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { Effect, Exit, Scope } from "effect"
-import { Profiler } from "arcadekit/inspector"
+import { Profiler } from "@arcadekit/devtools"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
 import { ArenaGame, Pad } from "../packages/arcadekit/test/fixtures/players/arena.ts"

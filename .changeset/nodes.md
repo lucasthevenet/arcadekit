@@ -45,6 +45,6 @@ A node that joins during a tick processes from the next tick on, whatever spawne
 
 **Sessions.** Run a game without a page through `Session.run`. Host a match with `Room.open`, and let machines in with `room.admit`. `Replay.run` checks, seeks and plays a recording.
 
-**Tests.** `Story.simulate` drives a game or a single node, and `Story.run` a whole page. `Inspector.mount` shows the whole tree, its worlds and its history.
+**Tests.** `Story.simulate` drives a game or a single node, and `Story.run` a whole page. `DevTools.layer` from `@arcadekit/devtools` shows the whole tree, its worlds and its history.
 
 Remove `Scene`, `BrowserHost`, `BrowserInput`, `Game`, `Roster`, `Multiplayer`, `ServerHost`, `ClientHost`, `WorkerHost`, `Select`, `Ui` and `Presentation`, and the imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui`.

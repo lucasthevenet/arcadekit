@@ -190,4 +190,4 @@ A held key across ticks, rebinding and a pad are worth a test each. Test actual 
 | Cleanup | Use `Leaks.check` from `arcadekit/testing` with explicit resource trackers or counters. Check them after finalizers finish, including interrupted loads. |
 | Multiplayer | Test late inputs, a dropped member and a reconnect. Compare confirmed states after corrections. See [Multiplayer](./multiplayer.md). |
 
-Read the [inspector](https://arcadekit.dev/guides/inspector/) and [profiling](https://arcadekit.dev/guides/profiling/) guides for local diagnosis.
+Read the [inspector](https://arcadekit.dev/guides/inspector/) and [profiling](https://arcadekit.dev/guides/profiling/) guides for local diagnosis. Both tools are in `@arcadekit/devtools`.

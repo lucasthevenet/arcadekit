@@ -761,7 +761,7 @@ const suites = [
   "packages/arcadekit/test/session-world-rollback.test.ts",
   "packages/arcadekit/test/page-pause.test.ts",
   "packages/arcadekit/test/harbor.test.ts",
-  "packages/arcadekit/test/inspect.test.ts",
+  "packages/devtools/test/inspect.test.ts",
   "packages/arcadekit/test/server.test.ts",
   "packages/arcadekit/test/room.test.ts",
   "packages/arcadekit/test/session-joining.test.ts",

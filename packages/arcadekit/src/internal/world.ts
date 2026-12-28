@@ -75,6 +75,18 @@ interface Names {
   readonly has: (name: string) => boolean
 }
 
+/** One entity of a world, what is before and after it, and what the world holds beside its entities. */
+export interface Inspection {
+  readonly size: number
+  readonly entity: { readonly index: number; readonly generation: number } | undefined
+  readonly previous: number | undefined
+  readonly next: number | undefined
+  readonly components: Readonly<Record<string, unknown>>
+  readonly relations: Readonly<Record<string, unknown>>
+  readonly resources: Readonly<Record<string, unknown>>
+  readonly systems: readonly { readonly name: string; readonly phase: string; readonly every: number }[]
+}
+
 export interface Plan<V = unknown, W = unknown> {
   readonly "~arcadekit/World": {
     /** Whether a system sends this message, or the solver of the world reports it. */
@@ -91,15 +103,6 @@ export interface Plan<V = unknown, W = unknown> {
       readonly columnBytes: number
       readonly physics: readonly Geometry[]
     }
-    readonly inspect?: (view: unknown, index?: number) => {
-      readonly size: number
-      readonly entity: { readonly index: number; readonly generation: number } | undefined
-      readonly previous: number | undefined
-      readonly next: number | undefined
-      readonly components: Readonly<Record<string, unknown>>
-      readonly relations: Readonly<Record<string, unknown>>
-      readonly resources: Readonly<Record<string, unknown>>
-      readonly systems: readonly { readonly name: string; readonly phase: string; readonly every: number }[]
-    }
+    readonly inspect?: (view: unknown, index?: number) => Inspection
   }
 }

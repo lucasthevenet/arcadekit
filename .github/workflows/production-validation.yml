@@ -97,6 +97,7 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:physics
+      - run: pnpm run build:devtools
       # The runner image has the system packages of Chromium and Firefox, but not those of WebKit.
       - name: Name the cache of WebKit's system packages
         if: matrix.install == 'webkit'

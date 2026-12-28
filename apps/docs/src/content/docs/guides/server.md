@@ -144,7 +144,7 @@ A policy runs beside the ticks, so a slow service does not hold up the match. Wh
 
 On a page, `match.link` reports `refused`, `lost` or `desynced`. The node that added the match decides what to show and when to ask the room again.
 
-To measure the traffic of a link, wrap the connection with `Profiler.traffic()` before you hand it over, as in [measure a transport](/guides/profiling/#measure-a-transport).
+To measure the traffic of a link, wrap the connection with `Profiler.traffic()` from `@arcadekit/devtools` before you hand it over, as in [measure a transport](/guides/profiling/#measure-a-transport).
 
 ## Bound network work
 

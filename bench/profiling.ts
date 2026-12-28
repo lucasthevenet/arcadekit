@@ -10,10 +10,10 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
-import { Profiler } from "arcadekit/inspector"
+import { Profiler } from "@arcadekit/devtools"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { CouriersGame, Dispatch } from "../packages/arcadekit/test/fixtures/couriers/couriers.ts"
-import { Drop, PegDropGame } from "../packages/arcadekit/test/fixtures/profiling/profiling.ts"
+import { Drop, PegDropGame } from "../packages/devtools/test/fixtures/profiling/profiling.ts"
 
 interface Case<E, R> {
   readonly name: string

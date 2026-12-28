@@ -5,7 +5,7 @@ import { Input, Mode, Node, Player, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Controls, MeadowGame, Select } from "./fixtures/ai/ai.ts"
 import { Behavior } from "arcadekit/ai"
-import { nodesOf } from "../dist/inspector/source.js"
+import { Inspect } from "arcadekit/inspect"
 import { present } from "../src/internal/kernel/players.js"
 import { does, everywhere, quiet, through } from "./everywhere.ts"
 import { many, shared } from "./hosting.ts"
@@ -250,7 +250,7 @@ it("a tree in a mode begins anew with it, and a task may leave the mode", () => 
 it.effect("a tool shows the running task under the name that the node offers it as", () => Effect.gen(function*() {
   const session = yield* Session.run(mindOf(() => Behavior.wait("Idle", "1 second")))
   yield* session.tick()
-  const [agent] = nodesOf(session.state)
+  const [agent] = Inspect.nodes(session.state.game)
   assert.deepEqual(agent!.state.at(-1), { name: "active", value: { active: "Idle", elapsed: 1 } })
 }))
 
