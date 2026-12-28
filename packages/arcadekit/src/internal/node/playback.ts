@@ -121,7 +121,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
   const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? node.time.now : null, over: false }, jsonOf(Cursor))
   const cursor = () => node.cells[cell.at] as Cursor
   const update = (change: (now: Cursor) => Cursor) => cell.update(change)
-  /** The turn that this node has in a tick, and how much of that tick it has still to play. */
+  /** The last tick in which this node had its turn, and how much of it is left to play. */
   let turn: { readonly beat: Beat; left: number } | undefined
   /** How much of this tick is still to come. `before` is what counts as that until the node has its turn. */
   const ahead = (before: number) => !tree.beat ? 0 : turn?.beat === tree.beat ? turn.left : before
@@ -141,7 +141,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     const time = Math.max(at, at + now - since - behind - ahead(0))
     return loop ? time % length : Math.min(length, time)
   }
-  /** What stands after one time and up to another, in the order in which it ends. A stretch runs once, as far as it has come. */
+  /** What stands after one time and up to another. What ends first runs first, and a stretch runs once, as far as it has come. */
   const between = (from: number, to: number): readonly Run<unknown>[] => [
     ...spans.filter(({ start, end }) => to > start && from < end).map(({ start, end, effect }) => {
       const at = Math.min(end, to)
@@ -167,9 +167,9 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     return length === 0 ? end(0, null, first) : arrive(first, false)
   })
 
-  /** Whether it plays in this tick. What starts or is sent elsewhere goes on with the next one. */
+  /** What starts or is sent elsewhere goes on with the next tick. */
   const plays = ({ since, over }: Cursor) => since !== null && !over && since !== node.time.now
-  /** Play a tick, or the part of one that is left. What takes longer is several of them, so a call can stop it on its way. */
+  /** Play one tick at most, so a call can stop the timeline in the middle of a longer one. */
   const piece = (turn: { left: number }): Run => {
     const { at, since } = cursor(), { now } = node.time, by = Math.min(1, turn.left), whole = at + now - since!
     turn.left -= by

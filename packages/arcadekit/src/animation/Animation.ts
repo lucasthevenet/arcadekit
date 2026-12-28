@@ -110,7 +110,7 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     }) })
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
-      // While its time stands still, what a page showed a tick ago is what it shows now.
+      // `before` is not updated while its time stands still.
       pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier && !node.time.stopped ? before : now, tree.dt)),
       play: (clip, options) => state.update(now => clips.play(now, clip, options)),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended

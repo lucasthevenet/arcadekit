@@ -12,7 +12,7 @@ export function ticksIn({ dt }: Pick<Tree, "dt">, duration: Duration.Input): num
   return ticks
 }
 
-/** A point in the time of a node, or a stretch of it. Under a scale it need not be a whole number of ticks. */
+/** Ticks in the time of a node. Under a scale they need not be whole. */
 export const Ticks = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
 type Pace = typeof Pace.Type
@@ -21,8 +21,8 @@ const Pace = Schema.Struct({ now: Ticks, step: Ticks })
 const parts = 65536
 
 /**
- * Let time go by at a scale for a node and for all below it, also for what it added before. What this returns asks for the
- * scale of the tick that the node joins in.
+ * Scale the time of a node and all below it, also what it added before. What this returns asks for the scale of the tick
+ * that it joins in.
  */
 export function scaled(node: Live, scale: Run<number>): Run {
   if (node.scale) throw new TypeError(`${pathOf(node)} has a time scale already. Say all that changes it in one`)
@@ -57,7 +57,7 @@ export function scaled(node: Live, scale: Run<number>): Run {
     return now === last.now && step === last.step ? last : { now, step }
   }))
   let joined = tree.restoring
-  /** In the tick it joins in none of its time has gone by, but it goes at its own speed. That follows from the one above. */
+  /** In the tick it joins in, `now` stays and `step` is its own. The scale above is asked first. */
   const join: Run = Effect.suspend(() => {
     if (joined) return Effect.void
     joined = true

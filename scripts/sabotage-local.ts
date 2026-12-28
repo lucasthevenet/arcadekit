@@ -565,7 +565,7 @@ const rules: readonly Sabotage[] = [
 
   // What a page keeps of a prediction
   { rule: "a process whose time is a guess sets a fact", breaks: "does not pass for confirmed: a process that a time scale lets run", file: "internal/node/tree.ts",
-    edits: [["              void node.time.step // What goes by the time follows from what the time follows from.\n", ""]] },
+    edits: [["              void node.time.step // Reading it makes what runs here a guess when the time is one.\n", ""]] },
   { rule: "a timer whose time is a guess sets a fact", breaks: "does not pass for confirmed: a timer that a time scale lets run", file: "internal/node/tree.ts",
     edits: [["    if (guess) mark(node, cell, true)", "    if (guess) mark(node, -1, true)"]] },
   { rule: "a body whose time is a guess is a fact", breaks: "does not pass for confirmed: how fast a body goes under a time scale", file: "physics/internal/nodes.ts",

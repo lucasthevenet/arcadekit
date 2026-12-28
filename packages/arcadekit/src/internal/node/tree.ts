@@ -227,10 +227,10 @@ export interface Clocked {
   readonly run: Run
 }
 
-/** What a node does on each tick, for as long as its time goes by. */
+/** What a node does on each tick. */
 export interface Process {
   readonly run: Run
-  /** It goes on while that stands still, as what is heard does. */
+  /** Runs also while the time of the node stands still. */
   readonly always?: true
 }
 
@@ -240,7 +240,7 @@ export interface Time {
   readonly now: number
   /** How many of them this tick is. */
   readonly step: number
-  /** Whether it is none. The tree asks for this itself, so it says nothing of a prediction. */
+  /** Whether `step` is 0. Asking this does not count as reading a prediction. */
   readonly stopped: boolean
 }
 
@@ -272,7 +272,7 @@ export class Live {
   time: Time
   /** What works out its own time, at the start of a tick and once when it joins. */
   scale: (Clocked & { readonly join: Run }) | undefined
-  /** Whether its `make` asked how long a tick is. */
+  /** Its `make` has read `Node.delta`, so its time can no longer change. */
   asked = false
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
@@ -601,7 +601,7 @@ export class Tree {
   root!: Live
   tick = 0
   dt: number
-  /** That of each node without a scale. */
+  /** The time of every node that no scale reaches. */
   readonly time: Time
   next = 1
   random: number
@@ -995,7 +995,7 @@ export class Tree {
           for (const { run, always } of node.processes) {
             if (always) yield* within(node, () => run)
             else if (!node.time.stopped) yield* within(node, () => {
-              void node.time.step // What goes by the time follows from what the time follows from.
+              void node.time.step // Reading it makes what runs here a guess when the time is one.
               return run
             })
           }
@@ -1026,10 +1026,9 @@ export class Tree {
     return Effect.void
   }
 
-  /** The time of a timer is over, and has been for a while when `left` is less than none. */
+  /** A timer is due. `left` is below 0 when that was earlier in this tick. */
   private due(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>, left: number): Run {
     const { every } = now
-    // A tick that takes long can be the end of several stretches.
     let times = every > 0 ? Math.floor(-left / every) + 1 : 1
     const next = node.cells[cell] = every > 0 ? { ...now, left: left + times * every } : null
     return Effect.whileLoop({
@@ -1074,7 +1073,7 @@ export class Tree {
   suspect() {
     if (this.busy && !this.agreed && this.making === 0) this.guess = true
   }
-  /** Read something, and say whether that follows from a prediction. What else runs right now does not by that. */
+  /** Read something, and say whether it follows from a prediction. What runs right now is not marked by it. */
   apart<A>(read: () => A): readonly [value: A, guess: boolean] {
     const { guess: before } = this
     this.guess = false

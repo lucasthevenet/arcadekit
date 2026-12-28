@@ -49,7 +49,7 @@ export function reconcile<B extends Material, Row extends { readonly entity: Ent
   return { links, colliders, retired }
 }
 
-/** What a rate changes on a native body of either dimension. */
+/** The part of a native body that 2D and 3D share. */
 interface Paced {
   effectiveInvMass(): { readonly x: number }
   invMass(): number

@@ -183,7 +183,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           if (!part.velocity) return
           put(node, node.place!.cell!, posed(pose))
           put(node, part.velocity.at, velocity)
-          // The solver has cleared what it applied. A body that stands still keeps it for when it goes on.
+          // The solver has cleared what it applied.
           put(node, part.impulse!.at, impulse)
         })
         return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
@@ -256,7 +256,6 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
-          // What stands still looks as far ahead as at full speed.
           const seconds = (node.time.step || 1) * tree.dt
           const motion = Option.getOrUndefined(frameOf(tree).moveCharacter(
             entityOf(refOf(node)), scaled(wanted, seconds), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
