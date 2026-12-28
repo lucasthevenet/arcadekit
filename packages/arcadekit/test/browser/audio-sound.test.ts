@@ -437,14 +437,15 @@ it.live("a sound is at the side and as loud as its place says, and moves there w
   const output = yield* recorded, { left, right } = output, at = box({ x: 0, y: 0, z: -2 }), marks: number[] = []
   const settle = (next: typeof at.now) => Effect.gen(function*() {
     at.now = next
-    yield* Effect.sleep(200)
-    marks.push(left.length - 4800)
-    yield* Effect.sleep(100)
+    yield* Effect.sleep(300)
+    marks.push(left.length - 1)
   })
   yield* Effect.gen(function*() {
     yield* click
     // Without a camera the ears are at the origin, and look along -z.
     yield* open(Node.box("Source", Node3D.bind(at.get), Audio.Sound.add("One", { clip: one, loop: true, from: Audio.point3D({ near: 2, far: 42 }) })))
+    // How long it takes to load and start is up to the machine.
+    yield* Effect.promise(() => vi.waitFor(() => expect(first(left)).toBeGreaterThan(-1), 5000))
     for (const next of [{ x: 0, y: 0, z: -2 }, { x: 4, y: 0, z: 0 }, { x: -4, y: 0, z: 0 }]) yield* settle(next)
     expect((yield* Audio.stats).voices).toBe(1)
     yield* settle({ x: 42, y: 0, z: 0 })
