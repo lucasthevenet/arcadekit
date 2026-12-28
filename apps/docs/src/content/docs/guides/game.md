@@ -33,7 +33,7 @@ const running = Effect.runFork(
 
 `Input.layer` says [which keys do what](/guides/input/#say-which-keys-do-it). A page that listens to an action without a table does not compile. For several people at this machine, `Input.layerSeats` has [a table for each](/guides/input/#several-players-on-one-machine).
 
-A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console names the node it happened in.
+A rule or a view that throws ends the run and empties the element. So does an asset that a node draws and that cannot be loaded, or a renderer that the machine does not have. `Browser.run` logs the cause first, with all that led to it, so the console says why the page is empty.
 
 Use `Browser.attach` when a test or another host owns the clock. It returns a handle with `tick` and `draw`.
 

@@ -84,7 +84,7 @@ A page with a node that loads needs an `Asset.Store`. The game itself needs none
 
 **The node owns the lease, not the game.** A `Track` that ends gives it back. The store's idle cache usually answers the next acquisition at once. Provide the layer around the whole `Browser.run` so the store outlives its leases.
 
-If an asset that a node draws fails to load, `Browser.run` stops with the reason. To go on without it, load it with `Asset.acquire` in `Node.fork`, as the garage does. End that Effect with `Effect.never` to hold the lease for as long as the node lives.
+If an asset that a node draws fails to load, `Browser.run` logs the reason and fails with it. To go on without it, load it with `Asset.acquire` in `Node.fork`, as the garage does. End that Effect with `Effect.never` to hold the lease for as long as the node lives.
 
 ## Loading and lifetime
 

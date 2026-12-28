@@ -285,11 +285,11 @@ type Shows = typeof Props.Type
 const sixty = Tick.fixed(60)
 
 /**
- * A handler or a view that throws is a bug in the game, and no type tells the page about it. Pages start with
- * `Effect.runFork`, which keeps a defect to itself, so the host says why it stopped. A typed failure is the page's own.
+ * Pages start with `Effect.runFork`, which keeps every failure to itself, so the host says why it stopped: a handler or a
+ * view that throws, a missing asset, a machine without the renderer. A page that is closed has nothing to say.
  */
 const reported = Effect.tapCause((cause: Cause.Cause<unknown>) =>
-  Cause.hasDies(cause) ? Effect.logError("The game stopped", cause) : Effect.void)
+  Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError("The game stopped", cause))
 
 function animationFrame(win: Window) {
   return Effect.callback<number>(resume => {
