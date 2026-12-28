@@ -16,7 +16,8 @@ import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
-import { PolicyBusy, TickFailed, Watched } from "../errors.js"
+import { PolicyBusy, TickFailed } from "../errors.js"
+import { join, probeOf, type Watchers } from "../watchers.js"
 import { crowd, encodeProps, type Game, listed, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
 import { load, save } from "./checkpoint.js"
@@ -132,12 +133,12 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   /** Local only: the seats that play, and whom. It is the same list until that changes. */
   readonly stations: readonly Seat[]
   /**
-   * Watch every tick this session runs, rollbacks included. `open` is asked once before each tick and answers with
-   * the probe for it, so a tool also learns where one tick ends and the next begins. Pass `undefined` to stop
-   * watching; while nobody watches, a tick costs one call and allocates nothing more than it always did. Only one
-   * tool may watch a session at a time.
+   * Watch every tick this session runs, rollbacks included, until the function it returns is called. `open` is asked
+   * once before each tick and answers with the probe for it, so a tool also learns where one tick ends and the next
+   * begins. Several tools can watch at once, and each hears everything. While nobody watches, a tick costs one call and
+   * allocates nothing more than it always did.
    */
-  readonly watch: (open: (() => Probe | undefined) | undefined) => void
+  readonly watch: (open: () => Probe | undefined) => () => void
   /**
    * Stop or start the clock of a local session, which is how a page pauses a game only this machine plays. A match that
    * others share stands still when its room pauses it, and its clients ask for that.
@@ -205,10 +206,10 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     })
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
-  let watching: (() => Probe | undefined) | undefined
+  const watchers: Watchers<() => Probe | undefined> = new Map()
 
   const line = sessionTimeline(game, start, {
-    watch: () => watching?.(),
+    watch: () => probeOf(watchers),
     maxPrediction: window,
     ...(retain !== undefined && { retain }),
     // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none.
@@ -361,10 +362,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
       if (plan.mode !== "local") throw new TypeError("Only a local session owns its clock")
       frozen = next
     },
-    watch(open) {
-      if (open !== undefined && watching !== undefined) throw new Watched({ what: "session" })
-      watching = open
-    },
+    watch: open => join(watchers, open),
     tick(frames = {}, home) {
       return Effect.suspend<State, TickFailed | E, R>(() => {
         if (frozen) return Effect.succeed(line.predicted)

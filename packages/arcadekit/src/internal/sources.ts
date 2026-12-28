@@ -18,7 +18,7 @@ export interface Simulation {
   readonly state: State
   readonly confirmed: State
   readonly progress: () => Progress
-  readonly watch: (open: (() => Probe | undefined) | undefined) => void
+  readonly watch: (open: () => Probe | undefined) => () => void
   readonly checkpoint: () => string
   readonly recording: () => Recording | undefined
 }

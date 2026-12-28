@@ -322,8 +322,8 @@ test("the panel refuses what it cannot do and lets go when its layer does", asyn
   page.on("pageerror", e => errors.push(e.message))
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   assert.deepEqual(await page.evaluate(() => checks.refusals()), {
-    window: "InspectorUnavailable", early: "InspectorReadFailed", second: "InspectorReadFailed",
-    unrecorded: "InspectorReadFailed", closed: "InspectorReadFailed", tick: 2
+    window: "InspectorUnavailable", early: "InspectorReadFailed", unrecorded: "InspectorReadFailed",
+    both: [[1], [1]], closed: "InspectorReadFailed", rest: [1, 2], tick: 3
   })
   assert.equal(await page.locator("iframe").count(), 0)
   await page.close()

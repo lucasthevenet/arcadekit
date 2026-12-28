@@ -101,7 +101,7 @@ export async function track() {
   return controls(scope, tool)
 }
 
-/** What the panel refuses, and what one that is gone answers. */
+/** What the panel refuses, what two panels on one session show, and what one that is gone answers. */
 export async function refusals() {
   const scope = Scope.makeUnsafe()
   const tag = <A>(effect: Effect.Effect<A, { readonly _tag: string }>) => Effect.runPromise(Effect.map(Effect.flip(effect), it => it._tag))
@@ -110,15 +110,19 @@ export async function refusals() {
   const { inspector, stop } = await inspect(scope, { maxTicks: 1 }), other = await inspect(scope)
   const early = await tag(inspector.checkpoint)
   for (const tool of [inspector, other.inspector]) await Effect.runPromise(Scope.provide(tool.watch(session), scope))
-  const second = await tag(other.inspector.profile)
   const unrecorded = await tag(inspector.recording)
   await Effect.runPromise(session.tick())
+  const ticks = (tool: Inspector.Service) =>
+    Effect.runPromise(Effect.map(tool.profile, report => report.ticks.map(({ tick }) => tick)))
+  const both = [await ticks(inspector), await ticks(other.inspector)]
   await stop()
-  await other.stop()
   const closed = await tag(inspector.checkpoint)
-  // The session is free again and goes on without a tool.
+  await Effect.runPromise(session.tick())
+  const rest = await ticks(other.inspector)
+  await other.stop()
+  // The session goes on without a tool.
   await Effect.runPromise(session.tick())
   await Effect.runPromise(inspector.open)
   await Effect.runPromise(Scope.close(scope, Exit.void))
-  return { window, early, second, unrecorded, closed, tick: session.state.tick }
+  return { window, early, unrecorded, both, closed, rest, tick: session.state.tick }
 }

@@ -2,10 +2,10 @@
  * What a development tool keeps of a running game: a bounded window of commits, of what happened in each tick, and
  * of what each tick cost.
  *
- * One probe serves both the history and the profile, because the kernel lets one tool watch a session at a time. A
- * commit is plain immutable data, worlds included, and two commits share every node that did not change. So retaining a
- * window is cheap: nothing is copied and nothing is encoded until an export asks for it. A page keeps no past, so the
- * window holds what its nodes cost and never what they held.
+ * One probe serves both the history and the profile, so a tool that shows both hears each tick once. A commit is plain
+ * immutable data, worlds included, and two commits share every node that did not change. So retaining a window is cheap:
+ * nothing is copied and nothing is encoded until an export asks for it. A page keeps no past, so the window holds what
+ * its nodes cost and never what they held.
  */
 import type { Drawn } from "../browser/Browser.js"
 import type { Fact, Probe, State, SystemClock } from "../internal/kernel/records.js"
@@ -73,6 +73,8 @@ interface Watched {
   readonly open: Map<number, Run>
   /** The run whose commit has not been read yet. */
   last: Run | undefined
+  /** Stop watching it. */
+  readonly leave: () => void
 }
 
 const empty: Memory = Object.freeze({
@@ -249,20 +251,19 @@ export function track(source: Source, options: TrackOptions = {}) {
     const spent = into.spent.get(at) ?? { ms: 0, timings: new Map() }
     into.spent.set(at, spent)
     const before = spent.ms
-    let first: number | undefined
+    // The clock that is asked may be that of another tool, so the first measurement is known by what it reports. A node
+    // reports after the systems in it, which started later.
+    let first = Infinity
     return {
-      now: () => {
-        const time = clock()
-        first ??= time
-        return time
-      },
+      now: clock,
       system(name, phase, start, end) {
         const key = phase + "/" + name
         const row = spent.timings.get(key) ?? { name, phase, ms: 0, count: 0 }
         spent.timings.set(key, row)
         row.ms += end - start
         row.count++
-        spent.ms = before + end - (first ?? start)
+        first = Math.min(first, start)
+        spent.ms = before + end - first
       }
     }
   }
@@ -298,16 +299,19 @@ export function track(source: Source, options: TrackOptions = {}) {
     }
   }
 
-  /** Watch every session there is. One that appeared since the last tick is picked up here. */
+  /** Watch every session there is. One that appeared since the last tick is picked up here, and one that is gone let go. */
   function attach() {
     const live = sessionsOf(source)
+    for (const [at, { leave, session }] of watched) {
+      if (live.get(at) === session) continue
+      leave()
+      watched.delete(at)
+    }
     for (const [at, session] of live) {
-      if (watched.get(at)?.session === session) continue
-      const one: Watched = { session, open: new Map(), last: undefined }
-      session.watch(() => begin(at, one))
+      if (watched.has(at)) continue
+      const one: Watched = { session, open: new Map(), last: undefined, leave: session.watch(() => begin(at, one)) }
       watched.set(at, one)
     }
-    for (const [at, { session }] of watched) if (live.get(at) !== session) watched.delete(at)
   }
 
   /** A page has run a tick, and every session it holds stands at its newest commit. */
@@ -334,13 +338,7 @@ export function track(source: Source, options: TrackOptions = {}) {
     })
     host.page.watch(() => timing(draft(stamp()), ""))
   }
-  // A session another tool already watches refuses, and this tool must not keep what it took before that one.
-  try {
-    attach()
-  } catch (cause) {
-    close()
-    throw cause
-  }
+  attach()
 
   /** Let go of everything this tool watches, and of nothing another one does. */
   function close() {
@@ -349,7 +347,7 @@ export function track(source: Source, options: TrackOptions = {}) {
     closed = true
     host?.clock.watch(undefined)
     host?.page.watch(undefined)
-    for (const { session } of watched.values()) session.watch(undefined)
+    for (const { leave } of watched.values()) leave()
     watched.clear()
   }
 
