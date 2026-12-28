@@ -121,7 +121,9 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
   const { tree } = node, { from = {}, play, autoplay = false, loop = false } = spec
   const { tracks, calls, spans, length, last } = compile(tree, from, play)
   if (loop && !(length > 0 && length < Infinity)) throw new TypeError("A timeline that starts over needs an end, after a while")
-  const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? timeOf(node) : null, over: false }, jsonOf(Cursor))
+  const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? timeOf(node) : null, over: false }, jsonOf(Cursor), {
+    of: ({ at, since, over }) => ({ at: at / whole, since: since === null ? null : since / whole, over })
+  })
   const cursor = () => node.cells[cell.at] as Cursor
   const update = (change: (now: Cursor) => Cursor) => cell.update(change)
   /** The tick in which this node has had its turn. What a handler does before that comes ahead of this tick's calls. */

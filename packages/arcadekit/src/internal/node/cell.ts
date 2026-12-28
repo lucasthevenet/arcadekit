@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
 import { freeze, freezeState } from "../data.js"
-import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch } from "./tree.js"
+import { type Channel, type Codec, type Listener, type Live, type Look, mark, pathOf, reach, recall, touch } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -11,13 +11,14 @@ export interface State<in out A> {
 }
 
 /** Declare a cell of the node that is being made. What it holds is frozen, also when it comes from a checkpoint. */
-export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
+export function cellOf<A>(node: Live, initial: A, codec?: Codec, look?: Look<A>): State<A> & { readonly at: number } {
   if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
   // A page is never saved, so its state may be anything, such as a loaded picture.
   const kept = node.tree.page ? (value: A) => value : freezeState
   const at = node.cells.push(kept(initial)) - 1
   mark(node, at)
   node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
+  if (look) node.looks[at] = look
   const put = (value: A, guess = node.tree.guess) => {
     // A guess that says what was known already changes nothing, and a fact that says what was guessed confirms it.
     const same = Object.is(value, node.cells[at])

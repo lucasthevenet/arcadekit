@@ -35,7 +35,7 @@ export function scaleOf(node: Live, scale: number): TimeScale {
   }
   const clock = clockOf(node)
   const given = cellOf(node, checked(scale), jsonOf(Scale))
-  const held = cellOf<number | null>(node, null, jsonOf(Schema.NullOr(Scale)))
+  const held = cellOf<number | null>(node, null, jsonOf(Schema.NullOr(Scale)), { name: "Hold" })
   clock.causes.push({ given: given.at, held: held.at })
   const over = signalOf<void>(new Channel({ node, at: node.signals++ }))
   const count = Effect.sync(() => retime(node))
@@ -43,8 +43,11 @@ export function scaleOf(node: Live, scale: number): TimeScale {
   const around: Timed = { tree: node.tree, get clock() { return clock.around } }
   const hold = countdownOf(node, around, Effect.all([held.set(null), count, over.emit()], { discard: true }))
   retime(node)
+  const get = Effect.flatMap(held.get, now => now === null ? given.get : Effect.succeed(now))
+  // A tool names a cell by what the node offers of it.
+  node.reads[given.at] = get
   return {
-    get: Effect.flatMap(held.get, now => now === null ? given.get : Effect.succeed(now)),
+    get,
     set: scale => Effect.suspend(() => Effect.all([given.set(checked(scale)), held.set(null), hold.stop, count], { discard: true })),
     hold: (scale, duration) => Effect.suspend(() => Effect.all([held.set(checked(scale)), hold.start(duration), count], { discard: true })),
     left: hold.left, over
@@ -55,7 +58,9 @@ export function scaleOf(node: Live, scale: number): TimeScale {
 function clockOf(node: Live): Clock {
   const around = node.clock
   if (around?.node === node) return around
-  const line = cellOf<Line>(node, { at: timeOf(node), since: node.tree.tick, rate: rateOf(around), last: stepOf(node) }, jsonOf(Line))
+  const line = cellOf<Line>(node, { at: timeOf(node), since: node.tree.tick, rate: rateOf(around), last: stepOf(node) }, jsonOf(Line), {
+    name: "Time scale", of: ({ rate }) => rate / whole
+  })
   const clock: Clock = { node, line: line.at, causes: [], around }
   // `make` may have added nodes before it.
   const take = (at: Live) => {

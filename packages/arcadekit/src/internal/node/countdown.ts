@@ -3,7 +3,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { jsonOf } from "../json.js"
 import { cellOf } from "./cell.js"
-import { partsIn, secondsOf, stepOf, type Timed, timeOf } from "./clock.js"
+import { partsIn, secondsOf, stepOf, type Timed, timeOf, whole } from "./clock.js"
 import { type Clocked, Countdown, type Live, recallClock, type Run } from "./tree.js"
 
 /** Declare a countdown of the node that is being made. It goes by the clock of `by`. */
@@ -17,7 +17,9 @@ export function countdownOf(node: Live, by: Timed, run: Run, { duration = 0, eve
     const parts = partsIn(tree, time), since = timeOf(by)
     return { since, due: since + parts, every: every ? parts : 0 }
   }
-  const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
+  const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown), {
+    name: "Timer", of: now => now && { left: (now.due - timeOf(by)) / whole, every: now.every / whole }
+  })
   const timer: Clocked = { node, by, cell: cell.at, run }
   node.timers.push(timer)
   return {

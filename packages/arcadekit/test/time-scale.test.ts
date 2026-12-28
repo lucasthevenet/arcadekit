@@ -11,8 +11,9 @@ import { Behavior } from "arcadekit/ai"
 import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Inspect } from "arcadekit/inspect"
 import { Story } from "arcadekit/testing"
-import { Timeline } from "arcadekit/timeline"
+import { Timeline, Tween } from "arcadekit/timeline"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", { A: Input.button(), B: Input.button(), C: Input.button() })
@@ -590,4 +591,40 @@ describe("a page", () => {
     yield* story.display(0.02)
     expect(yield* now).toEqual([[0.02, 0.02, 0.01], 6, 10, 1])
   }))))
+})
+
+it("a tool shows the scale of a node, and all that takes time in ticks", () => {
+  const held = game(Effect.gen(function*() {
+    yield* Node.every(ticks(6), Effect.void)
+    const scale = yield* Node.timeScale(0.5)
+    const fade = yield* Tween.make(0), film = yield* Timeline.make({ autoplay: false, play: Timeline.wait(ticks(9)) })
+    const kit = yield* Ability.make<{ Dash: void; Hit: void }>()("Kit", { groups: { arms: ticks(5) } }, () => ({
+      Dash: { charges: { max: 2, every: ticks(4) }, cast: Timeline.call(Effect.void) }, Hit: { group: "arms", cooldown: ticks(10), cast: Timeline.call(Effect.void) }
+    }))
+    const mind = yield* Behavior.make(Behavior.wait("Idle", "1 second"))
+    yield* Node.process(Effect.flatMap(Node.tick, tick =>
+      tick === 4 ? Effect.orDie(Effect.all([fade.to(1, ticks(8)), film.play, kit.cast("Dash"), kit.cast("Hit")]))
+      : tick === 6 ? scale.hold(0, ticks(10)) : Effect.void))
+    return { scale, active: mind.active }
+  }) as Making)
+  const story = Effect.runSync(Story.simulate(held.game)), shown = () => Inspect.nodes(story.state.game).flatMap(({ state }) => state)
+  // Two ticks of the node are over in the fourth of the match, and three in the sixth.
+  story.tick(6)
+  const paused = [
+    { name: "Timer", value: { left: 3, every: 6 } },
+    { name: "Time scale", value: 0 }, { name: "scale", value: 0.5 }, { name: "Hold", value: 0 }, { name: "Timer", value: { left: 10, every: 0 } },
+    { name: "State 5", value: { from: 0, to: 1, since: 2, length: 8, ease: "linear" } },
+    { name: "State 6", value: { at: 0, since: 2, over: false } },
+    expect.objectContaining({ value: { pools: {}, ready: { Hit: 12 }, groups: { arms: 7 }, charges: { Dash: { count: 1, since: 2 } } } }),
+    { name: "active", value: { active: "Idle", elapsed: 3 } }
+  ]
+  expect(shown()).toEqual(expect.arrayContaining(paused))
+  // Only the hold goes on.
+  story.tick(4)
+  paused[4] = { name: "Timer", value: { left: 6, every: 0 } }
+  expect(shown()).toEqual(expect.arrayContaining(paused))
+  story.tick(6)
+  expect(shown().slice(1, 5)).toEqual([
+    { name: "Time scale", value: 0.5 }, { name: "scale", value: 0.5 }, { name: "Hold", value: null }, { name: "Timer", value: null }
+  ])
 })

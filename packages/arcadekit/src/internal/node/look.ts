@@ -32,6 +32,7 @@ export interface Measured {
 export interface Cell {
   /** What the node offers it as, `Timer` for one, or else the place it was declared at. */
   readonly name: string
+  /** What it holds. A moment of a clock is shown in ticks. */
   readonly value: unknown
 }
 
@@ -83,10 +84,10 @@ function cellsOf(node: Live): readonly Cell[] {
       if (typeof value === "object" && value !== null && "get" in value) names.set(value.get, name)
     }
   }
-  const timers = new Set(node.timers.map(it => it.cell))
-  return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
-    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : `State ${at}`), value
-  }])
+  return node.cells.flatMap((value, at) => {
+    const { name = `State ${at}`, of = (value: unknown) => value } = node.looks[at] ?? {}
+    return at === node.place?.cell ? [] : [{ name: names.get(node.reads[at]) ?? name, value: of(value) }]
+  })
 }
 
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({

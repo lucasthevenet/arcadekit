@@ -48,7 +48,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { jsonOf } from "../internal/json.js"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
-import { partsIn, secondsOf, timeOf } from "../internal/node/clock.js"
+import { partsIn, secondsOf, timeOf, whole } from "../internal/node/clock.js"
 import { type Holder, hold } from "../internal/node/mode.js"
 import { type Playback, playbackOf, type Step } from "../internal/node/playback.js"
 import { Channel, type Current, type Live, Making, pathOf, recallClock, type Run } from "../internal/node/tree.js"
@@ -174,6 +174,10 @@ const Ledger = Schema.Struct({
   charges: Schema.Record(Schema.String, Schema.Struct({ count: natural, since: natural }))
 })
 
+const ticks = (parts: number) => parts / whole
+const each = <A, B>(all: Readonly<Record<string, A>>, change: (value: A) => B) =>
+  Object.fromEntries(Object.entries(all).map(([name, value]) => [name, change(value)]))
+
 /** The mode in which nothing is cast. A name with a slash cannot be mistaken for that of an ability. */
 const idle = "/idle"
 const playing = "Playback"
@@ -202,7 +206,11 @@ function offer(holder: Holder, options: Options<string, string>, abilities: (kit
   const { node } = holder, { tree } = node, pools = options.pools ?? {}, groups = options.groups ?? {}
   const ledger = cellOf<Ledger>(node, {
     pools: Object.fromEntries(Object.entries(pools).map(([name, { max, start = max }]) => [name, start])), ready: {}, groups: {}, charges: {}
-  }, jsonOf(Ledger))
+  }, jsonOf(Ledger), {
+    of: ({ pools, ready, groups, charges }) => ({
+      pools, ready: each(ready, ticks), groups: each(groups, ticks), charges: each(charges, ({ count, since }) => ({ count, since: ticks(since) }))
+    })
+  })
   const ended = signalOf<{ readonly ability: string; readonly completed: boolean }>(new Channel({ node, at: node.signals++ }))
   const parts = (duration: Duration.Input) => partsIn(tree, duration)
   const seconds = (parts: number) => secondsOf(tree, parts)

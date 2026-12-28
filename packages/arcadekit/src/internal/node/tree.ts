@@ -249,6 +249,13 @@ export const Countdown = Schema.NullOr(Schema.Struct({ since: parts, due: parts,
   Schema.makeFilter(({ since, due }) => due > since || "A countdown takes time")
 ))
 
+/** How a tool shows a cell. */
+export interface Look<A> {
+  /** The name of a cell that the node does not offer. */
+  readonly name?: string
+  readonly of?: (value: A) => unknown
+}
+
 export class Live {
   /** Null until the node is made. */
   shape: { readonly of: unknown } | undefined
@@ -262,6 +269,8 @@ export class Live {
   readonly codecs: (Codec | undefined)[] = []
   /** What reads each cell of `Node.state`. A tool finds the name of a cell by it, in what the node offers. */
   readonly reads: unknown[] = []
+  /** How a tool shows a cell, where what it holds says little by itself. */
+  readonly looks: (Look<any> | undefined)[] = []
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined

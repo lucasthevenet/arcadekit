@@ -13,6 +13,7 @@ const cell = "internal/node/cell.ts"
 const clock = "internal/node/clock.ts"
 const countdown = "internal/node/countdown.ts"
 const scale = "internal/node/scale.ts"
+const look = "internal/node/look.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
 const branches = "internal/node/branches.ts"
@@ -566,6 +567,13 @@ const rules: readonly Sabotage[] = [
     edits: [["tree.earlier && stepOf(node) > 0 ?", "tree.earlier ?"]] },
   { rule: "a task runs for whole ticks", breaks: "a behavior tree goes through its tasks at 1 / 2", file: "ai/Behavior.ts",
     edits: [["now.elapsed : 0) + stepOf(node)", "now.elapsed : 0) + Math.max(stepOf(node), 504_000)"]] },
+
+  { rule: "a tool shows a timer as its clock counts it", breaks: "a tool shows the scale of a node", file: countdown,
+    edits: [["(now.due - timeOf(by)) / whole", "now.due / whole + 0 * timeOf(by)"]] },
+  { rule: "a tool shows the line of a clock", breaks: "a tool shows the scale of a node", file: scale,
+    edits: [["of: ({ rate }) => rate / whole", "of: line => ({ ...line, rate: line.rate / whole })"]] },
+  { rule: "a tool shows what holds for a while without a name", breaks: "a tool shows the scale of a node", file: look,
+    edits: [["?? name, value: of(value)", "?? (name === \"Hold\" ? `State ${at}` : name), value: of(value)"]] },
 
   // Worlds of entities
   { rule: "a world has all of its seconds in a slow node", breaks: "the systems of a world run at 1 / 2", file: world,

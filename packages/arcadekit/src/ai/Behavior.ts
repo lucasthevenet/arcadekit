@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { jsonOf } from "../internal/json.js"
 import { cellOf } from "../internal/node/cell.js"
-import { partsIn, secondsOf, stepOf } from "../internal/node/clock.js"
+import { partsIn, secondsOf, stepOf, whole } from "../internal/node/clock.js"
 import { Making, type Tree, within } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 
@@ -273,7 +273,7 @@ export const make = <Name extends string, R, R2 = never>(
         if (found.active === null || leaves.has(found.active)) return found
         throw new TypeError(`No task of this behavior tree is named ${found.active}`)
       }
-    })
+    }, { of: ({ active, elapsed }) => ({ active, elapsed: elapsed / whole }) })
     const active = Effect.map(cursor.get, now => now.active as Name | null)
     // A tool names a cell by what the node offers of it.
     node.reads[cursor.at] = active

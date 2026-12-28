@@ -25,7 +25,7 @@
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
-import { partsIn, shownOf, stepOf, timeOf } from "../internal/node/clock.js"
+import { partsIn, shownOf, stepOf, timeOf, whole } from "../internal/node/clock.js"
 import { Channel, Making, recall, recallClock } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
@@ -119,7 +119,9 @@ export const make: {
 } = <A>(initial: A, mix: (from: A, to: A, t: number) => A = Scalar.lerp as never): Effect.Effect<Tween<A>, never, Making> =>
   Effect.map(Making, node => {
     const still = (value: A): Glide<A> => ({ from: value, to: value, since: timeOf(node), length: 0, ease: "linear" })
-    const cell = cellOf(node, still(initial))
+    const cell = cellOf(node, still(initial), undefined, {
+      of: glide => ({ ...glide, since: glide.since / whole, length: glide.length / whole })
+    })
     const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
     const now = ({ from, to, since, length, ease }: Glide<A>) => {
       if (length > 0) recallClock(node)
