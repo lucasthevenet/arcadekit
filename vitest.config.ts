@@ -4,14 +4,16 @@ import { chromiumPath } from "./packages/arcadekit/test/chromium.ts"
 
 /**
  * All pages of one Chromium draw with the same graphics process, and with SwiftShader they mostly wait for it. So the
- * tests that draw the most have two browsers of their own. So does what waits for the first click on a page, because a
- * click in any file before it would count. Any other test runs in a fourth.
+ * tests that draw the most have two browsers of their own. So do those that measure the card, because without a timer
+ * they would measure the draws of other files too, and what waits for the first click on a page, because a click in any
+ * file before it would count. Any other test runs in a fifth.
  */
 const apart = {
   "browser-sound": ["packages/arcadekit/test/browser/audio-sound.test.ts"],
+  "browser-cost": ["test/browser/gpu-cost.test.ts"],
   "browser-gpu": ["packages/gpu/test/browser/gpu*.test.ts"],
   "browser-renderers": [
-    "test/browser/{renderers,fill,gpu-cost}.test.ts", "packages/gpu/test/browser/draw2d-gpu.test.ts",
+    "test/browser/{renderers,fill}.test.ts", "packages/gpu/test/browser/draw2d-gpu.test.ts",
     "packages/three/test/browser/lighting.test.ts", "packages/vgpu/test/browser/vgpu.test.ts"
   ]
 }

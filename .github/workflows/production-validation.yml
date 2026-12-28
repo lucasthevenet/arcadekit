@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [browser-pages --project browser-sound, browser-gpu, browser-gpu-weak, browser-renderers, e2e --shard=1/2, e2e --shard=2/2]
+        tests: [browser-pages --project browser-sound, browser-gpu, browser-gpu-weak, browser-renderers, browser-cost, e2e --shard=1/2, e2e --shard=2/2]
     steps:
       - uses: actions/checkout@v6
         with:
