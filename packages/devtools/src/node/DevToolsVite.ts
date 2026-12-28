@@ -10,7 +10,7 @@ import * as DevToolsServer from "./DevToolsServer.js"
 export interface Options extends DevToolsServer.Options {
   /** Show the panel, with these options. Defaults to true. An agent reads the games without it too. */
   readonly panel?: boolean | Pick<DevTools.Options, "open" | "tab" | "position" | "maxTicks">
-  /** Offer the tools in the page too, when the browser supports WebMCP. Defaults to true. */
+  /** Offer the tools in the page too, when the browser supports WebMCP. Defaults to true. `input` counts for them as well. */
   readonly webMcp?: boolean
 }
 
@@ -58,7 +58,7 @@ const client = "/@arcadekit/devtools", resolved = "\0arcadekit-devtools"
  * @since 1.0.0-alpha.3
  */
 export function plugin(options: Options = {}): Plugin {
-  const { panel = true, webMcp = true } = options, url = DevToolsServer.url(options)
+  const { input = false, panel = true, webMcp = true } = options, url = DevToolsServer.url(options)
   let base = "/", listens = Promise.resolve(false)
   return {
     name: "arcadekit-devtools",
@@ -71,7 +71,7 @@ export function plugin(options: Options = {}): Plugin {
       // Without the tag there is no server, and the headless tools must not look for the one of another project.
       const server = `document.querySelector('meta[name="${metaName}"]')?.content ?? false`
       return `import { ${tool} } from "@arcadekit/devtools"\n` +
-        `${tool}.attach({ ...${JSON.stringify({ webMcp, ...(typeof panel === "object" && panel) })}, server: ${server} })\n`
+        `${tool}.attach({ ...${JSON.stringify({ webMcp: webMcp && { input }, ...(typeof panel === "object" && panel) })}, server: ${server} })\n`
     },
     configureServer({ config: { logger }, ws }) {
       // Vite opens its socket again only after the server that it replaces is closed, so this server goes along with it.

@@ -78,6 +78,8 @@ export interface Page<E = never, R = never> {
   readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
   /** One beat from the raw frame of each station. */
   readonly beat: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Do something for a player of this machine, the first one by default. The next beat hears it, unless a node holds it back. */
+  readonly act: (one: Act, player?: string) => void
   /** Do what a view asked for, unless something in front of that view holds everything back. */
   readonly raise: (raised: Raised) => void
   /** What the nodes do before each displayed frame, this many seconds after the last one. */
@@ -247,7 +249,7 @@ export function page<E = never, R = never>(
     tree, root, bindings, hands, holding, pointing, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
     read: what => tree.read(root, what as never) as never,
-    beat,
+    beat, act,
     raise({ source, node: id, doing }) {
       const found = usable({ source, node: id })
       if (!found) return

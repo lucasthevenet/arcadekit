@@ -14,8 +14,11 @@ export interface AgentOptions {
    * plugin tells its pages where its server is. `false` is for a program that no server hears of.
    */
   readonly server?: string | false
-  /** Offer the tools of the server in the page too, when the browser supports WebMCP. Defaults to true. */
-  readonly webMcp?: boolean
+  /**
+   * Offer the tools of the server in the page too, when the browser supports WebMCP. Defaults to true. With `input`, an
+   * agent there can also play. For one that comes through a server, the server decides that.
+   */
+  readonly webMcp?: boolean | { readonly input?: boolean }
 }
 
 /** Hear the errors of a page that nobody caught. */
@@ -39,7 +42,7 @@ export function hub(
     reach: Effect.gen(function*() {
       const win = doc?.defaultView, context = webMcp ? modelContext(doc) : undefined
       if (win) yield* Effect.acquireRelease(Effect.sync(() => catching(win, all)), leave => Effect.sync(leave))
-      if (context) yield* offer(context, from)
+      if (context) yield* offer(context, from, typeof webMcp === "object" && webMcp.input === true)
       if (url !== undefined) {
         yield* link(url, all, from, doc ? { host: "browser", title: doc.title || doc.URL } : { host: "server", title: "" })
       }

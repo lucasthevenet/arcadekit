@@ -29,6 +29,6 @@ import { DevToolsVite } from "@arcadekit/devtools/node"
 export default { plugins: [DevToolsVite.plugin()] }
 ```
 
-The agent connects to `http://127.0.0.1:4784/mcp`. The server listens on your machine only. `DevToolsHeadless.layer` adds the rooms of a server, and `arcadekit-devtools` runs the server without Vite. See [Let an agent debug your game](https://arcadekit.dev/guides/agents/).
+The agent connects to `http://127.0.0.1:4784/mcp`. The server listens on your machine only. `DevToolsVite.plugin({ input: true })` lets the agent play too, through the same input as your keys. `DevToolsHeadless.layer` adds the rooms of a server, and `arcadekit-devtools` runs the server without Vite. See [Let an agent debug your game](https://arcadekit.dev/guides/agents/).
 
 `Profiler.attach(session)` measures ticks, nodes, systems, memory and traffic without a panel, for a bench or a test. `Collisions.lines` gives the outlines of the physics solvers. See [Inspector and profiling](https://arcadekit.dev/guides/profiling/).

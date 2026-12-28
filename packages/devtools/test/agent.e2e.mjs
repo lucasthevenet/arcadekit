@@ -76,6 +76,7 @@ test("an agent reads and pauses a game that Vite serves", async ({ browser, proj
   await eventually(async () => server.said(), said => said.includes(project.tools + "/mcp"), "The address of the server")
   const agent = await agentOf(project.tools)
   assert.match(await agent.refused("list_nodes"), /Open the page/)
+  assert.ok(!(await agent.tools()).includes("play"))
 
   const page = await browser.newPage()
   page.setDefaultTimeout(10_000)
@@ -112,7 +113,7 @@ test("an agent reads and pauses a game that Vite serves", async ({ browser, proj
   assert.equal((await agent.call("get_node", { game: id, match: matches[0].path, node: "Flame" })).type, "Flame")
 })
 
-test("a page without a panel is read too, and a taken port is no reason to stop", async ({ browser, project }) => {
+test("a page without a panel is read and played too, and a taken port is no reason to stop", async ({ browser, project }) => {
   const taken = createServer().listen(Number(new URL(project.tools).port), "127.0.0.1")
   await once(taken, "listening")
   const first = await project.start({ PANEL: "off" })
@@ -125,10 +126,17 @@ test("a page without a panel is read too, and a taken port is no reason to stop"
   taken.close()
   await once(taken, "close")
 
-  const second = await project.start({ PANEL: "off" })
+  const second = await project.start({ PANEL: "off", INPUT: "on" })
   await eventually(async () => second.said(), said => said.includes(project.tools + "/mcp"), "The address of the server")
   await eventually(() => page.goto(project.page), () => true, "The page")
   const agent = await agentOf(project.tools)
-  await eventually(() => agent.call("list_games"), games => games.some(it => !it.gone && it.tick > 5), "The game")
+  await eventually(() => agent.call("list_games"), games => games.some(it => !it.gone && it.tick > 60), "The game")
   assert.equal(await page.locator("iframe").count(), 0)
+
+  const { tick } = await agent.call("pause")
+  assert.deepEqual((await agent.call("list_actions")).actions.map(({ action }) => action), ["Lantern.Break", "Lantern.Oil"])
+  const oil = { hold: { "Lantern.Oil": true } }
+  const played = await agent.call("play", { steps: [oil, { ticks: 4 }, { ...oil, ticks: 3 }, {}] })
+  assert.deepEqual([played.ran, played.tick, played.paused], [9, tick + 9, true])
+  assert.equal((await agent.call("get_node", { match: "Page/Lantern/Night", node: "Flame" })).state.oil, 2)
 })

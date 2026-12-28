@@ -161,7 +161,7 @@ export function programs(keep: number) {
         const asked = params as { readonly game?: string; readonly timeout?: number }, found = find(asked.game)
         if (found instanceof ToolError) return Effect.fail(found)
         const { game, program } = found
-        const within = tool === "wait" ? (asked.timeout ?? 5000) + 5000 : tool === "step" ? longest + 5000 : 10_000
+        const within = tool === "wait" ? (asked.timeout ?? 5000) + 5000 : tool === "step" || tool === "play" ? longest + 5000 : 10_000
         return Effect.map(call(program, tool, { ...asked, game } as Json, within), answer =>
           typeof answer === "object" && answer !== null && Object.hasOwn(answer, "game") ? { ...answer, game: idOf(program, game) } : answer)
       })

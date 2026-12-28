@@ -34,9 +34,9 @@ const freePort = Effect.promise(() => new Promise<number>(resolve => {
 }))
 
 /** A server of its own, an agent, and a way to start a program that runs one room. */
-const setup = Effect.gen(function*() {
+const setup = (input = false) => Effect.gen(function*() {
   const port = yield* freePort, url = DevToolsServer.url({ port })
-  yield* Layer.build(DevToolsServer.layer({ port, keep: 1 }))
+  yield* Layer.build(DevToolsServer.layer({ port, keep: 1, input }))
   const agent = yield* Effect.promise(() => agentOf(url))
   const program = Effect.gen(function*() {
     const scope = yield* Scope.make()
@@ -57,7 +57,7 @@ const until = <A>(ask: () => Promise<A>, check: (answer: A) => boolean) => Effec
 })
 
 it.live("hands questions on to a room, and keeps its logs and its end", () => Effect.gen(function*() {
-  const { call, program, refused, tools } = yield* setup
+  const { call, program, refused, tools } = yield* setup()
   expect(yield* Effect.promise(tools)).toEqual(expect.arrayContaining(["list_games", "read_logs", "pause", "save_file"]))
   expect(yield* Effect.promise(() => refused("list_nodes"))).toContain("No game is here")
   const { end, room } = yield* program
@@ -82,7 +82,7 @@ it.live("hands questions on to a room, and keeps its logs and its end", () => Ef
 }))
 
 it.live("tells two programs with the same game apart, and forgets the oldest that closed", () => Effect.gen(function*() {
-  const { call, program, refused } = yield* setup
+  const { call, program, refused } = yield* setup()
   const ids = async () => (await call("list_games")).map(({ game }: { game: string }) => game)
   const first = yield* program
   yield* until(ids, found => found.length === 1)
@@ -116,8 +116,18 @@ it.live("is found by a program that started first, and again after it was starte
   }
 }))
 
+it.live("offers to play only when it is told to, and not at a room", () => Effect.gen(function*() {
+  const without = yield* setup(), { call, program, refused, tools } = yield* setup(true)
+  const playing = (names: readonly string[]) => names.filter(name => name === "list_actions" || name === "play")
+  expect(playing(yield* Effect.promise(without.tools))).toEqual([])
+  expect(playing(yield* Effect.promise(tools))).toEqual(["list_actions", "play"])
+  yield* program
+  yield* until(() => call("list_games"), games => games.length === 1)
+  expect(yield* Effect.promise(() => refused("play", { steps: [{}] }))).toContain("Nobody sits at this game")
+}))
+
 it.live("writes a file in a folder of its own", () => Effect.gen(function*() {
-  const { call, program } = yield* setup
+  const { call, program } = yield* setup()
   const { end, room } = yield* program
   yield* room.advance
   yield* until(() => call("list_games"), games => games.length === 1)
@@ -129,7 +139,7 @@ it.live("writes a file in a folder of its own", () => Effect.gen(function*() {
 }))
 
 it.live("is closed to a web page", () => Effect.gen(function*() {
-  const { url } = yield* setup
+  const { url } = yield* setup()
   const from = (origin: string, path: string, headers = {}) => Effect.promise(async () =>
     (await fetch(url + path, { method: path === "/mcp" ? "POST" : "GET", headers: { origin, ...headers } })).status)
   expect(yield* from("http://localhost:5173", "/mcp")).toBe(403)
