@@ -993,7 +993,7 @@ export class Tree {
           if (node.processes.length === 0) continue
           const started = timer?.now()
           for (const { run, always } of node.processes) {
-            if (always) yield* within(node, () => run)
+            if (always || node.time === this.time) yield* within(node, () => run)
             else if (!node.time.stopped) yield* within(node, () => {
               void node.time.step // Reading it makes what runs here a guess when the time is one.
               return run
@@ -1019,8 +1019,13 @@ export class Tree {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.time.stopped || node.cells[cell] !== now) return Effect.void
     touch(node)
-    const [step, guess] = this.apart(() => node.time.step), left = now.left - step
-    if (guess) mark(node, cell, true)
+    let step = 1
+    if (node.time !== this.time) {
+      const [own, guess] = this.apart(() => node.time.step)
+      if (guess) mark(node, cell, true)
+      step = own
+    }
+    const left = now.left - step
     if (left <= 0) return this.due(node, timer, now, left)
     node.cells[cell] = { ...now, left }
     return Effect.void

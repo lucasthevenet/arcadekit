@@ -240,7 +240,7 @@ const rules: readonly Sabotage[] = [
   { rule: "an animation trembles while it stands still", breaks: "holds the pose of an animation", file: "animation/Animation.ts",
     edits: [["tree.earlier && !node.time.stopped", "tree.earlier"]] },
   { rule: "a sound stops with the time of its node", breaks: "stops for its processes, and not for its presses", file: tree,
-    edits: [["if (always) yield*", "if (always && !node.time.stopped) yield*"]] },
+    edits: [["if (always || node.time", "if (always && !node.time.stopped || node.time"]] },
 
   // Members and what they do
   { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
