@@ -71,9 +71,11 @@ export function schedule(
       return Object.freeze([...needed])
     },
     execute(draft: Draft, frame: Frame) {
+      const { now, step } = frame
       for (const group of phases) {
         for (const system of group.systems) {
-          if (frame.tick % (system.spec.every ?? 1)) continue
+          const { every } = system.spec
+          if (every !== undefined && Math.floor(now / every) === Math.floor((now - step) / every)) continue
           if (system.spec.when) {
             const enabled = system.spec.when({ tick: frame.tick, dt: frame.dt })
             if (typeof enabled !== "boolean") throw new TypeError("System condition must return a boolean")

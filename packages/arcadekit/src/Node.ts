@@ -349,12 +349,13 @@ export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, 
  * ECS worlds and what moves by them. A node below that has a scale too goes by both, multiplied.
  *
  * It is asked for once, at the start of each tick, and all of the tick goes by that answer. So a press that slows time
- * counts from the next tick on. A node has one scale. Keep the numbers in states, and say here how they go together.
+ * counts from the next tick on. In the tick in which the node joins, it is asked for as soon as the node is ready. A node has
+ * one scale. Keep the numbers in states, and say here how they go together.
  *
  * At 0 no {@link process} and no timer runs, while presses, messages and signals are heard as ever. Above 1 a process still
- * runs once a tick, with a larger `Node.delta`, and what {@link every} repeats can run several times in it. {@link tick},
- * the `Clock` of Effect, cameras, sounds and particles do not follow. So a hit stop can say when it is over with the number
- * of a tick.
+ * runs once a tick, with a larger `Node.delta`. What {@link every} repeats can run several times in it, and timelines and
+ * animations do in it what they do in several ticks at full speed. {@link tick}, the `Clock` of Effect, cameras, sounds and
+ * particles do not follow. So a hit stop can say when it is over with the number of a tick.
  *
  * On a {@link box} it is the scale of the children in there, and not of the node that has the box. In a mode it is that of
  * all the mode declares. On a page, a match of a session keeps its own time.
@@ -392,7 +393,7 @@ export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, 
  * @since 1.0.0-alpha.3
  */
 export const timeScale = <R>(scale: Effect.Effect<number, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => scaled(node, scale as Run<number>)) as never
+  Effect.flatMap(Making, node => scaled(node, scale as Run<number>)) as never
 
 /** A countdown in the time of its node, which a {@link timeScale} can change. */
 export interface Timer {

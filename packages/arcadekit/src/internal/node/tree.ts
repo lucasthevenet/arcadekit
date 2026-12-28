@@ -270,8 +270,8 @@ export class Live {
   readonly timers: Clocked[] = []
   /** Its own, or that of the nearest node above that has a scale. */
   time: Time
-  /** What works out its own time, at the start of a tick. */
-  scale: Clocked | undefined
+  /** What works out its own time, at the start of a tick and once when it joins. */
+  scale: (Clocked & { readonly join: Run }) | undefined
   /** Whether its `make` asked how long a tick is. */
   asked = false
   readonly captures: Capture[] = []

@@ -71,15 +71,15 @@ export interface Player<K extends string, M extends string, L extends Layer<K>> 
 
 export interface Options<K extends string, R> {
   /**
-   * How fast a clip plays, asked for on each tick: 1 is as it was made, and at 0 it stands still. Let the steps of a walk
-   * follow the distance with this. A clip cannot play backwards.
+   * How fast a clip plays, asked for on each tick that it plays: 1 is as it was made, and at 0 it stands still. Let the steps
+   * of a walk follow the distance with this. A clip cannot play backwards.
    */
   readonly speed?: (clip: K) => number | Effect.Effect<number, never, R>
 }
 
 /**
  * Add a child that plays these clips. It goes on after the node that adds it has processed, by one tick or by as much of
- * one as `Node.timeScale` says.
+ * one as `Node.timeScale` says. When that is more than one, it plays them one after another.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
@@ -94,15 +94,19 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     /** What a page showed at the last tick. A page never goes back, so this need not be a state. */
     let before = clips.initial
     node.processes.push({ run: Effect.gen(function*() {
-      const now = before = yield* state.get, speeds = new Map<K, number>()
-      for (const { clip } of now) {
-        const own = speed(clip)
-        speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
+      before = yield* state.get
+      // What takes longer than a tick is several of them, so the clip that comes next plays in the same one.
+      for (let left = node.time.step; left > 0 && !node.freed; left--) {
+        const now = yield* state.get, speeds = new Map<K, number>()
+        for (const { clip } of now) {
+          const own = speed(clip)
+          speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
+        }
+        const next = clips.step(now, clip => speeds.get(clip)!, Math.min(1, left))
+        yield* state.set(next.state)
+        for (const mark of next.markers) yield* markers.get(mark)!.emit()
+        if (next.ended !== null) yield* ended.emit(next.ended)
       }
-      const next = clips.step(now, clip => speeds.get(clip)!, node.time.step)
-      yield* state.set(next.state)
-      for (const mark of next.markers) yield* markers.get(mark)!.emit()
-      if (next.ended !== null) yield* ended.emit(next.ended)
     }) })
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),

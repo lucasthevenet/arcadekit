@@ -154,6 +154,11 @@ const order = (key: "before" | "after", systems: readonly (string | System)[]) =
   }, self.run)
 export const before = (...systems: readonly (string | System)[]) => order("before", systems)
 export const after = (...systems: readonly (string | System)[]) => order("after", systems)
+/**
+ * Run a system every so many ticks. They are counted in the time of the node that holds the world, so under a
+ * `Node.timeScale` of 0.5 it takes twice as long. A system runs once a tick at most, however fast that time goes. Its `tick`
+ * is still the number of the tick, as it is in `when`.
+ */
 export const every = (ticks: number) => <S extends Spec>(self: System<S>): System<S> =>
   build(self.name, { ...self.spec, every: ticks }, self.run)
 export const when = (predicate: (time: Time) => boolean) => <S extends Spec>(self: System<S>): System<S> =>

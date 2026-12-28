@@ -6,7 +6,7 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import type { Kind, Live } from "../internal/node/tree.js"
+import { type Kind, type Live, Making } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
 import type { Bounds2 } from "../math/Bounds2.js"
 import type { Bounds3 } from "../math/Bounds3.js"
@@ -19,7 +19,10 @@ import type { Definition, Objects, Plan } from "./Level.js"
 
 /** How many maps a game waits for at a time. */
 const most = 4
-/** Seconds until a game asks again. An answer is lost when its load fails, or when the server stops before it is there. */
+/**
+ * Seconds until a game asks again. An answer is lost when its load fails, or when the server stops before it is there. A
+ * load does not wait for the time of a node, so these are seconds of the match.
+ */
 const patience = 10
 
 /** The sections that `stream` keeps. */
@@ -187,8 +190,9 @@ export function world<
       const given = more(id), own = Effect.isEffect(given) ? yield* given as Run<object> : given
       yield* nodes.add({ ...own, id, map })
     }))
-    yield* Node.process(Effect.gen(function*() {
-      const wanted = yield* near, tick = yield* Node.tick, wait = patience / (yield* Node.delta)
+    const { tree, processes } = yield* Making
+    processes.push({ always: true, run: Effect.gen(function*() {
+      const wanted = yield* near, { tick } = tree, wait = patience / tree.dt
       yield* nodes.free(id => !wanted.has(id))
       const here = yield* nodes.ids, before = yield* asked.get
       const waiting = before.filter(({ at }) => tick - at < wait), late = before.filter(({ id, at }) => tick - at >= wait && wanted.has(id))
@@ -199,7 +203,7 @@ export function world<
       if (next.length > 0 || waiting.length + late.length < before.length) {
         yield* asked.set([...waiting, ...late.filter(({ id }) => !next.includes(id)), ...next.map(id => ({ id, at: tick }))])
       }
-    }))
+    }) })
     return nodes.offers
   })
 

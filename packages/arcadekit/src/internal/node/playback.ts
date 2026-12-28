@@ -121,22 +121,24 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
   const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? node.time.now : null, over: false }, jsonOf(Cursor))
   const cursor = () => node.cells[cell.at] as Cursor
   const update = (change: (now: Cursor) => Cursor) => cell.update(change)
-  /** The tick in which this node has had its turn. What a handler does before that comes ahead of this tick's calls. */
-  let turn: Beat | undefined
+  /** The turn that this node has in a tick, and how much of that tick it has still to play. */
+  let turn: { readonly beat: Beat; left: number } | undefined
+  /** How much of this tick is still to come. `before` is what counts as that until the node has its turn. */
+  const ahead = (before: number) => !tree.beat ? 0 : turn?.beat === tree.beat ? turn.left : before
 
   /** How far it is from its start, or from the start of this round when it starts over. It is at the end before it is at the start. */
   const round = (time: number) => loop && time > length ? time % length || length : time
-  /** How far the calls have run. */
+  /** How far the calls have run. What a handler does before the turn of this node comes ahead of this tick's calls. */
   const reached = ({ at, since, over }: Cursor) => {
     if (since === null || over || since === node.time.now) return round(at)
-    return round(at + node.time.now - since - (tree.beat && turn !== tree.beat ? node.time.step : 0))
+    return round(at + node.time.now - since - ahead(node.time.step))
   }
   /** Where it is for whoever looks. While a page is drawn, the display is on its way from the last tick to this one. */
   const seen = ({ at, since, over }: Cursor) => {
     if (since === null) return round(at)
     const { now, step } = node.time, behind = (1 - tree.alpha) * step
     if (over) return Math.min(length, since === now ? Math.max(0, at - behind) : at)
-    const time = Math.max(at, at + now - since - behind)
+    const time = Math.max(at, at + now - since - behind - ahead(0))
     return loop ? time % length : Math.min(length, time)
   }
   /** What stands after one time and up to another, in the order in which it ends. A stretch runs once, as far as it has come. */
@@ -165,21 +167,29 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     return length === 0 ? end(0, null, first) : arrive(first, false)
   })
 
-  node.processes.push({ run: Effect.suspend(() => {
-    turn = tree.beat
-    recall(node, cell.at)
-    const { at, since, over } = cursor(), { now, step } = node.time
-    if (since === null || over || since === now) return Effect.void
-    const to = at + now - since, from = to - step
+  /** Whether it plays in this tick. What starts or is sent elsewhere goes on with the next one. */
+  const plays = ({ since, over }: Cursor) => since !== null && !over && since !== node.time.now
+  /** Play a tick, or the part of one that is left. What takes longer is several of them, so a call can stop it on its way. */
+  const piece = (turn: { left: number }): Run => {
+    const { at, since } = cursor(), { now } = node.time, by = Math.min(1, turn.left), whole = at + now - since!
+    turn.left -= by
+    const to = whole - turn.left, from = to - by
     if (!loop) {
       // Somebody sought its end, where the calls stay silent.
       if (from >= length) return end(length, null, [])
-      return to >= length ? end(to, now, between(from, to)) : arrive(between(from, to), false)
+      return to >= length ? end(whole, now, between(from, to)) : arrive(between(from, to), false)
     }
     // It is at the end of a round before it is at the start of the next one.
     const due: Run<unknown>[] = []
     for (let start = Math.floor(from / length) * length; start <= to; start += length) due.push(...between(from - start, to - start))
     return arrive(due, false)
+  }
+  node.processes.push({ run: Effect.suspend(() => {
+    const own = turn = { beat: tree.beat!, left: node.time.step }
+    recall(node, cell.at)
+    return Effect.whileLoop({
+      while: () => own.left > 0 && !node.freed && plays(cursor()), body: () => piece(own), step: () => {}
+    })
   }) })
 
   const sample = ({ initial, segments }: Track, time: number) => {

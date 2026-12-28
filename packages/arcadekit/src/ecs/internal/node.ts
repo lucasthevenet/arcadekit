@@ -83,8 +83,8 @@ export function hold<V, W>(
           [action, tree.hears(node, player, action) ? beat.level(player, action) : 0]))
         return { slot, player: player as Id, input: own }
       })
-      const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: node.time.step * tree.dt, seats, timer: beat.timer,
+      const { now, step } = node.time, dice = tree.dice, frame: Frame = {
+        services, tick: tree.tick, dt: step * tree.dt, now, step, seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),

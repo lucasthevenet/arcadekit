@@ -51,6 +51,9 @@ export interface Frame {
   readonly services: Context.Context<never>
   readonly tick: number
   readonly dt: number
+  /** How many ticks have gone by for that node, and how many of them this tick is. */
+  readonly now: number
+  readonly step: number
   readonly random: Random
   /** One entry per player in slot order, with the routed number of each action part, by its id. */
   readonly seats: readonly {

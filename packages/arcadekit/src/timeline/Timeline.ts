@@ -81,7 +81,7 @@ export const call = <R>(effect: Effect.Effect<unknown, never, R>, options: { rea
 
 /**
  * Run an effect on every tick of a stretch of time, with how much of it has passed. That is more than 0 at the first tick
- * and 1 at the last.
+ * and 1 at the last. A tick that a `Node.timeScale` makes longer counts as several.
  *
  * @category Parts
  * @since 1.0.0-alpha.3
@@ -154,8 +154,9 @@ export interface Options<K extends string, R> {
 }
 
 /**
- * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started, and slower or faster
- * under a `Node.timeScale`. Each call still runs once, and each `during` still comes to 1.
+ * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started. Under a
+ * `Node.timeScale` below 1 it goes on by a part of one, and each `during` still comes to 1. Above 1 it plays several ticks
+ * one after another in the same one, as it does at full speed. A call that pauses it, or sends it elsewhere, ends that.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
