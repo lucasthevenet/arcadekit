@@ -34,6 +34,17 @@ const DepotView = Browser.node(Depot, (h, { sent }) =>
 class Kiosk extends Node.Service<Kiosk>()("Kiosk", { make: () => Node.process(Effect.void) }) {}
 const KioskView = Browser.node(Kiosk, h => h.p("Kiosk"))
 
+class Lamp extends Node.Service<Lamp>()("Lamp", { make: Effect.map(Node.state(false), lit => ({ lit: lit.get })) }) {}
+/** A page with as many nodes as a real game has. */
+class Street extends Node.Service<Street>()("Street", {
+  make: Effect.gen(function*() {
+    for (let i = 0; i < 100; i++) yield* Lamp.add("Lamp" + i)
+    yield* Node.process(Effect.void)
+    return {}
+  })
+}) {}
+const StreetView = Browser.node(Street, h => h.p("Street"))
+
 const memory = Layer.provide(Input.layerStore({ key: "probe" }), KeyValueStore.layerMemory)
 
 const mount = Effect.acquireRelease(
@@ -147,6 +158,30 @@ it.live("resumes the game that it paused when it minimizes, and not one that ano
     yield* panel.open
     click("#pause")
     expect(handle.clock.paused).toBe(false)
+  }).pipe(Effect.scoped, Effect.provide([memory, DevTools.layer({ open: true })])))
+
+it.live("moves to another tick of a page with many nodes without holding the browser up", () =>
+  Effect.gen(function*() {
+    const handle = yield* Browser.attach(StreetView, yield* mount)
+    for (let i = 0; i < 5; i++) yield* handle.tick
+    click("#pause")
+    const slider = panelOf().querySelector<HTMLInputElement>("#cursor")!
+    const moves: readonly (readonly [tick: number, move: () => void])[] = [
+      [5, () => click("#previous")],
+      [6, () => click("#next")],
+      [3, () => {
+        slider.value = "3"
+        slider.dispatchEvent(new Event("input"))
+      }]
+    ]
+    for (const [tick, move] of moves) {
+      const start = performance.now()
+      move()
+      // The page draws the tick in a task of its own, which this one waits behind.
+      yield* Effect.sleep(20)
+      expect(performance.now() - start).toBeLessThan(1000)
+      expect(text("tick")).toBe("Tick " + tick)
+    }
   }).pipe(Effect.scoped, Effect.provide([memory, DevTools.layer({ open: true })])))
 
 it.live("remembers that it was opened until there is a game", () =>

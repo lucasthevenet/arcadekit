@@ -8,6 +8,7 @@
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Equal from "effect/Equal"
 import * as Fiber from "effect/Fiber"
 import * as Scheduler from "effect/Scheduler"
 import type * as Scope from "effect/Scope"
@@ -272,13 +273,15 @@ export function page<E = never, R = never>(
         const shown = match.shown(past?.get(path))
         if (shown) sources.set(path, shown)
       }
-      return {
+      // Views compare their props. Two frames of one tick would compare the whole tree, which refers to itself, and that
+      // can take longer than anyone waits.
+      return Equal.byReferenceUnsafe<Drawn>({
         sources, past, holding,
         inert(source, id) {
           const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
           return modal !== undefined && node !== undefined && !inside(node, modal)
         }
-      }
+      })
     },
     watch: timer => join(watchers, timer),
     close: Effect.suspend(() => {
