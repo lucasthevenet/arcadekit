@@ -317,10 +317,10 @@ test("pick between the games that run under one panel", async ({ browser }) => {
   const { page, ui, click, tick, advance, dispose } = await setup(browser, "several")
   const picker = ui.locator("#session"), content = ui.locator("#content")
   const ticks = () => page.evaluate(() => game.ticks())
-  // A page goes by the class of its root node, and `Browser.game` calls that one `Page`.
+  // A page that `Browser.game` made goes by the name of its game. With several games, each option names its game too.
   const games = () => picker.locator("optgroup").evaluateAll(groups =>
     groups.map(({ label, children }) => [label, children[0].textContent, children.length]))
-  assert.deepEqual(await games(), [["Page", "Page", 2], ["Page 2", "Page", 2], ["Couriers", "Session", 1]])
+  assert.deepEqual(await games(), [["Rink", "Rink · Page", 2], ["Rink 2", "Rink 2 · Page", 2], ["Couriers", "Couriers · Session", 1]])
   await advance(0)
   await advance(50)
   await tick(4)
@@ -348,7 +348,7 @@ test("pick between the games that run under one panel", async ({ browser }) => {
   // The game on show ends, and the one that came after it takes its place.
   await picker.selectOption({ index: 2 })
   await page.evaluate(() => game.close(1))
-  assert.deepEqual((await games()).map(([name]) => name), ["Page", "Couriers"])
+  assert.deepEqual((await games()).map(([name]) => name), ["Rink", "Couriers"])
   assert.equal(await picker.evaluate(select => select.selectedOptions[0].parentElement.label), "Couriers")
   await page.evaluate(() => game.close(0))
   await picker.waitFor({ state: "hidden" })

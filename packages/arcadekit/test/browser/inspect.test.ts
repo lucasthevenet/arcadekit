@@ -62,8 +62,10 @@ const picker = () => panelOf().querySelector<HTMLSelectElement>("#session")!
 const groups = () => [...picker().querySelectorAll("optgroup")]
 /** Each game in the picker, with its parts. */
 const listed = () => groups().map(group => [group.label, [...group.children].map(part => part.textContent)])
+/** Pick a part of a game. With more than one game, an option names its game, so a closed picker still says which. */
 const choose = (game: string, part: string) => {
-  const option = [...groups().find(group => group.label === game)!.children].find(it => it.textContent === part)
+  const option = [...groups().find(group => group.label === game)!.children]
+    .find(it => it.textContent === part || it.textContent === game + " · " + part)
   picker().selectedIndex = [...picker().options].indexOf(option as HTMLOptionElement)
   picker().dispatchEvent(new Event("change"))
 }
@@ -160,7 +162,7 @@ it.live("lists the parts of every game, and shows the picked one with the ticks 
     const depot = yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
     const kiosk = yield* Browser.attach(KioskView, yield* mount)
     const [route] = depot.page.sessions.keys()
-    expect(listed()).toEqual([["Depot", ["Page", route]], ["Kiosk", ["Page"]]])
+    expect(listed()).toEqual([["Depot", ["Depot · Page", "Depot · " + route]], ["Kiosk", ["Kiosk · Page"]]])
     expect(text("content")).toContain("Depot")
     for (let i = 0; i < 3; i++) yield* kiosk.tick
     click("#world")
@@ -210,7 +212,7 @@ it.live("lists a session that a test steps beside a page", () =>
     const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
     yield* panel.watch(session)
     expect(picker().hidden).toBe(false)
-    expect(listed()).toEqual([["Kiosk", ["Page"]], ["Couriers", ["Session"]]])
+    expect(listed()).toEqual([["Kiosk", ["Kiosk · Page"]], ["Couriers", ["Couriers · Session"]]])
     yield* session.tick()
     choose("Couriers", "Session")
     expect(text("content")).toContain("Couriers")

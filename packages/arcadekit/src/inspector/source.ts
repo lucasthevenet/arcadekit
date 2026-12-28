@@ -9,7 +9,7 @@ export type { Host, Simulation, Source }
 export const hostOf = (source: Source): Host | undefined => "page" in source ? source : undefined
 
 /** What to call a game: the class of the root node of a page, or the name of the program that a bare session runs. */
-export const nameOf = (source: Source): string => "page" in source ? source.page.root.kind.key : source.program.name
+export const nameOf = (source: Source): string => "page" in source ? source.name ?? source.page.root.kind.key : source.program.name
 
 /** The sessions this machine runs, by the path of the node that holds each. A bare session is at the empty path. */
 export function sessionsOf(source: Source): ReadonlyMap<string, Simulation> {

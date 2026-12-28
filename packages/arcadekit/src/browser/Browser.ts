@@ -242,15 +242,21 @@ export function game(
         return { match: played }
       })
     }) {}
-    return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
+    return named(drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) }), game.name)
   }
   class Page extends Node.Service<Page>()("Page", { make: Effect.map(match, match => ({ match })) }) {}
-  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
+  return named(node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label }))), game.name)
 }
+
+/** A page that is one game goes by the name of the game in a development tool, and not by the class of its root. */
+const named = <V extends object>(view: V, name: string): V => Object.freeze({ ...view, name })
 
 interface Watching<out R> extends Root<R>, Surfaced<unknown, R> {}
 /** The view of a node that can be a whole page. */
-export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
+export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {
+  /** What a development tool calls the page. Without one, it goes by the class of its root node. */
+  readonly name?: string
+}
 /**
  * What the program provides for a page: the services its nodes and its views ask for, and the actions that they and its matches
  * listen to. An action that no `Input.layer` has is left over by name.
@@ -516,7 +522,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       }
     }
     const sources = yield* Sources
-    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock })), leave => Effect.sync(leave))
+    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock, ...(view.name !== undefined && { name: view.name }) })), leave => Effect.sync(leave))
     return {
       page,
       read: page.read,

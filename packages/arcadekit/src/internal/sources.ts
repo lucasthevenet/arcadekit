@@ -46,6 +46,8 @@ export interface Page {
 export interface Host {
   readonly page: Page
   readonly clock: Clock
+  /** What a tool calls the page, when it is not the class of its root node. */
+  readonly name?: string
 }
 
 /**

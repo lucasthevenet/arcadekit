@@ -47,7 +47,9 @@ export function picker(doc: Document, games: ReadonlySet<Game>, pick: (part: Par
           group.label = game.name
           for (const path of paths) {
             const option = doc.createElement("option")
-            option.textContent = path || (hostOf(game.source) ? "Page" : "Session")
+            const part = path || (hostOf(game.source) ? "Page" : "Session")
+            // A closed picker shows only the option, so it names the game as soon as there is more than one.
+            option.textContent = groups.length > 1 ? game.name + " · " + part : part
             group.append(option)
           }
           return group

@@ -58,7 +58,7 @@ Such a session has no display frames and no clock of its own, so the transport o
 
 ## Several games and several tools
 
-The panel lists every game that runs under its layer: each page, and each session that you give to `inspector.watch`. The picker groups the parts by game. A page goes by the class of its root node, and a session by the name of its program. When two games share a name, the later one gets a number, such as `Depot 2`.
+The panel lists every game that runs under its layer: each page, and each session that you give to `inspector.watch`. The picker groups the parts by game. A page goes by the class of its root node, a page that `Browser.game` made by the name of its game, and a session by the name of its program. When two games share a name, the later one gets a number, such as `Depot 2`. With more than one game, each part in the picker names its game, such as `Depot · Page`, so the closed picker still says which game you read.
 
 Pick a part of another game to switch the timeline, the tabs, and the exports to that game. The panel keeps the last ticks of every game, so you also see those that ran before you picked it. Each game counts its own ticks and has its own timeline. The tab stays the same. If you paused the game that you leave, it resumes.
 
