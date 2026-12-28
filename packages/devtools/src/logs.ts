@@ -50,6 +50,8 @@ const limit = 1000
 export function logs() {
   let rows: Row[] = []
   let next = 0
+  /** Counts the changes, for who sends the rows elsewhere. */
+  let changes = 0
   const places = new WeakMap<object, Place>()
   const placeOf = ({ from }: Row) => from && places.get(from.home)
 
@@ -57,30 +59,41 @@ export function logs() {
     const from = Inspect.originOf(options.fiber.context)
     if (from?.again) return
     const { annotations, cause, message } = Logger.formatStructured.log(options)
+    add({
+      level: options.logLevel, message, cause, annotations,
+      node: from && { id: from.id, path: from.path, type: from.type }
+    }, from)
+  })
+
+  function add(entry: Omit<Row["entry"], "id" | "time">, from?: Inspect.Origin) {
+    changes++
     rows.push({
-      entry: {
-        id: next++, time: Date.now(), level: options.logLevel, message, cause, annotations,
-        node: from && { id: from.id, path: from.path, type: from.type }
-      },
-      from,
-      tick: from && places.get(from.home)?.tick(from.tick)
+      entry: { ...entry, id: next++, time: Date.now() }, from, tick: from && places.get(from.home)?.tick(from.tick)
     })
     if (rows.length > limit) rows.shift()
-  })
+  }
 
   return {
     logger,
+    get changes() { return changes },
+    /** Add an error that nobody caught, which no logger hears. */
+    uncaught(message: string, cause: string | undefined) {
+      add({ level: "Error", message, cause, annotations: {}, node: undefined })
+    },
     /** Say which game a page or a session is of. What it logged until now is of that game too. */
     claim(home: object, place: Place) {
+      changes++
       places.set(home, place)
       for (const row of rows) if (row.from?.home === home) row.tick ??= place.tick(row.from.tick)
     },
     /** A rollback runs a session again from this tick on, by its own count, so it logs all of that anew. */
     rewind(home: object, tick: number) {
+      changes++
       rows = rows.filter(({ from }) => from?.home !== home || from.tick < tick)
     },
     /** Forget what one game logged. */
     clear(game: Place["game"]) {
+      changes++
       rows = rows.filter(row => placeOf(row)?.game !== game)
     },
     /** The entries of every game, or of one, oldest first. */

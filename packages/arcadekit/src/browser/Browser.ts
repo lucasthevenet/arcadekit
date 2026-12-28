@@ -25,7 +25,7 @@ import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type 
 import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
-import { overheard, Sources } from "../internal/sources.js"
+import { overheard, registered } from "../internal/sources.js"
 import { join, type Watchers } from "../internal/watchers.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
@@ -521,8 +521,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         return join(watchers, listener)
       }
     }
-    const sources = yield* Sources
-    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock }, view.name)), leave => Effect.sync(leave))
+    yield* registered({ page, clock }, view.name)
     return {
       page,
       read: page.read,

@@ -3,10 +3,12 @@
  *
  * It is made once and has no user interface, so everything that shows or reads the games agrees on them.
  */
+import * as Cause from "effect/Cause"
+import * as Exit from "effect/Exit"
 import type { Inspect } from "arcadekit/inspect"
 import { type Cursor, cursorOf } from "./cursor.js"
 import { type Log, logs } from "./logs.js"
-import { nameOf, type Source } from "./source.js"
+import { nameOf, sessionsOf, type Simulation, type Source, tickOf } from "./source.js"
 import { sizeOf, track, type Tracked, type TrackOptions } from "./tracking.js"
 
 /** What is kept of a game that the tools can read. */
@@ -25,12 +27,25 @@ export interface Game {
   readonly name: string
   /** What is kept of it, or why the tools failed on it. */
   kept: Kept | { readonly broken: string }
+  /** How it ended, once it has. What is kept of it stays to be read. */
+  over?: Over
 }
+
+export interface Over {
+  readonly tick: number
+  /** What broke it. A game that was closed has none. */
+  readonly cause: string | undefined
+  /** The sessions that it had. */
+  readonly sessions: ReadonlyMap<string, Simulation>
+}
+
+/** How many games are kept after they ended. Each still holds its window of ticks. */
+const ended = 3
 
 /** Hears which games there are. */
 export interface Listener {
   readonly came: (game: Game) => void
-  /** A game is over. The rest are those that came after it, then those before. What is kept of it goes after this. */
+  /** A game is over. The rest are those that came after it, then those before. It is let go of after this. */
   readonly left: (game: Game, rest: readonly Game[]) => void
 }
 
@@ -42,12 +57,27 @@ function distinct(name: string, games: ReadonlySet<Game>): string {
   return found
 }
 
+/** Read before the game is let go of. A source that cannot be read ended all the same. */
+function ending(source: Source, exit: Exit.Exit<unknown, unknown>): Over {
+  const cause = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) ? Cause.pretty(exit.cause) : undefined
+  try {
+    return { cause, tick: tickOf(source), sessions: sessionsOf(source) }
+  } catch {
+    return { cause, tick: 0, sessions: new Map() }
+  }
+}
+
+export type Games = ReturnType<typeof games>
+
 export function games(options: TrackOptions, { came, left }: Listener) {
   sizeOf(options)
   /** In the order in which they came. */
   const all = new Set<Game>()
+  /** The last ones that ended, oldest first. */
+  let over: Game[] = []
   const heard = logs()
   let stopped = false
+  let changes = 0
 
   function keep(game: Game): Kept {
     const tracked = track(game.source, {
@@ -92,11 +122,17 @@ export function games(options: TrackOptions, { came, left }: Listener) {
         fail(game, cause)
       }
       all.add(game)
+      // It takes the name of one that ended, so that one can no longer be asked for.
+      over = over.filter(({ name }) => name !== game.name)
+      changes++
       came(game)
-      return () => {
+      return exit => {
         if (!all.has(game)) return
         const order = [...all], index = order.indexOf(game)
         all.delete(game)
+        game.over = ending(source, exit)
+        over = [...over, game].slice(-ended)
+        changes++
         left(game, [...order.slice(index + 1), ...order.slice(0, index)])
         close(game)
       }
@@ -105,6 +141,11 @@ export function games(options: TrackOptions, { came, left }: Listener) {
 
   return {
     all: all as ReadonlySet<Game>,
+    /** The last games that ended, oldest first. */
+    get over(): readonly Game[] { return over },
+    /** Counts how often a game came or went, and how often the logs changed. */
+    get changes() { return { games: changes, logs: heard.changes } },
+    uncaught: heard.uncaught,
     sources,
     fail,
     /** What every game logged, the ones that are over too. */
@@ -113,6 +154,7 @@ export function games(options: TrackOptions, { came, left }: Listener) {
       stopped = true
       for (const game of all) close(game)
       all.clear()
+      over = []
     }
   }
 }

@@ -2,7 +2,7 @@
  * What the tools keep of every running game: the names, the logs and the tick they look at. No panel is needed for any
  * of it. What the panel shows of it is checked in `packages/devtools/test/browser/inspect.test.ts`.
  */
-import { Effect, Redacted } from "effect"
+import { Effect, Exit, Redacted } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Inspect } from "arcadekit/inspect"
@@ -111,7 +111,7 @@ describe("the logs of the games", () => {
     all.sources.register(second, "A")
     yield* first.tick()
     yield* second.tick()
-    leave()
+    leave(Exit.void)
     expect(left).toEqual(["A > A 2"])
     const names = () => all.logs().map(({ game }) => game)
     expect(names()).toEqual(["A", "A 2", "A", "A 2"])
@@ -164,9 +164,9 @@ describe("the cursor of a game", () => {
     const { cursor } = only(all)
     for (let i = 0; i < 3; i++) yield* session.tick()
     expect(cursor).toMatchObject({ held: undefined, paused: false })
-    cursor.step(-1)
+    cursor.step("panel", -1)
     expect(cursor).toMatchObject({ held: 2, paused: true })
-    expect(cursor.hold(9)).toBe(false)
+    expect(cursor.hold("panel", 9)).toBe(false)
     expect(cursor.held).toBe(2)
     // The window leaves tick 2 behind, and the oldest one it has takes over.
     for (let i = 0; i < 2; i++) yield* session.tick()

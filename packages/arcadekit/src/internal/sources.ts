@@ -6,8 +6,10 @@
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Exit from "effect/Exit"
 import type * as Logger from "effect/Logger"
 import { CurrentLoggers } from "effect/References"
+import type * as Scope from "effect/Scope"
 import type { Clock } from "../browser/Browser.js"
 import type { Recording } from "../replay/recording.js"
 import type { Program } from "./kernel/program.js"
@@ -66,13 +68,41 @@ export type Source = Simulation | Host
  */
 export interface Sources {
   /** The name is what a tool calls the game, when that is not the class of the root node or the name of the program. */
-  readonly register: (source: Source, name?: string) => () => void
+  readonly register: (source: Source, name?: string) => Leave
   /** Hears what the games log, beside the loggers that the program has. */
-  readonly logger?: Logger.Logger<unknown, void>
+  readonly logger?: Logger.Logger<unknown, void> | undefined
 }
+
+/** The game is over, and this is how it ended: an interruption when it was closed, or what broke it. */
+export type Leave = (exit: Exit.Exit<unknown, unknown>) => void
+
+/** The sources of a program are found here, because a bundler may load this module twice. */
+const installed: unique symbol = Symbol.for("arcadekit/Inspect/Sources")
+const slot = globalThis as { [installed]?: Sources | undefined }
+
 export const Sources: Context.Reference<Sources> = Context.Reference<Sources>("arcadekit/Inspect/Sources", {
-  defaultValue: () => ({ register: () => () => {} })
+  defaultValue: () => ({
+    register: (source, name) => slot[installed]?.register(source, name) ?? (() => {}),
+    get logger() { return slot[installed]?.logger }
+  })
 })
+
+/**
+ * Give these sources to every game of the program that is not provided with others, for a tool that a development server
+ * loads beside a program that does not know of it. It returns a function that takes them back.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.3
+ */
+export function install(sources: Sources): () => void {
+  slot[installed] = sources
+  return () => { if (slot[installed] === sources) slot[installed] = undefined }
+}
+
+/** Tell the tools of a game until the scope closes. */
+export const registered = (source: Source, name?: string): Effect.Effect<void, never, Scope.Scope> =>
+  Effect.flatMap(Sources, sources => Effect.asVoid(Effect.acquireRelease(
+    Effect.sync(() => sources.register(source, name)), (leave, exit) => Effect.sync(() => leave(exit)))))
 
 /** Let the tools hear what is logged in here, by the nodes of a game that is opened in it too. */
 export const overheard = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>

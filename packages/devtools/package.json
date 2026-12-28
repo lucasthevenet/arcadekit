@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/devtools",
   "version": "1.0.0-alpha.2",
-  "description": "Inspector panel, profiler and collision lines for Arcadekit games",
+  "description": "Inspector panel, profiler and MCP server for Arcadekit games",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -14,10 +14,17 @@
   },
   "sideEffects": false,
   "files": ["dist"],
+  "bin": {
+    "arcadekit-devtools": "./dist/node/bin.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "import": "./dist/node/index.js"
     }
   },
   "scripts": {
@@ -25,10 +32,17 @@
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
+    "@effect/platform-node": "^4.2.1",
     "arcadekit": "1.0.0-alpha.2",
     "effect": "^4.2.1"
   },
+  "peerDependenciesMeta": {
+    "@effect/platform-node": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@effect/platform-node": "4.2.1",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@fontsource/jersey-10": "5.3.1",

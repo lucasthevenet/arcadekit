@@ -17,7 +17,7 @@ import { room as roomFormat } from "../internal/formats.js"
 import { type Closed, compiledOf, type Game, type Placement, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { declare } from "../internal/kernel/session.js"
 import { type Greeting, receiveGreeting } from "../internal/kernel/wire.js"
-import { overheard, Sources } from "../internal/sources.js"
+import { overheard, registered } from "../internal/sources.js"
 import type { Info } from "../Player.js"
 import type * as Policy from "../Policy.js"
 import type { Recording } from "../replay/recording.js"
@@ -266,8 +266,7 @@ export function open<S extends Shape, GR, E = never, R = never>(
       }
     )
     yield* Effect.addFinalizer(() => host.close)
-    const sources = yield* Sources
-    yield* Effect.acquireRelease(Effect.sync(() => sources.register(host.session, name)), leave => Effect.sync(leave))
+    yield* registered(host.session, name)
     return roomOf<E, R, S>(name, host, shows?.view ?? { name: game.name, version }, shows !== undefined)
   })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }

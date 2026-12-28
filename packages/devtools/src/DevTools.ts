@@ -3,8 +3,8 @@
  * tick carried, a scrubbable window of commits, the profile, the collision lines, and the checkpoints and recordings it
  * can export. A page keeps no past, so only its sessions go back.
  *
- * Nothing is sent anywhere and no server is needed. It watches through the probe of a session, so a game
- * nobody inspects pays nothing.
+ * An agent can read and pause the same games, through a local `DevToolsServer` or in a browser with WebMCP. Without
+ * either, nothing leaves the page. It watches through the probe of a session, so a game nobody inspects pays nothing.
  */
 import * as Context from "effect/Context"
 import * as Data from "effect/Data"
@@ -16,7 +16,9 @@ import type { Replay } from "arcadekit/replay"
 import type * as Collisions from "./Collisions.js"
 import type * as Profiler from "./Profiler.js"
 import { dock } from "./dock.js"
-import { type Game, games } from "./games.js"
+import { attach as attachLayer, claimed } from "./attached.js"
+import type { Game } from "./games.js"
+import { type AgentOptions, hub } from "./hub.js"
 import type { Log } from "./logs.js"
 import { notice } from "./notice.js"
 import { type Panel, panel } from "./overlay.js"
@@ -26,7 +28,7 @@ import type { Tab } from "./views.js"
 
 export type { Log, Source }
 
-export interface Options {
+export interface Options extends AgentOptions {
   /** Start expanded. Defaults to the corner launcher. */
   readonly open?: boolean
   readonly tab?: Tab | "profile"
@@ -106,10 +108,10 @@ export interface Service {
  */
 export class DevTools extends Context.Service<DevTools, Service>()("@arcadekit/devtools/DevTools") {}
 
-function attach(options: Options) {
+function start(options: Options) {
   const doc = options.document ?? globalThis.document
   if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
-  const { all, fail, logs, sources, stop } = games(options, {
+  const { games: { all, fail, logs, sources, stop }, reach } = hub(options, {
     came(game) {
       if (view) parts.show(selected, view.at)
       else select(game)
@@ -118,7 +120,7 @@ function attach(options: Options) {
       if (game === selected) follow(rest)
       else parts.show(selected, view?.at ?? "")
     }
-  })
+  }, doc)
   const frame = dock(doc, options)
   const parts = picker(frame.doc, all, ({ game, at }) => {
     if (game === selected && view) view.look(at)
@@ -180,12 +182,12 @@ function attach(options: Options) {
     profile: read(it => it.report()),
     logs: Effect.sync(logs),
     watch: source => Effect.asVoid(
-      Effect.acquireRelease(Effect.sync(() => sources.register(source)), leave => Effect.sync(leave)))
+      Effect.acquireRelease(Effect.sync(() => sources.register(source)), (leave, exit) => Effect.sync(() => leave(exit))))
   }
 
   select(undefined)
   return {
-    service, sources,
+    service, sources, reach,
     stop() {
       stopped = true
       leave()
@@ -229,11 +231,22 @@ function attach(options: Options) {
  * @category DevTools
  * @since 1.0.0-alpha.3
  */
-export const layer = (options: Options = {}): Layer.Layer<DevTools, Unavailable> =>
-  Layer.effectContext(Effect.map(
-    Effect.acquireRelease(
-      Effect.try({ try: () => attach(options), catch: cause => new Unavailable({ cause }) }),
-      ({ stop }) => Effect.sync(stop)
-    ),
-    ({ service, sources }) => Context.make(DevTools, service).pipe(Context.add(Inspect.Sources, sources))
-  ))
+export const layer = (options: Options = {}): Layer.Layer<DevTools, Unavailable> => Layer.effectContext(Effect.gen(function*() {
+  yield* claimed
+  const { reach, service, sources } = yield* Effect.acquireRelease(
+    Effect.try({ try: () => start(options), catch: cause => new Unavailable({ cause }) }),
+    ({ stop }) => Effect.sync(stop)
+  )
+  yield* reach
+  return Context.make(DevTools, service).pipe(Context.add(Inspect.Sources, sources))
+}))
+
+/**
+ * Open the panel for every game of the page that is given no tools of its own, for as long as the page lives. The Vite
+ * plugin calls it in a module of its own, so the program does not have to know. A `DevTools.layer` that is built later
+ * takes its place.
+ *
+ * @category DevTools
+ * @since 1.0.0-alpha.3
+ */
+export const attach = (options?: Options): void => attachLayer(layer(options))
