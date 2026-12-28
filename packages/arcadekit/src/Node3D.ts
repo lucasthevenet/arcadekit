@@ -84,7 +84,7 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> =>
  * class Train extends Node.Service<Train>()("Train", {
  *   make: Effect.gen(function*() {
  *     const distance = yield* Node.state(0)
- *     yield* Node.process(distance.update(n => n + 0.1))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => distance.update(n => n + 6 * dt)))
  *     return { distance: distance.get }
  *   })
  * }) {}

@@ -29,7 +29,10 @@ type Axes<G> = { [K in keyof G]: G[K] extends Action<string, Axis | Vector> ? K 
  * export class HeroCamera extends Node.Service<HeroCamera>()("HeroCamera", {
  *   make: Effect.gen(function*() {
  *     const yaw = yield* Node.state(0)
- *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Look }) => yaw.update(yaw => yaw + Look / 20)))
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Look } = yield* Input.read(Pad), dt = yield* Node.delta
+ *       yield* yaw.update(yaw => yaw + 3 * Look * dt)
+ *     }))
  *     yield* Input.map(Pad, ({ Move }) => Effect.map(yaw.get, yaw => ({ Move: Vec2.rotate(Move, yaw) })))
  *     return { yaw: yaw.get }
  *   })

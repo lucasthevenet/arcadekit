@@ -48,8 +48,8 @@ export interface Controls<Need, By> {
  *   make: Effect.gen(function*() {
  *     const heading = yield* Node.state(0)
  *     yield* Node.process(Effect.gen(function*() {
- *       const { Steer } = yield* Input.read(Drive)
- *       yield* heading.update(angle => angle + Steer * 0.05)
+ *       const { Steer } = yield* Input.read(Drive), dt = yield* Node.delta
+ *       yield* heading.update(angle => angle + 3 * Steer * dt)
  *     }))
  *     return { heading: heading.get }
  *   })
@@ -160,7 +160,10 @@ export type Driven<G> = {
  *     const { slot } = yield* Player.Me
  *     const x = yield* Node.state(slot * 20)
  *     yield* Bot.add("Bot")
- *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Steer }) => x.update(x => x + Steer)))
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Steer } = yield* Input.read(Pad), dt = yield* Node.delta
+ *       yield* x.update(x => x + 60 * Steer * dt)
+ *     }))
  *     return { x: x.get }
  *   })
  * })

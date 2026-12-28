@@ -31,8 +31,8 @@ class Skater extends Node.Service<Skater>()("Skater", {
     const x = yield* Node.state(160)
     const finished = yield* Node.signal()
     yield* Node.process(Effect.gen(function*() {
-      const { Steer } = yield* Input.read(Pad)
-      const before = yield* x.get, now = Math.min(before + Steer * 2, 300)
+      const { Steer } = yield* Input.read(Pad), dt = yield* Node.delta
+      const before = yield* x.get, now = Math.min(before + Steer * 120 * dt, 300)
       yield* x.set(now)
       if (now === 300 && before < 300) yield* finished.emit()
     }))
@@ -55,13 +55,14 @@ const player = Player.Id.make("0")
 const glide = Effect.gen(function*() {
   const story = yield* Story.simulate(RinkGame, { roster: [player] })
   story.hold(player, Pad.Steer, 1)
-  story.tick()
+  // The skater joins in the first tick and moves from the second.
+  story.tick(2)
   return story.read(rink => Effect.flatMap(rink.skaters, ([skater]) => skater!.x))
 })
 console.log(Effect.runSync(glide)) // 162
 ```
 
-- `make` runs once, when a node joins the tree. It declares state, children and handlers. `Node.process` runs every tick, and `Node.connect` when something happens.
+- `make` runs once, when a node joins the tree. It declares state, children and handlers. `Node.process` runs every tick, and `Node.connect` when something happens. `Node.delta` is the length of a tick in seconds.
 - What `make` returns is what other nodes may use. A node finds one above it with `yield* Rink`. A game that lacks a node somebody asks for does not compile.
 - `Player.each` keeps a node for each player. In it, and in every node below it, `Input` means the controls of that player.
 - Signals go up and calls go down, so a node never imports its parent.

@@ -457,7 +457,8 @@ export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Eff
  *     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
  *       yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
  *       yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
- *       yield* Node.process(heat.update(n => n * 0.95))
+ *       // A twentieth of the heat is left after a second.
+ *       yield* Node.process(Effect.flatMap(Node.delta, dt => heat.update(n => n * 0.05 ** dt)))
  *     }))
  *   })
  * }) {}
@@ -892,7 +893,7 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * class Car extends Node.Service<Car>()("Car", {
  *   make: Effect.gen(function*() {
  *     const speed = yield* Node.state(0)
- *     yield* Node.process(speed.update(n => n + 1))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => speed.update(n => n + 60 * dt)))
  *     return { speed: speed.get }
  *   })
  * }) {}

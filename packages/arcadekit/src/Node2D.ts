@@ -94,7 +94,7 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.
  * class Clock extends Node.Service<Clock>()("Clock", {
  *   make: Effect.gen(function*() {
  *     const seconds = yield* Node.state(0)
- *     yield* Node.process(seconds.update(n => n + 1 / 60))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => seconds.update(n => n + dt)))
  *     return { seconds: seconds.get }
  *   })
  * }) {}

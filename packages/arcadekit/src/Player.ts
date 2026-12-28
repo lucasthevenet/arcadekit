@@ -145,7 +145,10 @@ export interface EachOptions<in Shape, R = never> {
  *   make: Effect.gen(function*() {
  *     const { slot } = yield* Player.Me
  *     const x = yield* Node.state(slot * 20)
- *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Move }) => x.update(x => x + Move)))
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Move } = yield* Input.read(Pad), dt = yield* Node.delta
+ *       yield* x.update(x => x + 60 * Move * dt)
+ *     }))
  *     return { slot, x: x.get }
  *   })
  * }) {}

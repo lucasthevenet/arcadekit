@@ -15,7 +15,7 @@
  *   make: Effect.gen(function*() {
  *     const size = yield* Node.state(4)
  *     yield* Node2D.place({ x: 90, y: 100 })
- *     yield* Node.process(size.update(n => n + 0.01))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => size.update(n => n + 0.6 * dt)))
  *     return { size: size.get }
  *   })
  * }) {}
@@ -211,7 +211,7 @@ export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
  * class Kart extends Node.Service<Kart>()("Kart", {
  *   make: Effect.gen(function*() {
  *     const place = yield* Node2D.place({ x: 0, y: 40 }), crashed = yield* Node.signal()
- *     yield* Node.process(place.update(at => ({ ...at, x: at.x + 3 })))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x + 180 * dt }))))
  *     yield* Node.after("1 second", Effect.andThen(crashed.emit(), Node.free))
  *     return { crashed }
  *   })
@@ -347,7 +347,7 @@ export const viewport = viewports(Renderer2D)
  * export class Hint extends Node.Service<Hint>()("Hint", {
  *   make: Effect.gen(function*() {
  *     const left = yield* Node.state(1)
- *     yield* Node.process(left.update(n => Math.max(0, n - 0.02)))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => left.update(n => Math.max(0, n - 1.2 * dt))))
  *     yield* Draw2D.item({ opacity: left.get })
  *     yield* Draw2D.Rect.add("Back", { x: 0, y: 0, width: 120, height: 24, fill: "#223", radius: 6 })
  *     yield* Draw2D.Text.add("Text", { x: 8, y: 16, value: "Jump with Space", font: "12px sans-serif", fill: "white" })
