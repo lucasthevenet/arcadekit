@@ -3,7 +3,7 @@ title: "Inspector and profiling"
 topics: [inspector]
 ---
 
-[Mount the inspector](/guides/inspector/) on your game and open the **Profile** tab. Click a bar in **Profile** to read that tick in **Nodes**, **World** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
+[Provide the inspector](/guides/inspector/) to your game and open the **Profile** tab. Click a bar in **Profile** to read that tick in **Nodes**, **World** or **Activity**. The same timeline moves every tab. On a narrow screen, open **Inspect** first.
 
 | View | Measurements |
 | --- | --- |
@@ -17,7 +17,7 @@ For a Rapier game, set `collisions` on the panel. The overlay needs two things f
 ```ts
 import { Effect } from "effect"
 import { Input } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
 /** 50 pixels per metre, Y down, over the canvas the page already owns. */
@@ -30,11 +30,13 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 }
 
 export const debug = (element: HTMLElement) =>
-  Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
-    yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
-    yield* Browser.drive(handle, element)
-  }))
+  Browser.run(GameView, element).pipe(
+    Effect.provide([
+      Canvas.layer, Input.layer(PadKeys),
+      Inspector.layer({ open: true, tab: "profile", maxTicks: 240, collisions })
+    ]),
+    Effect.scoped
+  )
 ```
 
 **Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera give `camera.worldToScreen` of `x`, `y` and `z`, which is `undefined` for a point behind it. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
@@ -60,7 +62,7 @@ const report = await Effect.runPromise(measured)
 console.log(report.summary, report.ticks.at(-1)?.nodes)
 ```
 
-One tool watches a game at a time, and `Inspector.mount` is one: a `Profiler.attach` beside a mounted panel fails with `Profiler.Unavailable`, and the panel's own `profile` returns the same report. `yield* profile.clear` resets the window and the traffic counters it owns. `yield* profile.stop` and scope exit release it. Reports already taken stay as they are.
+One tool watches a game at a time, and the inspector is one. A `Profiler.attach` on a page that the panel follows fails with `Profiler.Unavailable`, and the `profile` of the `Inspector.Inspector` service returns the same report. `yield* profile.clear` resets the window and the traffic counters it owns. `yield* profile.stop` and scope exit release it. Reports already taken stay as they are.
 
 `Tick.ms` is what the host measured around the whole tick, its matches included. For a bare session it is the time from the first node that ran to the last, and `null` when nothing was measured. A tick excludes asynchronous effects, policies, rendering and any wait for confirmation. On a page, a rollback counts in the tick that rolled back. A bare session replaces the entry of the tick it reran. Browser draw times measure CPU work up to renderer submission. GPU completion, JavaScript object overhead and native solver allocations are outside these measurements. The memory graph adds the column and snapshot bytes of each tick on its own, so data shared between ticks is counted in each.
 
@@ -82,6 +84,6 @@ export const Metered = Layer.succeed(Session.Transport, {
 })
 ```
 
-Counters advance after a send or a receive that succeeded. Packet sizes exclude WebSocket and lower-level headers. `meter.reset()` starts the count again, and for a link of your own `meter.packet("sent", packet)` and `meter.packet("received", reply)` count at the boundary. Pass `network: meter.read` to `Profiler.attach` or to `Inspector.mount` to put those counters in the report; a callback of your own can add readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for a platform without `performance.memory`, and `now` for a monotonic clock of your own in milliseconds. A sample that throws or returns a value that does not fit increments `summary.sampleErrors` and never interrupts the game. The [rollback bench](../../../../../../bench/rollback.ts) measures packet volume this way, around a session host.
+Counters advance after a send or a receive that succeeded. Packet sizes exclude WebSocket and lower-level headers. `meter.reset()` starts the count again, and for a link of your own `meter.packet("sent", packet)` and `meter.packet("received", reply)` count at the boundary. Pass `network: meter.read` to `Profiler.attach` or to `Inspector.layer` to put those counters in the report; a callback of your own can add readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for a platform without `performance.memory`, and `now` for a monotonic clock of your own in milliseconds. A sample that throws or returns a value that does not fit increments `summary.sampleErrors` and never interrupts the game. The [rollback bench](../../../../../../bench/rollback.ts) measures packet volume this way, around a session host.
 
 Run `pnpm run test:profiling` for the desktop and touch Chromium checks. `pnpm run bench:profiling` compares the same ECS and Rapier games with profiling off and on, and verifies that both end on the same checkpoint.

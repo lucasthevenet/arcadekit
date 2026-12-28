@@ -3,22 +3,25 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
+Provide `Inspector.layer` beside the other layers of your page during development. The page finds it there, whatever the view draws, and nothing else in your program changes. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
 
 ```ts
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Input } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
-export function debug(element: HTMLElement) {
-  return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
-    yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
-    yield* Browser.drive(handle, element)
-  }))
-}
+export const play = (element: HTMLElement) =>
+  Browser.run(GameView, element).pipe(
+    Effect.provide([
+      Canvas.layer, Input.layer(PadKeys),
+      import.meta.env.DEV ? Inspector.layer({ open: true, maxTicks: 600 }) : Layer.empty
+    ]),
+    Effect.scoped
+  )
 ```
+
+`import.meta.env.DEV` is how Vite marks a development build. Another bundler has its own flag.
 
 A page is a tree of nodes, and some of them hold a match. The picker beside the transport buttons says which part the panel reads. **Page** shows the nodes of the page itself. A match goes by the path of the node that holds it, such as `Page/Match`, and shows the nodes of the game with the clock, the checkpoint and the recording that belong to it.
 
@@ -31,17 +34,45 @@ A page is a tree of nodes, and some of them hold a match. The picker beside the 
 | **World** | Select a node that holds an [ECS world](/guides/ecs/). Enter an entity index or step between live entities. Inspect its generation, components and relations, and the resources and systems of the world. |
 | **Profile** | Select a slow tick, see which nodes and systems took the time and compare display frames, memory and network samples. |
 
-Pass a `Session.Running` instead of a handle to follow a game you step yourself, in a browser or in a test. It has no display frames and no clock of its own, so the transport only browses what the tool has seen.
+The launcher starts in `"BottomRight"`. Set `position` to another corner or move it from the panel menu. The panel goes away with its layer and hands the clock back. Without a browser document, or with a `maxTicks` below one, the layer fails with `Inspector.Unavailable`.
 
-The launcher starts in `"BottomRight"`. Set `position` to another corner or move it from the panel menu. `yield* panel.open` expands the panel, `yield* panel.close` minimizes it and `yield* panel.stop` removes it and hands the clock back. `Inspector.layer(source, options)` mounts for a layer's lifetime. Mounting twice over one game, or mounting without a browser document, fails with `Inspector.Unavailable`: one tool can watch a session at a time, so `Profiler.attach` over a page the panel already watches fails the same way.
+## Read the panel from your program
+
+The layer also provides the panel as a service. `yield* inspector.open` expands it and `yield* inspector.close` minimizes it, also before a game runs. `inspector.watch` shows a `Session.Running` that you step yourself, until the scope closes.
+
+```ts
+import { Effect } from "effect"
+import { Session } from "arcadekit"
+import { Inspector } from "arcadekit/inspector"
+
+export const stepped = Effect.gen(function*() {
+  const inspector = yield* Inspector.Inspector
+  const session = yield* Session.run(RaceGame, { props: { runId: "practice" } })
+  yield* inspector.watch(session)
+  yield* session.tick()
+  return yield* inspector.checkpoint
+}).pipe(Effect.scoped, Effect.provide(Inspector.layer({ open: true })))
+```
+
+Such a session has no display frames and no clock of its own, so the transport only browses what the panel has seen.
+
+## Several games and several tools
+
+The panel follows one game. When a program runs more, the panel follows the first and moves on to the next when that one ends. It stays open or minimized, and stays in its corner. While no game runs it says **Nothing to inspect**, and reading it fails with `Inspector.ReadFailed`.
+
+One tool watches a game at a time. `Profiler.attach` on a page that the panel follows fails with `Profiler.Unavailable`. When a profiler was there first, the game runs on and the panel says **Another tool watches this game**. The panel follows the game within a quarter of a second after the profiler stops. If another game is free before that, the panel follows that one.
+
+## Export what you see
 
 The window holds the last `maxTicks` ticks (default 300), their commits and their timings, even when minimized. Lower it for memory-heavy worlds. **Clear** starts a new window at the live tick and leaves a paused game paused. Nothing is measured while no tool watches, so a page without the panel pays one call per tick and allocates nothing.
 
-- **Checkpoint** downloads the selected tick of the selected match, or of the first one while **Page** is selected. `yield* panel.checkpoint` returns the same JSON, which `Session.local` accepts as `resume`.
-- **Replay** downloads what the match recorded. `yield* panel.recording` returns a `Replay.Recording` for `Replay.verify` or `Replay.run`. A match only records when the page was started with `record: true`.
+- **Checkpoint** downloads the selected tick of the selected match, or of the first one while **Page** is selected. `yield* inspector.checkpoint` returns the same JSON, which `Session.local` accepts as `resume`.
+- **Replay** downloads what the match recorded. `yield* inspector.recording` returns a `Replay.Recording` for `Replay.verify` or `Replay.run`. A match only records when the page was started with `record: true`.
 - **Open** reads a checkpoint or a recording from disk and browses it with the rules of the selected match, without touching the live game. Select a match first. The live edge is one click away.
 
 Review checkpoints and replays before sharing files. They include everything the game holds even when a value is collapsed or shortened on screen.
+
+## Draw the collisions
 
 ```ts
 import type { Collisions } from "arcadekit/inspector"
