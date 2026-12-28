@@ -108,13 +108,12 @@ const SorterView = Browser.node(Sorter, Effect.fnUntraced(function*(h, sorter) {
   )
 }))
 
-/** The page and the panel belong to one scope: interrupt the fiber and both go. */
-export function play(element: HTMLElement) {
-  return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(SorterView, element).pipe(Effect.provide(Input.layer(PadKeys)))
-    yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
-    yield* Browser.drive(handle, element)
-  })).pipe(Effect.provide([
-    Canvas.layer, Layer.provide(Input.layerStore({ key: "sorter" }), KeyValueStore.layerMemory)
-  ]))
-}
+/** Interrupt the fiber, and both the page and the panel go. */
+export const play = (element: HTMLElement) =>
+  Browser.run(SorterView, element).pipe(
+    Effect.provide([
+      Canvas.layer, Input.layer(PadKeys), Inspector.layer({ open: true, maxTicks: 600 }),
+      Layer.provide(Input.layerStore({ key: "sorter" }), KeyValueStore.layerMemory)
+    ]),
+    Effect.scoped
+  )

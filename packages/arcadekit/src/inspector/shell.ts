@@ -34,7 +34,7 @@ export const frame = `
       ${button("pause", "Pause game", "pause")}
       ${button("previous", "Previous tick", "previous")}${button("next", "Next tick", "next")}
       ${button("latest", "Go to latest tick", "latest")}
-      <select id="session" aria-label="Session"></select>
+      <select id="session" aria-label="What to inspect" hidden></select>
       <span id="tick"></span><span id="rate"></span>
     </div>
     <div class="track">

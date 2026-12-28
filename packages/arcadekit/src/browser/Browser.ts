@@ -25,6 +25,8 @@ import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type 
 import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
+import { Sources } from "../internal/sources.js"
+import { join, type Watchers } from "../internal/watchers.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
@@ -240,15 +242,21 @@ export function game(
         return { match: played }
       })
     }) {}
-    return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
+    return named(drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) }), game.name)
   }
   class Page extends Node.Service<Page>()("Page", { make: Effect.map(match, match => ({ match })) }) {}
-  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
+  return named(node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label }))), game.name)
 }
+
+/** A page that is one game goes by the name of the game in a development tool, and not by the class of its root. */
+const named = <V extends object>(view: V, name: string): V => Object.freeze({ ...view, name })
 
 interface Watching<out R> extends Root<R>, Surfaced<unknown, R> {}
 /** The view of a node that can be a whole page. */
-export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
+export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {
+  /** What a development tool calls the page. Without one, it goes by the class of its root node. */
+  readonly name?: string
+}
 /**
  * What the program provides for a page: the services its nodes and its views ask for, and the actions that they and its matches
  * listen to. An action that no `Input.layer` has is left over by name.
@@ -311,8 +319,9 @@ export interface Watcher {
 }
 
 /**
- * The clock of a mounted page, for a development tool. Pausing stops the simulation and leaves drawing, the devices
- * and what the nodes forked alone, so a paused game still answers the page.
+ * The clock of a mounted page, for the development tools. Pausing stops the simulation and leaves drawing, the devices
+ * and what the nodes forked alone, so a paused game still answers the page. All tools stop and start the same clock, so
+ * the last one that asked decides.
  */
 export interface Clock {
   /** Simulation steps per second, whatever the display does. */
@@ -323,8 +332,11 @@ export interface Clock {
   readonly resume: () => void
   /** Run one host tick while paused. It happens on the next tick the host asks for. */
   readonly step: () => void
-  /** Hear what each host tick and each display frame cost. One listener at a time. */
-  readonly watch: (listener: Watcher | undefined) => void
+  /**
+   * Hear what each host tick and each display frame cost, until the function it returns is called. Several tools can
+   * listen at once and hear the same frames, so the first frame of one that joins others counts from the frame before.
+   */
+  readonly watch: (listener: Watcher) => () => void
 }
 
 /** A mounted page. A test ticks it by hand; `run` ticks it on animation frames. */
@@ -457,7 +469,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.
     let paused = false
     let due = 0
-    let watching: Watcher | undefined
+    const watchers: Watchers<Watcher> = new Map()
     let shown: number | undefined
     let steps = 0
     let past: Commits | undefined
@@ -473,60 +485,68 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         if (due === 0) return
         due--
       }
-      const started = watching?.ticked === undefined ? 0 : performance.now()
+      const started = watchers.size === 0 ? undefined : performance.now()
       keys.settle()
       yield* page.beat(seats.frames(devices.gamepads()))
-      watching?.ticked?.(page.tick, performance.now() - started)
+      if (started !== undefined) {
+        const ms = performance.now() - started
+        for (const one of watchers.values()) one.ticked?.(page.tick, ms)
+      }
       steps++
       seats.refresh()
       present()
     })
     yield* Effect.orDie(tick)
+    const clock: Clock = {
+      hz: (options.clock ?? sixty).hz,
+      get paused() { return paused },
+      pause(at) {
+        if (!paused) shown = undefined
+        paused = true
+        if (at !== past) present(at)
+      },
+      resume() {
+        if (past !== undefined) present()
+        paused = false
+        due = 0
+        shown = undefined
+      },
+      step() { due++ },
+      watch(listener) {
+        // The first tool starts the count, so what ran before it came is not in its first frame.
+        if (watchers.size === 0) {
+          shown = undefined
+          steps = 0
+        }
+        return join(watchers, listener)
+      }
+    }
+    const sources = yield* Sources
+    yield* Effect.acquireRelease(Effect.sync(() => sources.register({ page, clock, ...(view.name !== undefined && { name: view.name }) })), leave => Effect.sync(leave))
     return {
       page,
       read: page.read,
-      clock: {
-        hz: (options.clock ?? sixty).hz,
-        get paused() { return paused },
-        pause(at) {
-          if (!paused) shown = undefined
-          paused = true
-          if (at !== past) present(at)
-        },
-        resume() {
-          if (past !== undefined) present()
-          paused = false
-          due = 0
-          shown = undefined
-        },
-        step() { due++ },
-        watch(listener) {
-          if (listener !== undefined && watching !== undefined) throw new Error("A tool already watches this host")
-          watching = listener
-          shown = undefined
-          // A tool counts the ticks it watched, so what ran before it came is not in its first frame.
-          steps = 0
-        }
-      },
+      clock,
       tick,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
-        const started = watching?.drawn === undefined ? 0 : performance.now()
+        const started = watchers.size === 0 ? undefined : performance.now()
         // What moves between two ticks stands still with a stopped clock, and a page that was hidden goes on where it was.
         if (!paused) page.display(drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000))
         drawnAt = time
         // Display time goes on while the clock stands still, and a stopped game must not move with it.
         surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
-        if (watching?.drawn !== undefined) {
-          watching.drawn({
+        if (started !== undefined) {
+          const frame: Drawn = {
             tick: page.tick,
             intervalMs: shown === undefined ? null : time - shown,
             drawMs: performance.now() - started,
             steps,
             dropped: at.dropped,
             backlog: at.backlog
-          })
+          }
           shown = time
+          for (const one of watchers.values()) one.drawn?.(frame)
         }
         steps = 0
         return surfaces.failure
@@ -553,7 +573,7 @@ export function run<V extends Root<unknown>, E = never, PR = never>(
 
 /**
  * Run a page that `attach` mounted at a fixed rate until the scope closes, which is what `run` does with the handle it
- * keeps. A page that also mounts a development tool attaches, mounts the tool on the handle, and drives it here.
+ * keeps. A page that needs the handle too, such as one that profiles itself, attaches and drives it here.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3

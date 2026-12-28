@@ -1,5 +1,5 @@
-/** The pages of `packages/arcadekit/test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, and a bare session. */
-import { Effect, Exit, Scope } from "effect"
+/** The pages of `packages/arcadekit/test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, a bare session, and both. */
+import { Context, Effect, Exit, Layer, Scope } from "effect"
 import { Input, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
@@ -30,12 +30,19 @@ function display() {
   }
 }
 
-function controls(scope: Scope.Closeable, inspector: Inspector.Handle) {
+/** A panel in a scope inside another one, so a test can take it away from a game that goes on. */
+async function inspect(scope: Scope.Closeable, options?: Inspector.Options) {
+  const own = Scope.forkUnsafe(scope)
+  const context = await Effect.runPromise(Layer.buildWithScope(Inspector.layer(options), own))
+  return { context, inspector: Context.get(context, Inspector.Inspector), stop: () => Effect.runPromise(Scope.close(own, Exit.void)) }
+}
+
+function controls(scope: Scope.Closeable, { inspector, stop }: Awaited<ReturnType<typeof inspect>>) {
   return {
     checkpoint: () => Effect.runPromise(inspector.checkpoint),
     recording: () => Effect.runPromise(Effect.map(inspector.recording, Replay.encode)),
     profile: () => Effect.runPromise(inspector.profile),
-    stop: () => Effect.runPromise(inspector.stop),
+    stop,
     dispose: () => Effect.runPromise(Scope.close(scope, Exit.void))
   }
 }
@@ -45,23 +52,27 @@ export async function rink() {
   const scope = Scope.makeUnsafe()
   const element = document.body.appendChild(document.createElement("div"))
   const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
+  const tool = await inspect(scope, { maxTicks: 6 })
   const game = await inside(
-    Browser.attach(RinkView, element, { record: true }).pipe(Effect.provide([services, Canvas.layer, Input.layer(PadKeys)])))
+    Browser.attach(RinkView, element, { record: true }).pipe(
+      Effect.provide([services, Canvas.layer, Input.layer(PadKeys)]), Effect.provide(tool.context)))
   const match = () => [...game.page.sessions.values()][0]!.running!
-  const tool = await inside(Inspector.mount(game, { maxTicks: 6 }))
   await inside(Effect.forkScoped(Browser.drive(game, element)))
   await clock.settle()
-  let replacement: Inspector.Handle
+  let replacement: Inspector.Service
   return {
     ...clock, ...controls(scope, tool),
     state: () => [game.page.tick, match().state.game.read(rink => (rink as { readonly x: Effect.Effect<number> }).x)],
     pixel: (x: number) => element.querySelector("canvas")!.getContext("2d")!.getImageData(x, 90, 1, 1).data[3],
     /** Whether the recording the panel handed out reaches the commit the game is at. */
     verify: () => inside(Effect.gen(function*() {
-      const end = yield* Replay.verify(RinkGame, yield* tool.recording)
+      const end = yield* Replay.verify(RinkGame, yield* tool.inspector.recording)
       return end.checkpoint === match().checkpoint()
     })),
-    remount: async () => { replacement = await inside(Inspector.mount(game)) },
+    remount: async () => {
+      replacement = (await inspect(scope, { position: "TopLeft" })).inspector
+      await inside(replacement.watch(game))
+    },
     replacement: () => Effect.runPromise(replacement.profile)
   }
 }
@@ -69,8 +80,8 @@ export async function rink() {
 export async function couriers() {
   const scope = Scope.makeUnsafe()
   const session = await Effect.runPromise(Session.run(CouriersGame, { props: { distance: 12 } }))
-  const tool = await Effect.runPromise(
-    Scope.provide(Inspector.mount(session, { open: true, tab: "world", maxTicks: 3 }), scope))
+  const tool = await inspect(scope, { open: true, tab: "world", maxTicks: 3 })
+  await Effect.runPromise(Scope.provide(tool.inspector.watch(session), scope))
   const step = Effect.asVoid(session.tick())
   await Effect.runPromise(Effect.gen(function*() {
     session.tell("0", new Dispatch({ parcel: "<img src=x onerror=alert(1)>", speed: 1 }))
@@ -80,35 +91,62 @@ export async function couriers() {
   return { ...controls(scope, tool), step: () => Effect.runPromise(step) }
 }
 
+/** Two rinks and a bare session under one panel. The display drives both rinks. */
+export async function several() {
+  const clock = display(), scope = Scope.makeUnsafe()
+  const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
+  const tool = await inspect(scope, { open: true })
+  const open = async () => {
+    const own = Scope.forkUnsafe(scope), element = document.body.appendChild(document.createElement("div"))
+    const game = await Effect.runPromise(Scope.provide(Effect.gen(function*() {
+      const game = yield* Browser.attach(RinkView, element)
+      yield* Effect.forkScoped(Browser.drive(game, element))
+      return game
+    }).pipe(Effect.provide([services, Canvas.layer, Input.layer(PadKeys)]), Effect.provide(tool.context)), own))
+    return { tick: () => game.page.tick, close: () => Effect.runPromise(Scope.close(own, Exit.void)) }
+  }
+  const rinks = [await open(), await open()]
+  const session = await inside(Session.run(CouriersGame, { props: { distance: 12 } }))
+  await inside(tool.inspector.watch(session))
+  await clock.settle()
+  return {
+    ...clock, ...controls(scope, tool), ticks: () => rinks.map(({ tick }) => tick()),
+    close: (index: number) => rinks[index]!.close(), step: () => Effect.runPromise(Effect.asVoid(session.tick()))
+  }
+}
+
 /** A game with a branch for each of its two players. */
 export async function track() {
   const scope = Scope.makeUnsafe()
   const session = await Effect.runPromise(Session.run(TrackGame, { people: 2 }))
-  const tool = await Effect.runPromise(Scope.provide(Inspector.mount(session, { open: true, maxTicks: 3 }), scope))
+  const tool = await inspect(scope, { open: true, maxTicks: 3 })
+  await Effect.runPromise(Scope.provide(tool.inspector.watch(session), scope))
   await Effect.runPromise(session.tick())
   return controls(scope, tool)
 }
 
-/** What a tool refuses, and what a stopped one answers. */
-export function refusals() {
-  return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
-    const window_ = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
-    const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
-    const second = yield* Effect.flip(Inspector.mount(session))
-    const unrecorded = yield* Effect.flip(inspector.recording)
-    yield* session.tick()
-    yield* inspector.open
-    yield* inspector.close
-    yield* inspector.stop
-    yield* inspector.stop
-    const closed = yield* Effect.flip(inspector.checkpoint)
-    // The session is free again and goes on without a tool.
-    yield* session.tick()
-    yield* inspector.open
-    return {
-      window: window_._tag, second: second._tag, unrecorded: unrecorded._tag, closed: closed._tag,
-      tick: session.state.tick
-    }
-  })))
+/** What the panel refuses, what two panels on one session show, and what one that is gone answers. */
+export async function refusals() {
+  const scope = Scope.makeUnsafe()
+  const tag = <A>(effect: Effect.Effect<A, { readonly _tag: string }>) => Effect.runPromise(Effect.map(Effect.flip(effect), it => it._tag))
+  const session = await Effect.runPromise(Session.run(CouriersGame, { props: { distance: 12 } }))
+  const window = await tag(Effect.scoped(Layer.build(Inspector.layer({ maxTicks: 0 }))))
+  const { inspector, stop } = await inspect(scope, { maxTicks: 1 }), other = await inspect(scope)
+  const early = await tag(inspector.checkpoint)
+  for (const tool of [inspector, other.inspector]) await Effect.runPromise(Scope.provide(tool.watch(session), scope))
+  const unrecorded = await tag(inspector.recording)
+  await Effect.runPromise(session.tick())
+  const ticks = (tool: Inspector.Service) =>
+    Effect.runPromise(Effect.map(tool.profile, report => report.ticks.map(({ tick }) => tick)))
+  const both = [await ticks(inspector), await ticks(other.inspector)]
+  await stop()
+  const closed = await tag(inspector.checkpoint)
+  await Effect.runPromise(session.tick())
+  const rest = await ticks(other.inspector)
+  await other.stop()
+  // The session goes on without a tool.
+  await Effect.runPromise(session.tick())
+  await Effect.runPromise(inspector.open)
+  await Effect.runPromise(Scope.close(scope, Exit.void))
+  return { window, early, unrecorded, both, closed, rest, tick: session.state.tick }
 }

@@ -104,9 +104,10 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
   border: 1px solid var(--rim); border-radius: 6px; padding: 3px 6px; background: var(--panel);
   font: 11px var(--mono); max-width: 45%; margin-left: 6px
 }
-#session:empty, #session:has(option:only-child) { display: none }
 #query { flex: 1 }
 #query::placeholder { color: var(--muted) }
+main.bare :is(.track, .scale, nav, .filters, footer), main.bare .line > :not(#session) { display: none }
+main.bare .transport:has(#session[hidden]) { display: none }
 #content {
   flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
   min-height: 0; padding: 8px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--rim) transparent

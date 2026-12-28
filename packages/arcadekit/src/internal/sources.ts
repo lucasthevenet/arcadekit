@@ -1,0 +1,71 @@
+/**
+ * The running games of a program, for the development tools around it.
+ *
+ * A game is narrower here than `Session.Running` and `Browser.Handle` on purpose. A tool never ticks the game and never
+ * sees its error or requirement types, so neither appears here, and one function serves both shapes.
+ */
+import * as Context from "effect/Context"
+import type { Clock } from "../browser/Browser.js"
+import type { Recording } from "../replay/recording.js"
+import type { Program } from "./kernel/program.js"
+import type { Link, Probe, State, SystemClock } from "./kernel/records.js"
+import type { Progress } from "./kernel/timeline.js"
+import type { Live, Tree } from "./node/tree.js"
+
+/** One running session: its commits, its clock boundary and the two things it can export. */
+export interface Simulation {
+  readonly program: Program
+  readonly state: State
+  readonly confirmed: State
+  readonly progress: () => Progress
+  readonly watch: (open: () => Probe | undefined) => () => void
+  readonly checkpoint: () => string
+  readonly recording: () => Recording | undefined
+}
+
+/** A session that a node of a page holds. */
+export interface Held {
+  readonly name: string
+  readonly link: Link
+  /** Nothing while the room is silent, and nothing for a match that another machine runs. */
+  readonly running: Simulation | undefined
+}
+
+/** One running page: a tree of nodes that belongs to this machine and keeps no past, and the sessions in it. */
+export interface Page {
+  readonly tree: Tree
+  /** The node that the program gave. */
+  readonly root: Live
+  readonly tick: number
+  /** By the path of the node that holds each. */
+  readonly sessions: ReadonlyMap<string, Held>
+  readonly watch: (timer: () => SystemClock | undefined) => () => void
+}
+
+/** A mounted page and the clock it runs on. `Browser.attach` answers with one. */
+export interface Host {
+  readonly page: Page
+  readonly clock: Clock
+  /** What a tool calls the page, when it is not the class of its root node. */
+  readonly name?: string
+}
+
+/**
+ * What a tool watches. A `Session.Running` and a `Browser.Handle` both fit, so the same tool follows a session a test
+ * steps by hand and a whole page.
+ *
+ * @category Models
+ * @since 1.0.0-alpha.3
+ */
+export type Source = Simulation | Host
+
+/**
+ * Where a host says that its game runs, and with the function it gets back, that the game is over. Nobody listens by
+ * default, so a tool that follows games provides its own. It must not throw, because that would stop the game.
+ */
+export interface Sources {
+  readonly register: (source: Source) => () => void
+}
+export const Sources: Context.Reference<Sources> = Context.Reference<Sources>("arcadekit/Inspector/Sources", {
+  defaultValue: () => ({ register: () => () => {} })
+})

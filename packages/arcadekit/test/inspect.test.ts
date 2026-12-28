@@ -2,13 +2,13 @@
  * What the inspector and the profiler read from a session, tick by tick.
  *
  * These checks are about what the panel reads, not about the panel: the probe the tracker installs, the window it
- * keeps, the exclusivity the kernel enforces, and the cost of a tick nobody watches. The panel itself is checked in
+ * keeps, how several tools share a session, and the cost of a tick nobody watches. The panel itself is checked in
  * `packages/arcadekit/test/browser/inspect.test.ts`, where there is a document to mount it in.
  */
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
-import { Collisions, Profiler } from "arcadekit/inspector"
+import { Collisions, Inspector, Profiler } from "arcadekit/inspector"
 import { track } from "../dist/inspector/tracking.js"
 import { inspected } from "../dist/internal/node/look.js"
 import { CouriersGame, Dispatch } from "./fixtures/couriers/couriers.ts"
@@ -76,44 +76,77 @@ describe("the inspector's tracker", () => {
     expect(calls).toBe(watched)
   }))
 
-  /** A page that holds one session, where either the clock or the session belongs to another tool. */
-  const taken = (game: Session.Running, by: "clock" | "session") => {
-    const watching = { clock: 0, page: 0, session: 0 }
-    const watch = (what: keyof typeof watching) => (open: unknown) => {
-      if (what === by) throw new Error(`A tool already watches this ${what}`)
-      watching[what] += open === undefined ? -1 : 1
-    }
-    const host = {
-      page: {
-        tree: game.state.game.tree, tick: 1, watch: watch("page"),
-        sessions: new Map([["Page/Route", {
-          name: "Couriers", link: { room: null, status: "live", member: null }, running: { ...game, watch: watch("session") }
-        }]])
-      },
-      clock: { hz: 60, paused: false, pause() {}, resume() {}, step() {}, watch: watch("clock") }
-    }
-    return { host: host as never, watching }
-  }
-
-  it.effect("lets go of what it took when a part of the host refuses it", () => Effect.gen(function*() {
+  it.effect("tells every tool the same of a session", () => Effect.gen(function*() {
     const game = yield* racing()
-    for (const by of ["clock", "session"] as const) {
-      const { host, watching } = taken(game, by)
-      expect(() => track(host)).toThrow(`A tool already watches this ${by}`)
-      // Below zero, it would have stopped the tool that was there first.
-      expect(watching).toEqual({ clock: 0, page: 0, session: 0 })
+    // Each question to the clock takes a millisecond. The tools share one, so neither pays for the other.
+    let time = 0
+    const now = () => ++time
+    const first = track(game, { now, log: true }), second = track(game, { now, log: true })
+    dispatch(game, "a", 12)
+    sail(game, 2)
+    const entries = first.entries()
+    expect(entries.map(entry => entry.tick)).toEqual([1, 2, 3])
+    expect(entries[0]!.rows.map(row => row.name)).toEqual(["Orders.Dispatch", "Dispatched", "Delivered"])
+    expect(entries[0]!.nodes[0]!.timings.map(row => row.name).sort()).toEqual(["Delivery", "Drift", "World"])
+    // Six questions, two for the world and two for each system in it, are five milliseconds from the first to the last.
+    expect(entries.map(entry => entry.ms)).toEqual([5, 5, 5])
+    const seen = (log: typeof first) => log.entries().map(({ ms, nodes, rows, tick }) => ({ ms, nodes, rows, tick }))
+    expect(seen(second)).toEqual(seen(first))
+    first.close()
+    second.close()
+  }))
+
+  it.effect("counts from the first node that ran to the last, for every tool", () => Effect.gen(function*() {
+    class Lamp extends Node.Service<Lamp>()("Lamp", { make: () => Node.process(Effect.void) }) {}
+    class Street extends Node.Service<Street>()("Street", {
+      make: () => Effect.andThen(Lamp.add("Lamp"), Node.process(Effect.void))
+    }) {}
+    const game = yield* Session.run(Node.simulation(Street))
+    let time = 0
+    const tools = [1, 2].map(() => track(game, { now: () => ++time }))
+    sail(game, 1)
+    for (const tool of tools) {
+      const { nodes } = tool.entries()[0]!
+      expect(nodes[0]!.timings.map(({ ms, name }) => [name, ms])).toEqual([["Street", 1], ["Lamp", 1]])
+      expect(nodes[0]!.ms).toBe(3)
+      tool.close()
     }
   }))
 
-  it.effect("lets one tool watch a session at a time", () => Effect.gen(function*() {
+  it.effect("goes on for one tool when another one comes or leaves", () => Effect.gen(function*() {
     const game = yield* racing()
-    const log = track(game)
-    expect(() => track(game)).toThrow("already watches")
-    log.close()
+    const first = track(game)
+    sail(game, 1)
     const second = track(game)
+    sail(game, 1)
+    first.close()
+    first.close()
     sail(game, 2)
-    expect(second.entries().map(entry => entry.tick)).toEqual([1, 2])
+    const ticks = (log: typeof first) => log.entries().map(entry => entry.tick)
+    expect(ticks(first)).toEqual([1, 2])
+    expect(ticks(second)).toEqual([2, 3, 4])
+    expect(second.entries().every(entry => entry.ms !== null)).toBe(true)
     second.close()
+  }))
+
+  it.effect("takes back one registration, however often it is asked to", () => Effect.gen(function*() {
+    const game = yield* racing()
+    let asked = 0
+    const open = () => {
+      asked++
+      return undefined
+    }
+    // The same function twice is two tools.
+    const leave = game.watch(open), stay = game.watch(open)
+    sail(game, 1)
+    expect(asked).toBe(2)
+    leave()
+    leave()
+    sail(game, 1)
+    expect(asked).toBe(3)
+    stay()
+    sail(game, 1)
+    expect(asked).toBe(3)
   }))
 
   it.effect("keeps the window to its size and no more", () => Effect.gen(function*() {
@@ -203,6 +236,13 @@ describe("the inspector's tracker", () => {
   }))
 })
 
+describe("Inspector.layer", () => {
+  it.effect("is unavailable without a browser document", () => Effect.gen(function*() {
+    const missing = yield* Effect.flip(Effect.scoped(Layer.build(Inspector.layer())))
+    expect(missing).toBeInstanceOf(Inspector.Unavailable)
+  }))
+})
+
 describe("Profiler.attach", () => {
   it.effect("summarizes the ticks it watched", () => Effect.gen(function*() {
     const game = yield* racing()
@@ -219,15 +259,26 @@ describe("Profiler.attach", () => {
     expect(report.frames).toHaveLength(0)
   }))
 
-  it.effect("stops watching at the end of its scope", () => Effect.gen(function*() {
+  it.effect("stops watching at the end of its scope, and leaves another profiler to go on", () => Effect.gen(function*() {
     const game = yield* racing()
+    let asked = 0
+    const now = () => ++asked
+    const ticks = Effect.map((report: Profiler.Report) => report.ticks.map(({ tick }) => tick))
     yield* Effect.scoped(Effect.gen(function*() {
-      yield* Profiler.attach(game)
-      sail(game, 2)
+      const profile = yield* Profiler.attach(game, { now })
+      yield* Effect.scoped(Effect.gen(function*() {
+        const other = yield* Profiler.attach(game)
+        sail(game, 2)
+        expect(yield* ticks(profile.snapshot)).toEqual([1, 2])
+        expect(yield* ticks(other.snapshot)).toEqual([1, 2])
+      }))
+      sail(game, 1)
+      expect(yield* ticks(profile.snapshot)).toEqual([1, 2, 3])
     }))
-    // The session is free again, which is only true if the probe was taken away.
-    const log = track(game)
-    log.close()
+    const before = asked
+    expect(before).toBeGreaterThan(0)
+    sail(game, 1)
+    expect(asked).toBe(before)
   }))
 
   it.effect("adds the traffic a reader counts to what the session knows", () => Effect.gen(function*() {

@@ -278,6 +278,84 @@ test("scrub and export a recorded game", async ({ browser }) => {
   await dispose()
 })
 
+test("two panels on one page, of which one goes back and the other stays live", async ({ browser }) => {
+  const { page, advance, dispose } = await setup(browser, "rink")
+  const drawn = () => page.evaluate(() => [game.pixel(158), game.pixel(180)])
+  await advance(0)
+  await page.locator("[data-arcadekit-surface]").focus()
+  await page.keyboard.down("ArrowRight")
+  await page.evaluate(() => game.remount())
+  await advance(70)
+  await advance(120)
+  const [one, other] = [0, 1].map(n => page.locator("iframe[title='Arcadekit inspector']").nth(n).contentFrame())
+  for (const ui of [one, other]) {
+    await ui.locator("#launcher").click()
+    await ui.getByText("Tick 8", { exact: true }).waitFor()
+  }
+  await one.locator("#pause").click()
+  await advance(2000)
+  assert.deepEqual(await drawn(), [0, 255])
+  await one.locator("#cursor").evaluate(slider => {
+    slider.value = "3"
+    slider.dispatchEvent(new Event("input"))
+  })
+  // Longer than the other panel takes to refresh.
+  await page.waitForTimeout(250)
+  await advance(3000)
+  assert.deepEqual(await drawn(), [255, 0])
+  assert.equal(await other.locator("#tick").innerText(), "Tick 8")
+
+  // Both have the same clock, so either of them starts the game again.
+  await other.locator("#pause").click()
+  await advance(4000)
+  await advance(4017)
+  assert.ok((await page.evaluate(() => game.state()))[0] > 8)
+  await dispose()
+})
+
+test("pick between the games that run under one panel", async ({ browser }) => {
+  const { page, ui, click, tick, advance, dispose } = await setup(browser, "several")
+  const picker = ui.locator("#session"), content = ui.locator("#content")
+  const ticks = () => page.evaluate(() => game.ticks())
+  // A page that `Browser.game` made goes by the name of its game. With several games, each option names its game too.
+  const games = () => picker.locator("optgroup").evaluateAll(groups =>
+    groups.map(({ label, children }) => [label, children[0].textContent, children.length]))
+  assert.deepEqual(await games(), [["Rink", "Rink · Page", 2], ["Rink 2", "Rink 2 · Page", 2], ["Couriers", "Couriers · Session", 1]])
+  await advance(0)
+  await advance(50)
+  await tick(4)
+
+  // The panel stops one game, and the other two run on.
+  await click("pause")
+  await advance(100)
+  assert.deepEqual(await ticks(), [4, 7])
+  await page.evaluate(() => game.step())
+  await picker.selectOption({ index: 2 })
+  await tick(7)
+  assert.match(await ui.locator("#status").innerText(), /Live/i)
+  assert.equal(await ui.locator("#oldest").innerText(), "2")
+  // Leaving the first rink started it again.
+  await advance(1000)
+  await advance(1017)
+  const [first] = await ticks()
+  assert.ok(first > 4)
+
+  await picker.selectOption({ index: 4 })
+  await tick(1)
+  assert.match(await content.innerText(), /Couriers/)
+  assert.equal(await ui.locator("#pause").getAttribute("title"), "Freeze history")
+
+  // The game on show ends, and the one that came after it takes its place.
+  await picker.selectOption({ index: 2 })
+  await page.evaluate(() => game.close(1))
+  assert.deepEqual((await games()).map(([name]) => name), ["Rink", "Couriers"])
+  assert.equal(await picker.evaluate(select => select.selectedOptions[0].parentElement.label), "Couriers")
+  await page.evaluate(() => game.close(0))
+  await picker.waitFor({ state: "hidden" })
+  assert.match(await content.innerText(), /Couriers/)
+  await dispose()
+})
+
 test("show whose branch a node is in", async ({ browser }) => {
   const { ui, tick, dispose } = await setup(browser, "track")
   await tick(1)
@@ -316,14 +394,14 @@ test("step the ECS world of a bare session", async ({ browser }) => {
   await dispose()
 })
 
-test("a tool refuses what it cannot do and lets go when it stops", async ({ browser }) => {
+test("the panel refuses what it cannot do and lets go when its layer does", async ({ browser }) => {
   const errors = []
   const page = await browser.newPage()
   page.on("pageerror", e => errors.push(e.message))
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   assert.deepEqual(await page.evaluate(() => checks.refusals()), {
-    window: "InspectorUnavailable", second: "InspectorUnavailable",
-    unrecorded: "InspectorReadFailed", closed: "InspectorReadFailed", tick: 2
+    window: "InspectorUnavailable", early: "InspectorReadFailed", unrecorded: "InspectorReadFailed",
+    both: [[1], [1]], closed: "InspectorReadFailed", rest: [1, 2], tick: 3
   })
   assert.equal(await page.locator("iframe").count(), 0)
   await page.close()
