@@ -66,6 +66,8 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   let opened: Opened | undefined
   /** Whether the page draws an earlier tick because this panel asked it to. */
   let rewound = false
+  /** Whether the game stands still because this panel asked it to. */
+  let stopped = false
 
   /** The entry the panel shows. While it follows live, that is whatever the tracker has settled by now. */
   function current(): Entry | undefined {
@@ -203,6 +205,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     if (live === undefined || !(browsing || rewound)) return
     const past = browsing && tick < tracked.latest ? current()?.commits : undefined
     rewound = past !== undefined
+    stopped = true
     try {
       live.clock.pause(past)
     } catch {
@@ -238,19 +241,31 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     collisions?.show(open)
     if (open) render()
     else {
-      resume()
+      leave()
       entries = []
       el("content").replaceChildren()
     }
   }
 
-  function resume() {
+  /** Let go of the tick and of the file it shows. */
+  function follow() {
     held = false
     opened = undefined
     rewound = false
+    stopped = false
     error = ""
-    live?.clock.resume()
     view.reset()
+  }
+
+  function resume() {
+    follow()
+    live?.clock.resume()
+  }
+
+  /** Let go of the game. One that another tool stopped stays as it is. */
+  function leave() {
+    if (stopped) resume()
+    else follow()
   }
 
   function download(kind: "checkpoint" | "replay" | "profile") {
@@ -363,6 +378,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     // Past the newest retained tick, a paused host runs one more. A session a test steps has no clock to ask.
     if (!goto(tick + by) && by === 1 && live !== undefined) {
       held = false
+      stopped = true
       live.clock.pause()
       live.clock.step()
     }
@@ -392,6 +408,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     if (held || opened || live?.clock.paused) resume()
     else {
       held = true
+      stopped = true
       live?.clock.pause()
       entries = tracked.entries()
       tick = entries.at(-1)?.tick ?? tick
@@ -454,8 +471,8 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     gone.abort()
     win.clearInterval(timer)
     collisions?.show(false)
+    leave()
     el("content").replaceChildren()
-    live?.clock.resume()
   }
 
   try {

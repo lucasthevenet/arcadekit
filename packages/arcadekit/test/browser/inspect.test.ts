@@ -116,6 +116,24 @@ it.live("measures a page and its session, and leaves both to go on when the laye
     expect(yield* Effect.flip(panel.profile)).toBeInstanceOf(Inspector.ReadFailed)
   }).pipe(Effect.scoped, Effect.provide(memory)))
 
+it.live("resumes the game that it paused when it minimizes, and not one that another tool paused", () =>
+  Effect.gen(function*() {
+    const handle = yield* Browser.attach(KioskView, yield* mount)
+    const panel = yield* Inspector.Inspector
+    click("#pause")
+    expect(handle.clock.paused).toBe(true)
+    yield* panel.close
+    expect(handle.clock.paused).toBe(false)
+    handle.clock.pause()
+    yield* panel.open
+    yield* panel.close
+    expect(handle.clock.paused).toBe(true)
+    // Asked for, it starts whoever stopped it.
+    yield* panel.open
+    click("#pause")
+    expect(handle.clock.paused).toBe(false)
+  }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
+
 it.live("remembers that it was opened until there is a game", () =>
   Effect.gen(function*() {
     const panel = yield* Inspector.Inspector

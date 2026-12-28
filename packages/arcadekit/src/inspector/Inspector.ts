@@ -54,7 +54,7 @@ export class ReadFailed extends Data.TaggedError("InspectorReadFailed")<{ readon
 export interface Service {
   /** Expand the panel. Without a game to show, the next one finds it open. */
   readonly open: Effect.Effect<void>
-  /** Minimize the panel and resume the game. The window keeps filling. */
+  /** Minimize the panel, and resume the game that it paused. The window keeps filling. */
   readonly close: Effect.Effect<void>
   /** A checkpoint of the selected session at the selected tick. */
   readonly checkpoint: Effect.Effect<string, ReadFailed>
