@@ -1,25 +1,19 @@
 /** What the window of the inspector says while it has no game to show. */
 import type { Dock } from "./dock.js"
 
-export function notice(frame: Dock) {
-  const { doc, el, main } = frame
-  for (const part of main.querySelectorAll<HTMLElement>(".transport, nav, footer")) part.hidden = true
+export function notice(dock: Dock, title: string, hint: string) {
+  const { doc, el, main } = dock
+  main.classList.add("bare")
   el("status").textContent = "Waiting"
   el("status").className = "idle"
   const box = doc.createElement("div")
-  const title = doc.createElement("strong")
-  const hint = doc.createElement("p")
+  const heading = doc.createElement("strong")
+  const text = doc.createElement("p")
   box.className = "empty"
   box.setAttribute("role", "status")
-  box.append(title, hint)
+  heading.textContent = title
+  text.textContent = hint
+  box.append(heading, text)
   el("content").replaceChildren(box)
-  frame.start(() => {})
-  return {
-    frame,
-    get title() { return title.textContent },
-    say(why: string, next: string) {
-      title.textContent = why
-      hint.textContent = next
-    }
-  }
+  dock.start(() => {})
 }

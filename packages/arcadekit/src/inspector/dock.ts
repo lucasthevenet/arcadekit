@@ -6,16 +6,10 @@ import type { Options } from "./Inspector.js"
 import { frame as markup } from "./shell.js"
 import { styles } from "./styles.js"
 
-/** Where the window is and whether it is open. The next window takes over from here. */
-export interface Placement {
-  open: boolean
-  corner: NonNullable<Options["position"]>
-}
-
 export type Dock = ReturnType<typeof dock>
 
-/** Add a window to a document. It is empty until `start`. */
-export function dock(owner: Document, placement: Placement) {
+/** Add the window to a document. It is empty until `start`. */
+export function dock(owner: Document, options: Pick<Options, "open" | "position">) {
   const host = owner.createElement("iframe")
   host.title = "Arcadekit inspector"
   host.dataset.arcadekitInspector = ""
@@ -32,16 +26,18 @@ export function dock(owner: Document, placement: Placement) {
   const corner = el("position")
   const corners = el("corners")
   const choices = [...corners.querySelectorAll("button")]
+  let opened = options.open ?? false
+  let selected = options.position ?? "BottomRight"
   let shown: (open: boolean) => void = () => {}
 
   function place() {
     for (const choice of choices) {
-      const selected = choice.value === placement.corner
-      choice.setAttribute("aria-pressed", String(selected))
-      choice.autofocus = selected
+      const pressed = choice.value === selected
+      choice.setAttribute("aria-pressed", String(pressed))
+      choice.autofocus = pressed
     }
-    const top = placement.corner.startsWith("Top")
-    const left = placement.corner.endsWith("Left")
+    const top = selected.startsWith("Top")
+    const left = selected.endsWith("Left")
     const box = host.style
     box.top = top ? "12px" : "auto"
     box.bottom = top ? "auto" : "12px"
@@ -53,7 +49,7 @@ export function dock(owner: Document, placement: Placement) {
   }
 
   function show(open: boolean) {
-    placement.open = open
+    opened = open
     if (!open) corners.hidePopover()
     main.hidden = !open
     el("launcher").hidden = open
@@ -74,7 +70,7 @@ export function dock(owner: Document, placement: Placement) {
   })
   for (const [index, choice] of choices.entries()) {
     choice.onclick = () => {
-      placement.corner = choice.value as Placement["corner"]
+      selected = choice.value as typeof selected
       corners.hidePopover()
       place()
     }
@@ -94,10 +90,10 @@ export function dock(owner: Document, placement: Placement) {
   return {
     /** The document of the page, and the one in the window. */
     owner, doc, main, el, show,
-    /** Show the window at its place. The listener hears each time it opens or minimizes, also when nothing changed. */
+    /** Fill the window anew. The listener hears whether it is open now, and each time it opens or minimizes. */
     start(listener: (open: boolean) => void) {
       shown = listener
-      show(placement.open)
+      show(opened)
     },
     remove: () => host.remove()
   }

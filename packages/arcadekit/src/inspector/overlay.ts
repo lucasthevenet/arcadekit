@@ -41,10 +41,13 @@ const silent: Readonly<Record<Link["status"], string>> = {
   refused: "The room said no, or the versions differ."
 }
 
+/** Fill the window with one game. What the panel adds to it goes with `dispose`, so the window can take another one. */
 export function panel(dock: Dock, source: Source, tracked: Tracked, options: Options) {
   const { doc, el, main, owner } = dock
   const win = owner.defaultView!
+  const gone = new AbortController(), { signal } = gone
   const button = (id: string) => el(id) as HTMLButtonElement
+  const on = (id: string, event: string, listener: () => void) => el(id).addEventListener(event, listener, { signal })
   const filters = doc.querySelector<HTMLElement>(".filters")!
   const cursor = doc.querySelector<HTMLInputElement>("#cursor")!
   const picker = doc.querySelector<HTMLSelectElement>("#session")!
@@ -58,7 +61,8 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   let tick = 0
   let at = ""
   let error = ""
-  let rendered = -1
+  /** The newest tick that the timeline shows. */
+  let rendered: number | undefined
   let opened: Opened | undefined
   /** Whether the page draws an earlier tick because this panel asked it to. */
   let rewound = false
@@ -99,7 +103,7 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   const view = views(doc, render, target => {
     goto(target)
     render()
-  })
+  }, signal)
   // The overlay belongs to the page, over the game's own canvas, not to the panel's own document.
   const collisions = options.collisions === undefined ? undefined
     : collisionOverlay(owner, options.collisions, () => {
@@ -366,23 +370,25 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
   }
 
   for (const name of tabs) {
-    el(name).onclick = () => {
+    on(name, "click", () => {
       tab = name
       view.reset()
       render()
-    }
+    })
   }
-  el("query").oninput = el("kind").onchange = () => {
+  function filter() {
     view.reset()
     render()
   }
-  picker.onchange = () => {
+  on("query", "input", filter)
+  on("kind", "change", filter)
+  on("session", "change", () => {
     at = picker.value
     opened = undefined
     view.reset()
     render()
-  }
-  el("pause").onclick = () => {
+  })
+  on("pause", "click", () => {
     if (held || opened || live?.clock.paused) resume()
     else {
       held = true
@@ -391,33 +397,35 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
       tick = entries.at(-1)?.tick ?? tick
     }
     render()
-  }
-  el("previous").onclick = () => step(-1)
-  el("next").onclick = () => step(1)
-  el("latest").onclick = () => {
+  })
+  on("previous", "click", () => step(-1))
+  on("next", "click", () => step(1))
+  on("latest", "click", () => {
     resume()
     render()
-  }
-  cursor.oninput = () => {
+  })
+  on("cursor", "input", () => {
     goto(cursor.valueAsNumber)
     render()
-  }
+  })
   // Clearing drops the window and the selection. A paused game stays paused, so the next tick is still the user's.
-  el("clear").onclick = () => {
+  on("clear", "click", () => {
     tracked.clear()
     held = false
     opened = undefined
     error = ""
     view.reset()
-    rendered = -1
+    rendered = undefined
     render()
-  }
-  el("load").onclick = () => file.click()
-  file.onchange = () => {
+  })
+  on("load", "click", () => file.click())
+  on("file", "change", () => {
     const chosen = file.files?.[0]
     file.value = ""
     if (!chosen) return
     chosen.text().then(text => {
+      // The window shows another game by now.
+      if (signal.aborted) return
       try {
         read(text)
       } catch (cause) {
@@ -425,14 +433,14 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
       }
       render()
     }).catch(() => {
+      if (signal.aborted) return
       error = "Could not read this file"
       render()
     })
-  }
-  el("checkpoint").onclick = () => download("checkpoint")
-  el("replay").onclick = () => download("replay")
-  el("report").onclick = () => download("profile")
-  dock.start(shown)
+  })
+  on("checkpoint", "click", () => download("checkpoint"))
+  on("replay", "click", () => download("replay"))
+  on("report", "click", () => download("profile"))
 
   // A live panel refreshes on its own, slower than the game, and never under a press on the rows a refresh replaces.
   // The profile keeps its controls.
@@ -442,15 +450,25 @@ export function panel(dock: Dock, source: Source, tracked: Tracked, options: Opt
     else collisions?.paint()
   }, 100)
 
+  function dispose() {
+    gone.abort()
+    win.clearInterval(timer)
+    collisions?.show(false)
+    el("content").replaceChildren()
+    live?.clock.resume()
+  }
+
+  try {
+    main.classList.remove("bare")
+    dock.start(shown)
+  } catch (cause) {
+    dispose()
+    throw cause
+  }
   return {
     report: () => tracked.report(),
     checkpoint: () => export_("checkpoint"),
     recording: () => need(chosen().session.recording(), "This session does not record"),
-    dispose() {
-      win.clearInterval(timer)
-      collisions?.show(false)
-      live?.clock.resume()
-      entries = []
-    }
+    dispose
   }
 }

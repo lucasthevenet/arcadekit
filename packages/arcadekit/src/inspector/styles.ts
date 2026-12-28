@@ -107,6 +107,7 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
 #session:empty, #session:has(option:only-child) { display: none }
 #query { flex: 1 }
 #query::placeholder { color: var(--muted) }
+main.bare :is(.transport, nav, .filters, footer) { display: none }
 #content {
   flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
   min-height: 0; padding: 8px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--rim) transparent

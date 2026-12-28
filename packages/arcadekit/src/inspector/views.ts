@@ -46,7 +46,8 @@ function format(value: unknown): string {
   return String(value)
 }
 
-export function views(doc: Document, render: () => void, select: (tick: number) => void) {
+/** The tabs in the content of the window, until the signal says that another panel takes it over. */
+export function views(doc: Document, render: () => void, select: (tick: number) => void, signal: AbortSignal) {
   const content = doc.getElementById("content")!
   const query = doc.querySelector<HTMLInputElement>("#query")!
   const kind = doc.querySelector<HTMLSelectElement>("#kind")!
@@ -59,9 +60,9 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
   // A draw replaces the control under a press, and a control replaced before the release never clicks. Chrome does not
   // match `:active` from a script, so the press is followed by its own events.
   let pressed = false
-  for (const start of ["pointerdown", "keydown"]) content.addEventListener(start, () => { pressed = true })
+  for (const start of ["pointerdown", "keydown"]) content.addEventListener(start, () => { pressed = true }, { signal })
   for (const end of ["pointerup", "pointercancel", "contextmenu", "keyup", "blur"]) {
-    doc.defaultView!.addEventListener(end, () => { pressed = false })
+    doc.defaultView!.addEventListener(end, () => { pressed = false }, { signal })
   }
 
   function node<K extends keyof HTMLElementTagNameMap>(tag: K, style: string, ...children: (Node | string)[]) {

@@ -15,7 +15,7 @@ import { Sources } from "../internal/sources.js"
 import type { Recording } from "../replay/recording.js"
 import type * as Collisions from "./Collisions.js"
 import type * as Profiler from "./Profiler.js"
-import { type Dock, dock, type Placement } from "./dock.js"
+import { dock } from "./dock.js"
 import { notice } from "./notice.js"
 import { panel } from "./overlay.js"
 import type { Source } from "./source.js"
@@ -110,7 +110,6 @@ interface Game {
 interface Followed {
   readonly game: Game
   readonly tracked: Tracked
-  readonly frame: Dock
   readonly view: ReturnType<typeof panel>
 }
 
@@ -118,21 +117,17 @@ function attach(options: Options) {
   const doc = options.document ?? globalThis.document
   if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
   sizeOf(options)
-  const placement: Placement = { open: options.open ?? false, corner: options.position ?? "BottomRight" }
   /** Every game there is, in the order in which they came. */
   const games = new Set<Game>()
   let followed: Followed | undefined
-  /** In the place of the panel, while it follows no game. */
-  let idle: ReturnType<typeof notice> | undefined
   let stopped = false
+  const frame = dock(doc, options)
 
   function open(game: Game): Followed {
     const tracked = track(game.source, { ...options, log: true })
-    const frame = dock(doc, placement)
     try {
-      return { game, tracked, frame, view: panel(frame, game.source, tracked, options) }
+      return { game, tracked, view: panel(frame, game.source, tracked, options) }
     } catch (cause) {
-      frame.remove()
       tracked.close()
       throw cause
     }
@@ -145,25 +140,22 @@ function attach(options: Options) {
       if (game.broken !== undefined) continue
       try {
         followed = open(game)
-        idle?.frame.remove()
-        idle = undefined
         return
       } catch (cause) {
         game.broken = cause instanceof Error ? cause.message : String(cause)
       }
     }
-    idle ??= notice(dock(doc, placement))
     const [first] = games
-    if (first?.broken === undefined) idle.say("Nothing to inspect", "The panel follows a game as soon as one runs.")
-    else idle.say("The inspector failed on this game", first.broken)
+    if (first?.broken === undefined) {
+      notice(frame, "Nothing to inspect", "The panel follows a game as soon as one runs.")
+    } else notice(frame, "The inspector failed on this game", first.broken)
   }
 
   function leave() {
     if (!followed) return
-    const { frame, tracked, view } = followed
+    const { tracked, view } = followed
     followed = undefined
     view.dispose()
-    frame.remove()
     tracked.close()
   }
 
@@ -180,11 +172,11 @@ function attach(options: Options) {
     }
   }
 
-  const show = (open: boolean) => Effect.sync(() => (followed ?? idle)?.frame.show(open))
+  const show = (open: boolean) => Effect.sync(() => { if (!stopped) frame.show(open) })
   const read = <A>(from: (view: Followed["view"]) => A) =>
     Effect.try({
       try: () => {
-        if (!followed) throw new Error(idle?.title ?? "The inspector has stopped")
+        if (!followed) throw new Error("The panel shows no game")
         return from(followed.view)
       },
       catch: cause => new ReadFailed({ cause })
@@ -205,8 +197,7 @@ function attach(options: Options) {
     stop() {
       stopped = true
       leave()
-      idle?.frame.remove()
-      idle = undefined
+      frame.remove()
     }
   }
 }
