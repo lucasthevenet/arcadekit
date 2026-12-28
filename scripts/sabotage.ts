@@ -56,7 +56,7 @@ const partsOf = (rule: Sabotage): readonly Part[] => [rule, ...(rule.also ? [rul
 const once = (source: string, text: string) => source.split(text).length === 2
 
 const build = () =>
-  spawnSync("pnpm", ["--filter", "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
+  spawnSync("pnpm", ["--filter", "@arcadekit/rapier...", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
 
 export function sabotage(layer: Layer) {
   const { values } = parseArgs({

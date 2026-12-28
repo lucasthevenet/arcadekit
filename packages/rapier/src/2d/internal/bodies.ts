@@ -2,7 +2,7 @@ import R from "@dimforge/rapier2d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
 import { type Body, Groups, type Joint, type Physics2D, type Shape } from "arcadekit/physics/2d"
-import { reconcile, type Binding as Link } from "../../internal/bodies.js"
+import { pace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
 export type Binding = Link<Body.Definition>
@@ -34,15 +34,23 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   return { entity: Entity.ref(entity), config, body: rb.handle, collider: collider.handle }
 }
 
-function push(rb: R.RigidBody, { pose, velocity, body }: Physics2D.Row) {
+type Motion = Physics2D.Row["velocity"]
+/** A motion of the body as the solver has it, which knows no time but its own. */
+const scaled = (own: Motion, speed: number): Motion => speed === 1 ? own : {
+  x: Math.fround(own.x * speed), y: Math.fround(own.y * speed), angular: Math.fround(own.angular * speed)
+}
+
+function push(rb: R.RigidBody, { pose, velocity: own, body }: Physics2D.Row, speed: number) {
   // Rewriting unmodified positions would teleport bodies and prevent sleeping.
   const p = rb.translation()
   if (p.x !== pose.x || p.y !== pose.y) rb.setTranslation(pose, true)
   if (rb.rotation() !== pose.angle) rb.setRotation(pose.angle, true)
   if (body.kind === "fixed") return
-  const v = rb.linvel()
+  const v = rb.linvel(), velocity = scaled(own, speed)
   if (v.x !== velocity.x || v.y !== velocity.y) rb.setLinvel(velocity, true)
   if (rb.angvel() !== velocity.angular) rb.setAngvel(velocity.angular, true)
+  // One that is only slow because its time is would fall asleep, and stop for good.
+  if (speed !== 1 && (velocity.x || velocity.y || velocity.angular)) rb.wakeUp()
 }
 
 function descriptor(j: Joint.Definition) {
@@ -59,13 +67,16 @@ function descriptor(j: Joint.Definition) {
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics2D.Rows) {
   const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
-    const rb = world.getRigidBody(link.body)
-    if (old) push(rb, row)
+    const rb = world.getRigidBody(link.body), { speed = 1 } = row
+    if (row.speed !== undefined) pace(R.RigidBodyType, rb, row.body, speed)
+    if (old || speed !== 1) push(rb, row, speed)
     const { impulse } = row
+    if (speed === 0) return link
     if (impulse.x || impulse.y || impulse.angular) {
       if (row.body.kind !== "dynamic") throw new TypeError("Only dynamic bodies can receive impulses")
-      rb.applyImpulse(impulse, true)
-      rb.applyTorqueImpulse(impulse.angular, true)
+      const given = scaled(impulse, speed)
+      rb.applyImpulse(given, true)
+      rb.applyTorqueImpulse(given.angular, true)
       impulse.x = impulse.y = impulse.angular = 0
     }
     return link
@@ -84,15 +95,16 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
 
 export function publish(world: R.World, links: readonly Binding[], rows: Physics2D.Rows) {
   let index = 0
-  rows.forEach(({ pose, velocity }) => {
+  rows.forEach(({ pose, velocity, speed = 1 }) => {
     const rb = world.getRigidBody(links[index++]!.body)
+    if (speed === 0) return
     const p = rb.translation()
     const v = rb.linvel()
     pose.x = p.x
     pose.y = p.y
     pose.angle = rb.rotation()
-    velocity.x = v.x
-    velocity.y = v.y
-    velocity.angular = rb.angvel()
+    velocity.x = v.x / speed
+    velocity.y = v.y / speed
+    velocity.angular = rb.angvel() / speed
   })
 }

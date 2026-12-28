@@ -9,10 +9,11 @@ import type * as Schema from "effect/Schema"
 import type * as Entity from "../../ecs/Entity.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
+import { stepOf, whole } from "../../internal/node/clock.js"
 import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import {
-  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree
+  Channel, type Codec, Current, type Live, Making, pathOf, reach, recallClock, rest, type Server, type Space, touch, type Tree
 } from "../../internal/node/tree.js"
 import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
@@ -67,7 +68,7 @@ export interface Rigid<B, V, P, M> extends Touch {
   readonly velocity: State<M>
   /** What the body is made of. Setting it builds the body anew, for a new shape or other groups. */
   readonly definition: State<B>
-  /** Add an impulse, which the next step applies. Only a dynamic body takes one. */
+  /** Add an impulse, which the next step applies, once time passes for the node. Only a dynamic body takes one. */
   readonly push: (impulse: Partial<M>) => Effect.Effect<void>
   /** Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. */
   readonly slide: (velocity: V, options?: SlideOptions<V>) => Effect.Effect<Slide<V>>
@@ -78,7 +79,7 @@ export interface Area<P> extends Touch {
   readonly pose: State<P>
 }
 
-interface Row<B> {
+interface Row<B> extends Physics.Paced {
   readonly entity: Entity.Ref
   readonly body: B
   readonly pose: Record<string, number>
@@ -138,6 +139,8 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     const { frame, step } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
+    /** The last frame, if all its bodies had the same time. The solver has nothing to put back in them then. */
+    let even: unknown
     const server: Solving = {
       settings,
       value: frame.initial(),
@@ -147,30 +150,36 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       measure: () => frame[PhysicsDebug](server.value as Frame),
       step: Effect.suspend(() => {
         const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
-        const rows = nodes.map((node): Row<B> => {
-          const { definition, velocity, impulse } = partOf(node)!
+        const before = server.value as Frame
+        // Most games leave time alone, and pay nothing for this.
+        const usual = before === even && nodes.every(node => !node.clock)
+        const steps = usual ? [] : nodes.map(node => partOf(node)!.definition().kind === "fixed" ? undefined : stepOf(node))
+        // The step is that of the fastest body, so when all are slow they have a smaller one and none has to be scaled.
+        const top = steps.reduce<number>((top, step = 0) => Math.max(top, step), 0) || whole
+        const rows = nodes.map((node, i): Row<B> => {
+          const { definition, velocity, impulse } = partOf(node)!, speed = (steps[i] ?? top) / top
           const at = flat(poseOf(node, space))
-          // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
-          if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
+          // A pose that is worked out anew each tick, or not written back, must not differ from the solver's by a rounding.
+          if (!velocity || speed === 0) for (const name in at) at[name] = Math.fround(at[name]!)
           return {
-            entity: entityOf(refOf(node)), body: definition(), pose: at,
+            entity: entityOf(refOf(node)), body: definition(), speed: usual ? undefined : speed, pose: at,
             velocity: { ...velocity ? node.cells[velocity.at] as M : still } as Record<string, number>,
             impulse: { ...impulse ? node.cells[impulse.at] as M : still } as Record<string, number>
           }
         })
-        const before = server.value as Frame
         if (rows.length === 0 && before.contacts.length === 0) return Effect.void
         const forEach = (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) }
-        const now = step(system, before, { count: rows.length, forEach }, tree.dt)
+        const now = step(system, before, { count: rows.length, forEach }, tree.dt * (top / whole))
         server.value = now
+        even = steps.every((step = top) => step === top) ? now : undefined
         const put = (node: Live, at: number, value: object) => {
           if (same(value, node.cells[at] as object)) return
           touch(node)
           node.cells[at] = Object.freeze(value)
         }
-        rows.forEach(({ pose, velocity }, i) => {
+        rows.forEach(({ pose, velocity, speed }, i) => {
           const node = nodes[i]!, part = partOf(node)!
-          if (!part.velocity) return
+          if (!part.velocity || speed === 0) return
           put(node, node.place!.cell!, posed(pose))
           put(node, part.velocity.at, velocity)
           put(node, part.impulse!.at, still)
@@ -244,11 +253,14 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
+          recallClock(node)
+          // While time stands still it finds out what it would do in a tick, and does that when time goes on.
+          const seconds = tree.dt * ((stepOf(node) || whole) / whole)
           const motion = Option.getOrUndefined(frameOf(tree).moveCharacter(
-            entityOf(refOf(node)), scaled(wanted, tree.dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
+            entityOf(refOf(node)), scaled(wanted, seconds), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
           ))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
-          const left = motion ? scaled(motion.movement, 1 / tree.dt) : scaled(wanted, 1)
+          const left = motion ? scaled(motion.movement, 1 / seconds) : scaled(wanted, 1)
           return Effect.as(velocity.update(now => ({ ...now, ...left })), {
             velocity: left, grounded: motion?.grounded ?? false,
             collisions: motion?.collisions.map(({ entity, ...hit }) => ({ ...hit, node: nodeRef(entity) })) ?? []

@@ -2,7 +2,7 @@ import R from "@dimforge/rapier3d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
-import { reconcile, type Binding as Link } from "../../internal/bodies.js"
+import { pace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
 export type Binding = Link<Body.Definition>
@@ -45,7 +45,13 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   return { entity: Entity.ref(entity), config, body: rb.handle, collider: collider.handle }
 }
 
-function push(rb: R.RigidBody, { pose, velocity, body }: Physics3D.Row) {
+/** A motion of the body as the solver has it, which knows no time but its own. */
+const scaled = (own: Body.Motion, speed: number): Body.Motion => speed === 1 ? own : {
+  x: Math.fround(own.x * speed), y: Math.fround(own.y * speed), z: Math.fround(own.z * speed),
+  angularX: Math.fround(own.angularX * speed), angularY: Math.fround(own.angularY * speed), angularZ: Math.fround(own.angularZ * speed)
+}
+
+function push(rb: R.RigidBody, { pose, velocity: own, body }: Physics3D.Row, speed: number) {
   const p = rb.translation()
   if (p.x !== pose.x || p.y !== pose.y || p.z !== pose.z) rb.setTranslation(pose, true)
   // Check the exact f32s that were published. Renormalizing unchanged rotations
@@ -55,12 +61,15 @@ function push(rb: R.RigidBody, { pose, velocity, body }: Physics3D.Row) {
     rb.setRotation(Body.rotation(pose), true)
   }
   if (body.kind === "fixed") return
-  const v = rb.linvel()
+  const v = rb.linvel(), velocity = scaled(own, speed)
   if (v.x !== velocity.x || v.y !== velocity.y || v.z !== velocity.z) rb.setLinvel(velocity, true)
   const a = rb.angvel()
   if (a.x !== velocity.angularX || a.y !== velocity.angularY || a.z !== velocity.angularZ) {
     rb.setAngvel(angular(velocity), true)
   }
+  // One that is only slow because its time is would fall asleep, and stop for good.
+  const { x, y, z, angularX, angularY, angularZ } = velocity
+  if (speed !== 1 && (x || y || z || angularX || angularY || angularZ)) rb.wakeUp()
 }
 
 function descriptor(j: Joint.Definition) {
@@ -78,15 +87,18 @@ function descriptor(j: Joint.Definition) {
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics3D.Rows) {
   const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
-    const rb = world.getRigidBody(link.body)
-    if (old) push(rb, row)
+    const rb = world.getRigidBody(link.body), { speed = 1 } = row
+    if (row.speed !== undefined) pace(R.RigidBodyType, rb, row.body, speed)
+    if (old || speed !== 1) push(rb, row, speed)
     const { impulse } = row
+    if (speed === 0) return link
     const linear = impulse.x || impulse.y || impulse.z
     const torque = impulse.angularX || impulse.angularY || impulse.angularZ
     if (linear || torque) {
       if (row.body.kind !== "dynamic") throw new TypeError("Only dynamic bodies can receive impulses")
-      if (linear) rb.applyImpulse(impulse, true)
-      if (torque) rb.applyTorqueImpulse(angular(impulse), true)
+      const given = scaled(impulse, speed)
+      if (linear) rb.applyImpulse(given, true)
+      if (torque) rb.applyTorqueImpulse(angular(given), true)
       impulse.x = impulse.y = impulse.z = 0
       impulse.angularX = impulse.angularY = impulse.angularZ = 0
     }
@@ -106,8 +118,9 @@ export function synchronize(world: R.World, previous: readonly Binding[], rows: 
 
 export function publish(world: R.World, links: readonly Binding[], rows: Physics3D.Rows) {
   let index = 0
-  rows.forEach(({ pose, velocity }) => {
+  rows.forEach(({ pose, velocity, speed = 1 }) => {
     const rb = world.getRigidBody(links[index++]!.body)
+    if (speed === 0) return
     const p = rb.translation()
     const q = rb.rotation()
     const v = rb.linvel()
@@ -119,11 +132,11 @@ export function publish(world: R.World, links: readonly Binding[], rows: Physics
     pose.qy = q.y
     pose.qz = q.z
     pose.qw = q.w
-    velocity.x = v.x
-    velocity.y = v.y
-    velocity.z = v.z
-    velocity.angularX = a.x
-    velocity.angularY = a.y
-    velocity.angularZ = a.z
+    velocity.x = v.x / speed
+    velocity.y = v.y / speed
+    velocity.z = v.z / speed
+    velocity.angularX = a.x / speed
+    velocity.angularY = a.y / speed
+    velocity.angularZ = a.z / speed
   })
 }

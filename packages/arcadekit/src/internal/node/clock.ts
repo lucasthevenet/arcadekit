@@ -7,7 +7,6 @@
  */
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
-import { ticksIn } from "./time.js"
 import type { Live, Tree } from "./tree.js"
 
 /** The parts of a tick. All moments are whole numbers of them, so halves, thirds, sevenths and percents add up without a rest. */
@@ -55,9 +54,9 @@ export function stepOf({ tree, clock }: Timed): number {
 /** The moment that the display shows. While a page is drawn, that is on its way from the last tick to this one. */
 export const shownOf = (node: Timed) => timeOf(node) - (1 - node.tree.alpha) * stepOf(node)
 
-/** A duration in parts. */
-export function partsIn(tree: Tree, duration: Duration.Input): number {
-  const parts = ticksIn(tree, duration) * whole
+/** A duration in parts. Anything that takes time takes one tick or more. */
+export function partsIn({ dt }: Tree, duration: Duration.Input): number {
+  const parts = Math.max(1, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(duration)) / dt)) * whole
   if (!Number.isSafeInteger(parts)) throw new RangeError("A timer needs an end")
   return parts
 }

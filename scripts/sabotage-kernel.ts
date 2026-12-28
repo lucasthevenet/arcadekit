@@ -10,7 +10,7 @@ const tree = "internal/node/tree.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
-const time = "internal/node/time.ts"
+const clock = "internal/node/clock.ts"
 const countdown = "internal/node/countdown.ts"
 const scale = "internal/node/scale.ts"
 const mode = "internal/node/mode.ts"
@@ -21,6 +21,9 @@ const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
+const nodes = "physics/internal/nodes.ts"
+const adapter = "./packages/rapier/src/internal/bodies.ts"
+const plane = "./packages/rapier/src/2d/internal/bodies.ts"
 
 /** Where the timers of a tick run. */
 const ringing = `        for (const timer of running) {
@@ -188,7 +191,7 @@ const rules: readonly Sabotage[] = [
     edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
 
   // Timers
-  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
+  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: clock,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
     edits: [["now = every > 0 ?", "now = every < 0 ?"]] },
@@ -198,8 +201,8 @@ const rules: readonly Sabotage[] = [
     edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
   { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: countdown,
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
-  { rule: "a timer may have no end", breaks: "needs an end", file: time,
-    edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
+  { rule: "a timer may have no end", breaks: "needs an end", file: clock,
+    edits: [["if (!Number.isSafeInteger(parts)) throw", "if (Number.isNaN(parts)) throw"]] },
 
   // Time scales
   { rule: "a change of the scale counts at once", breaks: "counts from the next tick for both", file: scale,
@@ -572,6 +575,32 @@ const rules: readonly Sabotage[] = [
   { rule: "a system with an interval counts the ticks of the match", breaks: "the systems of a world run at 1 / 2", file: world,
     edits: [["time % (ticks * whole) < step", "tree.tick % ticks < Math.min(time, step)"]] },
 
+  // Bodies
+  { rule: "a stopped body still gives way", breaks: "stands in the way of others while it is stopped", file: adapter,
+    edits: [["speed > 0 ? Dynamic : KinematicVelocityBased", "speed >= 0 ? Dynamic : KinematicVelocityBased"]] },
+  { rule: "a stopped body lets go of what it touches", breaks: "stops while it touches the floor", file: plane,
+    edits: [["pace(R.RigidBodyType, rb", "pace({ ...R.RigidBodyType, KinematicVelocityBased: R.RigidBodyType.Fixed }, rb"]] },
+  { rule: "a slow body falls asleep", breaks: "does not fall asleep because it is slow", file: plane,
+    edits: [["if (speed !== 1 && (velocity.x", "if (speed > 1 && (velocity.x"]] },
+  { rule: "a slow body falls as if gravity counted once", breaks: "beside a faster one moves as in a step", file: adapter,
+    edits: [["gravityScale * speed * speed", "gravityScale * speed"]] },
+  { rule: "a slow body has the whole drag", breaks: "beside a faster one moves as in a step", file: adapter,
+    edits: [["linearDamping * speed", "linearDamping"]] },
+  { rule: "a slow body is pushed as if it were not", breaks: "keeps what it is pushed with while it is stopped", file: plane,
+    edits: [["scaled(impulse, speed)", "scaled(impulse, 1)"]] },
+  { rule: "a stopped body forgets that it was pushed", breaks: "keeps what it is pushed with while it is stopped", file: nodes,
+    edits: [["if (!part.velocity || speed === 0) return", "if (!part.velocity || speed === -1) return"]] },
+  { rule: "the solver takes a whole step though all bodies are slow", breaks: "beside a faster one moves as in a step", file: nodes,
+    edits: [["tree.dt * (top / whole)", "tree.dt"]] },
+  { rule: "a level counts for how long the step is", breaks: "lands on a level that has the usual time", file: nodes,
+    edits: [[".kind === \"fixed\" ? undefined : stepOf(node)", ".kind === \"none\" ? undefined : stepOf(node)"]] },
+  { rule: "the solver is not told that the others have the usual time again", breaks: "moves as usual beside a faster one, and once", file: nodes,
+    edits: [["before === even && nodes.every", "(before === even || nodes.length > 0) && nodes.every"]] },
+  { rule: "a fast body looks one tick ahead when it slides", breaks: "slides by its own time", file: nodes,
+    edits: [["((stepOf(node) || whole) / whole)", "((Math.min(stepOf(node), whole) || whole) / whole)"]] },
+  { rule: "a stopped body slides by no time at all", breaks: "slides by its own time", file: nodes,
+    edits: [["(stepOf(node) || whole) / whole", "stepOf(node) / whole"]] },
+
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
     edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],
@@ -620,6 +649,6 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/animation.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/animation.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/rapier/test/scaled-bodies.test.ts"
   ]
 })
