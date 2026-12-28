@@ -12,6 +12,21 @@ const PadKeys = Input.bind(Pad, { Go: [Input.key("Space")], Boost: [], Dismiss: 
 class Trim extends Message.player("Pad.Trim", { by: Schema.Int }) {}
 
 describe("a page", () => {
+  it("knows in `make` which nodes are ready, and leaves out those that are still being made", () => {
+    class Lamp extends Node.Contract<Lamp, { readonly before: number }>()("Lamp") {}
+    const lamp = Node.implement(Lamp, { make: Effect.map(Node.all(Lamp), all => ({ before: all.length })) })
+    class Street extends Node.Service<Street>()("Street", {
+      make: Effect.gen(function*() {
+        const first = yield* lamp.add("First"), second = yield* lamp.add("Second")
+        return { before: [first.before, second.before], all: (yield* Node.all(Lamp)).length }
+      })
+    }) {}
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(Browser.node(Street, h => h.div()))
+      expect(yield* story.read(({ before, all }) => ({ before, all }))).toEqual({ before: [0, 1], all: 2 })
+    })))
+  })
+
   it("delivers what a node waited for to that node, and to none that took its place", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const gate = yield* Deferred.make<string>()
