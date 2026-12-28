@@ -23,7 +23,7 @@ import { Bounds2, Vec2 } from "arcadekit/math"
 class Rover extends Node.Service<Rover>()("Rover", {
   make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 100, y: 240 }), crashed = yield* Node.signal()
-    yield* Node.process(place.update(pose => ({ ...pose, x: pose.x + 2 })))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(pose => ({ ...pose, x: pose.x + 120 * dt }))))
     return { at: place.get, crashed }
   })
 }) {}

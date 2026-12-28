@@ -39,7 +39,8 @@ class Race extends Node.Service<Race>()("Race", {
     yield* Node.connect(Input.pressed(Pad.Boost), () => distance.update(n => n + 12))
     yield* Node.process(Effect.gen(function*() {
       if (yield* over) return
-      yield* distance.update(n => n + 1)
+      const dt = yield* Node.delta
+      yield* distance.update(n => n + 60 * dt)
       if (yield* over) yield* Node.announce(new Finished({ ticks: yield* Node.tick }))
     }))
     return { distance: distance.get }

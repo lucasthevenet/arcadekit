@@ -510,7 +510,10 @@ const KartScene = Node.implement(Kart, {
     const { slot } = yield* Player.Me
     const x = yield* Node.state(slot * 20)
     yield* Bot.add("Bot")
-    yield* Node.process(Effect.flatMap(Input.read(Wheel), ({ Steer }) => x.update(x => x + Steer)))
+    yield* Node.process(Effect.gen(function*() {
+      const { Steer } = yield* Input.read(Wheel), dt = yield* Node.delta
+      yield* x.update(x => x + 60 * Steer * dt)
+    }))
     return { x: x.get }
   })
 })

@@ -26,8 +26,10 @@ import { Gpu } from "@arcadekit/gpu"
 class Crate extends Node.Service<Crate>()("Crate", {
   make: Effect.fn(function*({ x, z, hot }: { readonly x: number; readonly z: number; readonly hot: boolean }) {
     const place = yield* Node3D.place({ x, y: 1, z })
-    const turn = Quat.fromAxisAngle(Vec3.unitY, 0.02)
-    yield* Node.process(place.update(pose => ({ ...pose, rotation: Quat.multiply(turn, pose.rotation) })))
+    yield* Node.process(Effect.gen(function*() {
+      const turn = Quat.fromAxisAngle(Vec3.unitY, 1.2 * (yield* Node.delta))
+      yield* place.update(pose => ({ ...pose, rotation: Quat.multiply(turn, pose.rotation) }))
+    }))
     return { hot }
   })
 }) {}

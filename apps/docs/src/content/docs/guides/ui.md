@@ -22,7 +22,7 @@ class Runner extends Node.Service<Runner>()("Runner", {
       yield* charges.update(n => n - 1)
       yield* distance.update(n => n + 12)
     }))
-    yield* Node.process(distance.update(n => Math.min(100, n + 1)))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => distance.update(n => Math.min(100, n + 60 * dt))))
     const finished = Effect.map(distance.get, distance => distance >= 100)
     return { hud: Effect.all({ charges: charges.get, finished }) }
   })

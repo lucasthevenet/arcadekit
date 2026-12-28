@@ -160,7 +160,7 @@ class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.gen(function*() {
     const { id: player } = yield* Player.Me
     const x = yield* Node.state(0)
-    yield* Node.process(x.update(x => x + 1))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => x.update(x => x + 60 * dt)))
     return { spot: Effect.map(x.get, x => ({ player, x, y: 0 })) }
   })
 }) {}

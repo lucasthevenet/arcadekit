@@ -30,20 +30,20 @@ const Sail = Input.actions("Sail", { Boost: Input.button() })
 
 class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.gen(function*() {
-    const x = yield* Node.state(0), lap = yield* Node.state(0), speed = yield* Node.state(1)
+    const x = yield* Node.state(0), lap = yield* Node.state(0), speed = yield* Node.state(60)
     const lapped = yield* Node.signal<number>()
 
     yield* Node.connect(Input.pressed(Sail.Boost), () => x.update(x => x + 12))
     yield* Node.process(Effect.gen(function*() {
-      const now = yield* speed.get
-      yield* x.update(x => x + now)
+      const step = (yield* speed.get) * (yield* Node.delta)
+      yield* x.update(x => x + step)
       if ((yield* x.get) < 100) return
       yield* x.set(0)
       yield* lap.update(lap => lap + 1)
       yield* lapped.emit(yield* lap.get)
     }))
 
-    return { x: x.get, lapped, slow: speed.set(0.5) }
+    return { x: x.get, lapped, slow: speed.set(30) }
   })
 }) {}
 ```

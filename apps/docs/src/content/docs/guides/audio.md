@@ -204,7 +204,7 @@ import { Node3D } from "arcadekit"
 class Kart extends Node.Service<Kart>()("Kart", {
   make: Effect.gen(function*() {
     const place = yield* Node3D.place({ x: 0, y: 0, z: 0 })
-    yield* Node.process(place.update(({ x, ...at }) => ({ ...at, x: x + 0.2 })))
+    yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(({ x, ...at }) => ({ ...at, x: x + 12 * dt }))))
   })
 }) {}
 

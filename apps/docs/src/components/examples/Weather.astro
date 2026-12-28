@@ -50,7 +50,7 @@ import Controls from "./Controls.astro"
 
   function render() {
     const { mode, falling, pond } = story.read(({ mode, falling, pond }) => Effect.all({ mode, falling, pond }))
-    const wet = mode === "Wet", on = [mode, wet && (falling === 3 ? "Rain" : "Drizzle")]
+    const wet = mode === "Wet", on = [mode, wet && (falling === 180 ? "Rain" : "Drizzle")]
     root.querySelectorAll<HTMLElement>("[data-mode]").forEach(it => it.toggleAttribute("data-active", on.includes(it.dataset.mode!)))
     root.querySelector("[data-now]")!.textContent = mode
     root.querySelector("[data-pond]")!.textContent = String(pond)

@@ -13,9 +13,12 @@ import { Draw2D } from "arcadekit/browser"
 class Kart extends Node.Service<Kart>()("Kart", {
   make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 0, y: 40 })
-    const speed = yield* Node.state(3)
+    const speed = yield* Node.state(180)
     const crashed = yield* Node.signal()
-    yield* Node.process(Effect.flatMap(speed.get, speed => place.update(at => ({ ...at, x: at.x + speed }))))
+    yield* Node.process(Effect.gen(function*() {
+      const step = (yield* speed.get) * (yield* Node.delta)
+      yield* place.update(at => ({ ...at, x: at.x + step }))
+    }))
     yield* Node.after("2 seconds", Effect.andThen(crashed.emit(), Node.free))
     return { speed: speed.get, crashed }
   })
@@ -25,7 +28,7 @@ class KartView extends Node.Service<KartView>()("KartView", {
   make: Effect.fn(function*(kart: Node.Observed<typeof Kart>) {
     yield* Draw2D.Rect.add("Body", { x: -8, y: -4, width: 16, height: 8, fill: "tomato" })
     const smoke = yield* Draw2D.Particles.add("Smoke", {
-      capacity: 300, rate: Effect.map(kart.speed, speed => speed / 4),
+      capacity: 300, rate: Effect.map(kart.speed, speed => speed / 240),
       lifetime: [20, 40], speed: [0.2, 1], size: [4, 12], colors: [0x777777, 0x999999]
     })
     const sparks = yield* Draw2D.Particles.add("Sparks", {
