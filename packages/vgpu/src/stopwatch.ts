@@ -60,8 +60,15 @@ function signals({ gpu: { queue } }: V.Gpu): Stamps {
   }
 }
 
+/**
+ * Whether a timestamp says when all work before it was done. An Apple card runs passes beside each other, so a mark after
+ * one can come before it is over.
+ */
+const keepsOrder = ({ features, adapterInfo }: GPUDevice) =>
+  features.has("timestamp-query") && adapterInfo?.vendor !== "apple"
+
 export function stopwatch(gpu: V.Gpu) {
-  let stamps = gpu.device.features.has("timestamp-query") ? timestamps(gpu) : signals(gpu)
+  let stamps = keepsOrder(gpu.gpu) ? timestamps(gpu) : signals(gpu)
   let running = false
   let cost: number | undefined
   async function measure() {

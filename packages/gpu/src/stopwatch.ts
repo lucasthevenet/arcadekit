@@ -54,9 +54,16 @@ function signals({ queue }: GPUDevice): Stamps {
   }
 }
 
+/**
+ * Whether a timestamp says when all work before it was done. An Apple card runs passes beside each other, so a mark after
+ * one can come before it is over.
+ */
+const keepsOrder = ({ features, adapterInfo }: GPUDevice) =>
+  features.has("timestamp-query") && adapterInfo?.vendor !== "apple"
+
 /** Measures how long the card is busy with a picture. One at a time, and those in between go without. */
 export function stopwatch(device: GPUDevice) {
-  let stamps = device.features.has("timestamp-query") ? timestamps(device) : signals(device)
+  let stamps = keepsOrder(device) ? timestamps(device) : signals(device)
   let running = false, closed = false, cost: number | undefined
   async function measure() {
     try {

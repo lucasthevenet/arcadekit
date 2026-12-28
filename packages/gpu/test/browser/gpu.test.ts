@@ -1,6 +1,5 @@
 /** Pictures of `@arcadekit/gpu`, read back as pixels from a real WebGPU device. */
 import { expect, it, vi } from "@effect/vitest"
-import { inject } from "vitest"
 import { Effect } from "effect"
 import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -532,17 +531,14 @@ it.live("Gpu measures what a picture costs the card", () => Effect.gen(function*
   const measure = (turns: number) => Effect.gen(function*() {
     const costs: number[] = []
     for (let i = 0; i < 12; i++) {
-      game.show({ camera: null, turns, other: i })
+      game.draw({ camera: null, turns, other: i })
       yield* Effect.sleep("20 millis")
       if (i > 3) costs.push(cost)
     }
     return costs.toSorted((a, b) => a - b)[4]!
   })
   yield* game.ready({ camera: null, turns: 0, other: 0 })
-  const quick = yield* measure(0), long = yield* measure(3000)
+  const quick = yield* measure(0), long = yield* measure(12_000)
   expect(quick).toBeGreaterThan(0)
   expect(long).toBeGreaterThan(quick * 3)
-}).pipe(Effect.scoped, Effect.provide(services)), {
-  // Without timestamps the renderer reads the same 0.1 ms for any picture. This test fails here once that is mended.
-  fails: inject("card") === "weak"
-})
+}).pipe(Effect.scoped, Effect.provide(services)))
