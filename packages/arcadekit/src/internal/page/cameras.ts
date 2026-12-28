@@ -182,16 +182,9 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
     }
   }) as never
 
-/** How a camera catches up in one tick: the part of a gap that is left, and that of a way that its goal went in the same time. */
-export interface Easing { readonly left: number; readonly behind: number }
-
-/** Nothing, when it is there at once. After `smoothing` 1/e of the way is left. */
-export function easing(smoothing: Duration.Input = 0, dt: number): Easing | undefined {
+/** How many seconds a camera stays behind. At 0 it is there at once. */
+export function lagOf(smoothing: Duration.Input = 0) {
   const seconds = Duration.toSeconds(smoothing)
   if (!(seconds >= 0 && Number.isFinite(seconds))) throw new RangeError("The smoothing of a camera is a time of 0 or more")
-  if (seconds === 0) return undefined
-  const steps = dt / seconds, done = -Math.expm1(-steps)
-  return { left: 1 - done, behind: done / steps }
+  return seconds
 }
-/** Go after a goal that went evenly from `was` to `goal`. The way is the same, however the time is cut into ticks. */
-export const chase = (at: number, was: number, goal: number, { left, behind }: Easing) => at * left + goal * (1 - behind) + was * (behind - left)

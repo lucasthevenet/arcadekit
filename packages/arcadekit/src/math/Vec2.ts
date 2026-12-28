@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema"
+import * as follow from "./follow.js"
 import { binary, finite, magnitude, unit } from "./internal.js"
 import { sinCos } from "./angles.js"
 import * as Scalar from "./Scalar.js"
@@ -60,3 +61,30 @@ export function normalize(v: Vec2): Vec2 {
 
 export const lerp = (a: Vec2, b: Vec2, t: number) =>
   make(Scalar.lerp(a.x, b.x, t), Scalar.lerp(a.y, b.y, t))
+
+/** A value and how fast it changes, in units per second. It is plain data, so `Node.state` can hold it. */
+export interface Motion { readonly value: Vec2; readonly velocity: Vec2 }
+
+const same = (a: Vec2, b: Vec2) => a.x === b.x && a.y === b.y
+const space: follow.Space<Vec2, Vec2> = {
+  delta: (from, to) => subtract(to, from),
+  went(was, target) {
+    const went = subtract(target, was)
+    return same(went, zero) ? undefined : went
+  },
+  sum: (a, i, b, j, c = zero, k = 0) =>
+    make(a.x * i + b.x * j + c.x * k, a.y * i + b.y * j + c.y * k),
+  goal: (_, __, target) => make(target.x, target.y), place: add,
+  near: (offset, goal) => follow.close(offset.x, goal.x) && follow.close(offset.y, goal.y),
+  same, still: velocity => same(make(velocity.x, velocity.y), zero), zero
+}
+
+/** Go after a target for `dt` seconds. `time` and `was` are those of `Scalar.damp`. */
+export const damp = (value: Vec2, target: Vec2, time: number, dt: number, was?: Vec2): Vec2 =>
+  follow.damp(space, value, target, time, dt, was)
+/** Go after a target, and set off gently too. `time` and `was` are those of `Scalar.damp`. */
+export const smoothDamp = (state: Motion, target: Vec2, time: number, dt: number, was?: Vec2): Motion =>
+  follow.smoothDamp(space, state, target, time, dt, was)
+/** Go after a target as something on a spring does. `was` is that of `Scalar.damp`. */
+export const spring = (state: Motion, target: Vec2, spring: Scalar.Spring, dt: number, was?: Vec2): Motion =>
+  follow.swing(space, state, target, spring, dt, was)
