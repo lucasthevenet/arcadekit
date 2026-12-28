@@ -351,7 +351,7 @@ export const delta: Effect.Effect<number, never, Current | InTick> = Effect.map(
  * {@link process} and {@link delta}.
  *
  * Each call is one cause. The causes of a node multiply, and so do those of all nodes above. So a hit stop and a slow
- * spell each have their own, and neither ends the other. A scale goes from 0 to 100.
+ * spell each have their own, and neither ends the other. A scale goes from 0 to 100, and so does what they come to together.
  *
  * A change counts from the next tick on, for every node alike. A node that stands still hears signals, presses and
  * messages as before. Its own timers and processes wait, so they cannot start it again. A `hold` does.

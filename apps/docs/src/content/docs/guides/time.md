@@ -112,7 +112,7 @@ console.log(Effect.runSync(round)) // [40.5, 1]
 
 | Member | Use |
 | --- | --- |
-| `time.set(0.5)` | Goes on at this scale until you change it. 1 is as usual, 0.5 is half as fast, 2 is twice as fast and 0 stands still. The highest scale is 100 |
+| `time.set(0.5)` | Goes on at this scale until you change it. 1 is as usual, 0.5 is half as fast, 2 is twice as fast and 0 stands still. The highest scale is 100, also for all that multiply |
 | `time.hold(0, "100 millis")` | Takes this scale for a while and then goes back to what was `set`. Another `hold` takes its place, and `set` ends it |
 | `time.over` | A signal that a `hold` came to its end. A `hold` that was replaced or ended by `set` does not say so |
 | `time.left` | The seconds until the `hold` is over, and zero without one |

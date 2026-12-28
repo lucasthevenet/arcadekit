@@ -70,7 +70,10 @@ export interface Rigid<B, V, P, M> extends Touch {
   readonly definition: State<B>
   /** Add an impulse, which the next step applies, once time passes for the node. Only a dynamic body takes one. */
   readonly push: (impulse: Partial<M>) => Effect.Effect<void>
-  /** Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. */
+  /**
+   * Move a kinematic body for one tick at up to this velocity, sliding along what is in the way. While time stands still
+   * for the node, the body stays where it is and the answer is that of a whole tick.
+   */
   readonly slide: (velocity: V, options?: SlideOptions<V>) => Effect.Effect<Slide<V>>
 }
 

@@ -49,7 +49,7 @@ function push(rb: R.RigidBody, { pose, velocity: own, body }: Physics2D.Row, spe
   const v = rb.linvel(), velocity = scaled(own, speed)
   if (v.x !== velocity.x || v.y !== velocity.y) rb.setLinvel(velocity, true)
   if (rb.angvel() !== velocity.angular) rb.setAngvel(velocity.angular, true)
-  // One that is only slow because its time is would fall asleep, and stop for good.
+  // Rapier would put a body this slow to sleep for good.
   if (speed !== 1 && (velocity.x || velocity.y || velocity.angular)) rb.wakeUp()
 }
 

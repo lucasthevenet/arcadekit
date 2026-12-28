@@ -115,10 +115,7 @@ export interface Definition<K extends string, M extends string, L extends Layer<
   /** How many ticks a clip takes. */
   readonly duration: (clip: K) => number
   readonly play: (state: State<K>, clip: K, options?: PlayOptions) => State<K>
-  /**
-   * Go on by one tick, or by as many as `ticks` says, which may be a part of one. `speed` says how fast each clip plays. A
-   * fade does not go by it.
-   */
+  /** Go on by `ticks`, which is 1 when left out and may be a fraction. `speed` says how fast each clip plays. A fade ignores `speed`. */
   readonly step: (state: State<K>, speed?: (clip: K) => number, ticks?: number) => {
     readonly state: State<K>
     /** The markers it passed, in their order. */

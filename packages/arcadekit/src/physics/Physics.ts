@@ -79,9 +79,9 @@ export interface Frame<V, P, S> extends Queries<V, P, S> {
 /** How fast time passes for one body of a step. */
 export interface Paced {
   /**
-   * How much of the step passes for the body, from 0 to 1, which is what it is when it is left out. The body moves, falls
-   * and slows down as in a step that is so much shorter. At 0 nothing moves it, and its velocity and impulse stay as they
-   * are for later. A fixed body has no use for it.
+   * How much of the step passes for the body, from 0 to 1. The body moves, falls and slows down as in a step that much
+   * shorter. At 0 nothing moves it, and its velocity and impulse stay as they are. A fixed body ignores it. Leave it out
+   * while all of each step passes for every body. After a step with another speed, give every body its speed once more.
    */
   readonly speed?: number | undefined
 }

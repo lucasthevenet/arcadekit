@@ -67,7 +67,7 @@ function push(rb: R.RigidBody, { pose, velocity: own, body }: Physics3D.Row, spe
   if (a.x !== velocity.angularX || a.y !== velocity.angularY || a.z !== velocity.angularZ) {
     rb.setAngvel(angular(velocity), true)
   }
-  // One that is only slow because its time is would fall asleep, and stop for good.
+  // Rapier would put a body this slow to sleep for good.
   const { x, y, z, angularX, angularY, angularZ } = velocity
   if (speed !== 1 && (x || y || z || angularX || angularY || angularZ)) rb.wakeUp()
 }
