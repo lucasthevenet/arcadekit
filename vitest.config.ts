@@ -29,7 +29,7 @@ export default defineConfig({
         }
       },
       {
-        optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html", "effect/Duration", "effect/Random", "effect/Arbitrary", "@arcadekit/pixi > pixi.js", "@arcadekit/pixi > pixi.js/html-source"] },
+        optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html", "effect/Duration", "effect/Logger", "effect/Random", "effect/References", "effect/Arbitrary", "@arcadekit/pixi > pixi.js", "@arcadekit/pixi > pixi.js/html-source"] },
         test: {
           name: "browser",
           include: tests("browser/*.test.ts"),

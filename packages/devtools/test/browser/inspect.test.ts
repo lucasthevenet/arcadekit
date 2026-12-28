@@ -70,6 +70,14 @@ const choose = (game: string, part: string) => {
   picker().dispatchEvent(new Event("change"))
 }
 
+/** Give the panel a file with this text. */
+const load = (json: string) => {
+  const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
+  files.items.add(new File([json], "file.json", { type: "application/json" }))
+  file.files = files.files
+  file.dispatchEvent(new Event("change"))
+}
+
 it.live("shows a page that runs under the layer, and goes when the page does", () =>
   Effect.gen(function*() {
     const element = yield* mount
@@ -193,10 +201,7 @@ it.live("starts the next game with the choices of the user, and drops a file tha
     yield* Browser.attach(KioskView, yield* mount)
     click("#profile")
     click("#collisions")
-    const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
-    files.items.add(new File(["no recording"], "route.replay.json", { type: "application/json" }))
-    file.files = files.files
-    file.dispatchEvent(new Event("change"))
+    load("no recording")
     choose("Kiosk", "Page")
     expect(panelOf().querySelector("#collisions")!.ariaPressed).toBe("true")
     yield* Effect.sleep(200)
@@ -366,10 +371,7 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
     yield* handle.tick
     const [route] = handle.page.sessions.keys(), before = handle.page.sessions.get(route!)!.running!.state
     choose("Depot", route!)
-    const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
-    files.items.add(new File([recording], "route.replay.json", { type: "application/json" }))
-    file.files = files.files
-    file.dispatchEvent(new Event("change"))
+    load(recording)
     yield* until(() => expect(text("notice")).toBe("Replay of Couriers · 4 ticks"))
     expect(text("tick")).toBe("Tick 4")
     // The parcel crosses the line in the third tick.
@@ -382,6 +384,82 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
     expect(delivered()).toBe("0")
     expect(handle.page.sessions.get(route!)!.running!.state).toBe(before)
   }).pipe(Effect.scoped, Effect.provide([memory, DevTools.layer({ open: true })])))
+
+/** A match that says when it starts and what it runs, on a page that says the same of itself. */
+class Beacon extends Node.Service<Beacon>()("Beacon", {
+  make: () => Effect.gen(function*() {
+    const age = yield* Node.state(0)
+    yield* Effect.logWarning("lit")
+    yield* Node.process(Effect.gen(function*() {
+      yield* age.update(n => n + 1)
+      yield* Effect.log("flash", yield* age.get)
+    }))
+  })
+}) {}
+const BeaconGame = Node.simulation(Beacon)
+class Coast extends Node.Service<Coast>()("Coast", {
+  make: () => Effect.gen(function*() {
+    yield* Effect.log("morning")
+    yield* Session.add("Match", BeaconGame)
+  })
+}) {}
+const CoastView = Browser.node(Coast, h => h.p("Coast"))
+const activity = () => [...panelOf().querySelectorAll("#content button.log")].map(row => [...row.children].map(it => it.textContent))
+
+it.live("shows what a page and its session log, by the ticks of the page", () =>
+  Effect.gen(function*() {
+    const panel = yield* DevTools.DevTools
+    const handle = yield* Browser.attach(CoastView, yield* mount)
+    for (let i = 0; i < 2; i++) yield* handle.tick
+    const [match] = handle.page.sessions.keys(), logs = yield* panel.logs
+    expect(logs.map(({ at, game, message, node }) => [game, at, node?.type, message])).toEqual([
+      ["Coast", "", "Coast", "morning"], ["Coast", match, "Beacon", "lit"],
+      ...[1, 2, 3].map(n => ["Coast", match, "Beacon", ["flash", n]]).slice(0, logs.length - 2)
+    ])
+    // The newest thing the match said is in the newest tick of the page, whatever the match counts itself.
+    expect(logs.at(-1)!.tick).toBe(handle.page.tick)
+    click("#activity")
+    const kind = panelOf().querySelector<HTMLSelectElement>("#kind")!
+    kind.value = "Log"
+    kind.dispatchEvent(new Event("change"))
+    const newest = logs.at(-1)!.message as readonly [string, number]
+    expect(activity()[0]).toEqual(["t " + handle.page.tick, "Info", newest.join(" "), "Beacon"])
+    expect(activity().map(row => row[2])).toContain("morning")
+    expect(activity().find(row => row[2] === "lit")![1]).toBe("Warn")
+
+    // A row holds the game on its tick, for which the page makes the nodes of that commit again.
+    const [, second] = panelOf().querySelectorAll<HTMLElement>("#content button.log")
+    second!.click()
+    expect(text("tick")).toBe("Tick " + (handle.page.tick - 1))
+    expect(handle.clock.paused).toBe(true)
+    click("#nodes")
+    choose("Coast", match!)
+    expect(text("content")).toContain("Beacon")
+    expect(yield* panel.logs).toEqual(logs)
+
+    // A file is not the game either. When it is closed, the game is where it was held.
+    load(yield* panel.checkpoint)
+    yield* until(() => expect(text("notice")).toContain("Checkpoint of tick"))
+    choose("Coast", "Page")
+    expect(text("tick")).toBe("Tick " + (handle.page.tick - 1))
+    expect(yield* panel.logs).toEqual(logs)
+    click("#clear")
+    expect(yield* panel.logs).toEqual([])
+    expect(text("count")).toBe("0")
+  }).pipe(Effect.scoped, Effect.provide([memory, DevTools.layer({ open: true })])))
+
+it.live("keeps the last words of a page that never started", () =>
+  Effect.gen(function*() {
+    class Wreck extends Node.Service<Wreck>()("Wreck", {
+      make: () => Effect.andThen(Effect.log("sinking"), Effect.die(new Error("It sank")) as Effect.Effect<void>)
+    }) {}
+    const element = yield* mount
+    yield* Effect.exit(Browser.attach(Browser.node(Wreck, h => h.p("Wreck")), element))
+    const logs = yield* (yield* DevTools.DevTools).logs
+    expect(logs[0]).toMatchObject({ message: "sinking", game: undefined, node: { type: "Wreck" } })
+    expect(logs.at(-1)).toMatchObject({ game: undefined, node: undefined })
+    expect(JSON.stringify(logs.at(-1))).toContain("It sank")
+  }).pipe(Effect.scoped, Effect.provide([memory, DevTools.layer()])))
 
 it.live("pauses and steps the clock of a running page", () =>
   Effect.gen(function*() {

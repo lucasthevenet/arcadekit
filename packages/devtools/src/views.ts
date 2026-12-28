@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted"
 import type { Session } from "arcadekit"
 import { Inspect } from "arcadekit/inspect"
 import { icon } from "./icons.js"
+import type { Log } from "./logs.js"
 import type { Entry, Item } from "./tracking.js"
 
 export type Tab = "nodes" | "activity" | "world"
@@ -28,6 +29,7 @@ export interface Frame {
   /** Why there may be no nodes. */
   readonly missing: string
   readonly entries: readonly Entry[]
+  readonly logs: () => readonly Log[]
 }
 
 const record = (value: unknown): value is object =>
@@ -44,6 +46,24 @@ function format(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value.length > 160 ? value.slice(0, 160) + "…" : value)
   if (typeof value === "function") return "ƒ"
   return String(value)
+}
+
+/** What was logged, in one line. An object is only opened with its row. */
+const lineOf = ({ cause, message }: Log): string =>
+  (Array.isArray(message) ? message : [message]).map(part =>
+    typeof part === "string" ? part.slice(0, 160) : Array.isArray(part) ? "[…]" : record(part) ? "{…}" : format(part)
+  ).join(" ") || cause?.split("\n", 1)[0] || ""
+
+/** One row of the activity tab. */
+interface Line {
+  readonly key: string
+  readonly tick: number
+  readonly kind: Item["kind"] | "Log"
+  /** What the badge says. */
+  readonly label: string
+  readonly name: string
+  readonly from: string
+  readonly value: () => unknown
 }
 
 /** The tabs in the content of the window, until the signal says that another panel takes it over. */
@@ -207,32 +227,54 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     return shown.length ? shown : [node("p", "muted", it.world ? "Its entities are under World." : "Holds no state.")]
   }
 
+  /** Every row, from the newest tick to the oldest. What a tick logged comes after the rest of it. */
+  function* lines({ entries, logs }: Frame): Generator<Line> {
+    const happened = new Map(entries.map(({ rows, tick }) => [tick, rows]))
+    const logged = new Map<number, Log[]>()
+    for (const log of logs()) {
+      const { tick = 0 } = log, found = logged.get(tick)
+      if (found) found.push(log)
+      else logged.set(tick, [log])
+    }
+    for (const tick of [...new Set([...happened.keys(), ...logged.keys()])].sort((a, b) => b - a)) {
+      for (const [j, { from, kind, name, value }] of happened.get(tick)?.entries() ?? []) {
+        yield { key: tick + "-" + j, tick, kind, label: kind, name, from, value: () => value }
+      }
+      for (const log of logged.get(tick) ?? []) {
+        const { annotations, cause, id, level, message, node, time } = log
+        yield {
+          key: "log-" + id, tick, kind: "Log", label: level, name: lineOf(log), from: node?.type ?? "",
+          value: () => ({
+            message, ...(cause !== undefined && { cause }), ...(Object.keys(annotations).length && { annotations }),
+            path: node?.path, time: new Date(time).toISOString()
+          })
+        }
+      }
+    }
+  }
+
   function activity(frame: Frame) {
     const search = query.value.trim().toLowerCase()
     let shown = 0
     let any = false
-    for (let i = frame.entries.length - 1; i >= 0; i--) {
-      const entry = frame.entries[i]!
-      for (const [j, item] of entry.rows.entries()) {
-        any = true
-        if (kind.value && item.kind !== kind.value) continue
-        if (search && !(item.name + " " + item.from).toLowerCase().includes(search)) continue
-        if (shown++ === limit) return more("Show older activity")
-        const key = item.tick + "-" + j
-        const control = button(key, "log", () => {
-          selected = selected === key ? undefined : key
-          select(item.tick)
-        }, node("span", "muted", "t " + item.tick), node("span", "badge " + item.kind, item.kind),
-        node("strong", "", item.name), node("span", "muted", item.from))
-        control.setAttribute("aria-expanded", String(key === selected))
-        content.append(control)
-        if (key === selected) content.append(tree(item.kind, item.value, undefined, true, "log"))
-      }
+    for (const { from, key, kind: is, label, name, tick, value } of lines(frame)) {
+      any = true
+      if (kind.value && is !== kind.value) continue
+      if (search && !(name + " " + from).toLowerCase().includes(search)) continue
+      if (shown++ === limit) return more("Show older activity")
+      const control = button(key, "log", () => {
+        selected = selected === key ? undefined : key
+        select(tick)
+      }, node("span", "muted", "t " + tick), node("span", "badge " + is + " " + label, label),
+      node("strong", "", name), node("span", "muted", from))
+      control.setAttribute("aria-expanded", String(key === selected))
+      content.append(control)
+      if (key === selected) content.append(tree(is, value(), undefined, true, "log"))
     }
     if (!shown) {
       content.append(any
-        ? empty("No matching activity", "Change the filter to see other input, messages or transitions.")
-        : empty("No activity yet", "Input, messages and transitions will appear here."))
+        ? empty("No matching activity", "Change the filter to see other input, messages, transitions or logs.")
+        : empty("No activity yet", "Input, messages, transitions and logs will appear here."))
     }
   }
 

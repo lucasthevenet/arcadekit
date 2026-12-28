@@ -1,15 +1,6 @@
 /** The picker of the inspector: every running game, and the parts of each. */
-import { hostOf, type Source } from "./source.js"
-import type { Tracked } from "./tracking.js"
-
-/** A running game. The inspector tracks it from the moment it registers, whether the window shows it or not. */
-export interface Game {
-  readonly source: Source
-  /** What the picker calls it. No other game has this name, and it stays the same when others come and go. */
-  readonly name: string
-  /** Its window of ticks, or why the inspector failed on it. */
-  tracked: Tracked | { readonly broken: string }
-}
+import type { Game } from "./games.js"
+import { hostOf } from "./source.js"
 
 /** A page, or a session on it by the path of the node that holds it. A page and a bare session are at the empty path. */
 export interface Part {
@@ -17,16 +8,8 @@ export interface Part {
   readonly at: string
 }
 
-/** The name, or when another game has it, the name with the first number that is free. */
-export function distinct(name: string, games: ReadonlySet<Game>): string {
-  const taken = new Set([...games].map(game => game.name))
-  let found = name
-  for (let n = 2; taken.has(found); n++) found = name + " " + n
-  return found
-}
-
-const pathsOf = ({ source, tracked }: Game): readonly string[] =>
-  "broken" in tracked ? [""] : ["", ...hostOf(source)?.page.sessions.keys() ?? []]
+const pathsOf = ({ kept, source }: Game): readonly string[] =>
+  "broken" in kept ? [""] : ["", ...hostOf(source)?.page.sessions.keys() ?? []]
 
 export function picker(doc: Document, games: ReadonlySet<Game>, pick: (part: Part) => void) {
   const select = doc.querySelector<HTMLSelectElement>("#session")!

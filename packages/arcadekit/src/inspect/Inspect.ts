@@ -5,14 +5,16 @@
  * its sessions and the clock of its page, so a game that nobody watches pays nothing. What it reads never changes the
  * game.
  */
+import * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import { CurrentLoggers } from "effect/References"
 import { checkpoint as checkpointFormat } from "../internal/formats.js"
 import * as Checkpoint from "../internal/kernel/checkpoint.js"
-import type { Program } from "../internal/kernel/program.js"
+import { type Program, program as compile } from "../internal/kernel/program.js"
 import type { State } from "../internal/kernel/records.js"
-import { type Inside, inspected, type Inspected, type Metrics, metricsOf } from "../internal/node/look.js"
-import { type Saved, View } from "../internal/node/tree.js"
+import { type Inside, inspected, type Inspected, type Metrics, metricsOf, placeOf } from "../internal/node/look.js"
+import { Current, type Saved, View } from "../internal/node/tree.js"
 import type { Page, Simulation } from "../internal/sources.js"
 import type { Inspection } from "../internal/world.js"
 import { decode, over, type Recording } from "../replay/recording.js"
@@ -72,6 +74,50 @@ export const metrics = (of: View<unknown> | Page): Metrics => metricsOf(treeOf(o
  */
 export const world = ({ plan, view }: Inside, entity?: number): Inspection | undefined =>
   plan["~arcadekit/World"].inspect?.(view, entity)
+
+/**
+ * Ticks a second of a session. A page says so with its clock.
+ *
+ * @category Reading
+ * @since 1.0.0-alpha.3
+ */
+export const hz = ({ state }: Simulation): number => Math.round(1000 / state.game.image.dt) / 1000
+
+/** The node whose code a fiber runs. */
+export interface Origin {
+  /** What `homeOf` gives for the page or the session of the node. */
+  readonly home: object
+  readonly id: number
+  /** The path that `nodes` has for it. */
+  readonly path: string
+  readonly type: string
+  /** The tick of that page or session, by its own count. */
+  readonly tick: number
+  /** Whether the node is only made again, for a commit of the past. What it does then, it has done before. */
+  readonly again: boolean
+}
+
+/**
+ * Which node something comes from, by the context of the fiber that did it. A logger gets that fiber with each entry. What
+ * no node did has no origin, such as the message of a host.
+ *
+ * @category Reading
+ * @since 1.0.0-alpha.3
+ */
+export function originOf(context: Context.Context<never>): Origin | undefined {
+  const node = Context.getOrUndefined(context as Context.Context<Current>, Current)
+  if (node === undefined) return undefined
+  const { id, kind, tree } = node
+  return { home: tree, id, path: placeOf(node), type: kind.key, tick: tree.tick, again: tree.copy || tree.restoring }
+}
+
+/**
+ * The same object as long as a page or a session lives, to tell by the `home` of an origin which of them it is from.
+ *
+ * @category Reading
+ * @since 1.0.0-alpha.3
+ */
+export const homeOf = (of: Page | Simulation): object => "tree" in of ? of.tree : of.state.game.tree
 
 /** A node that came or went. */
 export interface Moved {
@@ -149,13 +195,18 @@ function recorded(program: Program, recording: Recording): Opened {
 }
 
 /**
- * Read a checkpoint or a recording of the game that a session runs. The session itself stays where it is.
+ * Read a checkpoint or a recording of the game that a session runs. The session itself stays where it is. What the nodes
+ * log while the file is read goes nowhere, because it is not that session which logs it.
  *
  * @category Files
  * @since 1.0.0-alpha.3
  */
-export const open = ({ program }: Simulation, text: string): Effect.Effect<Opened, InvalidFile> =>
+export const open = (session: Simulation, text: string): Effect.Effect<Opened, InvalidFile> =>
   Effect.gen(function*() {
+    const { game, props, services } = session.program
+    const program = compile(game, {
+      services: Context.add(services, CurrentLoggers, new Set()), props, dt: session.state.game.image.dt
+    })
     const parsed: unknown = yield* Effect.try({ try: () => JSON.parse(text), catch: fails })
     const format = typeof parsed === "object" && parsed !== null && "format" in parsed ? parsed.format : undefined
     if (format === checkpointFormat) {

@@ -45,6 +45,7 @@ const inspected: Effect.Effect<
 const saved: Effect.Effect<string, DevTools.ReadFailed> = inspector.checkpoint
 const recorded: Effect.Effect<Replay.Recording, DevTools.ReadFailed> = inspector.recording
 const profiled: Effect.Effect<Profiler.Report, DevTools.ReadFailed> = inspector.profile
+const logged: Effect.Effect<readonly DevTools.Log[]> = inspector.logs
 const shown: readonly Effect.Effect<void>[] = [inspector.open, inspector.close]
 // Both sources can join, and either leaves with its scope.
 const joined: readonly Effect.Effect<void, never, Scope.Scope>[] = [inspector.watch(session), inspector.watch(host)]
@@ -56,6 +57,8 @@ Collisions.lines(session.state)
 Profiler.attach(CouriersGame)
 // @ts-expect-error Timings are immutable.
 tick.nodes[0]!.timings[0]!.ms = 0
+// @ts-expect-error An entry is what was said, and nobody can say it otherwise later.
+Effect.map(logged, ([first]) => { first!.level = "Info" })
 // @ts-expect-error Counters are numeric samples.
 Profiler.attach(session, { network: () => ({ sentBytes: "many" }) })
 // @ts-expect-error The panel and the profile share one retention limit.

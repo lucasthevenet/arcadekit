@@ -16,14 +16,15 @@ import type { Replay } from "arcadekit/replay"
 import type * as Collisions from "./Collisions.js"
 import type * as Profiler from "./Profiler.js"
 import { dock } from "./dock.js"
+import { type Game, games } from "./games.js"
+import type { Log } from "./logs.js"
 import { notice } from "./notice.js"
 import { type Panel, panel } from "./overlay.js"
-import { distinct, type Game, picker } from "./picker.js"
-import { nameOf, type Source } from "./source.js"
-import { sizeOf, track } from "./tracking.js"
+import { picker } from "./picker.js"
+import type { Source } from "./source.js"
 import type { Tab } from "./views.js"
 
-export type { Source }
+export type { Log, Source }
 
 export interface Options {
   /** Start expanded. Defaults to the corner launcher. */
@@ -34,7 +35,7 @@ export interface Options {
   readonly position?: "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
   /** How many ticks to keep of each game. Defaults to 300. */
   readonly maxTicks?: number
-  /** Simulation steps per second, for the budget. A host says its own rate; a bare session defaults to 60. */
+  /** Simulation steps per second, for the budget. A page says its own rate, and a bare session has the one of its game. */
   readonly hz?: number
   /** Monotonic clock in milliseconds. Defaults to performance.now(). */
   readonly now?: () => number
@@ -62,6 +63,11 @@ export interface Service {
   /** The recording of the selected session, which has one only when it was opened with `record`. */
   readonly recording: Effect.Effect<Replay.Recording, ReadFailed>
   readonly profile: Effect.Effect<Profiler.Report, ReadFailed>
+  /**
+   * What the games logged, oldest first: the last thousand entries of all of them, the games that are over too. It
+   * needs no logger in the program, and a tick that a rollback ran again is in it once.
+   */
+  readonly logs: Effect.Effect<readonly Log[]>
   /**
    * Add a game that no `Browser` host runs, such as a session a test steps, until the scope closes. The panel shows it
    * at once when it has no other game, and lists it in its picker otherwise.
@@ -103,11 +109,18 @@ export class DevTools extends Context.Service<DevTools, Service>()("@arcadekit/d
 function attach(options: Options) {
   const doc = options.document ?? globalThis.document
   if (!doc?.body || !doc.defaultView) throw new Error("Expected a mounted browser document")
-  sizeOf(options)
-  /** Every game there is, in the order in which they came. */
-  const games = new Set<Game>()
+  const { all, fail, logs, sources, stop } = games(options, {
+    came(game) {
+      if (view) parts.show(selected, view.at)
+      else select(game)
+    },
+    left(game, rest) {
+      if (game === selected) follow(rest)
+      else parts.show(selected, view?.at ?? "")
+    }
+  })
   const frame = dock(doc, options)
-  const parts = picker(frame.doc, games, ({ game, at }) => {
+  const parts = picker(frame.doc, all, ({ game, at }) => {
     if (game === selected && view) view.look(at)
     else select(game, at)
   })
@@ -128,15 +141,15 @@ function attach(options: Options) {
   function select(game: Game | undefined, at = "") {
     leave()
     selected = game
-    if (game && !("broken" in game.tracked)) {
+    if (game && !("broken" in game.kept)) {
       try {
-        view = panel(frame, game.source, game.tracked, settings, at, part => parts.show(game, part))
+        view = panel(frame, game.source, game.kept, settings, at, part => parts.show(game, part))
         return
       } catch (cause) {
         fail(game, cause)
       }
     }
-    if (game && "broken" in game.tracked) notice(frame, "The inspector failed on this game", game.tracked.broken)
+    if (game && "broken" in game.kept) notice(frame, "The inspector failed on this game", game.kept.broken)
     else notice(frame, "Nothing to inspect", "The panel shows a game as soon as one runs.")
     parts.show(game, "")
   }
@@ -148,43 +161,6 @@ function attach(options: Options) {
       if (view) return
     }
     select(order[0])
-  }
-
-  function close({ tracked }: Game) {
-    if (!("broken" in tracked)) tracked.close()
-  }
-
-  /** Give up on a game, which runs on without the inspector. */
-  function fail(game: Game, cause: unknown) {
-    try {
-      close(game)
-    } catch {
-      // It has let go of the game by now. What it could not read is why it failed.
-    }
-    game.tracked = { broken: cause instanceof Error ? cause.message : String(cause) }
-  }
-
-  const sources: Inspect.Sources = {
-    register(source) {
-      if (stopped) return () => {}
-      const game: Game = { source, name: distinct(nameOf(source), games), tracked: { broken: "" } }
-      try {
-        game.tracked = track(source, { ...options, log: true })
-      } catch (cause) {
-        fail(game, cause)
-      }
-      games.add(game)
-      if (view) parts.show(selected, view.at)
-      else select(game)
-      return () => {
-        if (!games.has(game)) return
-        const order = [...games], index = order.indexOf(game)
-        games.delete(game)
-        if (game === selected) follow([...order.slice(index + 1), ...order.slice(0, index)])
-        else parts.show(selected, view?.at ?? "")
-        close(game)
-      }
-    }
   }
 
   const show = (open: boolean) => Effect.sync(() => { if (!stopped) frame.show(open) })
@@ -202,6 +178,7 @@ function attach(options: Options) {
     checkpoint: read(it => it.checkpoint()),
     recording: read(it => it.recording()),
     profile: read(it => it.report()),
+    logs: Effect.sync(logs),
     watch: source => Effect.asVoid(
       Effect.acquireRelease(Effect.sync(() => sources.register(source)), leave => Effect.sync(leave)))
   }
@@ -212,8 +189,7 @@ function attach(options: Options) {
     stop() {
       stopped = true
       leave()
-      for (const game of games) close(game)
-      games.clear()
+      stop()
       frame.remove()
     }
   }

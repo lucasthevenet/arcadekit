@@ -7,6 +7,7 @@ import { type Args, type Closed, compiledOf, type Game, type ServicesOf, type Sh
 import * as Kernel from "./internal/kernel/session.js"
 import { adopt, type Current, type Kind, type Live, Making, pageOf } from "./internal/node/tree.js"
 import type { Following, Match, Opened, Watched } from "./internal/page/match.js"
+import { overheard } from "./internal/sources.js"
 import type { Deferred, Listens, OnPage } from "./Node.js"
 import type * as Policy from "./Policy.js"
 import type { Contract } from "./replication/model.js"
@@ -286,7 +287,7 @@ export interface RunOptions<E = never, R = never> extends Omit<Here, "_tag"> {
 export const run = <S extends Shape, R, E = never, R2 = never>(
   game: Game<S, R> & Closed<R>, ...options: Args<S, RunOptions<E, R2>>
 ): Effect.Effect<Running<E, R2, S>, InvalidCheckpoint, ServicesOf<Game<S, R>>> =>
-  Effect.contextWith((services: Context.Context<never>) => {
+  overheard(Effect.contextWith((services: Context.Context<never>) => {
     const { people = 1, policies, record, checkpointInterval, dt, ...rest } = (options[0] ?? {}) as RunOptions<E, R2>
     try {
       return Effect.succeed(Kernel.open<E, R2, S>(Kernel.declare(game as Game<S, R>, "local", { ...rest, seats: people }), services, {
@@ -296,4 +297,4 @@ export const run = <S extends Shape, R, E = never, R2 = never>(
     } catch (cause) {
       return cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)
     }
-  }) as never
+  })) as never
