@@ -266,3 +266,222 @@ it.effect("a page draws both on their way between two ticks", () => Effect.gen(f
   yield* story.tick(2)
   expect(paint()).toEqual([[40, 30], [40, 35], [40, 40]])
 }).pipe(Effect.scoped, Effect.provide(Canvas.layer)))
+
+describe("a node with a time scale", () => {
+  const Keys = { A: Pad.A, B: Pad.B, C: Pad.C, D: Pad.D }
+  /** A node with a scale and whatever it plays, which writes down in which tick it hears of what. */
+  const scaled = (scale: number, make: (tools: {
+    readonly say: (what: string) => Effect.Effect<void>
+    readonly scale: Node.TimeScale
+    readonly on: (key: keyof typeof Keys, act: Effect.Effect<unknown>) => Effect.Effect<void, never, any>
+  }) => Effect.Effect<unknown, never, any>, script: Parameters<typeof everywhere>[1]) => {
+    class Scaled extends Node.Service<Scaled>()("Scaled", {
+      make: Effect.gen(function*() {
+        const log = yield* Node.state<readonly string[]>([])
+        const say = (what: string) => log.update(all => [...all, what]) as Effect.Effect<void>
+        const now = (what: string) => Effect.flatMap(Node.tick, tick => say(`${tick} ${what}`)) as Effect.Effect<void>
+        yield* make({ say: now, scale: yield* Node.timeScale(scale), on: (key, act) => Node.connect(Input.pressed(Keys[key]), () => act) as never })
+        return { log: log.get }
+      }) as Effect.Effect<{ readonly log: Effect.Effect<readonly string[]> }, never, Node.Making | Node.Listens<never>>
+    }) {}
+    const Game = Node.simulation(Scaled, { input: [Pad], players: 1 })
+    everywhere(Game, script)
+    return through(Game, Scaled, script, it => it.log).at(-1)!
+  }
+  /** The first tick in which this much has passed, at a scale that is a fraction. */
+  const when = (time: number, [over, under]: readonly [number, number]) => Math.ceil(time * under / over)
+  const round = (value: number) => Math.round(value * 1000) / 1000
+
+  it.each([[1, 10], [1, 2], [1, 3], [1, 1], [3, 1], [40, 1]] as const)("plays a timeline and a tween at %i / %i", (over, under) => {
+    const at = (time: number) => when(time, [over, under]), passed = (tick: number) => tick * over / under
+    const heard = scaled(over / under, ({ say }) => Effect.gen(function*() {
+      const film = yield* Timeline.make({
+        from: { x: 0 }, autoplay: true,
+        play: sequence(call(say("start")), wait(ticks(2)), call(say("shot")), during(ticks(3), part => say(`burn ${round(part)}`)),
+          call(say("out")), to("x", 8, ticks(4)), call(say("there")))
+      })
+      const fade = yield* Tween.make(0)
+      yield* fade.to(10, ticks(5))
+      yield* Node.connect(fade.arrived, () => say("faded"))
+      yield* Node.connect(film.finished, () => Effect.gen(function*() {
+        yield* say(`finished at ${round((yield* film.at) * 60)} with ${yield* film.values.x}, ${yield* film.playing}`)
+      }))
+      yield* Node.process(Effect.gen(function*() { yield* say(`x ${round(yield* film.values.x)} fade ${round(yield* fade.get)}`) }))
+    }), quiet(at(9) + 2))
+    const burns = Array.from({ length: at(9) + 2 }, (_, i) => i + 1).flatMap(tick => passed(tick - 1) < 5 && passed(tick) > 2
+      ? [`${tick} burn ${round(Math.min(1, (passed(tick) - 2) / 3))}`] : [])
+    const calls = heard.filter(it => !it.includes(" x "))
+    expect(calls.filter(it => !it.includes("burn") && !it.includes("faded"))).toEqual([
+      "0 start", `${at(2)} shot`, `${at(5)} out`, `${at(9)} there`, `${at(9)} finished at 9 with 8, false`
+    ])
+    expect(calls.filter(it => it.includes("burn"))).toEqual(burns)
+    // In a tick that goes past the end of it, it comes before what follows it.
+    expect(calls.indexOf(`${at(5)} out`)).toBe(calls.indexOf(`${at(5)} burn 1`) + 1)
+    expect(calls.filter(it => it.includes("faded"))).toEqual([`${at(5)} faded`])
+    expect(heard.filter(it => it.includes(" x "))).toEqual(Array.from({ length: at(9) + 2 }, (_, i) => i + 1).map(tick =>
+      `${tick} x ${round(Math.min(8, Math.max(0, (passed(tick) - 5) * 2)))} fade ${round(Math.min(10, passed(tick) * 2))}`))
+  })
+
+  it("goes on from where it is when the scale changes halfway, or stands still", () => {
+    const heard = scaled(1, ({ say, scale, on }) => Effect.gen(function*() {
+      const film = yield* Timeline.make({ from: { x: 0 }, autoplay: true, play: sequence(to("x", 10, ticks(10)), call(say("there"))) })
+      const fade = yield* Tween.make(0)
+      yield* fade.to(10, ticks(10))
+      yield* Node.connect(fade.arrived, () => say("faded"))
+      yield* on("A", scale.set(0.5))
+      yield* on("B", scale.hold(0, ticks(3)))
+      yield* on("C", scale.set(3))
+      yield* on("D", Effect.gen(function*() { yield* say(`${round(yield* film.values.x)} ${round(yield* fade.get)}`) }))
+    }), [...quiet(3), does(Pad.A), does(Pad.D), does(Pad.B), does(Pad.D), does(), does(Pad.D), does(Pad.D), does(Pad.C), does(Pad.D), does(), does(Pad.D)])
+    // 4 ticks at 1, 2 at a half, 3 that do not count, 2 at a half, and then 3 at once.
+    expect(heard).toEqual(["5 4.5 4.5", "7 5 5", "9 5 5", "10 5.5 5.5", "12 9 9", "13 there", "13 faded", "14 10 10"])
+  })
+
+  it("starts over in a loop that is shorter than a tick, and loses no call", () => {
+    const loop = (scale: number, count: number) => scaled(scale, ({ say }) => Timeline.make({
+      autoplay: true, loop: true,
+      play: sequence(call(say("a")), wait(ticks(1)), call(say("b")), during(ticks(1), part => say(`c ${round(part)}`)), call(say("d")))
+    }), quiet(count))
+    // Three ticks pass in each one, and a round takes two.
+    expect(loop(3, 3)).toEqual([
+      "0 a", "1 b", "1 c 1", "1 d", "1 a", "1 b", "2 c 1", "2 d", "2 a", "2 b", "2 c 1", "2 d", "2 a",
+      "3 b", "3 c 1", "3 d", "3 a", "3 b"
+    ])
+    expect(loop(3, 4).slice(-7)).toEqual(["4 c 1", "4 d", "4 a", "4 b", "4 c 1", "4 d", "4 a"])
+    expect(loop(2.5, 2)).toEqual(["0 a", "1 b", "1 c 1", "1 d", "1 a", "2 b", "2 c 1", "2 d", "2 a", "2 b"])
+    expect(loop(0.75, 4)).toEqual(["0 a", "2 b", "2 c 0.5", "3 c 1", "3 d", "3 a", "4 b"])
+  })
+
+  it("is at the moment of a call while that runs, so the call decides about those after it", () => {
+    const sent = (act: (film: () => Timeline.Timeline<"x">) => Effect.Effect<unknown>) =>
+      scaled(10, ({ say, on }) => Effect.gen(function*() {
+        let film!: Timeline.Timeline<"x">
+        const turned = yield* Node.state(false)
+        film = yield* Timeline.make({
+          from: { x: 0 }, autoplay: true,
+          play: sequence(call(say("a")), to("x", 2, ticks(2)), call(Effect.gen(function*() {
+            yield* say(`b at ${round((yield* film.at) * 60)}, ${round(yield* film.values.x)}, ${round((yield* film.left) * 60)} left`)
+            if (yield* turned.get) return
+            yield* turned.set(true)
+            yield* act(() => film)
+          })), call(say("beside")), wait(ticks(3)), call(say("c")), wait(ticks(2)), call(say("d"), { onSkip: true }))
+        })
+        yield* Node.connect(film.finished, () => say("finished"))
+        yield* on("A", film.resume)
+      }), [...quiet(3), does(Pad.A), ...quiet(2)])
+    const start = ["0 a", "1 b at 2, 2, 5 left"]
+    expect(sent(() => Effect.void)).toEqual([...start, "1 beside", "1 c", "1 d", "1 finished"])
+    // What stands at the same moment still runs, and the rest waits.
+    expect(sent(film => film().pause)).toEqual([...start, "1 beside", "5 c", "5 d", "5 finished"])
+    expect(sent(film => Effect.andThen(film().pause, film().resume))).toEqual([...start, "2 c", "2 d", "2 finished"])
+    expect(sent(film => film().play)).toEqual([...start, "1 a", "2 b at 2, 2, 5 left", "2 beside", "2 c", "2 d", "2 finished"])
+    expect(sent(film => film().seek(ticks(6)))).toEqual([...start, "2 d", "2 finished"])
+    expect(sent(film => film().skip)).toEqual([...start, "1 d", "1 finished"])
+  })
+
+  it("pauses where it stands before its turn in a tick, however far that goes", () => {
+    // The press in tick 3 comes before the calls of that tick, so it is paused at 6, and goes on from there.
+    expect(scaled(3, ({ say, on }) => Effect.gen(function*() {
+      const film = yield* Timeline.make({ autoplay: true, play: repeat(4, sequence(wait(ticks(2)), call(say("beat")))) })
+      yield* on("A", Effect.andThen(film.pause, Effect.flatMap(film.at, at => say(`at ${round(at * 60)}`))))
+      yield* on("B", film.resume)
+    }), [...quiet(2), does(Pad.A), does(Pad.B), ...quiet(2)])).toEqual(["1 beat", "2 beat", "2 beat", "3 at 6", "5 beat"])
+  })
+
+  /** Random numbers that are the same in each run. */
+  const dice = (seed: number) => <A>(of: readonly A[]): A => {
+    seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0
+    return of[(seed >>> 8) % of.length]!
+  }
+  it.each(Array.from({ length: 12 }, (_, i) => i + 1))("runs each call once and in order, whatever happens to the scales of two nodes (%i)", seed => {
+    const pick = dice(seed), count = 60
+    // In sevenths and sixths, so that every product of them is a whole number of parts.
+    const outer = [0, 1, 1, 3, 1 / 2], inner = [0, 1, 1 / 3, 2], spell = [1, 1 / 7, 5]
+    type Change = readonly ["outer" | "inner" | "spell", number] | readonly ["hold", number, number]
+    const changes: readonly (Change | undefined)[] = Array.from({ length: count + 1 }, () => pick([
+      undefined, undefined, undefined, ["outer", pick(outer)], ["inner", pick(inner)], ["spell", pick(spell)], ["hold", pick(inner), pick([1, 2, 5])]
+    ] as const))
+    class Inner extends Node.Service<Inner>()("Inner", {
+      make: Effect.gen(function*() {
+        const first = yield* Node.timeScale(), second = yield* Node.timeScale(), log = yield* Node.state<readonly string[]>([])
+        const say = (what: string) => Effect.flatMap(Node.tick, tick => log.update(all => [...all, `${tick} ${what}`]))
+        yield* Timeline.make({
+          autoplay: true, loop: true,
+          play: sequence(call(say("a")), wait(ticks(1)), call(say("b")), call(say("c")), wait(ticks(2)), call(say("d")), wait(ticks(2)), call(say("e")))
+        })
+        return { first, second, log: log.get }
+      })
+    }) {}
+    class Outer extends Node.Service<Outer>()("Outer", {
+      make: Effect.gen(function*() {
+        const world = yield* Node.timeScale(), below = yield* Inner.add("Inner")
+        return { world, below }
+      })
+    }) {}
+    class Root extends Node.Service<Root>()("Root", {
+      make: Effect.gen(function*() {
+        const { world, below } = yield* Outer.add("Outer")
+        yield* Node.process(Effect.flatMap(Node.tick, tick => {
+          const change = changes[tick]
+          if (!change) return Effect.void
+          if (change[0] === "hold") return below.first.hold(change[1], ticks(change[2]))
+          return { outer: world, inner: below.first, spell: below.second }[change[0]].set(change[1])
+        }))
+        return { log: below.log }
+      })
+    }) {}
+
+    // The same counted by hand, one tick after another, in parts of 1 / 42.
+    let around = 1, set = 1, held: { readonly scale: number; readonly due: number } | undefined, other = 1, above = 0, time = 0
+    const expected = ["0 a"]
+    let next = 1
+    const marks = [["a", 0], ["b", 1], ["c", 1], ["d", 3], ["e", 5]] as const, momentOf = (at: number) => Math.floor(at / 5) * 5 + marks[at % 5]![1]
+    for (let tick = 1; tick <= count; tick++) {
+      time += Math.round(around * (held?.scale ?? set) * other * 42)
+      above += Math.round(around * 42)
+      if (held && above >= held.due) held = undefined
+      for (; momentOf(next) * 42 <= time; next++) expected.push(`${tick} ${marks[next % 5]![0]}`)
+      const change = changes[tick]
+      if (!change) continue
+      if (change[0] === "outer") around = change[1]
+      if (change[0] === "spell") other = change[1]
+      if (change[0] === "inner") [set, held] = [change[1], undefined]
+      if (change[0] === "hold") held = { scale: change[1], due: above + change[2] * 42 }
+    }
+    const Game = Node.simulation(Root)
+    everywhere(Game, quiet(count))
+    expect(through(Game, Root, quiet(count), root => root.log).at(-1)).toEqual(expected)
+  })
+})
+
+it.effect("a page shows what stands still where it is, and what is slow on a shorter way", () => Effect.gen(function*() {
+  const drawn: number[][] = []
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.fnUntraced(function*() {
+      const scale = yield* Node.timeScale(0.5), fade = yield* Tween.make(0)
+      const film = yield* Timeline.make({ from: { x: 0 }, autoplay: true, play: to("x", 100, ticks(10)) })
+      yield* fade.to(10, ticks(10))
+      yield* Canvas.paint(() => Effect.map(Effect.all([film.values.x, fade.get]), both => (drawn.push(both), null)))
+      return { scale }
+    })
+  }) {}
+  const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view)
+  const paint = () => {
+    drawn.length = 0
+    for (const alpha of [0, .5, 1]) story.paint(view, { alpha })
+    return drawn.map(both => both.map(value => Math.round(value * 1e6) / 1e6))
+  }
+  yield* story.tick(4)
+  expect(paint()).toEqual([[15, 1.5], [17.5, 1.75], [20, 2]])
+  yield* story.click(Page, page => page.scale.set(0))
+  // The display is still on its way to this tick.
+  expect(paint()).toEqual([[15, 1.5], [17.5, 1.75], [20, 2]])
+  yield* story.tick(3)
+  expect(paint()).toEqual([[20, 2], [20, 2], [20, 2]])
+  yield* story.click(Page, page => page.scale.set(3))
+  yield* story.tick()
+  expect(paint()).toEqual([[20, 2], [35, 3.5], [50, 5]])
+  // It comes to its end in the middle of the second one after that.
+  yield* story.tick(2)
+  expect(paint()).toEqual([[80, 8], [95, 9.5], [100, 10]])
+}).pipe(Effect.scoped, Effect.provide(Canvas.layer)))

@@ -52,6 +52,9 @@ export function stepOf({ tree, clock }: Timed): number {
   return tree.tick === since ? last : rate
 }
 
+/** The moment that the display shows. While a page is drawn, that is on its way from the last tick to this one. */
+export const shownOf = (node: Timed) => timeOf(node) - (1 - node.tree.alpha) * stepOf(node)
+
 /** A duration in parts. */
 export function partsIn(tree: Tree, duration: Duration.Input): number {
   const parts = ticksIn(tree, duration) * whole

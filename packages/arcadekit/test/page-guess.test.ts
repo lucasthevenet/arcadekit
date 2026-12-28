@@ -162,6 +162,18 @@ const guesses: Record<string, Keep> = {
     yield* Node.after("10 millis", mine.set(true))
     return mine.get
   }),
+  "a tween of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const scale = yield* Node.timeScale(0), shade = yield* Tween.make(0)
+    yield* shade.to(1, "20 millis")
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    return Effect.map(shade.get, shade => shade > 0.5)
+  }),
+  "a timeline of a node that it made faster": ({ taken }) => Effect.gen(function*() {
+    const scale = yield* Node.timeScale(0)
+    const show = yield* Timeline.make({ from: { x: 0 }, play: Timeline.to("x", 1, "20 millis"), autoplay: true })
+    yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))
+    return Effect.map(show.values.x, x => x > 0.5)
+  }),
   "a node below one that it made faster": ({ taken }) => Effect.gen(function*() {
     const scale = yield* Node.timeScale(0), below = yield* Below.add("Below")
     yield* Node.connect(taken, by => scale.set(isMine(by) ? 1 : 0))

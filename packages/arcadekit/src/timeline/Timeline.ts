@@ -81,7 +81,7 @@ export const call = <R>(effect: Effect.Effect<unknown, never, R>, options: { rea
 
 /**
  * Run an effect on every tick of a stretch of time, with how much of it has passed. That is more than 0 at the first tick
- * and 1 at the last.
+ * and 1 at the last. It runs once in a tick, however fast time passes for the node.
  *
  * @category Parts
  * @since 1.0.0-alpha.3
@@ -154,7 +154,7 @@ export interface Options<K extends string, R> {
 }
 
 /**
- * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started.
+ * Give this node a timeline. It goes on with the time of the node, from the tick after the one in which it was started.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
