@@ -55,7 +55,8 @@ const player = Player.Id.make("0")
 const glide = Effect.gen(function*() {
   const story = yield* Story.simulate(RinkGame, { roster: [player] })
   story.hold(player, Pad.Steer, 1)
-  story.tick()
+  // The skater joins in the first tick and moves from the second.
+  story.tick(2)
   return story.read(rink => Effect.flatMap(rink.skaters, ([skater]) => skater!.x))
 })
 console.log(Effect.runSync(glide)) // 162
