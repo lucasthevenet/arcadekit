@@ -9,7 +9,6 @@ import { NodeFailed } from "../errors.js"
 import { isPress, isTold, level } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
-import { inspected, metricsOf, type Metrics } from "../node/look.js"
 import { opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
@@ -138,11 +137,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       return commit(live, freeze([...players]), seed)
     },
     /** A commit as text, for comparing two runs of one tick. */
-    compare: ({ game: view }: State): string => textOf(view.tree.lease(view).encode()),
-    /** How much the commit holds. */
-    metrics: ({ game: view }: State): Metrics => metricsOf(view.tree.lease(view)),
-    /** Its nodes and what they hold, for a tool. */
-    inspect: ({ game: view }: State) => inspected(view.tree.lease(view))
+    compare: ({ game: view }: State): string => textOf(view.tree.lease(view).encode())
   }
 }
 

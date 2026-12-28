@@ -1,0 +1,38 @@
+{
+  "name": "@arcadekit/devtools",
+  "version": "1.0.0-alpha.2",
+  "description": "Inspector panel, profiler and collision lines for Arcadekit games",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/devtools"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b && node scripts/assets.mjs",
+    "prepack": "pnpm run build"
+  },
+  "peerDependencies": {
+    "arcadekit": "1.0.0-alpha.2",
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource/jersey-10": "5.3.1",
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1"
+  }
+}

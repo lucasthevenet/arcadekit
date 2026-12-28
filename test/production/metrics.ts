@@ -1,4 +1,4 @@
-import type { Profiler } from "arcadekit/inspector"
+import type { Profiler } from "@arcadekit/devtools"
 
 // The Peg Drop workload allows a 30 Hz display to drive the 60 Hz simulation.
 export const budgets = {

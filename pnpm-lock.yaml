@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@arcadekit/devtools':
+        specifier: workspace:*
+        version: link:packages/devtools
       '@arcadekit/gpu':
         specifier: workspace:*
         version: link:packages/gpu
@@ -186,6 +189,12 @@ importers:
 
   packages/arcadekit:
     devDependencies:
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
+  packages/devtools:
+    devDependencies:
       '@fontsource-variable/geist':
         specifier: 5.3.1
         version: 5.3.1
@@ -195,6 +204,9 @@ importers:
       '@fontsource/jersey-10':
         specifier: 5.3.1
         version: 5.3.1
+      arcadekit:
+        specifier: workspace:*
+        version: link:../arcadekit
       effect:
         specifier: 4.2.1
         version: 4.2.1
