@@ -167,8 +167,11 @@ function attach(options: Options) {
   const sources: Sources = {
     register(source) {
       if (stopped) return () => {}
-      const game: Game = {
-        source, name: distinct(nameOf(source), games), tracked: track(source, { ...options, log: true })
+      const game: Game = { source, name: distinct(nameOf(source), games), tracked: { broken: "" } }
+      try {
+        game.tracked = track(source, { ...options, log: true })
+      } catch (cause) {
+        fail(game, cause)
       }
       games.add(game)
       if (view) parts.show(selected, view.at)
