@@ -12,12 +12,14 @@ A tween changes a value over time. The easing curve controls how quickly it move
 
 At halfway, `Tween.sample(0, 100, 0.5, "inCubic")` returns `12.5`. Switch to `"outCubic"` and the value is already `87.5`. An ease is the name of a curve in `Tween.curves`, or four cubic Bézier coordinates.
 
-Two tools move values in a node. Both belong to the node that makes them: they are saved and rolled back with it, and end with it.
+Two tools move values in a node in a set time. Both belong to the node that makes them: they are saved and rolled back with it, and end with it.
 
 | Use | When |
 | --- | --- |
 | `Tween.make` | A value is told where to go while the game runs, such as a drawer or the light of a menu |
 | `Timeline.make` | You know the whole sequence when you write it, such as an entrance or a cutscene |
+
+For a value that goes after something that can move at any time, such as a turret that turns to its target, use [`damp`, `smoothDamp` or `spring`](/guides/math/#go-after-a-target).
 
 ## Send a value somewhere
 

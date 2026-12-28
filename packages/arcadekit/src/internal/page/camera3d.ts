@@ -9,7 +9,7 @@ import * as Vec2 from "../../math/Vec2.js"
 import * as Vec3 from "../../math/Vec3.js"
 import type { Reading } from "../../Node.js"
 import * as Node3D from "../../Node3D.js"
-import { chase, easing, type Optics } from "./cameras.js"
+import { lagOf, type Optics } from "./cameras.js"
 
 /** The props of a camera in space. */
 export interface Look3D {
@@ -107,16 +107,15 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
   moves: ["smoothing"],
   begin: goal => ({ goal, at: goal }),
   step({ goal: was, at }, goal, { smoothing }, _, dt) {
-    const by = easing(smoothing, dt)
-    if (!by) return { goal, at: goal }
+    const lag = lagOf(smoothing)
+    if (lag === 0) return { goal, at: goal }
     return { goal, at: {
-      x: chase(at.x, was.x, goal.x, by), y: chase(at.y, was.y, goal.y, by), z: chase(at.z, was.z, goal.z, by),
-      rotation: Quat.slerp(at.rotation, goal.rotation, 1 - by.left)
+      ...Vec3.damp(at, goal, lag, dt, was), rotation: Quat.damp(at.rotation, goal.rotation, lag, dt, was.rotation)
     } }
   },
   view(was, now, alpha, here, look, { width, height }, shift) {
     const { projection = "perspective", fov = 50, near = 0.1, far = 2000, lookAt } = look, flat = projection === "orthographic"
-    const at = easing(look.smoothing, 1) ? Node3D.lerp(was.at, now.at, alpha) : here, from = Vec3.make(at.x, at.y, at.z)
+    const at = lagOf(look.smoothing) ? Node3D.lerp(was.at, now.at, alpha) : here, from = Vec3.make(at.x, at.y, at.z)
     const rotation = lookAt ? towards(from, Vec3.make(...lookAt)) : at.rotation, { x = 0, y = 0 } = look.offset ?? {}
     const position = Vec3.add(from, Quat.rotate(rotation, Vec3.make(x, y, 0))), back = Quat.inverse(rotation)
     const angle = Scalar.radians(fov), aspect = (width || 1) / (height || 1)

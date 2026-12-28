@@ -1,6 +1,6 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
- * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and hit stops, which stand on it.
+ * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and hit stops, which stand on it, and of what goes after a target.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -21,8 +21,19 @@ const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
+const follow = "math/follow.ts"
+const scalar = "math/Scalar.ts"
+const quat = "math/Quat.ts"
 
 /** Titles that several rules name. */
+const jumps = "is the same for a target that jumps, whatever a step is"
+const moves = "is the same for a target that moves, when it hears where that was"
+const equation = "is that of the equation of a spring"
+const rests = "comes to rest as the same object, at any size"
+const extreme = "ends at its target for extreme times, and never at NaN"
+const farSide = "take a target that came past the far side for one that was put there"
+const signs = "keep the sign of a rotation, and make a target as long as 1"
+const shortWay = "go the short way, and an angle is not wrapped"
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
 const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
 const again = "makes a node again just as it was made first"
@@ -608,7 +619,31 @@ const rules: readonly Sabotage[] = [
   { rule: "a bot plays on a page", breaks: "is no part of a page", file: asked,
     edits: [["if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot", "if (node.freed) throw new TypeError(`${pathOf(node)} is part of a page, and a bot"]] },
   { rule: "the presses of a bot come in the order of the devices", breaks: "presses in the order of its group", file: bots,
-    edits: [["actions: { ...Object.fromEntries(Object.entries(actions).filter(([action]) => free(action))), ...has }", "actions: { ...actions, ...has }"]] }
+    edits: [["actions: { ...Object.fromEntries(Object.entries(actions).filter(([action]) => free(action))), ...has }", "actions: { ...actions, ...has }"]] },
+  // What goes after a target
+  { rule: "damp forgets the way that its target went", breaks: moves, file: follow, edits: [["left - gone / s : 0", "0 : 0"]] },
+  { rule: "a spring does not go as fast as its target", breaks: moves, file: follow, edits: [["vx * far + (1 - vv) / dt", "0"]] },
+  { rule: "a target that jumps counts as one that went", breaks: jumps, file: scalar,
+    edits: [["follow.swing(numbers, state, target, spring, dt, was)", "follow.swing(numbers, state, target, spring, dt, was ?? state.value)"]] },
+  { rule: "a spring next to no swing at all has a wrong sign", breaks: equation, file: follow, edits: [["zeta < 1 ? -y * y : y * y", "y * y * 9"]] },
+  { rule: "a spring that creeps is a little too fast", breaks: equation, file: follow, edits: [["fade(wt / rate)", "fade(wt / rate * 1.0000001)"]] },
+  { rule: "a very short time has no end", breaks: extreme, file: follow, edits: [["s > 746 ? 0 : exp(-s)", "exp(-s)"]] },
+  { rule: "what is left of nothing is no number", breaks: extreme, file: follow, edits: [["  if (c === 0 && s === 0) return { xx: 0, xv: 0, vx: 0, vv: 0 }\n", ""]] },
+  { rule: "a follower never rests", breaks: rests, file: follow, edits: [["Math.abs(offset) <= Math.max(1e-12, Math.abs(goal) * 2 ** -50)", "Math.abs(offset + goal * 0) < 0"]] },
+  { rule: "a small gap counts as none", breaks: "does not take a small gap for none", file: follow, edits: [["Math.max(1e-12,", "Math.max(1e-6,"]] },
+  { rule: "a follower that stands still is a new object each time", breaks: rests, file: follow,
+    edits: [["? state : Object.freeze({ value: at", "? Object.freeze({ ...state }) : Object.freeze({ value: at"]] },
+  { rule: "an angle goes the long way", breaks: shortWay, file: scalar, edits: [["...numbers, delta: angleDelta,", "...numbers,"]] },
+  { rule: "an angle that is followed is wrapped", breaks: shortWay, file: scalar,
+    edits: [["target + turn * Math.round((value + way - target) / turn)", "target + turn * 0 * (value + way)"]] },
+  { rule: "an angle does not see the far side of its turn", breaks: farSide, file: scalar, edits: [["Math.abs(way - went) > Math.PI ? undefined : ", "way > 9 ? undefined : "]] },
+  { rule: "a rotation does not see the far side of its turn", breaks: farSide, file: quat, edits: [["|| Vec3.distance(way, went) > Math.PI ?", "|| Vec3.distance(way, went) > 99 ?"]] },
+  { rule: "a rotation takes the sign of its target", breaks: signs, file: quat, edits: [["? make(-q.x, -q.y, -q.z, -q.w) : q", "? q : q"]] },
+  { rule: "a rotation takes a target of any length", breaks: signs, file: quat, edits: [["signed(normalize(target), value)", "signed(target, value)"]] },
+  { rule: "a follower can be changed", breaks: "is frozen, and has no negative zero", file: follow,
+    edits: [["Object.freeze({ value: at, velocity: next })", "({ value: at, velocity: next })"]] },
+  { rule: "a camera in space forgets that its node turned", breaks: "a camera in space stays behind an even turn", file: "internal/page/camera3d.ts",
+    edits: [["lag, dt, was.rotation)", "lag, dt)"]] }
 ]
 
 sabotage({
@@ -616,7 +651,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

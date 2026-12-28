@@ -9,7 +9,7 @@ import * as Scalar from "../../math/Scalar.js"
 import * as Vec2 from "../../math/Vec2.js"
 import type { Reading } from "../../Node.js"
 import type * as Node2D from "../../Node2D.js"
-import { chase, easing, type Optics } from "./cameras.js"
+import { lagOf, type Optics } from "./cameras.js"
 
 /** How far the node goes on each side before the camera goes along. 0 is the middle of the view, and 1 its edge. */
 export interface Drag { readonly left?: number; readonly right?: number; readonly top?: number; readonly bottom?: number }
@@ -99,13 +99,13 @@ export const optics2D: Optics<Node2D.Pose, Look2D, State, View2D, Answers2D> = {
     // The margins are those of the view, so they turn with it.
     const gap = Vec2.rotate(Vec2.make(pose.x - was.goal.x, pose.y - was.goal.y), -angle)
     const pull = Vec2.make(past(gap.x, left, right, area.width / (2 * zoom)), past(gap.y, top, bottom, area.height / (2 * zoom)))
-    const goal = limited(Vec2.add(was.goal, Vec2.rotate(pull, angle)), look, area, zoom, angle), by = easing(look.smoothing, dt)
-    return { goal, center: by ? Vec2.make(chase(was.center.x, was.goal.x, goal.x, by), chase(was.center.y, was.goal.y, goal.y, by)) : goal }
+    const goal = limited(Vec2.add(was.goal, Vec2.rotate(pull, angle)), look, area, zoom, angle)
+    return { goal, center: Vec2.damp(was.center, goal, lagOf(look.smoothing), dt, was.goal) }
   },
   view(was, now, alpha, here, look, area, shift) {
     const zoom = zoomOf(look, area), angle = angleOf(look, here), { x, y, width, height } = area
     // One that nothing holds back is exactly where its node is drawn, also when the node jumps.
-    const at = look.drag || easing(look.smoothing, 1) ? Vec2.lerp(was.center, now.center, alpha) : Vec2.make(here.x, here.y)
+    const at = look.drag || lagOf(look.smoothing) ? Vec2.lerp(was.center, now.center, alpha) : Vec2.make(here.x, here.y)
     const center = Vec2.add(limited(at, look, area, zoom, angle), Vec2.rotate(look.offset ?? Vec2.zero, angle))
     const middle = Vec2.make(x + width / 2 + shift.x, y + height / 2 + shift.y)
     const matrix = Mat3.multiply(Mat3.compose(middle, -angle, Vec2.make(zoom, zoom)), Mat3.translation(Vec2.scale(center, -1)))
