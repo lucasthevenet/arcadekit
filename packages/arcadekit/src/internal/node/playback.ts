@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import * as Scalar from "../../math/Scalar.js"
 import { jsonOf } from "../json.js"
 import { cellOf } from "./cell.js"
-import { ticksIn } from "./time.js"
+import { Ticks, ticksIn } from "./time.js"
 import { type Beat, type Live, recall, type Run, type Tree, within } from "./tree.js"
 
 /** One part of a timeline, as it was written. */
@@ -86,10 +86,12 @@ function compile(tree: Tree, from: Readonly<Record<string, number>>, play: Step)
   return { tracks, calls: calls.sort((a, b) => a.at - b.at), spans, length, last }
 }
 
-const tick = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-/** It was `at` ticks from its start at tick `since`, and has gone on from there. Without `since` it stands still. */
+/**
+ * It was `at` ticks from its start when the time of its node was `since`, and has gone on from there. Without `since` it
+ * stands still. One that is over can be a little past its end, because a tick need not stop there.
+ */
 type Cursor = typeof Cursor.Type
-const Cursor = Schema.Struct({ at: tick, since: Schema.NullOr(tick), over: Schema.Boolean })
+const Cursor = Schema.Struct({ at: Ticks, since: Schema.NullOr(Ticks), over: Schema.Boolean })
 
 export interface Playback {
   readonly values: Readonly<Record<string, Effect.Effect<number>>>
@@ -116,28 +118,35 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
   const { tree } = node, { from = {}, play, autoplay = false, loop = false } = spec
   const { tracks, calls, spans, length, last } = compile(tree, from, play)
   if (loop && !(length > 0 && length < Infinity)) throw new TypeError("A timeline that starts over needs an end, after a while")
-  const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? tree.tick : null, over: false }, jsonOf(Cursor))
+  const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? node.time.now : null, over: false }, jsonOf(Cursor))
   const cursor = () => node.cells[cell.at] as Cursor
   const update = (change: (now: Cursor) => Cursor) => cell.update(change)
   /** The tick in which this node has had its turn. What a handler does before that comes ahead of this tick's calls. */
   let turn: Beat | undefined
 
   /** How far it is from its start, or from the start of this round when it starts over. It is at the end before it is at the start. */
-  const round = (time: number) => loop && time > length ? (time - 1) % length + 1 : time
+  const round = (time: number) => loop && time > length ? time % length || length : time
   /** How far the calls have run. */
   const reached = ({ at, since, over }: Cursor) => {
-    if (since === null || over || since === tree.tick) return round(at)
-    return round(at + tree.tick - since - (tree.beat && turn !== tree.beat ? 1 : 0))
+    if (since === null || over || since === node.time.now) return round(at)
+    return round(at + node.time.now - since - (tree.beat && turn !== tree.beat ? node.time.step : 0))
   }
   /** Where it is for whoever looks. While a page is drawn, the display is on its way from the last tick to this one. */
   const seen = ({ at, since, over }: Cursor) => {
     if (since === null) return round(at)
-    const behind = 1 - tree.alpha
-    if (over) return since === tree.tick ? Math.max(0, at - behind) : at
-    const time = Math.max(at, at + tree.tick - since - behind)
+    const { now, step } = node.time, behind = (1 - tree.alpha) * step
+    if (over) return Math.min(length, since === now ? Math.max(0, at - behind) : at)
+    const time = Math.max(at, at + now - since - behind)
     return loop ? time % length : Math.min(length, time)
   }
-  const callsAt = (at: number) => calls.filter(it => it.at === at).map(it => it.effect)
+  /** What stands after one time and up to another, in the order in which it ends. A stretch runs once, as far as it has come. */
+  const between = (from: number, to: number): readonly Run<unknown>[] => [
+    ...spans.filter(({ start, end }) => to > start && from < end).map(({ start, end, effect }) => {
+      const at = Math.min(end, to)
+      return { at, effect: Effect.suspend(() => effect((at - start) / (end - start))) }
+    }),
+    ...calls.filter(({ at }) => at > from && at <= to)
+  ].sort((a, b) => a.at - b.at).map(it => it.effect)
 
   /** Run what stands where the timeline is now. It stops when one of them sends the timeline elsewhere. */
   const arrive = (due: readonly Run<unknown>[], ends: boolean): Run => Effect.gen(function*() {
@@ -151,22 +160,26 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
   })
   const end = (at: number, since: number | null, due: readonly Run<unknown>[]) =>
     Effect.andThen(cell.set({ at, since, over: true }), arrive(due, true))
-  const begin: Run = Effect.suspend(() => length === 0 ? end(0, null, callsAt(0)) : arrive(callsAt(0), false))
+  const begin: Run = Effect.suspend(() => {
+    const first = calls.filter(it => it.at === 0).map(it => it.effect)
+    return length === 0 ? end(0, null, first) : arrive(first, false)
+  })
 
   node.processes.push({ run: Effect.suspend(() => {
     turn = tree.beat
     recall(node, cell.at)
-    const { at, since, over } = cursor()
-    if (since === null || over || since === tree.tick) return Effect.void
-    const raw = at + tree.tick - since, time = round(raw)
-    // Somebody sought its end, where the calls stay silent.
-    if (time > length) return end(length, null, [])
-    const due = [
-      ...spans.filter(({ start, end }) => time > start && time <= end)
-        .map(({ start, end, effect }) => Effect.suspend(() => effect((time - start) / (end - start)))),
-      ...callsAt(time), ...(loop && time === length ? callsAt(0) : [])
-    ]
-    return !loop && time === length ? end(length, tree.tick, due) : arrive(due, false)
+    const { at, since, over } = cursor(), { now, step } = node.time
+    if (since === null || over || since === now) return Effect.void
+    const to = at + now - since, from = to - step
+    if (!loop) {
+      // Somebody sought its end, where the calls stay silent.
+      if (from >= length) return end(length, null, [])
+      return to >= length ? end(to, now, between(from, to)) : arrive(between(from, to), false)
+    }
+    // It is at the end of a round before it is at the start of the next one.
+    const due: Run<unknown>[] = []
+    for (let start = Math.floor(from / length) * length; start <= to; start += length) due.push(...between(from - start, to - start))
+    return arrive(due, false)
   }) })
 
   const sample = ({ initial, segments }: Track, time: number) => {
@@ -182,12 +195,12 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     at: read(now => seen(now) * tree.dt),
     left: read(now => now.over ? 0 : (length - seen(now)) * tree.dt),
     duration: length * tree.dt,
-    play: Effect.suspend(() => Effect.andThen(cell.set({ at: 0, since: tree.tick, over: false }), begin as Effect.Effect<void>)),
+    play: Effect.suspend(() => Effect.andThen(cell.set({ at: 0, since: node.time.now, over: false }), begin as Effect.Effect<void>)),
     pause: update(now => now.since === null || now.over ? now : { at: reached(now), since: null, over: false }),
-    resume: update(now => now.since !== null || now.over ? now : { ...now, since: tree.tick }),
+    resume: update(now => now.since !== null || now.over ? now : { ...now, since: node.time.now }),
     seek: to => update(now => ({
       at: Math.min(last, Math.max(0, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(to)) / tree.dt))),
-      since: now.since === null || now.over ? null : tree.tick, over: false
+      since: now.since === null || now.over ? null : node.time.now, over: false
     })),
     skip: Effect.suspend(() => {
       const now = cursor(), from = reached(now)

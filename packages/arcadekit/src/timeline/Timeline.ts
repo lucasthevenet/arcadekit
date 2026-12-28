@@ -154,7 +154,8 @@ export interface Options<K extends string, R> {
 }
 
 /**
- * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started.
+ * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started, and slower or faster
+ * under a `Node.timeScale`. Each call still runs once, and each `during` still comes to 1.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3

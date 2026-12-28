@@ -97,7 +97,7 @@ export interface Tween<A> {
   readonly arrived: Heard<void>
 }
 
-/** On the way from one value to another since a tick. One that stands still takes no ticks. */
+/** On the way from one value to another since a time of its node. One that stands still takes no ticks. */
 interface Glide<A> {
   readonly from: A
   readonly to: A
@@ -123,19 +123,23 @@ export const make: {
     const cell = cellOf(node, still(initial))
     const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
     const now = ({ from, to, since, ticks, ease }: Glide<A>) => {
-      const time = tree.tick - since - (1 - tree.alpha)
+      if (ticks === 0) return to
+      const time = node.time.now - since - (1 - tree.alpha) * node.time.step
       return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
     }
     node.processes.push({ run: Effect.suspend(() => {
       recall(node, cell.at)
       const { since, ticks } = node.cells[cell.at] as Glide<A>
-      return ticks > 0 && tree.tick === since + ticks ? arrived.emit() : Effect.void
+      if (ticks === 0) return Effect.void
+      // A tick need not end where it arrives.
+      const { now, step } = node.time, past = now - since - ticks
+      return past >= 0 && past < step ? arrived.emit() : Effect.void
     }) })
     return {
       get: Effect.map(cell.get, now), set: value => Effect.suspend(() => cell.set(still(value))), arrived,
       to: (value, duration, ease = "linear") => Effect.suspend(() => {
         curve(ease)
-        return cell.update(last => ({ from: now(last), to: value, since: tree.tick, ticks: ticksIn(tree, duration), ease }))
+        return cell.update(last => ({ from: now(last), to: value, since: node.time.now, ticks: ticksIn(tree, duration), ease }))
       })
     }
   })

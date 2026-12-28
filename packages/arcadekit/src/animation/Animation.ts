@@ -78,7 +78,8 @@ export interface Options<K extends string, R> {
 }
 
 /**
- * Add a child that plays these clips. It goes on by one tick after the node that adds it has processed.
+ * Add a child that plays these clips. It goes on after the node that adds it has processed, by one tick or by as much of
+ * one as `Node.timeScale` says.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
@@ -98,14 +99,15 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
         const own = speed(clip)
         speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
       }
-      const next = clips.step(now, clip => speeds.get(clip)!)
+      const next = clips.step(now, clip => speeds.get(clip)!, node.time.step)
       yield* state.set(next.state)
       for (const mark of next.markers) yield* markers.get(mark)!.emit()
       if (next.ended !== null) yield* ended.emit(next.ended)
     }) })
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
-      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier ? before : now, tree.dt)),
+      // While its time stands still, what a page showed a tick ago is what it shows now.
+      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier && !node.time.stopped ? before : now, tree.dt)),
       play: (clip, options) => state.update(now => clips.play(now, clip, options)),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }

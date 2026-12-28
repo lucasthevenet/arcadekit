@@ -30,7 +30,7 @@ export interface Measured {
 
 /** One value a node remembers. */
 export interface Cell {
-  /** What the node offers it as, `Timer` for one, or else the place it was declared at. */
+  /** What the node offers it as, `Timer` for one, `Time scale` for its time, or else the place it was declared at. */
   readonly name: string
   readonly value: unknown
 }
@@ -85,7 +85,7 @@ function cellsOf(node: Live): readonly Cell[] {
   }
   const timers = new Set(node.timers.map(it => it.cell))
   return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
-    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : `State ${at}`), value
+    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === node.scale?.cell ? "Time scale" : `State ${at}`), value
   }])
 }
 

@@ -61,6 +61,7 @@ export function hold<V, W>(
         tx.revoke()
       }
     }
+    const guessed = () => { if (tree.guess) mark(node, 0) }
     const heard = new Map<string, Channel>()
     const channel = (tag: string) => {
       const found = heard.get(tag) ?? new Channel()
@@ -83,7 +84,7 @@ export function hold<V, W>(
         return { slot, player: player as Id, input: own }
       })
       const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: tree.dt, seats, timer: beat.timer,
+        services, tick: tree.tick, dt: node.time.step * tree.dt, seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),
@@ -92,6 +93,7 @@ export function hold<V, W>(
       }
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
+      guessed()
     }) })
 
     return {
@@ -103,7 +105,7 @@ export function hold<V, W>(
       change: change => Effect.sync(() => {
         touch(node)
         // A change is only a part of the world, so what was guessed about the rest of it still is.
-        if (tree.guess) mark(node, 0)
+        guessed()
         if (now) edit(now, change)
         else node.cells[0] = within(tx => edit(tx, change), world.begin(node.cells[0]))
       }),

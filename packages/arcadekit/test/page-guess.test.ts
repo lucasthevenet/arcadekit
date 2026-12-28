@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Node2D, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Component, Field, Prefab, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Timeline, Tween } from "arcadekit/timeline"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
@@ -81,6 +81,10 @@ class Row extends Node.Service<Row>()("Row", { make: (row: Node.Reading<string>)
 
 const Spark = Component.struct("Spark", { heat: Field.f32() }), Hot = Prefab.make("Hot", { spark: Spark })
 const Sparks = World.define({ components: [Spark], systems: [] })
+
+const hot = Query.make({ write: { spark: Spark } })
+const Heat = System.define("Heat", { phase: Phase.motion, query: hot }).make(({ rows, dt }) => { rows.forEach(({ spark }) => { spark.heat += dt }) })
+const Heated = World.define({ components: [Spark], systems: [Heat] })
 
 const guesses: Record<string, Keep> = {
   "a world of entities": ({ taken }) => Effect.gen(function*() {
@@ -159,6 +163,22 @@ const guesses: Record<string, Keep> = {
     const timer = yield* Node.timer("1 minute")
     yield* Node.connect(Seat.anyone.pressed(Pad.Grab), () => timer.start())
     return Effect.map(timer.left, left => left > 0 && left < 60)
+  }),
+  "a tween under a time scale": ({ owner }) => Effect.gen(function*() {
+    const shade = yield* Tween.make(0)
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Grab), () => shade.to(1, "20 millis"))
+    return Effect.map(shade.get, shade => shade > 0.5)
+  }),
+  "a timeline under a time scale": ({ owner }) => Effect.gen(function*() {
+    const show = yield* Timeline.make({ from: { x: 0 }, play: Timeline.to("x", 1, "20 millis"), autoplay: true })
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    return Effect.map(show.values.x, x => x > 0.5)
+  }),
+  "a world of entities under a time scale": ({ owner }) => Effect.gen(function*() {
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    const sparks = yield* World.add("Sparks", Heated, world => void world.spawn(Hot, { spark: { heat: 0 } }))
+    return Effect.map(sparks.view, sparks => sparks.rows(hot).some(({ spark }) => spark.heat > 0))
   }),
   "a time scale below another one": ({ owner }) => Effect.gen(function*() {
     let mine: Effect.Effect<boolean> = Effect.succeed(false)
@@ -263,6 +283,12 @@ describe("what a page keeps of a prediction", () => {
     "a node that reads the prediction while it is made": ({ owner, taken }) => Effect.gen(function*() {
       yield* owner
       const lost = yield* Node.state(false)
+      yield* Node.connect(taken.confirmed, by => lost.set(by === "1"))
+      return lost.get
+    }),
+    "a confirmed signal, in a node whose time follows a prediction": ({ owner, taken }) => Effect.gen(function*() {
+      const lost = yield* Node.state(false)
+      yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0.5))
       yield* Node.connect(taken.confirmed, by => lost.set(by === "1"))
       return lost.get
     }),

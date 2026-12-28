@@ -49,7 +49,7 @@ type Run<R = any> = Effect.Effect<unknown, never, R>
 /** One tick of one tree. */
 interface Visit {
   readonly dt: number
-  /** The task that ran at the end of the last tick, and for how many ticks. */
+  /** The task that ran at the end of the last tick, and for how many ticks in the time of its node. */
   readonly from: string | null
   readonly elapsed: number
   /** The task that says it is still running. */
@@ -105,7 +105,8 @@ const known: ReadonlySet<unknown> = new Set<Status>(["Running", "Success", "Fail
 
 /**
  * Do something. The Effect says how it went. One that gives `"Running"` runs again on the next tick, and one that gives
- * nothing has succeeded. A function is given the seconds the task has been running, which is zero at first.
+ * nothing has succeeded. A function is given the seconds the task has been running in the time of its node, which is zero at
+ * first.
  *
  * @category Tasks
  * @since 1.0.0-alpha.3
@@ -247,7 +248,7 @@ export interface Options<R = never> {
 
 /** Where a tree stands. */
 type Cursor = typeof Cursor.Type
-const Cursor = Schema.Struct({ active: Schema.NullOr(Schema.String), elapsed: Schema.Int })
+const Cursor = Schema.Struct({ active: Schema.NullOr(Schema.String), elapsed: Schema.Finite })
   .check(Schema.makeFilter(({ active, elapsed }) => active === null ? elapsed === 0 : elapsed > 0))
 const json = jsonOf(Cursor)
 const root: Cursor = Object.freeze({ active: null, elapsed: 0 })
@@ -287,7 +288,7 @@ export const make = <Name extends string, R, R2 = never>(
         Effect.flatMap(status => {
           const name = status === "Running" ? own.active : null
           if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
-          return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
+          return cursor.set(name === null ? root : { active: name, elapsed: (name === now.active ? now.elapsed : 0) + node.time.step })
         }),
         Effect.ensuring(Effect.sync(() => { visit = undefined }))
       )
