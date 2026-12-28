@@ -26,6 +26,7 @@ import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { acting } from "../said.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { clockOf, join, type Watchers } from "../watchers.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
@@ -83,8 +84,11 @@ export interface Page<E = never, R = never> {
   readonly display: (seconds: number) => void
   /** The page and all its sessions, for the views. */
   readonly frame: (past?: Commits) => Drawn
-  /** Watch the next beats of the page itself. A session has its own watcher, because it has a clock of its own. */
-  readonly watch: (timer: (() => SystemClock | undefined) | undefined) => void
+  /**
+   * Watch the next beats of the page itself, until the function it returns is called. A session has watchers of its own,
+   * because it has a clock of its own.
+   */
+  readonly watch: (timer: () => SystemClock | undefined) => () => void
   readonly close: Effect.Effect<void>
 }
 
@@ -102,7 +106,7 @@ export function page<E = never, R = never>(
   /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
   const closing: Effect.Effect<unknown>[] = []
   let tick = 0
-  let timer: (() => SystemClock | undefined) | undefined
+  const watchers: Watchers<() => SystemClock | undefined> = new Map()
   /** Why something a view asked for went wrong. The next beat fails with it. */
   let broken: { readonly cause: unknown } | undefined
   let last: Readonly<Record<string, Frame>> = {}
@@ -218,7 +222,7 @@ export function page<E = never, R = never>(
     for (const match of matches.all()) heard.push(...yield* match.advance)
     try {
       tree.run({
-        tick: tick + 1, players: seated, frames: raw, timer: timer?.(),
+        tick: tick + 1, players: seated, frames: raw, timer: clockOf(watchers),
         read: frames => ({
           level: (player, action) => level(frames[player]?.actions[action]),
           events: players.flatMap(player => Object.entries(frames[player]!.actions).flatMap(([action, entry]) =>
@@ -274,7 +278,7 @@ export function page<E = never, R = never>(
         }
       }
     },
-    watch: next => { timer = next },
+    watch: timer => join(watchers, timer),
     close: Effect.suspend(() => {
       tree.close()
       return closed

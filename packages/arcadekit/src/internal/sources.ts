@@ -37,7 +37,7 @@ export interface Page {
   readonly tick: number
   /** By the path of the node that holds each. */
   readonly sessions: ReadonlyMap<string, Held>
-  readonly watch: (timer: (() => SystemClock | undefined) | undefined) => void
+  readonly watch: (timer: () => SystemClock | undefined) => () => void
 }
 
 /** A mounted page and the clock it runs on. `Browser.attach` answers with one. */

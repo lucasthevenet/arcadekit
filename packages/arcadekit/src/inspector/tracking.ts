@@ -134,10 +134,7 @@ export function sizeOf({ maxTicks = 300 }: Options): number {
   return maxTicks
 }
 
-/**
- * Watch one source until `close`. Nothing is measured before this is called, and nothing after. It throws when another
- * tool watches the source already.
- */
+/** Watch one source until `close`. Nothing is measured before this is called, and nothing after. */
 export function track(source: Source, options: TrackOptions = {}) {
   const limit = sizeOf(options)
   const host = hostOf(source)
@@ -327,17 +324,16 @@ export function track(source: Source, options: TrackOptions = {}) {
     sample(into)
   }
 
-  if (host !== undefined) {
-    // The clock refuses a second tool. A page does not, so it is taken only after the clock is.
+  const leaves = host === undefined ? [] : [
     host.clock.watch({
       ticked,
       drawn: (frame: Drawn) => {
         frames.push(frame)
         while (frames.length > limit) frames.shift()
       }
-    })
+    }),
     host.page.watch(() => timing(draft(stamp()), ""))
-  }
+  ]
   attach()
 
   /** Let go of everything this tool watches, and of nothing another one does. */
@@ -345,8 +341,7 @@ export function track(source: Source, options: TrackOptions = {}) {
     if (closed) return
     flush()
     closed = true
-    host?.clock.watch(undefined)
-    host?.page.watch(undefined)
+    for (const leave of leaves) leave()
     for (const { leave } of watched.values()) leave()
     watched.clear()
   }

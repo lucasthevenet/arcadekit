@@ -13,7 +13,7 @@ import { pointerButtons } from "../input/mouse.js"
 import { Devices } from "../input/Devices.js"
 import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
-import { type TickFailed, type Unavailable, Watched } from "../internal/errors.js"
+import type { TickFailed, Unavailable } from "../internal/errors.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
@@ -26,6 +26,7 @@ import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
 import { Sources } from "../internal/sources.js"
+import { join, type Watchers } from "../internal/watchers.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
@@ -312,8 +313,9 @@ export interface Watcher {
 }
 
 /**
- * The clock of a mounted page, for a development tool. Pausing stops the simulation and leaves drawing, the devices
- * and what the nodes forked alone, so a paused game still answers the page.
+ * The clock of a mounted page, for the development tools. Pausing stops the simulation and leaves drawing, the devices
+ * and what the nodes forked alone, so a paused game still answers the page. All tools stop and start the same clock, so
+ * the last one that asked decides.
  */
 export interface Clock {
   /** Simulation steps per second, whatever the display does. */
@@ -324,8 +326,11 @@ export interface Clock {
   readonly resume: () => void
   /** Run one host tick while paused. It happens on the next tick the host asks for. */
   readonly step: () => void
-  /** Hear what each host tick and each display frame cost. One listener at a time. */
-  readonly watch: (listener: Watcher | undefined) => void
+  /**
+   * Hear what each host tick and each display frame cost, until the function it returns is called. Several tools can
+   * listen at once and hear the same frames, so the first frame of one that joins others counts from the frame before.
+   */
+  readonly watch: (listener: Watcher) => () => void
 }
 
 /** A mounted page. A test ticks it by hand; `run` ticks it on animation frames. */
@@ -458,7 +463,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.
     let paused = false
     let due = 0
-    let watching: Watcher | undefined
+    const watchers: Watchers<Watcher> = new Map()
     let shown: number | undefined
     let steps = 0
     let past: Commits | undefined
@@ -474,10 +479,13 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         if (due === 0) return
         due--
       }
-      const started = watching?.ticked === undefined ? 0 : performance.now()
+      const started = watchers.size === 0 ? undefined : performance.now()
       keys.settle()
       yield* page.beat(seats.frames(devices.gamepads()))
-      watching?.ticked?.(page.tick, performance.now() - started)
+      if (started !== undefined) {
+        const ms = performance.now() - started
+        for (const one of watchers.values()) one.ticked?.(page.tick, ms)
+      }
       steps++
       seats.refresh()
       present()
@@ -499,11 +507,12 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       },
       step() { due++ },
       watch(listener) {
-        if (listener !== undefined && watching !== undefined) throw new Watched({ what: "host" })
-        watching = listener
-        shown = undefined
-        // A tool counts the ticks it watched, so what ran before it came is not in its first frame.
-        steps = 0
+        // The first tool starts the count, so what ran before it came is not in its first frame.
+        if (watchers.size === 0) {
+          shown = undefined
+          steps = 0
+        }
+        return join(watchers, listener)
       }
     }
     const sources = yield* Sources
@@ -515,22 +524,23 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       tick,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
-        const started = watching?.drawn === undefined ? 0 : performance.now()
+        const started = watchers.size === 0 ? undefined : performance.now()
         // What moves between two ticks stands still with a stopped clock, and a page that was hidden goes on where it was.
         if (!paused) page.display(drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000))
         drawnAt = time
         // Display time goes on while the clock stands still, and a stopped game must not move with it.
         surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
-        if (watching?.drawn !== undefined) {
-          watching.drawn({
+        if (started !== undefined) {
+          const frame: Drawn = {
             tick: page.tick,
             intervalMs: shown === undefined ? null : time - shown,
             drawMs: performance.now() - started,
             steps,
             dropped: at.dropped,
             backlog: at.backlog
-          })
+          }
           shown = time
+          for (const one of watchers.values()) one.drawn?.(frame)
         }
         steps = 0
         return surfaces.failure

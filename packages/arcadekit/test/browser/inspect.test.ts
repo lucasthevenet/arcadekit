@@ -53,6 +53,7 @@ const panelOf = () => {
   expect(frames()).toHaveLength(1)
   return frames()[0]!.contentDocument!
 }
+const ticksOf = Effect.map((report: Profiler.Report) => report.ticks.map(({ tick }) => tick))
 const text = (id: string) => panelOf().querySelector("#" + id)!.textContent
 const click = (selector: string) => panelOf().querySelector<HTMLButtonElement>(selector)!.click()
 const opened = () => !panelOf().querySelector("main")!.hidden
@@ -81,12 +82,13 @@ it.live("measures a page and its session, and leaves both to go on when the laye
     const handle = yield* Browser.attach(DepotView, yield* mount).pipe(
       Effect.provide(Input.layer(PadKeys)), Effect.provide(context))
     const panel = yield* Effect.provide(Inspector.Inspector, context)
-    // One tool watches a page at a time, and the panel was first.
-    const refused = yield* Effect.flip(Effect.scoped(Profiler.attach(handle)))
-    expect(refused).toBeInstanceOf(Profiler.Unavailable)
+    const profiler = yield* Profiler.attach(handle)
 
     for (let i = 0; i < 3; i++) yield* handle.tick
     const report = yield* panel.profile
+    // The profiler watches the same page, and both read the same of it.
+    const measured = ({ ticks }: Profiler.Report) => ticks.map(({ ms, nodes, tick }) => ({ ms, nodes, tick }))
+    expect(measured(yield* profiler.snapshot)).toEqual(measured(report))
     expect(report.format).toBe(3)
     // `attach` runs the first tick itself, before a tool can watch, so the window starts at the second.
     expect(report.ticks.map(tick => tick.tick)).toEqual([2, 3, 4])
@@ -110,8 +112,7 @@ it.live("measures a page and its session, and leaves both to go on when the laye
     expect(frames()).toHaveLength(0)
     yield* handle.tick
     expect(handle.page.tick).toBe(5)
-    // The page is free again, which is only true if the probe and the clock were handed back.
-    yield* Effect.scoped(Profiler.attach(handle))
+    expect(yield* ticksOf(profiler.snapshot)).toEqual([2, 3, 4, 5])
     expect(yield* Effect.flip(panel.profile)).toBeInstanceOf(Inspector.ReadFailed)
   }).pipe(Effect.scoped, Effect.provide(memory)))
 
@@ -164,35 +165,27 @@ it.live("shows a session that a test steps for as long as it is watched", () =>
       yield* until(() => expect(text("content")).toContain("Couriers"))
     }))
     expect(text("content")).toContain("Nothing to inspect")
-    yield* Effect.scoped(Profiler.attach(session))
   }).pipe(Effect.scoped, Effect.provide(Inspector.layer({ open: true }))))
 
-it.live("says that another tool watches a game, which goes on, and follows it after that", () =>
+it.live("follows a game that another tool watches already, and both go on when the other leaves", () =>
   Effect.gen(function*() {
     const panel = yield* Inspector.Inspector
     const first = yield* Scope.make(), tool = yield* Scope.make()
     yield* Scope.provide(Browser.attach(KioskView, yield* mount), first)
-    // The panel is busy with the first page, so the profiler gets the second one.
+    // The panel shows the first page, so the profiler is the first tool on the second one.
     const depot = yield* Browser.attach(DepotView, yield* mount).pipe(Effect.provide(Input.layer(PadKeys)))
     const profiler = yield* Scope.provide(Profiler.attach(depot), tool)
-    yield* Scope.close(first, Exit.void)
-    expect(text("content")).toContain("Another tool watches this game")
-    expect(yield* Effect.flip(panel.checkpoint)).toBeInstanceOf(Inspector.ReadFailed)
     yield* depot.tick
-    expect(depot.page.tick).toBe(2)
-    expect((yield* profiler.snapshot).ticks.map(({ tick }) => tick)).toEqual([2])
-
-    // A game that is free is followed at once, and the panel goes back to the other when that is over.
-    yield* Effect.scoped(Effect.gen(function*() {
-      yield* Browser.attach(KioskView, yield* mount)
-      expect(text("content")).toContain("Kiosk")
-    }))
-    expect(text("content")).toContain("Another tool watches this game")
+    yield* Scope.close(first, Exit.void)
+    expect(text("content")).toContain("Depot")
+    yield* depot.tick
+    expect(yield* ticksOf(profiler.snapshot)).toEqual([2, 3])
+    expect(yield* ticksOf(panel.profile)).toEqual([3])
 
     yield* Scope.close(tool, Exit.void)
-    yield* until(() => expect(text("content")).toContain("Depot"))
     yield* depot.tick
-    expect((yield* panel.profile).ticks.map(({ tick }) => tick)).toEqual([3])
+    expect(yield* ticksOf(profiler.snapshot)).toEqual([2, 3])
+    expect(yield* ticksOf(panel.profile)).toEqual([3, 4])
   }).pipe(Effect.scoped, Effect.provide([memory, Inspector.layer({ open: true })])))
 
 it.live("says why a session has no nodes while its room is silent", () =>
@@ -285,16 +278,40 @@ it.live("pauses and steps the clock of a running page", () =>
     yield* until(() => expect(handle.page.tick).toBeGreaterThan(stopped + 1))
   }).pipe(Effect.scoped, Effect.provide(memory)))
 
-it.live("asks the clock nothing while nobody watches a display frame", () =>
+it.live("tells every listener of the clock the same frames, and measures none while nobody listens", () =>
   Effect.gen(function*() {
     const element = yield* mount
     const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
-    const frames: number[] = []
-    handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 16)
-    handle.clock.watch({ drawn: frame => frames.push(frame.drawMs) })
-    handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 32)
-    handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 48)
-    handle.clock.watch(undefined)
-    handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 64)
-    expect(frames).toHaveLength(2)
+    const now = yield* Effect.acquireRelease(
+      Effect.sync(() => vi.spyOn(performance, "now")), spy => Effect.sync(() => spy.mockRestore()))
+    /** Draw one frame, and say how often that read the time. */
+    const draw = (time: number) => {
+      now.mockClear()
+      handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, time)
+      return now.mock.calls.length
+    }
+    const listen = () => {
+      const heard: (readonly [intervalMs: number | null, steps: number])[] = []
+      return { heard, leave: handle.clock.watch({ drawn: ({ intervalMs, steps }) => heard.push([intervalMs, steps]) }) }
+    }
+    expect(draw(16)).toBe(0)
+    const first = listen()
+    expect(draw(32)).toBe(2)
+    yield* handle.tick
+    const second = listen()
+    // Two tools cost no more questions than one.
+    expect(draw(48)).toBe(2)
+    first.leave()
+    first.leave()
+    draw(64)
+    second.leave()
+    yield* handle.tick
+    expect(draw(80)).toBe(0)
+    yield* handle.tick
+    // Everybody had left, so the count starts again.
+    const third = listen()
+    draw(96)
+    expect(first.heard).toEqual([[null, 0], [16, 1]])
+    expect(second.heard).toEqual([[16, 1], [16, 0]])
+    expect(third.heard).toEqual([[null, 0]])
   }).pipe(Effect.scoped, Effect.provide(memory)))
