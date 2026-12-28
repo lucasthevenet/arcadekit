@@ -23,6 +23,7 @@
     "bench:dialogue": "pnpm run build:core && node bench/dialogue.ts",
     "bench:progression": "pnpm run build:core && node bench/progression.ts",
     "bench:turns": "pnpm run build:core && node bench/turns.ts",
+    "bench:time-scale": "pnpm run build:core && node bench/time-scale.ts",
     "bench:timers": "pnpm run build:core && node bench/timers.ts",
     "bench:constraints": "pnpm run build:physics && node bench/constraints.ts",
     "bench:animation": "pnpm run build:core && node bench/animation.ts",
