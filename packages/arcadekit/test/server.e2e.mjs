@@ -67,7 +67,8 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     const right = await open()
     await left.page.waitForFunction(() => document.querySelector("#right").textContent === "Player 2")
     await right.page.waitForFunction(() => document.querySelector("#left").textContent === "Player 1")
-    assert.equal(await right.page.textContent("#right"), "You")
+    // The page is in the room before the tick that gives it the paddle.
+    await right.page.waitForFunction(() => document.querySelector("#right").textContent === "You")
     // The first packet of a page is the match itself, with the player that each of its seats has.
     const mine = ({ packets }) => JSON.parse(packets[0]).mine
     assert.deepEqual(mine(left), [{ seat: 0, player: "0" }])
