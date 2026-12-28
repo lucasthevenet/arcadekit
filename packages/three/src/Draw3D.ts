@@ -19,7 +19,7 @@
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
  *   make: Effect.gen(function*() {
  *     const at = yield* Node3D.place({ x: 0, y: 0, z: 0 })
- *     yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 0.01 })))
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => at.update(pose => ({ ...pose, x: pose.x + 0.6 * dt }))))
  *   })
  * }) {}
  *
@@ -130,8 +130,11 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  *
  * class Craft extends Node.Service<Craft>()("Craft", {
  *   make: Effect.gen(function*() {
- *     const place = yield* Node3D.place({ x: 0, y: 1, z: 0 }), speed = yield* Node.state(0.2)
- *     yield* Node.process(Effect.flatMap(speed.get, speed => place.update(at => ({ ...at, z: at.z - speed }))))
+ *     const place = yield* Node3D.place({ x: 0, y: 1, z: 0 }), speed = yield* Node.state(12)
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const step = (yield* speed.get) * (yield* Node.delta)
+ *       yield* place.update(at => ({ ...at, z: at.z - step }))
+ *     }))
  *     return { speed: speed.get }
  *   })
  * }) {}
@@ -140,7 +143,7 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  *   make: Effect.fn(function*(craft: Node.Observed<typeof Craft>) {
  *     yield* Draw3D.Box.add("Hull", { scale: [1, 0.4, 2], lit: true })
  *     const flame = yield* Draw3D.Particles.add("Flame", {
- *       capacity: 400, rate: Effect.map(craft.speed, speed => speed * 20), lifetime: [10, 25], speed: [0.02, 0.06],
+ *       capacity: 400, rate: Effect.map(craft.speed, speed => speed / 3), lifetime: [10, 25], speed: [0.02, 0.06],
  *       direction: { x: 0, y: 0, z: 1 }, spread: 0.6, size: [0.3, 0], colors: [0xffb23c, 0xff5533], blend: "add"
  *     })
  *     yield* Node.ending(flame.drain)

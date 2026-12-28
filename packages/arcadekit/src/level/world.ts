@@ -124,7 +124,10 @@ interface Options {
  * class Walker extends Node.Service<Walker>()("Walker", {
  *   make: Effect.gen(function*() {
  *     const at = yield* Node.state(Vec2.make(100, 100))
- *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Walk }) => at.update(now => Vec2.add(now, Walk))))
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Walk } = yield* Input.read(Pad), dt = yield* Node.delta
+ *       yield* at.update(now => Vec2.add(now, Vec2.scale(Walk, 60 * dt)))
+ *     }))
  *     return { sight: Effect.map(at.get, at => Bounds2.fromCenter(at, Vec2.make(800, 600))) }
  *   })
  * }) {}
