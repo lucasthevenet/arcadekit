@@ -88,9 +88,10 @@ const happens = (name: string) =>
   new Promise(resolve => document.querySelector("canvas")!.addEventListener(name, resolve, { once: true }))
 const webgl = {
   async done() {
-    const gl = context()
-    // readPixels waits until the card is done.
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    const gl = context(), fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!
+    gl.flush()
+    // Reading a pixel would wait too, but it holds the page up, and then the page hears of everything at once.
+    while (gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) await pause(0)
   },
   async lose() {
     const lost = happens("webglcontextlost")
@@ -107,15 +108,17 @@ const webgl = {
   }
 }
 
+/** Only with CARD=real. Such a card is never asked for timestamps. */
+const apple = (await navigator.gpu.requestAdapter())?.info.vendor === "apple"
 const webgpuCards = [
-  {
+  ...(apple ? [] : [{
     name: "Vgpu with timestamps",
     open() {
       // The other way to measure never answers here, so every number below is one of the card's own.
       vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone").mockReturnValue(new Promise(() => {}))
       return webgpu()
     }
-  },
+  }]),
   {
     name: "Vgpu without timestamps",
     open() {
@@ -124,8 +127,16 @@ const webgpuCards = [
     }
   }
 ] as const
-const cards = [
-  ...webgpuCards,
+/** As in Safari, in Firefox and on phones. */
+function untimed() {
+  const { getExtension } = WebGL2RenderingContext.prototype
+  vi.spyOn(WebGL2RenderingContext.prototype, "getExtension").mockImplementation(
+    function(this: WebGL2RenderingContext, name: string) {
+      return name === "EXT_disjoint_timer_query_webgl2" ? null : Reflect.apply(getExtension, this, [name])
+    }
+  )
+}
+const renderers = [
   {
     name: "Three",
     open: () => ({
@@ -177,6 +188,10 @@ const cards = [
     })
   }
 ] as const
+const cards = [
+  ...webgpuCards, ...renderers,
+  ...renderers.map(({ name, open }) => ({ name: `${name} without a timer`, open: () => { untimed(); return open() } }))
+]
 
 const median = (values: readonly number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
 
@@ -204,6 +219,17 @@ const medians = <E, PR>(handle: Browser.Handle<E, PR>, done: () => Promise<unkno
     })
   })
 
+/** Give the shader more to do until a draw takes long on the card at hand. */
+const slowDown = <E, PR>(handle: Browser.Handle<E, PR>, done: () => Promise<unknown>, work: Work) => Effect.gen(function*() {
+  for (let took = 0; took < 40; ) {
+    work.loops *= 4
+    const started = performance.now()
+    present(handle)
+    yield* Effect.promise(done)
+    took = performance.now() - started
+  }
+})
+
 it.live.each(cards)("$name reads a high gpuCost for a slow shader, while cost stays small", ({ open }) =>
   Effect.gen(function*() {
     const { attach, done } = open()
@@ -216,6 +242,7 @@ it.live.each(cards)("$name reads a high gpuCost for a slow shader, while cost st
     yield* presentUntil(handle, () => work.readings.at(-1)!.gpuCost !== undefined)
     const [quick] = yield* medians(handle, done, work)
     work.loops = slow
+    yield* slowDown(handle, done, work)
     const [long] = yield* medians(handle, done, work)
     expect(quick!.gpuCost).toBeGreaterThan(0)
     expect(long!.gpuCost).toBeGreaterThan(3 * quick!.gpuCost)
@@ -223,7 +250,47 @@ it.live.each(cards)("$name reads a high gpuCost for a slow shader, while cost st
     expect(long!.gpuCost).toBeLessThan(2 * long!.wall)
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Vgpu has the compute passes of h.frame in gpuCost", () => Effect.gen(function*() {
+it.live("a WebGL surface without a timer shares the time between draws that wait for each other", () => Effect.gen(function*() {
+  untimed()
+  const { attach, done } = renderers[0].open(), work = working()
+  const handle = yield* attach(work, yield* stage)
+  yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
+  yield* Effect.promise(done)
+  work.loops = slow
+  yield* slowDown(handle, done, work)
+  const started = performance.now()
+  for (let i = 0; i < 6; i++) present(handle)
+  yield* Effect.promise(done)
+  const wall = performance.now() - started
+  yield* Effect.sleep("50 millis")
+  present(handle)
+  expect(work.readings.at(-1)!.gpuCost).toBeGreaterThan(wall / 20)
+  expect(work.readings.at(-1)!.gpuCost).toBeLessThan(wall / 2)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a WebGL surface without a timer stops asking about its draws when it loses the context", () => Effect.gen(function*() {
+  untimed()
+  const { attach, lose, restore } = renderers[0].open(), work = working()
+  const handle = yield* attach(work, yield* stage)
+  yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
+  // The card is never done with the next draw.
+  const asked = vi.spyOn(WebGL2RenderingContext.prototype, "getSyncParameter").mockReturnValue(null)
+  present(handle)
+  yield* Effect.sleep("30 millis")
+  expect(asked).toHaveBeenCalled()
+  yield* Effect.promise(lose)
+  yield* Effect.promise(restore)
+  asked.mockClear()
+  yield* Effect.sleep("30 millis")
+  expect(asked).not.toHaveBeenCalled()
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each([
+  ...(apple ? [] : [{ card: "a card that keeps its passes in order", vendor: undefined }]),
+  { card: "an Apple card", vendor: "apple" }
+])("Vgpu has the compute passes of h.frame in gpuCost on $card", ({ vendor }) => Effect.gen(function*() {
+  if (vendor) vi.spyOn(GPUAdapterInfo.prototype, "vendor", "get").mockReturnValue(vendor)
+  const stamps = vi.spyOn(GPUDevice.prototype, "createQuerySet")
   const { layer, done } = webgpu()
   const cells = Vgpu.resource(gpu => V.storage(gpu, 4 * 4096))
   const crunch = Vgpu.resource((gpu, use) => V.compute(gpu, prepareShader(`
@@ -248,9 +315,12 @@ it.live("Vgpu has the compute passes of h.frame in gpuCost", () => Effect.gen(fu
   const handle = yield* Effect.provide(Browser.attach(Browser.surface(Mill, { size: [16, 16] }), yield* stage), layer)
   yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
   const [quick] = yield* medians(handle, done, work)
-  work.loops = 6000
+  work.loops = 1500
+  yield* slowDown(handle, done, work)
   const [long] = yield* medians(handle, done, work)
   expect(long!.gpuCost).toBeGreaterThan(3 * quick!.gpuCost)
+  // SwiftShader keeps them in order, so only this tells whether the renderer knows the other kind.
+  expect(stamps.mock.calls.length > 0).toBe(!vendor)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(webgpuCards)(
@@ -352,24 +422,6 @@ it.live.each([
       }) {}
       return Effect.provide(Browser.attach(Browser.surface(Plate, { size }), element), Canvas.layer)
     }
-  },
-  {
-    name: "WebGL without the extension",
-    open(work: Work, element: Element) {
-      const { getExtension } = WebGL2RenderingContext.prototype
-      vi.spyOn(WebGL2RenderingContext.prototype, "getExtension").mockImplementation(
-        function(this: WebGL2RenderingContext, name: string) {
-          return name === "EXT_disjoint_timer_query_webgl2" ? null : Reflect.apply(getExtension, this, [name])
-        }
-      )
-      class Block extends Node.Service<Block>()("Block", {
-        make: () => Three.paint(Effect.fnUntraced(function*(h) {
-          work.read(yield* Browser.screen)
-          return h.box("box")
-        }))
-      }) {}
-      return Effect.provide(Browser.attach(Browser.surface(Block, { size }), element), Three.layer)
-    }
   }
 ])("gpuCost is undefined on $name", ({ open }) => Effect.gen(function*() {
   const work = working()
@@ -381,7 +433,7 @@ it.live.each([
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a WebGL surface leaves a timer alone that the game has started", () => Effect.gen(function*() {
-  const { attach, done } = cards[2].open()
+  const { attach, done } = renderers[0].open()
   const work = working()
   const handle = yield* attach(work, yield* stage)
   const measured = presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
@@ -425,7 +477,7 @@ it.live("a frame that comes while a surface closes draws on no device that is go
   const { deleteQuery } = WebGL2RenderingContext.prototype
   let drawn: number | undefined
   yield* Effect.scoped(Effect.gen(function*() {
-    const handle = yield* cards[2].open().attach(work, element)
+    const handle = yield* renderers[0].open().attach(work, element)
     yield* presentUntil(handle, () => work.readings.length >= 2)
     vi.spyOn(WebGL2RenderingContext.prototype, "deleteQuery").mockImplementation(function(this: WebGL2RenderingContext, query) {
       Reflect.apply(deleteQuery, this, [query])

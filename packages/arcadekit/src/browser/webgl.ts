@@ -23,8 +23,12 @@ interface Timer {
 function stopwatch(canvas: HTMLCanvasElement) {
   // This is the context that the renderer has made, or null when it made one of WebGL 1.
   const gl = canvas.getContext("webgl2")
-  const timer: Timer | null | undefined = gl?.getExtension("EXT_disjoint_timer_query_webgl2")
-  if (!gl || !timer) return undefined
+  if (!gl) return undefined
+  const timer: Timer | null = gl.getExtension("EXT_disjoint_timer_query_webgl2")
+  return timer ? queries(gl, timer) : fences(gl)
+}
+
+function queries(gl: WebGL2RenderingContext, timer: Timer) {
   const query = gl.createQuery()
   let running = false
   let cost: number | undefined
@@ -45,6 +49,42 @@ function stopwatch(canvas: HTMLCanvasElement) {
       try { draw() } finally { gl.endQuery(timer.TIME_ELAPSED_EXT) }
     },
     destroy: () => gl.deleteQuery(query)
+  }
+}
+
+/**
+ * For Safari, Firefox and phones, which have no timer. A fence after each draw says when the card is done with it. The card
+ * began when it was given the draw, or when it was done with the one before. The page looks every few milliseconds, so
+ * it can see several draws end at once, and then each took its share.
+ */
+function fences(gl: WebGL2RenderingContext) {
+  const waiting: { readonly fence: WebGLSync; readonly since: number }[] = []
+  let closed = false, free = 0
+  let cost: number | undefined
+  const passed = ({ fence }: { readonly fence: WebGLSync }) => gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED
+  // A browser says what the card has passed only between two tasks.
+  function look() {
+    if (closed) return
+    const open = waiting.findIndex(one => !passed(one)), done = waiting.splice(0, open < 0 ? waiting.length : open)
+    if (done.length > 0) {
+      const now = performance.now()
+      cost = (now - Math.max(free, done[0]!.since)) / done.length
+      free = now
+      for (const { fence } of done) gl.deleteSync(fence)
+    }
+    if (waiting.length > 0) setTimeout(look)
+  }
+  return {
+    cost: () => cost,
+    time(draw: () => void) {
+      const since = performance.now()
+      try { draw() } finally {
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        gl.flush()
+        if (fence && waiting.push({ fence, since }) === 1) setTimeout(look)
+      }
+    },
+    destroy() { closed = true }
   }
 }
 
@@ -76,6 +116,8 @@ export function open<N>(
     function onLoss(event: Event) {
       event.preventDefault()
       lost = true
+      // The next context knows nothing of what this one was asked.
+      watch?.destroy()
       watch = undefined
       ctx.reset()
     }
