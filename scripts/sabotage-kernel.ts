@@ -11,6 +11,8 @@ const provided = "is that of the nodes below, also of those that join later, and
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
+const rapier = "./packages/rapier/src/internal/bodies.ts"
+const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
 const branches = "internal/node/branches.ts"
@@ -186,7 +188,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
-    edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
+    edits: [["every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null", "null"]] },
   { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
     edits: [["    const left = ticksIn(tree, time)\n    return { left,",
       "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
@@ -388,7 +390,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
     edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
-    edits: [["left: Schema.Int.check(Schema.isGreaterThan(0))", "left: Schema.Int"]] },
+    edits: [["left: Ticks.check(Schema.isGreaterThan(0))", "left: Ticks"]] },
   { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
     edits: [["decode && codec ? jsonOf(codec).decode(saved.props) : saved.props",
       "decode && codec ? jsonOf(codec).decode(saved.props) && saved.props : saved.props"]] },
@@ -487,18 +489,70 @@ const rules: readonly Sabotage[] = [
   { rule: "a call cannot send its timeline elsewhere", breaks: "lets its calls send it elsewhere", file: playback,
     edits: [["if (node.freed || next !== now && !waits) return", "if (node.freed || waits) return"]] },
   { rule: "a page draws a timeline where it was at the last tick", breaks: "a page draws both on their way", file: playback,
-    edits: [["const behind = 1 - tree.alpha", "const behind = 0 * tree.alpha"]] },
+    edits: [["const behind = (1 - tree.alpha) * clock.pace", "const behind = 0 * tree.alpha * clock.pace"]] },
   { rule: "a tween that turns around jumps", breaks: "turns around from where it is", file: "timeline/Tween.ts",
     edits: [["{ from: now(last), to: value", "{ from: last.to, to: value"]] },
 
   // Abilities
   { rule: "a new cast delays the charge that is on its way", breaks: "gets its charges back one by one", file: "abilities/Ability.ts",
-    edits: [["there.count === charges.max ? tree.tick : there.since", "tree.tick"]] },
+    edits: [["there.count === charges.max ? time.now : there.since", "time.now"]] },
   { rule: "an ability is paid for before it is refused", breaks: "pays from every pool at once", file: "abilities/Ability.ts",
     edits: [["      if (no) return yield* Effect.fail(no)\n      yield* pay(ability)\n",
       "      yield* pay(ability)\n      if (no) return yield* Effect.fail(no)\n"]] },
   { rule: "any cast can be cancelled", breaks: "stops when it is cancelled", file: "abilities/Ability.ts",
     edits: [[" || ruleOf(ability).interruptible === false", ""]] },
+
+  // How fast time goes
+  { rule: "a time scale does not reach the nodes below", breaks: "is followed to the tick by everything", file: time,
+    edits: [["node.scaled ? node : keeperAround(node)", "node.scaled ? node : undefined"]] },
+  { rule: "a time scale adds up errors", breaks: "is followed to the tick by everything", file: time,
+    edits: [["Number.isInteger(ticks) ? ticks : Math.round(ticks * parts) / parts", "Number.isInteger(ticks) ? ticks : ticks * parts / parts"]] },
+  { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: time,
+    edits: [["time.pace === 0 ? Effect.void : own", "time.pace < 0 ? Effect.void : own"]] },
+  { rule: "a time scale above 1 loses the beats of a timer", breaks: "is followed to the tick by everything", file: tree,
+    edits: [["if (every === 0 || ago < every) return told", "if (every === 0 || ago >= 0) return told"]] },
+  { rule: "a time scale takes the place of the one above it", breaks: "multiplies down the tree", file: tree,
+    edits: [["() => paceAt(around, scale)", "() => paceAt(around && 1, scale)"]] },
+  { rule: "the time scale of a node reaches what it declares unscaled", breaks: "stops a fighter that hits", file: time,
+    edits: [["node.apart ? timeAround(node) : timeOf(node)", "timeOf(node)"]] },
+  { rule: "the clock of a time scale starts at nothing", breaks: "counts from when its node joins", file: "Node.ts",
+    edits: [["{ at: around.now, since", "{ at: 0, since"]] },
+  { rule: "a time scale writes its clock in every tick", breaks: "writes its clock when the pace changes", file: tree,
+    edits: [["if (pace === undefined || pace === was.pace) return", "if (pace === undefined) return"]] },
+  { rule: "a time scale answers without the ones above it", breaks: "says how fast time goes", file: tree,
+    edits: [["const around = timeAround(node).pace, reading", "const around = 0 * timeAround(node).pace + 1, reading"]] },
+  { rule: "what a time scale does not reach is told it stands still", breaks: "gives what is unscaled the seconds", file: time,
+    edits: [["  if (!node.apart) return run\n", "  if (!node.apart || node.timers.length >= 0) return run\n"]] },
+  { rule: "a page draws an animation on its way while its time stands still", breaks: "draws what stands still where it is", file: "animation/Animation.ts",
+    edits: [["tree.earlier && time.pace > 0 ? before", "tree.earlier ? before"]] },
+  { rule: "a time scale above 1 goes on past a pause", breaks: "does everything that is due in a fast tick", file: playback,
+    edits: [["      if (paused !== undefined && at > paused) return\n", ""]] },
+  { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",
+    edits: [["(value as Clock).pace : value", "{ ...value as Clock } : value"]] },
+  { rule: "what says a time scale may change the game", breaks: "says what is wrong with a time scale", file: tree,
+    edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales"]] },
+
+  // Bodies at a pace of their own
+  { rule: "a slow body falls as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
+    edits: [["gravityScale * pace * pace", "gravityScale * pace"]] },
+  { rule: "a slow body is damped as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
+    edits: [["linearDamping * pace", "linearDamping"]] },
+  { rule: "a slow body stops turning as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
+    edits: [["angularDamping * pace", "angularDamping"]] },
+  { rule: "a slow body falls asleep", breaks: "does not fall asleep", file: rapier,
+    edits: [["  if (pace < 1) rb.wakeUp()\n", ""]] },
+  { rule: "a body that stands still is pushed away", breaks: "is in the way like a wall", file: rapier,
+    edits: [["pace > 0 && kind === \"dynamic\"", "kind === \"dynamic\""]] },
+  { rule: "a body that stands still loses its contacts", breaks: "keeps its contacts while it stands still", file: rapier,
+    edits: [["types.Dynamic : types.KinematicVelocityBased", "types.Dynamic : pace > 0 ? types.KinematicVelocityBased : 1"]] },
+  { rule: "a body forgets its motion while it stands still", breaks: "holds a body that stands still", file: bodies,
+    edits: [["if (!part.velocity || pace === 0) return", "if (!part.velocity) return"]] },
+  { rule: "a slow body moves at full speed", breaks: "falls the same way in a slow branch", file: bodies,
+    edits: [["velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace)", "velocity: paced(velocity ? node.cells[velocity.at] as M : still, 1)"]] },
+  { rule: "a slow body is told the speed that the solver has", breaks: "falls the same way in a slow branch", file: bodies,
+    edits: [["[name, value / pace]", "[name, value]"]] },
+  { rule: "a slow body slides at full speed", breaks: "slides as far in its own time", file: bodies,
+    edits: [["const dt = deltaOf(node)", "const dt = deltaOf(node) && tree.dt"]] },
 
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
@@ -544,10 +598,11 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "kernel",
+  name: "kernel", builds: "@arcadekit/rapier...",
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts",
+    "packages/rapier/test/time-scale.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
