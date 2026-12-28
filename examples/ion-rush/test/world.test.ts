@@ -49,6 +49,7 @@ const open = Effect.gen(function* () {
   const { ships, sparks, fragments, air } = yield* Art
   const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PilotKeys)))
   yield* story.tick()
+  yield* story.hold(0, Pilot.Accelerate, true)
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
   const mesh = (geometry: T.BufferGeometry, alpha?: number) =>
     drawn(alpha).filter(({ shape }) => "geometry" in shape && shape.geometry === geometry)
@@ -78,7 +79,8 @@ const open = Effect.gen(function* () {
 })
 
 beforeEach(() => {
-  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810, matchMedia: () => ({ matches: false }) })
+  const motion = { matches: false }
+  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810, matchMedia: () => motion })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -229,5 +231,31 @@ it.effect("turns the strip lights on in the tunnel and off again at the exit", (
     expect(intensity()).toBeGreaterThan(0)
     yield* story.tick(120)
     expect(intensity()).toBe(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("keeps the camera and ship moving after the race clock stops", () =>
+  Effect.gen(function* () {
+    const { story, camera, pilot, flight } = yield* open
+    for (let i = 0; i < 120 && !(yield* flight()).finished; i++) yield* story.tick(60)
+    const result = yield* flight()
+    expect(result.finished).toBe(true)
+    // Match Run's results phase. The session is frozen, but display frames continue.
+    yield* story.click(Page, page => page.pause)
+    const clock = yield* story.look(Race, race => race.clock)
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    for (const reduced of [false, true]) {
+      Object.assign(motion, { matches: reduced })
+      const eye = spot(camera())
+      const hull = spot(pilot()[0]!)
+      for (let i = 0; i < 60; i++) {
+        yield* story.tick()
+        yield* story.display(1 / 60)
+      }
+      expect(spot(camera()).distanceTo(eye)).toBeGreaterThan(30)
+      expect(spot(pilot()[0]!).distanceTo(hull)).toBeGreaterThan(30)
+      expect(yield* flight()).toEqual(result)
+      expect(yield* story.look(Race, race => race.clock)).toBe(clock)
+    }
   }).pipe(Effect.provide(graphics))
 )

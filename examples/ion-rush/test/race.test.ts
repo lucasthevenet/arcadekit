@@ -29,6 +29,7 @@ const look = (story: Grid) =>
 it.effect("locks the grid until green and spends one full charge per boost", () =>
   Effect.gen(function* () {
     const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
     story.tick(179)
     story.raise(pilot, Pilot.Boost)
     story.tick()
@@ -45,9 +46,32 @@ it.effect("locks the grid until green and spends one full charge per boost", () 
   })
 )
 
+it.effect("stays on the grid without throttle, and brakes to a stop even with throttle held", () =>
+  Effect.gen(function* () {
+    const story = yield* grid
+    story.hold(pilot, Pilot.Right, true)
+    story.hold(pilot, Pilot.Brake, true)
+    story.tick(300)
+    expect(look(story)).toMatchObject({ distance: 0, speed: 0, x: 0, hit: 0 })
+    story.hold(pilot, Pilot.Right, false)
+    story.hold(pilot, Pilot.Brake, false)
+    story.hold(pilot, Pilot.Accelerate, true)
+    story.tick(60)
+    expect(look(story).speed).toBeCloseTo(39)
+    story.hold(pilot, Pilot.Brake, true)
+    story.raise(pilot, Pilot.Boost)
+    story.tick(30)
+    expect(look(story)).toMatchObject({ speed: 0, charge: 1, boost: 0 })
+    story.hold(pilot, Pilot.Brake, false)
+    story.tick()
+    expect(look(story).speed).toBeGreaterThan(0)
+  })
+)
+
 it.effect("the start pad fires once across a checkpoint and braking slows the burst", () =>
   Effect.gen(function* () {
     const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
     story.tick(180 + 140)
     const checkpoint = story.checkpoint()
     expect(look(story).distance).toBeLessThan(pads[0]!.distance)
@@ -69,6 +93,7 @@ it.effect("the start pad fires once across a checkpoint and braking slows the bu
 it.effect("hitting a rail costs speed and deflects the pilot back onto the road", () =>
   Effect.gen(function* () {
     const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
     story.tick(180 + 60)
     story.hold(pilot, Pilot.Right, true)
     for (let i = 0; i < 60 && !look(story).hit; i++) story.tick()
@@ -83,12 +108,31 @@ it.effect("hitting a rail costs speed and deflects the pilot back onto the road"
   })
 )
 
+it.effect("rivals beat the old winning strategy of steering to the middle and boosting on cooldown", () =>
+  Effect.gen(function* () {
+    const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
+    story.tick(180)
+    for (let i = 0; i < 500; i++) {
+      const m = look(story)
+      if (m.finished) break
+      story.hold(pilot, Pilot.Steer, Math.abs(m.x) > 4 ? -Math.sign(m.x) : 0)
+      if (m.charge === 1 && m.boost === 0) story.raise(pilot, Pilot.Boost)
+      story.tick(12)
+    }
+    const result = look(story)
+    expect(result.finished).toBe(true)
+    expect(result.place).toBeGreaterThan(1)
+  })
+)
+
 it.effect("a pilot can beat all five rivals, finish once and restart on the grid", () =>
   Effect.gen(function* () {
     const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
     const start = story.checkpoint()
     story.tick(180)
-    // Correct toward the middle five times a second, using only digital inputs.
+    // Anticipate the next pad and use only digital inputs six times a second.
     for (let i = 0; i < 500; i++) {
       const m = look(story)
       if (m.finished) break
@@ -97,9 +141,12 @@ it.effect("a pilot can beat all five rivals, finish once and restart on the grid
       expect(m.charge).toBeGreaterThanOrEqual(0)
       expect(m.charge).toBeLessThanOrEqual(1)
       expect(m.splits.length).toBeLessThan(laps)
-      story.hold(pilot, Pilot.Steer, Math.abs(m.x) > 4 ? -Math.sign(m.x) : 0)
+      const at = m.distance % length
+      const pad = pads.find(pad => pad.distance > at)
+      const target = pad && pad.distance - at < 125 ? pad.x : 0
+      story.hold(pilot, Pilot.Steer, Math.abs(target - m.x) > 2 ? Math.sign(target - m.x) : 0)
       if (m.charge === 1 && m.boost === 0) story.raise(pilot, Pilot.Boost)
-      story.tick(12)
+      story.tick(10)
     }
     const result = look(story)
     expect(result.distance).toBe(length * laps)
@@ -120,6 +167,7 @@ it.effect("a pilot can beat all five rivals, finish once and restart on the grid
 it.effect("a boosted contact deflects both ships and replays from a checkpoint", () =>
   Effect.gen(function* () {
     const story = yield* grid
+    story.hold(pilot, Pilot.Accelerate, true)
     story.tick(180)
     story.raise(pilot, Pilot.Boost)
     story.tick(60)
@@ -141,16 +189,18 @@ it.effect("a boosted contact deflects both ships and replays from a checkpoint",
 it.effect("replays an active rival collision without giving the pilot an impact cue", () =>
   Effect.gen(function* () {
     const story = yield* grid
-    // On the hands-off opening lap, rivals 1 and 3 meet on tick 274.
-    story.tick(180 + 273)
-    const announced = story.emitted.length
-    story.tick()
+    story.hold(pilot, Pilot.Accelerate, true)
+    story.tick(180)
+    for (let i = 0; i < 600 && !look(story).contacts.length; i++) story.tick()
     const collision = look(story)
-    expect(collision.contacts).toMatchObject([{ a: 1, b: 3, ticks: impactTicks }])
-    expect(collision.rivals[0]!.kick).toBeLessThan(0)
-    expect(collision.rivals[2]!.kick).toBeGreaterThan(0)
+    const [contact] = collision.contacts
+    expect(contact!.a).toBeGreaterThan(0)
+    expect(contact!.ticks).toBe(impactTicks)
+    const a = collision.rivals[contact!.a - 1]!
+    const b = collision.rivals[contact!.b - 1]!
+    expect(a.kick * b.kick).toBeLessThan(0)
     expect(collision.kick).toBe(0)
-    expect(story.emitted.slice(announced).some(e => e.tag === "Impact")).toBe(false)
+    expect(story.emitted.some(e => e.tag === "Impact")).toBe(false)
 
     const checkpoint = story.checkpoint()
     story.tick(12)

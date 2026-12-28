@@ -5,7 +5,7 @@ import { impactTicks } from "../race/contacts.ts"
 import { length } from "../race/course.ts"
 import { Race } from "../race/craft.ts"
 import { Art } from "./art.ts"
-import { raceCamera } from "./camera.ts"
+import { paradeCamera, raceCamera } from "./camera.ts"
 import { glide } from "./crafts.ts"
 import { surge } from "./effects.ts"
 import { Lens } from "./optics.ts"
@@ -47,7 +47,9 @@ export class Chase extends Node.Service<Chase>()("Chase", {
     const lap = Effect.map(flight, ({ distance }) => distance % length)
     const inside = Effect.map(lap, tunnelLight)
     const view = Effect.gen(function* () {
-      const { distance, x, speed } = yield* flight
+      const { distance, x, speed, finished } = yield* flight
+      const reducedMotion = motion?.matches ?? false
+      if (finished) return paradeCamera(distance, x, window.innerWidth, window.innerHeight, reducedMotion)
       return raceCamera(frame(distance), {
         d: distance,
         x,
@@ -56,7 +58,7 @@ export class Chase extends Node.Service<Chase>()("Chase", {
         time: (yield* clock) / 60,
         boost: surge(speed),
         narrow: window.innerWidth < window.innerHeight,
-        reducedMotion: motion?.matches ?? false
+        reducedMotion
       })
     })
 
@@ -94,7 +96,8 @@ export class Chase extends Node.Service<Chase>()("Chase", {
       Effect.gen(function* () {
         const tick = yield* race.clock
         if (tick === (yield* lastImpact.get)) return
-        const { hit } = yield* race.pilot
+        const { hit, finished } = yield* race.pilot
+        if (finished) return
         let strength = hit === impactTicks ? 1 : 0
         for (const contact of yield* race.contacts) {
           if (contact.a === 0 && contact.ticks === impactTicks) {

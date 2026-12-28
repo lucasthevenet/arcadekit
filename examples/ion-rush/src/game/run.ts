@@ -20,6 +20,7 @@ export class Run extends Node.Service<Run>()("Run", {
         yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => phase.go("race"))
       }),
       results: Effect.gen(function* () {
+        yield* Audio.Sound.add("Parade", { clip: clips.menu, loop: true, gain: 0.16, fade: 1100 })
         yield* Help.add("Help")
         yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => closed.emit("again"))
         yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => closed.emit("leave"))
@@ -35,7 +36,10 @@ export class Run extends Node.Service<Run>()("Run", {
     yield* Audio.Sound.add("Music", { ...loop, clip: clips.music, gain: 0.26, fade: 600 })
     yield* Audio.cue(race.heard(Boosted), clips.rush, { gain: 0.8 })
     yield* Audio.cue(race.heard(Impact), clips.impact, { gain: 1.2 })
-    yield* Audio.cue(race.heard(Countdown), clips.signal, ({ seconds }) => ({ gain: 3, rate: seconds === 0 ? 1.5 : 1 }))
+    yield* Audio.cue(race.heard(Countdown), clips.signal, ({ seconds }) => ({
+      gain: 3,
+      rate: seconds === 0 ? 1.5 : 1
+    }))
     yield* Audio.cue(race.heard(Finished), clips.signal, { gain: 3, rate: 1.5 })
     yield* Node.connect(
       race.heard(Finished),
