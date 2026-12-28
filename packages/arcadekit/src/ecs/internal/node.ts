@@ -75,7 +75,7 @@ export function hold<V, W>(
     node.parts.set(worldKey, plan)
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
     node.codecs.push({ encode: world.encode, decode: world.decode })
-    node.processes.push(Effect.sync(() => {
+    node.processes.push({ run: Effect.sync(() => {
       const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {
         const own = Object.fromEntries(actions.map(action =>
@@ -92,7 +92,7 @@ export function hold<V, W>(
       }
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
-    }))
+    }) })
 
     return {
       view: Effect.sync(() => {

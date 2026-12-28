@@ -564,6 +564,10 @@ const rules: readonly Sabotage[] = [
       "Option.none()"]] },
 
   // What a page keeps of a prediction
+  { rule: "a process whose time is a guess sets a fact", breaks: "does not pass for confirmed: a process that a time scale lets run", file: "internal/node/tree.ts",
+    edits: [["              void node.time.step // What goes by the time follows from what the time follows from.\n", ""]] },
+  { rule: "a timer whose time is a guess sets a fact", breaks: "does not pass for confirmed: a timer that a time scale lets run", file: "internal/node/tree.ts",
+    edits: [["    if (this.guess) mark(node, cell)\n", ""]] },
   { rule: "a predicted signal is told like any other", breaks: "does not pass for confirmed: a handler of its signal", file: follow,
     edits: [["this.match.node.tree.guessing(ear.said.tell(all[i]!.value))", "ear.said.tell(all[i]!.value)"]] },
   { rule: "what is read of a prediction is taken for a fact", breaks: "does not pass for confirmed: a process that reads it", file: follow,
@@ -736,7 +740,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot keeps its voice", breaks: "plays to its end when its node is gone", file: desk,
     edits: [["      this.shots.delete(holder)\n      this.give(holder)\n    }\n    for", "      this.shots.delete(holder)\n    }\n    for"]] },
   { rule: "nobody looks after a shot whose node is gone", breaks: "plays to its end when its node is gone", file: desk,
-    edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
+    edits: [["    root.processes.push({ run: Effect.sync(() => this.beat(tree)), always: true })\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,

@@ -62,7 +62,7 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
         waiting.clear()
       }
     })
-    node.processes.push(step)
+    node.processes.push({ run: step, always: true })
     yield* drawing(service, true)<N>((renderer, key, seen) => {
       const now = look(), shown = (look: object) => draw(renderer, key, emitter, { ...look, ...seen } as never)
       return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<object>, shown) : shown(now)

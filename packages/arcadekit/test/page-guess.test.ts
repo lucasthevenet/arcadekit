@@ -142,6 +142,37 @@ const guesses: Record<string, Keep> = {
     yield* Node.connect(taken, by => isMine(by) ? show.play : Effect.void)
     return mine.get
   }),
+  "a process that a time scale lets run": ({ owner }) => Effect.gen(function*() {
+    const mine = yield* Node.state(false)
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    yield* Node.process(mine.set(true))
+    return mine.get
+  }),
+  "a timer that a time scale lets run": ({ owner }) => Effect.gen(function*() {
+    const mine = yield* Node.state(false)
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    yield* Node.after("20 millis", mine.set(true))
+    return mine.get
+  }),
+  "what is left of a timer under a time scale": ({ owner }) => Effect.gen(function*() {
+    yield* Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0))
+    const timer = yield* Node.timer("1 minute")
+    yield* Node.connect(Seat.anyone.pressed(Pad.Grab), () => timer.start())
+    return Effect.map(timer.left, left => left > 0 && left < 60)
+  }),
+  "a time scale below another one": ({ owner }) => Effect.gen(function*() {
+    let mine: Effect.Effect<boolean> = Effect.succeed(false)
+    class Inner extends Node.Service<Inner>()("Inner", {
+      make: Effect.gen(function*() {
+        const state = yield* Node.state(false)
+        mine = state.get
+        yield* Node.timeScale(Effect.succeed(0.5))
+        yield* Node.process(state.set(true))
+      })
+    }) {}
+    yield* Node.box("Slow", Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0)), Inner.add("Inner"))
+    return mine
+  }),
   "a mode": ({ taken }) => Effect.gen(function*() {
     const phase = yield* Mode.make<{ Lost: void; Won: void }>()("Phase", "Lost", () => ({ Lost: Effect.void, Won: Effect.void }))
     yield* Node.connect(taken, by => phase.go(isMine(by) ? "Won" : "Lost"))

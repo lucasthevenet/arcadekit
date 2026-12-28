@@ -186,7 +186,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
-    edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
+    edits: [["every > 0 ? { ...now, left: left + times * every } : null", "null"]] },
   { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
     edits: [["    const left = ticksIn(tree, time)\n    return { left,",
       "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
@@ -196,6 +196,29 @@ const rules: readonly Sabotage[] = [
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
   { rule: "a timer may have no end", breaks: "needs an end", file: time,
     edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
+
+  // The time of a node
+  { rule: "a node that stands still processes", breaks: "makes the ticks of a process shorter or longer", file: tree,
+    edits: [["else if (!node.time.stopped) yield*", "else yield*"]] },
+  { rule: "an interval runs once a tick, however short it is", breaks: "repeats a timer once for each stretch", file: tree,
+    edits: [["Math.floor(-left / every) + 1 : 1", "1 : 1"]] },
+  { rule: "an interval that was stopped runs again in the same tick", breaks: "lets a timer that runs several times in a tick stop", file: tree,
+    edits: [["times-- > 0 && node.cells[cell] === next", "times-- > 0 && next !== null"]] },
+  { rule: "a part of a tick is rounded down", breaks: "does not drift", file: time,
+    edits: [["Math.ceil(above().step", "Math.floor(above().step"]] },
+  { rule: "a time scale takes the place of the one above", breaks: "multiplies with that of a node above", file: time,
+    edits: [["Math.ceil(above().step * by * parts)", "Math.ceil(by * parts + 0 * above().step)"]] },
+  { rule: "a time scale forgets what was there before it", breaks: "is that of what the node added before it said so", file: time,
+    edits: [["    to.children.forEach(give)\n", ""]] },
+  { rule: "a time scale is asked after the presses", breaks: "changes with the tick after the one", file: tree, edits: [
+    ["        for (const node of this.scaled()) yield* within(node, () => node.scale!.run)\n", ""],
+    ["        for (const count of running) yield* count()\n",
+      "        for (const node of this.scaled()) yield* within(node, () => node.scale!.run)\n        for (const count of running) yield* count()\n"]
+  ] },
+  { rule: "make can ask how long a tick is that changes", breaks: "has no answer in make for how long a tick is", file: "Node.ts",
+    edits: [["  if (time !== tree.time) rest(node)\n  else if", "  if"]] },
+  { rule: "a sound stops with the time of its node", breaks: "stops for its processes, and not for its presses", file: tree,
+    edits: [["if (always) yield*", "if (always && !node.time.stopped) yield*"]] },
 
   // Members and what they do
   { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
@@ -388,7 +411,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
     edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
-    edits: [["left: Schema.Int.check(Schema.isGreaterThan(0))", "left: Schema.Int"]] },
+    edits: [["left: Schema.Finite.check(Schema.isGreaterThan(0))", "left: Schema.Finite"]] },
   { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
     edits: [["decode && codec ? jsonOf(codec).decode(saved.props) : saved.props",
       "decode && codec ? jsonOf(codec).decode(saved.props) && saved.props : saved.props"]] },
@@ -547,7 +570,7 @@ sabotage({
   name: "kernel",
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-time-scale.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

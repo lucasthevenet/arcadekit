@@ -63,9 +63,9 @@ import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
   actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest,
-  Wiring, within
+  type Run, Wiring, within
 } from "./internal/node/tree.js"
-import { ticksIn } from "./internal/node/time.js"
+import { scaled, ticksIn } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -310,31 +310,96 @@ export const connect = <A, R, R2 = never>(
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Do something on every tick. A node runs before its children, and children run in the order they were added.
+ * Do something on every tick. A node runs before its children, and children run in the order they were added. While a
+ * {@link timeScale} of 0 stops the node, this does not run.
  *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+  Effect.map(Making, node => void node.processes.push({ run: Effect.asVoid(effect) })) as never
 
 /**
- * The number of this tick. The first one is 1. A page counts its own.
+ * The number of this tick. The first one is 1. A page counts its own. No {@link timeScale} changes it.
  *
  * @category Time
  * @since 1.0.0-alpha.3
  */
 export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
 
-/** Seconds one tick stands for. */
-export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
+/**
+ * How many seconds go by for this node in this tick. Without a {@link timeScale} that is what a tick stands for, on every
+ * tick. A handler of a node that is stopped sees 0, and a process never does.
+ *
+ * Under a time scale only what runs later can ask for it, and not `make`.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => {
+  const { tree, time } = node
+  if (time !== tree.time) rest(node)
+  else if (tree.making > 0 && !tree.page) node.asked = true
+  return time.step * tree.dt
+})
 
-/** A countdown in the time of the match. */
+/**
+ * How fast time goes by for this node and all below it: 1 is as it was made, 0.5 is slow motion, 0 stops it and 2 is twice
+ * as fast. The timers, timelines, tweens, abilities, behaviors and animations in there follow, and so do {@link delta}, the
+ * ECS worlds and what moves by them. A node below that has a scale too goes by both, multiplied.
+ *
+ * It is asked for once, at the start of each tick, and all of the tick goes by that answer. So a press that slows time
+ * counts from the next tick on. A node has one scale. Keep the numbers in states, and say here how they go together.
+ *
+ * At 0 no {@link process} and no timer runs, while presses, messages and signals are heard as ever. Above 1 a process still
+ * runs once a tick, with a larger `Node.delta`, and what {@link every} repeats can run several times in it. {@link tick},
+ * the `Clock` of Effect, cameras, sounds and particles do not follow. So a hit stop can say when it is over with the number
+ * of a tick.
+ *
+ * On a {@link box} it is the scale of the children in there, and not of the node that has the box. In a mode it is that of
+ * all the mode declares. On a page, a match of a session keeps its own time.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Node2D } from "arcadekit"
+ *
+ * export const Pad = Input.actions("Pad", { Hit: Input.button(), Focus: Input.button() })
+ *
+ * class Drone extends Node.Service<Drone>()("Drone", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 0, y: 0 })
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x + 60 * dt }))))
+ *   })
+ * }) {}
+ *
+ * export class Arena extends Node.Service<Arena>()("Arena", {
+ *   make: Effect.gen(function*() {
+ *     const slow = yield* Node.state(false), until = yield* Node.state(0)
+ *     // A hit stops the arena for six ticks, and slow motion goes on after that.
+ *     const speed = Effect.gen(function*() {
+ *       if ((yield* Node.tick) <= (yield* until.get)) return 0
+ *       return (yield* slow.get) ? 0.3 : 1
+ *     })
+ *     yield* Node.box("World", Node.timeScale(speed), Drone.add("Drone"))
+ *     yield* Node.connect(Input.pressed(Pad.Focus), () => slow.update(on => !on))
+ *     yield* Node.connect(Input.pressed(Pad.Hit), () => Effect.flatMap(Node.tick, now => until.set(now + 6)))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const timeScale = <R>(scale: Effect.Effect<number, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
+  Effect.map(Making, node => scaled(node, scale as Run<number>)) as never
+
+/** A countdown in the time of its node, which a {@link timeScale} can change. */
 export interface Timer {
   /** Start it, or start it over. Without a time it takes the one it was declared with. */
   readonly start: (duration?: Duration.Input) => Effect.Effect<void>
   readonly stop: Effect.Effect<void>
-  /** Seconds until it is due, and zero when it is stopped. */
+  /** Seconds until it is due in the time of its node, and zero when it is stopped. */
   readonly left: Effect.Effect<number>
 }
 
@@ -358,7 +423,8 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
 }) as never
 
 /**
- * Do something once, this long after the node joined. The timer it returns can be stopped, or started again.
+ * Do something once, this long after the node joined, in the time of the node. The timer it returns can be stopped, or
+ * started again.
  *
  * @category Time
  * @since 1.0.0-alpha.3
@@ -367,7 +433,8 @@ export const after = <R>(duration: Duration.Input, effect: Effect.Effect<unknown
   countdown(effect, { duration, started: true })
 
 /**
- * Do something again and again, this long apart. The first time is one such stretch after the node joined.
+ * Do something again and again, this long apart. The first time is one such stretch after the node joined. When a
+ * {@link timeScale} makes several of them end in one tick, it runs once for each.
  *
  * @category Time
  * @since 1.0.0-alpha.3
@@ -788,7 +855,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
       }))
     })
     holder.join = props => tree.mount(kind, "#", props, holder)
-    holder.processes.push(compare)
+    holder.processes.push({ run: compare, always: true })
     // The node that has the list is ready then.
     return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })

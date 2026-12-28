@@ -227,10 +227,27 @@ export interface Clocked {
   readonly run: Run
 }
 
+/** What a node does on each tick, for as long as its time goes by. */
+export interface Process {
+  readonly run: Run
+  /** It goes on while that stands still, as what is heard does. */
+  readonly always?: true
+}
+
+/** How time goes by for a node, in ticks of the tree. */
+export interface Time {
+  /** How many have gone by. */
+  readonly now: number
+  /** How many of them this tick is. */
+  readonly step: number
+  /** Whether it is none. The tree asks for this itself, so it says nothing of a prediction. */
+  readonly stopped: boolean
+}
+
 /** The state of a countdown, in ticks. A stopped one is null. */
 export type Countdown = typeof Countdown.Type
 export const Countdown = Schema.NullOr(Schema.Struct({
-  left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  left: Schema.Finite.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
 
 export class Live {
@@ -249,8 +266,14 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
+  /** Its own, or that of the nearest node above that has a scale. */
+  time: Time
+  /** What works out its own time, at the start of a tick. */
+  scale: Clocked | undefined
+  /** Whether its `make` asked how long a tick is. */
+  asked = false
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
   readonly drives: Drive[] = []
@@ -288,6 +311,7 @@ export class Live {
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
     this.guessed = tree.guess
+    this.time = parent?.time ?? tree.time
   }
 }
 
@@ -577,6 +601,8 @@ export class Tree {
   root!: Live
   tick = 0
   dt: number
+  /** That of each node without a scale. */
+  readonly time: Time
   next = 1
   random: number
   players: readonly Placed[] = []
@@ -623,14 +649,17 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
+  private paced: readonly Live[] | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
 
   constructor(readonly given: Context.Context<never>, options: Start) {
+    const tree = this
     this.dt = options.dt
     this.tick = options.tick
+    this.time = { get now() { return tree.tick }, step: 1, stopped: false }
     this.random = options.random
     this.page = options.page
     this.copy = options.copy ?? false
@@ -827,7 +856,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = undefined
+    this.held = this.tended = this.paced = this.driving = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -848,6 +877,12 @@ export class Tree {
   private tenders(): readonly Live[] {
     if (this.order && this.tended) return this.tended
     return this.tended = this.nodes().filter(node => node.tend !== undefined)
+  }
+
+  /** The nodes that have a time scale, each before those below it. */
+  private scaled(): readonly Live[] {
+    if (this.order && this.paced) return this.paced
+    return this.paced = this.nodes().filter(node => node.scale !== undefined)
   }
 
   /** The bots, in the order in which they joined. */
@@ -907,9 +942,9 @@ export class Tree {
   // -------------------------------------------------------------------------------------------------------------------
 
   /**
-   * Bots work their controls. Players leave, their branches end, new players get theirs, and players join. Then messages
-   * and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick has its first
-   * turn in the next one, whatever it was that added it.
+   * Every time scale says how much of a tick this one is. Bots work their controls. Players leave, their branches end, new
+   * players get theirs, and players join. Then messages and presses arrive, then timers, then every node, then the servers.
+   * What joins or starts during a tick has its first turn in the next one, whatever it was that added it.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -930,6 +965,7 @@ export class Tree {
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
+        for (const node of this.scaled()) yield* within(node, () => node.scale!.run)
         if (this.bots().length > 0) {
           const frames = yield* this.think(sent)
           done = beat.read(frames)
@@ -956,7 +992,13 @@ export class Tree {
         for (const node of there) {
           if (node.processes.length === 0) continue
           const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
+          for (const { run, always } of node.processes) {
+            if (always) yield* within(node, () => run)
+            else if (!node.time.stopped) yield* within(node, () => {
+              void node.time.step // What goes by the time follows from what the time follows from.
+              return run
+            })
+          }
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -972,15 +1014,34 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>): Run {
+  private count(node: Live, timer: Clocked, now: NonNullable<Countdown>): Run {
+    const { cell } = timer
     // One that was stopped, or started over since the tick began, is another countdown.
-    if (node.freed || node.cells[cell] !== now) return Effect.void
+    if (node.freed || node.time.stopped || node.cells[cell] !== now) return Effect.void
     touch(node)
-    const left = now.left - 1
-    node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
-    return left > 0 ? Effect.void : within(node, () => {
-      recall(node, cell)
-      return run
+    const { guess } = this
+    this.guess = false
+    const left = now.left - node.time.step
+    if (this.guess) mark(node, cell)
+    this.guess = guess
+    if (left <= 0) return this.due(node, timer, now, left)
+    node.cells[cell] = { ...now, left }
+    return Effect.void
+  }
+
+  /** The time of a timer is over, and has been for a while when `left` is less than none. */
+  private due(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>, left: number): Run {
+    const { every } = now
+    // A tick that takes long can be the end of several stretches.
+    let times = every > 0 ? Math.floor(-left / every) + 1 : 1
+    const next = node.cells[cell] = every > 0 ? { ...now, left: left + times * every } : null
+    return Effect.whileLoop({
+      while: () => times-- > 0 && node.cells[cell] === next,
+      body: () => within(node, () => {
+        recall(node, cell)
+        return run
+      }),
+      step: () => {}
     })
   }
 
