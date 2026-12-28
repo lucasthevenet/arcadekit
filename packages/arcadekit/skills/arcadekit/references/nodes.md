@@ -164,6 +164,7 @@ export const RunGame = Node.simulation(Run, {
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Slow motion, hit stop or a stop for a part of the game | `Node.timeScale(speed.get)` in `make`, for this node and all below it. `Node.box("World", Node.timeScale(speed.get), inside)` leaves this node at full speed. 0 stops processes and timers, and presses are still heard. `Node.tick` never slows, so count a hit stop with it. |
 | Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |

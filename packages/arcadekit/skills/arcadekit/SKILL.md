@@ -52,6 +52,7 @@ For more specific requirements, see the following references.
 | An outcome the page or a policy needs | `Node.announce(message)`, with the message in `emits`. The page hears `match.heard(Message)`. |
 | A menu that takes over the controls | A node of the page with `Seat.anyone.capture("all")`. Everything outside it reads neutral input while it exists. |
 | A pause | `frozen` on `Session.add`. The clock of that session stops. In a room it asks the host, which allows a pause with `pause: { seconds }`. |
+| Slow motion or a hit stop | `Node.timeScale(speed.get)` in the node that slows, or on a `Node.box` around the nodes that do. |
 | A save or a request | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
 | A sound | `Audio.cue(match.heard(Message), clip)` for what happens, `Audio.Sound.add` for what goes on, both in a node of the page. |
 | Hundreds of equal things | An ECS world inside a node, with `World.add`. A game does not need one otherwise. |
