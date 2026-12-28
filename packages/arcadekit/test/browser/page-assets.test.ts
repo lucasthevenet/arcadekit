@@ -3,7 +3,7 @@
  * ask, and an error of the store when it cannot be had. A lease goes with the node that took it.
  */
 import { expect, it, vi } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Logger } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat } from "arcadekit"
 import { Asset } from "arcadekit/assets"
@@ -116,15 +116,19 @@ it.live("shares what two nodes load, and gives each a lease that ends with its n
   expect(page.seen()).toEqual([clear, shown.cyan])
 }))
 
-it.live("ends the page with the error of the store when what it draws cannot be loaded", () => Effect.gen(function*() {
+it.live("ends the page with the error of the store when what it draws cannot be loaded, and logs why", () => Effect.gen(function*() {
+  const logged: string[] = [], logger = Logger.make(({ message, cause }) => { logged.push(`${String(message)} ${Cause.pretty(cause)}`) })
   const element = yield* stage, broken = gate("data:text/plain,broken")
   const running = yield* Effect.forkScoped(
     Browser.run(view, element, { props: { first: broken.ref, second: cyan } }).pipe(
-      Effect.provide([Layer.provide(Asset.layer(), KeyValueStore.layerMemory), bindings, Canvas.layer, Input.layer(PadKeys)]))
+      Effect.provide([Layer.provide(Asset.layer(), KeyValueStore.layerMemory), bindings, Canvas.layer, Input.layer(PadKeys), Logger.layer([logger])]))
   )
   yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
   broken.fail(new Error("no bytes"))
   const exit = yield* Fiber.await(running)
   // It is the machine or the network that failed and not the drawing, so this is no `PaintFailed`.
   expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({ _tag: "AssetLoadError", stage: "decode" })
+  // `Effect.runFork` keeps the failure to itself, so without this line the page is black and nothing says why.
+  expect(logged).toHaveLength(1)
+  expect(logged[0]).toMatch(/The game stopped[^]*Asset decode failed for data:text\/plain,broken[^]*no bytes/)
 }))

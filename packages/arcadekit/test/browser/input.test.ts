@@ -1,6 +1,6 @@
 /** Physical devices through a mounted host: pointers that leave the game, two thumbs, gamepads, and what unmounting gives back. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect, Scope } from "effect"
+import { Cause, Effect, Logger, Scope } from "effect"
 import { cdp, userEvent } from "vitest/browser"
 import { Input, Node, Player, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
@@ -324,20 +324,24 @@ class Flat extends Node.Service<Flat>()("Flat", {
 }) {}
 class Deep extends Node.Service<Deep>()("Deep", { make: () => Draw3D.Box.add("Box", {}) }) {}
 
-it.live("a renderer the machine does not have fails the run and leaves nothing mounted", () => Effect.gen(function*() {
+it.live("a renderer the machine does not have fails the run, says why and leaves nothing mounted", () => Effect.gen(function*() {
+  const logged: string[] = [], logger = Logger.layer([Logger.make(({ message, cause }) => { logged.push(`${String(message)} ${Cause.pretty(cause)}`) })])
   const element = yield* mount
   const size = [100, 50] as const
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
   const none = yield* Browser.run(Browser.surface(Flat, { size }), element).pipe(
-    Effect.provide(Canvas.layer), Effect.scoped, Effect.flip
+    Effect.provide([Canvas.layer, logger]), Effect.scoped, Effect.flip
   )
   expect(none).toBeInstanceOf(Renderer.Unavailable)
   expect(none).toMatchObject({ _tag: "RendererUnavailable", backend: "Canvas" })
   // A setting no device can have is refused before the adapter touches the canvas.
   const invalid = yield* Browser.run(Browser.surface(Deep, { size }), element).pipe(
-    Effect.provide(Three.configure({ pixelRatio: 0 }).layer), Effect.scoped, Effect.flip
+    Effect.provide([Three.configure({ pixelRatio: 0 }).layer, logger]), Effect.scoped, Effect.flip
   )
   expect(invalid).toMatchObject({ _tag: "RendererUnavailable", backend: "Three.js" })
+  expect(logged).toEqual([
+    expect.stringMatching(/The game stopped[^]*Unable to initialize Canvas/), expect.stringMatching(/The game stopped[^]*Unable to initialize Three\.js[^]*pixel ?ratio/i)
+  ])
   expect(element.childElementCount).toBe(0)
 }))
 
