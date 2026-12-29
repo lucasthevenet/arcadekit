@@ -107,8 +107,9 @@ What stays in the repository:
 
 - `noise.test.ts` checks all of this but the cost, with fewer samples and in about 2 seconds. It also has a match that goes on the same from every checkpoint and after every rollback, and one that loads the checkpoint of another match.
 - Eight sabotage rules break `Noise.ts` on purpose, and each is caught by the test that it names.
+- `test/cross-browser.validation.mjs` compares the fingerprints in Chromium, Firefox and WebKit on every pull request.
 
-Not checked: Firefox, Safari and ARM. The browser tests of CI run in Chromium, so they do not settle that. Design B gave the same bits in SpiderMonkey, but its code is not this one.
+Not checked: an ARM processor.
 
 ## What is least sure
 
