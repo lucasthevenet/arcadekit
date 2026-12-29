@@ -39,7 +39,7 @@ export interface Seats {
   readonly menu?: () => boolean
   readonly clear?: () => void
   /** Hold the action of an element, which its mark says. It has a place in the element for a pointer, and none for a key. */
-  readonly hold?: (mark: string, at?: Place) => Held | undefined
+  readonly hold?: (mark: string, at?: Place, time?: number) => Held | undefined
   /** A button of a mouse that went down, on a picture or, except for the main one, anywhere. Says whether a seat waited for it. */
   readonly pressed?: (button: number) => boolean
   /** Whether a seat drives an action with this button of a mouse. */
@@ -113,8 +113,8 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     const { left, top, width, height } = element.getBoundingClientRect()
     return { x: width ? (clientX - left) / width : 0.5, y: height ? (clientY - top) / height : 0.5 }
   }
-  const begin = (by: number | string, on: HTMLElement, event?: PointerEvent) => {
-    const mark = on.getAttribute(holdMark)!, held = on.matches(":disabled") ? undefined : seats.hold?.(mark, event && placeIn(on, event))
+  const begin = (by: number | string, on: HTMLElement, time: number, event?: PointerEvent) => {
+    const mark = on.getAttribute(holdMark)!, held = on.matches(":disabled") ? undefined : seats.hold?.(mark, event && placeIn(on, event), time)
     if (held) holds.set(by, { element: on, mark, held })
     return held !== undefined
   }
@@ -152,12 +152,12 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       if (event.code === "Tab") clicked = null
       const waiting = seats.waiting(), on = holderOf(event.target)
       const free = on !== clicked || !seats.drives(event.code)
-      if (!waiting && !keyed && !event.repeat && on && free && presses(on, event.key) && begin(event.code, on)) return event.preventDefault()
+      if (!waiting && !keyed && !event.repeat && on && free && presses(on, event.key) && begin(event.code, on, event.timeStamp)) return event.preventDefault()
       const focused = own ?? control(event.target)
       if (!waiting && !keyed && focused !== null && focused !== clicked && presses(focused, event.key)) return
       if (waiting || (swallow ? swallow.has(event.code) : seats.drives(event.code))) event.preventDefault()
     }
-    if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
+    if (!down || !event.repeat) each(reader => reader.key(event.code, down, event.timeStamp)) // The kernel owns repeats.
   }
   /** The picture an event landed on, inside this mounted element. */
   const pictureAt = (target: EventTarget | null) => {
@@ -200,7 +200,8 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       // Nobody can say where it is on a picture without a size, and it has pressed something all the same.
       ...(at ?? { x: 0.5, y: 0.5 }),
       dx,
-      dy
+      dy,
+      time: event.timeStamp
     }
     if (seats.point?.(at ? over : null, sample)) {
       // A finger on a control is no finger to the game, and a mouse only moves over it.
@@ -231,7 +232,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       answer = undefined
       const on = holderOf(event.target)
       owners.set(id, pictureAt(event.target))
-      if (on && event.button === 0) begin(id, on, event)
+      if (on && event.button === 0) begin(id, on, event.timeStamp, event)
       // The main button has to reach what cancels, and no other one does anything to HTML.
       if (owners.get(id) === null && event.button > 0) press(event.button)
     } else if (!owners.has(id) && (!inside() || type === "up" || event.buttons !== 0)) return // It went down elsewhere.
@@ -266,11 +267,11 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     }, { signal })
   }
   // The views hear a click at this element, and the window hears it before them.
-  win.addEventListener("click", ({ detail, target }) => {
+  win.addEventListener("click", ({ detail, target, timeStamp }) => {
     if (!(target instanceof Element) || !element.contains(target)) return
     // A screen reader clicks without a pointer or a key, and so for a moment.
     const on = detail === 0 ? holderOf(target) : null
-    if (on && begin("click", on)) end("click")
+    if (on && begin("click", on, timeStamp)) end("click")
     // A drag that ends beside its picture clicks what is around both. A click without a pointer has no `detail`.
     taken = !islandOf(target) && (pictureAt(target) !== null || detail > 0 && lifted)
     // Everything has heard it by then, also where something stops it on its way.

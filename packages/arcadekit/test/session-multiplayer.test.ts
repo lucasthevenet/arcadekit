@@ -115,9 +115,9 @@ describe("a session over the wire", () => {
 
   it("rejects a packet of the old protocol and of another match", () => {
     const packet = wire.input(match, 1, { "0": Input.neutral })
-    expect(JSON.parse(packet).version).toBe(14)
+    expect(JSON.parse(packet).version).toBe(15)
     expect(() => wire.receiveInput("other", packet)).toThrow(/for another match/)
-    const old = JSON.stringify({ ...JSON.parse(packet), version: 13 })
+    const old = JSON.stringify({ ...JSON.parse(packet), version: 14 })
     expect(() => wire.receiveInput(match, old)).toThrow(/version/)
   })
 

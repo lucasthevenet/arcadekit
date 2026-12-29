@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
-import { isPress, isTold, restOf, turnOf } from "../internal/input.js"
+import { down, isPress, isTold, pressOf, restOf, turnOf } from "../internal/input.js"
 import { acting, said } from "../internal/said.js"
 import type { Sent } from "../Message.js"
 import type { Pressable } from "./actions.js"
@@ -9,6 +9,8 @@ import type { Pressable } from "./actions.js"
 export interface Press {
   readonly held: boolean
   readonly pressed: boolean
+  /** How many ticks before the end of this tick a press was. Below 0 it was after that, and without it at the end. */
+  readonly ago?: number
 }
 
 /**
@@ -37,7 +39,7 @@ export type Act = Pressable | Sent
 /** No action and no press group. */
 export const neutral: Frame = freeze({ actions: {}, groups: [] })
 
-const press = Schema.Struct({ held: Schema.Boolean, pressed: Schema.Boolean })
+const press = Schema.Struct({ held: Schema.Boolean, pressed: Schema.Boolean, ago: Schema.optionalKey(Schema.Finite) })
 
 /**
  * The wire, recording and checkpoint form of a frame. Axes are quantized when they are sampled, not here.
@@ -94,7 +96,8 @@ export function raise(frame: Frame, ...input: readonly Act[]): Frame {
       actions[id] = [...isTold(before) ? before : [], data]
     } else {
       const now = actions[one.id]
-      actions[one.id] = { held: isPress(now) && now.held, pressed: true }
+      const held = isPress(now) && now.held
+      actions[one.id] = pressOf(held, now, down(held))
     }
   }
   return freeze({ ...frame, actions })
@@ -104,7 +107,8 @@ export function raise(frame: Frame, ...input: readonly Act[]): Frame {
  * Two consecutive samples of one seat as one frame, for a host tick that submits fewer frames than it sampled.
  *
  * The later sample says what is held and where an axis stands, and a press of either sample survives, so a tick a
- * pacer skips loses no press. Messages and press groups of both are carried, each exactly once.
+ * pacer skips loses no press. Messages and press groups of both are carried, each exactly once. Of two presses
+ * of a button the first one counts, with its `ago`.
  *
  * What a wheel turned in both adds up, so it may pass the full step an axis moves in one tick. A session takes one step
  * a tick and carries the rest into the next. An axis that a wheel moved in one sample and something else holds in the
@@ -122,10 +126,7 @@ export function merge(first: Frame, second: Frame): Frame {
     if (isTold(before) || isTold(after)) {
       actions[action] = [...isTold(before) ? before : [], ...isTold(after) ? after : []]
     } else if (isPress(before) || isPress(after)) {
-      actions[action] = {
-        held: isPress(after) ? after.held : after !== undefined && after !== 0,
-        pressed: (isPress(before) && before.pressed) || (isPress(after) && after.pressed)
-      }
+      actions[action] = pressOf(isPress(after) ? after.held : after !== undefined && after !== 0, before, after)
     } else {
       const by = turnOf(first, action) + turnOf(second, action)
       const at = restOf(second, action)

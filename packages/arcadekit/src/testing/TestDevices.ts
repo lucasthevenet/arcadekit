@@ -5,15 +5,19 @@ import { axisIndex, buttonIndex } from "../input/pads.js"
 type Axis = Parameters<typeof Input.padAxis>[0]
 type Button = Parameters<typeof Input.pad>[0]
 
+/**
+ * What a player does with the devices of a machine. A `time` says when. On a page it is a time of
+ * `performance.now()`, and for `seats` it counts in ticks: 2.6 is in the third one.
+ */
 export interface Hardware {
-  key(code: string, down: boolean): this
-  tap(code: string): this
+  key(code: string, down: boolean, time?: number): this
+  tap(code: string, time?: number): this
   /** Mouse, pen or touch. Positions are fractions of the picture and deltas are CSS pixels. */
   pointer(event: Input.Pointer): this
-  touch(id: number, type: Input.Pointer["type"], x: number, y: number): this
+  touch(id: number, type: Input.Pointer["type"], x: number, y: number, time?: number): this
   wheel(x: number, y: number): this
   axis(slot: number, axis: Axis, value: number): this
-  button(slot: number, button: Button, value: number | boolean): this
+  button(slot: number, button: Button, value: number | boolean, time?: number): this
   /** Replace all controls on a slot, or pass null to unplug it. */
   pad(slot: number, state: Input.GamepadState | null): this
   /** Cancel unconsumed commands and held inputs as losing focus does. */
@@ -21,6 +25,7 @@ export interface Hardware {
 }
 
 interface Pad {
+  timestamp?: number | undefined
   axes: number[]
   buttons: { pressed: boolean; value: number }[]
 }
@@ -38,20 +43,20 @@ function hardware(controller: Input.Receiver) {
   const pads: Array<Pad | null> = []
   const connected = (slot: number): Pad => pads[index(slot)] ??= { axes: [], buttons: [] }
   const device: Hardware = {
-    key(code, down) {
-      controller.key(code, down)
+    key(code, down, time) {
+      controller.key(code, down, time)
       return this
     },
-    tap(code) {
-      return this.key(code, true).key(code, false)
+    tap(code, time) {
+      return this.key(code, true, time).key(code, false, time)
     },
     pointer(event) {
       if (![event.dx ?? 0, event.dy ?? 0].every(Number.isFinite)) throw new RangeError("Invalid pointer delta")
       controller.pointer(event)
       return this
     },
-    touch(id, type, x, y) {
-      return this.pointer({ id, type, device: "touch", x, y, buttons: type === "down" || type === "move" ? 1 : 0 })
+    touch(id, type, x, y, time) {
+      return this.pointer({ ...(time !== undefined && { time }), id, type, device: "touch", x, y, buttons: type === "down" || type === "move" ? 1 : 0 })
     },
     wheel(x, y) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("Invalid wheel delta")
@@ -64,8 +69,9 @@ function hardware(controller: Input.Receiver) {
       controller.poll(pads)
       return this
     },
-    button(slot, button, value) {
+    button(slot, button, value, time) {
       const n = range(Number(value), 0)
+      connected(slot).timestamp = time
       connected(slot).buttons[index(buttonIndex(button))] = { pressed: n >= 0.5, value: n }
       controller.poll(pads)
       return this
@@ -73,6 +79,7 @@ function hardware(controller: Input.Receiver) {
     pad(slot, state) {
       pads[index(slot)] = !state || state.connected === false ? null : {
         axes: state.axes.map(n => range(n, -1)),
+        ...(state.timestamp !== undefined && { timestamp: state.timestamp }),
         buttons: state.buttons.map(b => ({ pressed: b.pressed, value: range(b.value, 0) }))
       }
       controller.poll(pads)
@@ -92,7 +99,7 @@ export class Controls extends Context.Service<Controls, Hardware>()("arcadekit/t
 export const layer = Layer.effectContext(Effect.sync(() => {
   const readers = new Set<Input.Receiver>()
   const { device, pads } = hardware({
-    key: (code, down) => readers.forEach(r => r.key(code, down)),
+    key: (code, down, time) => readers.forEach(r => r.key(code, down, time)),
     pointer: event => readers.forEach(r => r.pointer(event)),
     wheel: (x, y) => readers.forEach(r => r.wheel(x, y)),
     poll: states => readers.forEach(r => r.poll(states)),
@@ -108,8 +115,8 @@ export const layer = Layer.effectContext(Effect.sync(() => {
 }))
 
 const control = (run: (device: Hardware) => void) => Effect.map(Controls, device => { run(device) })
-export const key = (code: string, down: boolean) => control(d => d.key(code, down))
-export const tap = (code: string) => control(d => d.tap(code))
+export const key = (code: string, down: boolean, time?: number) => control(d => d.key(code, down, time))
+export const tap = (code: string, time?: number) => control(d => d.tap(code, time))
 export const pointer = (event: Input.Pointer) => control(d => d.pointer(event))
 export const touch = (...args: Parameters<Hardware["touch"]>) => control(d => d.touch(...args))
 export const wheel = (x: number, y: number) => control(d => d.wheel(x, y))
@@ -176,7 +183,7 @@ export function seats(all: readonly Omit<Input.SamplerOptions, "seat">[]): Seats
   const samplers = all.map((one, seat) => Input.sampler({ ...one, seat }))
   const every = (run: (sampler: Input.Sampler) => void) => { for (const sampler of samplers) run(sampler) }
   const { device, pads } = hardware({
-    key: (code, down) => every(s => s.key(code, down)),
+    key: (code, down, time) => every(s => s.key(code, down, time)),
     pointer: event => every(s => s.pointer(event)),
     wheel: (x, y) => every(s => s.wheel(x, y)),
     poll: states => every(s => s.poll(states)),
@@ -185,7 +192,7 @@ export function seats(all: readonly Omit<Input.SamplerOptions, "seat">[]): Seats
   const time = clock()
   function sample() {
     time.next(rig)
-    return Object.freeze(samplers.map(sampler => sampler.sample(pads)))
+    return Object.freeze(samplers.map(sampler => sampler.sample(pads, at => time.tick - at)))
   }
   const rig: Seats = Object.assign({
     sample,

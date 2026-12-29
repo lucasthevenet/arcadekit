@@ -56,6 +56,8 @@ Every input belongs to a player. `Player.each` gives each player a skater of the
 | A player you name | `Player.of(id).read(Skate)` | `Player.of(id).pressed(Skate.Jump)` |
 | Everybody | `Player.anyone.read(Skate)`, the strongest of each | `Player.anyone.pressed(Skate.Jump)`, which brings `{ by }` |
 
+Every press also brings `ago`, which says [when it was](#judge-when-a-button-was-pressed).
+
 The nodes of a page, such as a menu, are not in a match. They are about the [seats](#several-players-on-one-machine) of this machine. `Seat.anyone.pressed(Skate.Jump)` hears all of them, and its value is `{ by }`.
 
 A game lists the groups its nodes read in `input`. Leave one out and the program does not compile. The error names the action.
@@ -118,7 +120,7 @@ A wheel says how far it turned. Every other source says where the axis is. Add u
 | `pad("South")` | A gamepad button by its standard name or index. |
 | `pointerDown("Left", { device })` | A mouse button, a pen or a finger on the canvas. It counts when the pointer goes down, and it is held until the pointer lifts. Without a name it is the left button. `device: "touch"` narrows it to one kind. |
 
-The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
+The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads a gamepad every 4 ms, so a tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
 
 ## Put a button on the page
 
@@ -233,6 +235,50 @@ A pointer belongs to what it goes down on, until it lifts. On the canvas it is t
 - `Input.pointerDown()` is the left button of a mouse, a finger or a pen. `Input.pointerDown("Right")` is the right button, and `"Middle"`, `"Back"` and `"Forward"` are the others.
 - An element around the canvas does not hear a click on the canvas while a button of the game listens to `Input.pointerDown()`.
 - A page without a canvas has nothing that `Input.pointerDown()` could hear. Put `.on("click", …)` on the element that a player may press, or on the whole view. The console says so the first time a click does nothing there.
+
+## Judge when a button was pressed
+
+The rules hear a press in the next tick. That is up to a tick and a displayed frame after the player made it, by an amount that varies. Most games need not care. A game that judges the moment, such as a rhythm game or a parry, asks for `ago`: how many seconds before the end of this tick the press was.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node } from "arcadekit"
+
+const Drum = Input.actions("Drum", { Hit: Input.button() })
+/** The seconds from one beat to the next, and how far from a beat a hit may be. */
+const beat = 0.5, close = 0.045
+
+class Drummer extends Node.Service<Drummer>()("Drummer", {
+  make: Effect.gen(function*() {
+    const streak = yield* Node.state(0)
+    yield* Node.connect(Input.pressed(Drum.Hit), Effect.fnUntraced(function*({ ago }) {
+      const dt = yield* Node.delta
+      // The picture shows the tick before this one.
+      const time = ((yield* Node.tick) - 1) * dt - ago
+      const off = Math.abs(time - Math.round(time / beat) * beat)
+      yield* streak.update(streak => off <= close ? streak + 1 : 0)
+    }))
+    return { streak: streak.get }
+  })
+}) {}
+export const DrumGame = Node.simulation(Drummer, { input: [Drum], players: 1 })
+```
+
+| `ago` | When the press was |
+| --- | --- |
+| `0.004` | 4 ms before the end of this tick |
+| `0` | At the end of it |
+| `-0.004` | 4 ms after it, because the display was behind |
+
+- **A key, a pointer, a gamepad button and `h.hold`** say when they went down. A click, with `on("click", …)` or on a `UI.Button`, says when the finger lifted.
+- **A press that no device made** says `0`. That is one of a bot, of a `repeat`, or of an `Input.press` that runs after a sleep.
+- **It is in seconds of the node that hears it**, as `Node.delta` is. In slow motion at half speed, the same press is half as long ago.
+- **It is part of the input.** So it is the same in a recording and on every machine of an online match. A press that comes late to a room is so much longer ago.
+- **A gamepad** is read every 4 ms, so its presses are right to a few milliseconds. Those of a key or a pointer are right to a tenth of one.
+- **Online, a player can hold a press back** and send it late, as if they had made it in time. A slow link looks the same. If the first press wins, decide how late one may be, and ignore an `ago` above that.
+- **The sound that a player hears is late too**, by an amount that depends on their speakers. Let them set it, and take it off as well.
+
+A test says when with [`story.press(player, Drum.Hit, 0.004)`](/guides/testing/).
 
 ## Send what carries data
 

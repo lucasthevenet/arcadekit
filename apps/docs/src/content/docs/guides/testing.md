@@ -69,7 +69,7 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `tick(n)` | Advance. One tick by default. |
 | `read(root => …)` | Ask the root node something, as of the last tick. The answer may be a value or an Effect. |
 | `hold(player, action, value)` | Hold a control until it is set again. An axis takes a number and a button takes `true` or `false`. |
-| `press(player, input)` | Hold a button for one tick and release it for one, so time moves by two. |
+| `press(player, input)` | Hold a button for one tick and release it for one, so time moves by two. A third argument says [how many seconds before the end of the first tick](/guides/input/#judge-when-a-button-was-pressed) it went down. |
 | `tell(player, message)` | Send [a message](/guides/input/#send-what-carries-data) for a player, such as `new Play({ card })`. It takes one tick. |
 | `raise(player, input)` | Put a press or a message into the next tick without running it. Use it when several players act on the same tick. |
 | `submit(message)` | Tell the game a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |

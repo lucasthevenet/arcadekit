@@ -343,16 +343,16 @@ const rules: readonly Sabotage[] = [
     file: "input/frame.ts", edits: [["const at = restOf(second, action)", "const at = 0 * restOf(second, action)"]] },
   { rule: "sampling misses short taps", breaks: "is a press when a tap is shorter than a tick", file: "input/sampler.ts",
     edits: [[
-      "        if (isHeld || pressed) actions[action.id] = { held: isHeld, pressed }",
-      "        if (isHeld) actions[action.id] = { held: isHeld, pressed }"
+      "        if (pressed) actions[action.id] = pressing(",
+      "        if (pressed && isHeld) actions[action.id] = pressing("
     ]] },
   { rule: "a button pressed again between two ticks counts as still held", breaks: "a button let go and pressed again",
     file: "input/sampler.ts",
     edits: [["let pressed = starts.has(action.id)", "let pressed = action.age === 0 && starts.has(action.id)"]] },
   { rule: "a second source of a held button presses it again", breaks: "a button let go and pressed again",
-    file: "input/sampler.ts", edits: [[" && !holding(action)) starts", ") starts"]] },
+    file: "input/sampler.ts", edits: [[" && !holding(action)) start(", ") start("]] },
   { rule: "a hold on the page presses again what a key holds", breaks: "what an element holds is like one more key", file: "input/sampler.ts",
-    edits: [["if (!own.axis && !holding(own)) starts", "if (!own.axis) starts"]] },
+    edits: [["if (!own.axis && !holding(own)) start(", "if (!own.axis) start("]] },
   { rule: "a hold on the page lasts through a lost focus", breaks: "what an element holds is like one more key", file: "input/sampler.ts",
     edits: [["      holds.clear()\n", ""]] },
   { rule: "a tap on an axis is over before a tick reads it", breaks: "an axis that an element holds stands where it was put", file: "input/sampler.ts",

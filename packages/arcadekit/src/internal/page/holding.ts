@@ -54,7 +54,7 @@ export class Holding {
      * That is the player of its branch, else the one who does it, else the first one.
      */
     private readonly whose: (spot: Spot, by?: string) => string | undefined,
-    private readonly hold: (player: string, action: Holds["action"], value: LevelOf<Action>) => Hold
+    private readonly hold: (player: string, action: Holds["action"], value: LevelOf<Action>, time?: number) => Hold
   ) {}
 
   /** What an element says of itself to hold an action for a node. */
@@ -63,16 +63,16 @@ export class Holding {
     return JSON.stringify([source, node, action.id, along])
   }
   /** Hold what the mark of an element says. */
-  read(mark: string, at?: Place): Held | undefined {
+  read(mark: string, at?: Place, time?: number): Held | undefined {
     const [source, node, id, along] = JSON.parse(mark) as [string, number, string, "x" | "y" | null]
     const action = this.actions.get(id)
-    return action && this.begin({ source, node }, { action, along: along ?? undefined }, at)
+    return action && this.begin({ source, node }, { action, along: along ?? undefined }, at, undefined, time)
   }
   /** Without a place only a button is held, such as with a key of this player. */
-  begin(spot: Spot, holds: Holds, at?: Place, by?: string): Held | undefined {
+  begin(spot: Spot, holds: Holds, at?: Place, by?: string, time?: number): Held | undefined {
     const player = this.whose(spot, by)
     if (player === undefined || !at && holds.action.control._tag !== "Button") return undefined
-    const hold = this.hold(player, holds.action, valueOf(holds, at ?? { x: 0.5, y: 0.5 }))
+    const hold = this.hold(player, holds.action, valueOf(holds, at ?? { x: 0.5, y: 0.5 }), time)
     const entry: Entry = {
       spot, move: at => hold.move(valueOf(holds, at)),
       end: () => {
