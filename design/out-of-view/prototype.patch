@@ -77,7 +77,7 @@ index 0000000..c7bb1a7
 +}) as any).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<string>)
 +console.log(`${mode}\t${await measure(Number(process.argv[3] ?? 1000))}`)
 diff --git a/packages/arcadekit/src/animation/Animation.ts b/packages/arcadekit/src/animation/Animation.ts
-index a31a1bc..5477969 100644
+index a31a1bc..f8184a5 100644
 --- a/packages/arcadekit/src/animation/Animation.ts
 +++ b/packages/arcadekit/src/animation/Animation.ts
 @@ -46,8 +46,9 @@
@@ -92,7 +92,7 @@ index a31a1bc..5477969 100644
  import type { Deferred } from "../Node.js"
  import type { Definition, Layer, PlayOptions, Pose, State } from "./clips.js"
  
-@@ -91,21 +92,57 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R =
+@@ -91,21 +92,61 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R =
      const { tree } = node, time = timeOf(node), state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
      const signal = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
      const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
@@ -123,25 +123,29 @@ index a31a1bc..5477969 100644
 +      }))
 +    }))
 +    /** Go on by some ticks at once, after it has rested. Nobody listened meanwhile. */
-+    const skip = (ticks: number): Run => ticks <= 0 ? Effect.void : Effect.suspend(() => {
-+      const now = node.cells[state.at] as State<K>
-+      return paced(now, speeds => {
-+        const next = clips.step(now, speeds, ticks), [{ clip, time: from }] = now
++    const skip = (ticks: number) => {
++      const speeds = (clip: K): number => {
++        const own = speed(clip)
++        return Effect.isEffect(own) ? tree.read(node, () => own as Effect.Effect<number>) : own
++      }
++      for (let left = ticks; left > 0;) {
++        const now = node.cells[state.at] as State<K>, [{ clip, time: from }] = now, next = clips.step(now, speeds, left)
 +        mark(node, state.at)
 +        write(node, state.at, next.state)
 +        // What follows a clip begins where that one ended.
-+        return next.ended !== null && next.state[0].time === 0 ? skip(exact(ticks - (clips.duration(clip) - from) / speeds(clip))) : Effect.void
-+      })
-+    })
++        left = next.ended !== null && next.state[0].time === 0 ? exact(left - (clips.duration(clip) - from) / speeds(clip)) : 0
++      }
++    }
 +    const heard = [...markers.values(), ended].map(it => it["~arcadekit/Node/Signal"] as Channel)
 +    // Who listens hears each marker in its tick, so it goes on for them.
 +    const resting: Resting | undefined = tree.page && new Resting(node, time, () => heard.some(it => it.heard), Effect.suspend(() => {
 +      const by = resting!.go(), { pace } = time
-+      return by === 0 ? Effect.void : by > pace ? Effect.andThen(skip(exact(by - pace)), step) : step
++      if (by > pace) skip(exact(by - pace))
++      return by === 0 ? Effect.void : step
 +    }))
 +    if (!resting) node.processes.push(Effect.suspend(() => time.pace === 0 ? Effect.void : step))
 +    const settle = () => {
-+      if (resting && resting.behind > 0) tree.read(node, () => skip(resting.go()))
++      if (resting && resting.behind > 0) skip(resting.go())
 +    }
 +    const settled = <A>(then: (now: State<K>) => A) => Effect.map(state.get, now => {
 +      if (!resting || resting.behind === 0) return then(now)
@@ -209,10 +213,10 @@ index 4afabc5..e5cab5b 100644
    make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
 diff --git a/packages/arcadekit/src/internal/node/sight.ts b/packages/arcadekit/src/internal/node/sight.ts
 new file mode 100644
-index 0000000..a8a8c04
+index 0000000..3e948ea
 --- /dev/null
 +++ b/packages/arcadekit/src/internal/node/sight.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,68 @@
 +/** Whether a node of a page is in the picture. A surface marks what it shows, and a tick only compares two numbers. */
 +import { exact, type Time } from "./time.js"
 +import type { Beat, Live, Run } from "./tree.js"
@@ -245,34 +249,40 @@ index 0000000..a8a8c04
 + * when somebody asks.
 + */
 +export class Resting {
-+  /** The moment of its node that it stands at. Nothing, before its first tick. */
-+  private at: number | undefined
++  /** Whether it rested in its last turn. While it does not, nobody has to work out how late it is. */
++  private asleep = false
++  /** The moment of its node that it stands at, while it is asleep. */
++  private at = 0
 +  /** The tick in which it has had its turn. */
 +  private turn: Beat | undefined
-+  private readonly inSight: () => boolean
 +  /** `busy` says why it has to go on although nobody sees it. */
 +  constructor(private readonly node: Live, private readonly time: Time, busy: () => boolean, run: Run) {
-+    this.inSight = sightOf(node)
++    const inSight = sightOf(node)
 +    node.processes.push(run)
 +    node.rests ??= new Map()
 +    node.rests.set(run, () => {
 +      this.turn = node.tree.beat
-+      return this.at !== undefined && !this.inSight() && !busy()
++      if (inSight() || busy()) return false
++      if (!this.asleep) this.at = exact(time.now - time.pace)
++      return this.asleep = true
 +    })
 +  }
-+  /** How many ticks it has to go on for whoever asks now. Before its turn in a tick, that tick does not count. */
-+  get behind(): number {
-+    const { at } = this
-+    if (at === undefined) return 0
-+    const { turn, time, node: { tree: { beat } } } = this
-+    return Math.max(0, exact(time.now - (beat && turn !== beat ? time.pace : 0) - at))
++  /** The moment that it can go on to. Before its turn in a tick, that tick does not count. */
++  private get until(): number {
++    const { time, turn, node: { tree: { beat } } } = this
++    return exact(time.now - (beat && turn !== beat ? time.pace : 0))
 +  }
-+  /** Say that it has gone on, and by how many ticks. */
++  /** How many ticks it has to go on for whoever asks now. */
++  get behind(): number {
++    return this.asleep ? Math.max(0, exact(this.until - this.at)) : 0
++  }
++  /** Say that it goes on, and by how many ticks. In its turn that wakes it up. */
 +  go(): number {
-+    const { behind, time, at, turn, node: { tree: { beat, reaches } } } = this
-+    if (!reaches) return time.pace
-+    this.at = exact(time.now - (beat && turn !== beat ? time.pace : 0))
-+    return at === undefined ? time.pace : behind
++    if (!this.asleep) return this.time.pace
++    const { behind, until, turn, node: { tree: { beat } } } = this
++    this.at = until
++    if (beat && turn === beat) this.asleep = false
++    return behind
 +  }
 +}
 diff --git a/packages/arcadekit/src/internal/node/tree.ts b/packages/arcadekit/src/internal/node/tree.ts
@@ -476,7 +486,7 @@ index 29d0a29..7318512 100644
 +  node.drawings.push({ _tag: "Shapes", by, stays, lingers, draw: at => make(renderer, key, at) })
  }) as never
 diff --git a/packages/arcadekit/src/internal/page/particles.ts b/packages/arcadekit/src/internal/page/particles.ts
-index 370bb20..cff7247 100644
+index 370bb20..ca9c92f 100644
 --- a/packages/arcadekit/src/internal/page/particles.ts
 +++ b/packages/arcadekit/src/internal/page/particles.ts
 @@ -6,8 +6,9 @@ import * as Context from "effect/Context"
@@ -491,10 +501,11 @@ index 370bb20..cff7247 100644
  import { type Drawer, drawing, reading } from "./drawing.js"
  import { leaving, spotted } from "./standing.js"
  
-@@ -29,11 +30,14 @@ export interface Emitter<in P> {
+@@ -29,11 +30,15 @@ export interface Emitter<in P> {
    readonly count: number
    readonly burst: (at: P, amount: number) => number
    readonly step: (at?: P, rate?: number, by?: number) => void
++  readonly replay: (at: P | undefined, rate: number, ticks: number) => void
 +  readonly far: number
 +  readonly extent: () => { readonly x: number; readonly y: number; readonly z: number; readonly radius: number } | undefined
  }
@@ -506,7 +517,7 @@ index 370bb20..cff7247 100644
  }
  /** Props of which each has the value of the moment, and where the display is between two ticks. */
  export type Now<C> = { readonly [K in keyof C]: Exclude<C[K], Reading<any>> } & Seen
-@@ -45,7 +49,7 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -45,7 +50,7 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
    ) => ({ rate = 0, ...props }: C): Effect.Effect<Emitting<At>, never, Making | OnPage | I> => Effect.gen(function*() {
      const renderer = yield* service, node: Live = yield* Making, { space } = renderer.stage, time = timeIn(node)
      pageOf(node)
@@ -515,7 +526,7 @@ index 370bb20..cff7247 100644
      // Only the plane has scales, and a direction is an angle there.
      const { direction } = props as { readonly direction?: unknown }, toward = typeof direction === "number" ? direction : 0
      let bursts: { readonly amount: number; readonly at: At | undefined }[] = []
-@@ -55,12 +59,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -55,12 +60,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
      const over = () => emitter.count === 0 && bursts.length === 0
      const step: Run = Effect.map(Effect.isEffect(rate) ? rate as Effect.Effect<number> : Effect.succeed(rate as number), rate => {
        // Nothing is on its way while time stands still, and bursts wait until it goes on.
@@ -533,14 +544,14 @@ index 370bb20..cff7247 100644
 +      if (by <= pace) emitter.step(source, rate, by)
 +      else {
 +        // It has rested. What was there before the longest life is gone, and what came since is born where the node is now.
-+        const last = Math.min(by, longest)
-+        if (by > last) emitter.step(undefined, 0, by - last)
-+        for (let left = last; left > 0; left = exact(left - 1)) emitter.step(source, rate, Math.min(1, left))
++        const ticks = Math.floor(by), part = exact(by - ticks)
++        emitter.replay(source, rate, ticks)
++        if (part > 0) emitter.step(source, rate, part)
 +      }
        if (from) for (const { at, amount } of now) emitter.burst(from(at && whole(at)), amount)
        if (waiting.size > 0 && over()) {
          drained = true
-@@ -68,10 +80,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -68,10 +81,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
          waiting.clear()
        }
      })
@@ -565,7 +576,7 @@ index 370bb20..cff7247 100644
      })
      return {
        burst: (amount, at) => Effect.sync(() => {
-@@ -87,6 +109,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -87,6 +110,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
          waiting.add(done)
          return Effect.sync(() => { waiting.delete(done) })
        }),
@@ -830,13 +841,15 @@ index 3458cca..e33ae75 100644
        const read = reading(props)
        return {
 diff --git a/packages/arcadekit/src/particles/Particles.ts b/packages/arcadekit/src/particles/Particles.ts
-index 15a0236..625d063 100644
+index 15a0236..8827dca 100644
 --- a/packages/arcadekit/src/particles/Particles.ts
 +++ b/packages/arcadekit/src/particles/Particles.ts
-@@ -67,6 +67,10 @@ export function make(config: Config) {
+@@ -67,6 +67,12 @@ export function make(config: Config) {
      id: pool.id,
      /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
      step: pool.step,
++    /** Take that many whole steps at once from one place. It has the same particles in another order. */
++    replay: pool.replay,
 +    /** A circle around all there are, in the last tick and in this one. Nothing, while there are none. */
 +    extent: pool.extent,
 +    /** How far one of them can get from where it is born. */
@@ -845,13 +858,15 @@ index 15a0236..625d063 100644
      reset: pool.reset
    }
 diff --git a/packages/arcadekit/src/particles/Particles3D.ts b/packages/arcadekit/src/particles/Particles3D.ts
-index 1b5a9f3..f69efff 100644
+index 1b5a9f3..10768a5 100644
 --- a/packages/arcadekit/src/particles/Particles3D.ts
 +++ b/packages/arcadekit/src/particles/Particles3D.ts
-@@ -51,6 +51,10 @@ export function make(config: Config) {
+@@ -51,6 +51,12 @@ export function make(config: Config) {
      id: pool.id,
      /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
      step: pool.step,
++    /** Take that many whole steps at once from one place. It has the same particles in another order. */
++    replay: pool.replay,
 +    /** A ball around all there are, in the last tick and in this one. Nothing, while there are none. */
 +    extent: pool.extent,
 +    /** How far one of them can get from where it is born. */
@@ -860,10 +875,166 @@ index 1b5a9f3..f69efff 100644
      write(out: Billboard, index: number, alpha = 1) {
        const left = pool.look(out, index, alpha)
 diff --git a/packages/arcadekit/src/particles/pool.ts b/packages/arcadekit/src/particles/pool.ts
-index 128cfdf..757db5b 100644
+index 128cfdf..8a37c2b 100644
 --- a/packages/arcadekit/src/particles/pool.ts
 +++ b/packages/arcadekit/src/particles/pool.ts
-@@ -147,6 +147,25 @@ export function pool<At>(
+@@ -74,26 +74,107 @@ export function pool<At>(
+     if (!Number.isInteger(index) || index < 0 || index >= count) throw new RangeError("Inactive particle")
+   }
+ 
++  /** Let one be born behind all others. */
++  function bear(source: readonly number[], pick: ReturnType<typeof aim>) {
++    const i = count++
++    rotation[i] = pick(random, way)
++    const speed = slow + (fast - slow) * random()
++    for (let axis = 0; axis < way.length; axis++) {
++      place[axis]![i] = source[axis]!
++      velocity[axis]![i] = way[axis]! * speed
++    }
++    spin[i] = minSpin + (maxSpin - minSpin) * random()
++    ids[i] = births++
++    age[i] = 0
++    life[i] = short + Math.floor(random() * (long - short + 1))
++    tint[i] = colors[Math.floor(random() * colors.length)]!
++  }
+   function burst(at: At, amount: number) {
+     const source = from(at), pick = aim(at)
+     if (!Number.isSafeInteger(amount) || amount < 0 || !source.every(Number.isFinite)) throw new RangeError("Invalid burst")
+     const n = Math.min(capacity - count, amount)
+     dropped += amount - n
+-    for (let i = count; i < count + n; i++) {
+-      rotation[i] = pick(random, way)
+-      const speed = slow + (fast - slow) * random()
+-      for (let axis = 0; axis < way.length; axis++) {
+-        place[axis]![i] = source[axis]!
+-        velocity[axis]![i] = way[axis]! * speed
++    for (let i = 0; i < n; i++) bear(source, pick)
++    return n
++  }
++  /** Take one out. The last one gets its place. */
++  function drop(index: number) {
++    count--
++    if (index !== count) for (const f of fields) f[index] = f[count]!
++  }
++  /** `by` is how many ticks this step stands for, of which there can be a part. */
++  function step(at?: At, rate = usual, by = 1) {
++    mean(rate)
++    if (!(by >= 0 && by < Infinity)) throw new RangeError("Invalid particle step")
++    went = by
++    if (at && !from(at).every(Number.isFinite)) throw new RangeError("Invalid emitter position")
++    for (let i = count - 1; i >= 0; i--) {
++      age[i] = age[i]! + by
++      if (age[i]! >= life[i]!) drop(i)
++    }
++    for (let axis = 0; axis < gravity.length; axis++) {
++      const p = place[axis]!, v = velocity[axis]!, pull = gravity[axis]!
++      for (let i = 0; i < count; i++) {
++        v[i] = v[i]! * (1 - drag) ** by + pull * by
++        p[i] = p[i]! + v[i]! * by
+       }
+-      spin[i] = minSpin + (maxSpin - minSpin) * random()
+-      ids[i] = births++
+-      age[i] = 0
+-      life[i] = short + Math.floor(random() * (long - short + 1))
+-      tint[i] = colors[Math.floor(random() * colors.length)]!
+     }
+-    count += n
+-    return n
++    for (let i = 0; i < count; i++) rotation[i] = rotation[i]! + spin[i]! * by
++    if (at) {
++      credit += rate * by
++      const amount = Math.floor(credit)
++      credit -= amount
++      if (amount) burst(at, amount)
++    }
++  }
++  /** Move some to where they are after `ticks` whole steps, which has the same result as that many of them. */
++  function coast(first: number, end: number, ticks: number) {
++    const keeps = 1 - drag, kept = drag === 0 ? 1 : keeps ** ticks
++    // How often the speed that it has now is added to its place, and how often each pull is.
++    const own = drag === 0 ? ticks : keeps * (1 - kept) / drag, pulled = drag === 0 ? ticks : (1 - kept) / drag
++    const fell = drag === 0 ? ticks * (ticks + 1) / 2 : (ticks - own) / drag
++    for (let axis = 0; axis < gravity.length; axis++) {
++      const p = place[axis]!, v = velocity[axis]!, pull = gravity[axis]!
++      for (let i = first; i < end; i++) {
++        p[i] = p[i]! + v[i]! * own + pull * fell
++        v[i] = v[i]! * kept + pull * pulled
++      }
++    }
++    for (let i = first; i < end; i++) {
++      age[i] = age[i]! + ticks
++      rotation[i] = rotation[i]! + spin[i]! * ticks
++    }
++  }
++  /**
++   * Go on by whole ticks at once, all from the same place. It has the same particles as that many steps, in an order of its
++   * own. What is born before the longest life ends before now, so those births are left out.
++   */
++  function replay(at: At | undefined, rate: number, ticks: number) {
++    if (ticks === 0) return
++    const last = Math.min(ticks, long)
++    if (ticks >= long) count = 0
++    // Where some have to be dropped, that depends on when others end. One more is for how the sum of the rates is rounded.
++    if (at && count + credit + mean(rate) * last + 1 > capacity) {
++      for (let i = 0; i < last; i++) step(at, rate)
++      return
++    }
++    went = 1
++    if (count > 0) {
++      coast(0, count, ticks)
++      for (let i = count - 1; i >= 0; i--) if (age[i]! >= life[i]!) drop(i)
++    }
++    if (!at || rate === 0) return
++    const source = from(at), pick = aim(at)
++    if (!source.every(Number.isFinite)) throw new RangeError("Invalid emitter position")
++    for (let left = last - 1; left >= 0; left--) {
++      credit += rate
++      const first = count
++      for (; credit >= 1; credit--) {
++        bear(source, pick)
++        if (life[count - 1]! <= left) count--
++      }
++      if (count > first && left > 0) coast(first, count, left)
++    }
+   }
+   return {
+     get count() { return count },
+@@ -104,33 +185,7 @@ export function pool<At>(
+       inside(index)
+       return ids[index]!
+     },
+-    /** `by` is how many ticks this step stands for, of which there can be a part. */
+-    step(at?: At, rate = usual, by = 1) {
+-      mean(rate)
+-      if (!(by >= 0 && by < Infinity)) throw new RangeError("Invalid particle step")
+-      went = by
+-      if (at && !from(at).every(Number.isFinite)) throw new RangeError("Invalid emitter position")
+-      for (let i = count - 1; i >= 0; i--) {
+-        age[i] = age[i]! + by
+-        if (age[i]! < life[i]!) continue
+-        count--
+-        if (i !== count) for (const f of fields) f[i] = f[count]!
+-      }
+-      for (let axis = 0; axis < gravity.length; axis++) {
+-        const p = place[axis]!, v = velocity[axis]!, pull = gravity[axis]!
+-        for (let i = 0; i < count; i++) {
+-          v[i] = v[i]! * (1 - drag) ** by + pull * by
+-          p[i] = p[i]! + v[i]! * by
+-        }
+-      }
+-      for (let i = 0; i < count; i++) rotation[i] = rotation[i]! + spin[i]! * by
+-      if (at) {
+-        credit += rate * by
+-        const amount = Math.floor(credit)
+-        credit -= amount
+-        if (amount) burst(at, amount)
+-      }
+-    },
++    step, replay,
+     /** Per axis, where each particle is, and the way it came there in the last tick. */
+     place, velocity,
+     /**
+@@ -147,6 +202,25 @@ export function pool<At>(
        out.tint = tint[index]!
        return born ? left : 0
      },
@@ -916,10 +1087,10 @@ index 0000000..d14e5e6
 +export const sized = Sized
 diff --git a/packages/arcadekit/test/node-reach.test.ts b/packages/arcadekit/test/node-reach.test.ts
 new file mode 100644
-index 0000000..5405bd0
+index 0000000..8399e28
 --- /dev/null
 +++ b/packages/arcadekit/test/node-reach.test.ts
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,490 @@
 +/** What `Draw2D.reach` leaves out: nothing that anybody could see or hear. */
 +import { Effect, Option } from "effect"
 +import { describe, expect, it } from "vitest"
@@ -927,6 +1098,7 @@ index 0000000..5405bd0
 +import { Animation } from "arcadekit/animation"
 +import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 +import { Mat3, Vec2 } from "arcadekit/math"
++import { Particles, Particles3D } from "arcadekit/particles"
 +import { Room } from "arcadekit/server"
 +import { Story, TestNetwork } from "arcadekit/testing"
 +import { UI } from "arcadekit/ui"
@@ -969,6 +1141,7 @@ index 0000000..5405bd0
 +    }
 +  })
 +}
++const sorted = (marks: readonly Mark[]) => marks.map(mark => JSON.stringify(mark)).sort()
 +const image = {} as CanvasImageSource
 +const Body = Animation.sprites({
 +  sheet: Animation.sheet({ width: 16, height: 16, columns: 8, rows: 2 }), initial: "Walk", clips: {
@@ -1040,7 +1213,8 @@ index 0000000..5405bd0
 +      const ticks = frame % 7 === 0 ? 3 : frame % 5 === 0 ? 0 : 1, alpha = (frame % 4) / 4
 +      if (ticks > 0) for (const { story } of [all, some]) yield* story.tick(ticks)
 +      const a = all.paint(alpha), b = some.paint(alpha), inA = a.filter(it => it.seen)
-+      expect(b.filter(it => it.seen)).toEqual(inA)
++      // Particles that rested may lie in another order over each other.
++      expect(sorted(b.filter(it => it.seen))).toEqual(sorted(inA))
 +      seen += inA.length
 +      drawn += b.length
 +      whole += a.length
@@ -1363,6 +1537,49 @@ index 0000000..5405bd0
 +    expect(rested).toBeGreaterThan(200)
 +    expect(compared).toBeGreaterThan(30)
 +  })), 60_000)
++
++  it("plays many ticks of particles at once with the same result as one by one", () => {
++    const at = { x: 3, y: -4, angle: 0.7 }
++    let compared = 0
++    for (const drag of [0, 0.05, 1]) for (const rate of [0, 0.3, 1, 2.7]) for (const capacity of [12, 400]) for (const ticks of [1, 2, 9, 30, 31, 200]) {
++      const config = {
++        capacity, seed: 5, lifetime: [4, 30], speed: [0.5, 2], drag, gravity: { x: 0.01, y: 0.1 }, spin: [-1, 1], size: [3, 1], colors: [1, 2, 3]
++      } as const
++      const one = Particles.make(config), all = Particles.make(config)
++      for (const it of [one, all]) {
++        it.burst(at, 7)
++        for (let i = 0; i < 5; i++) it.step(at, rate)
++      }
++      // What was there before the longest life is over, so only that much is played.
++      if (ticks > 30) one.step(undefined, 0, ticks - 30)
++      for (let i = 0; i < Math.min(ticks, 30); i++) one.step(at, rate)
++      all.replay(at, rate, ticks)
++      if (ticks >= 30 && one.dropped > 0) {
++        // Which ones a full emitter drops depends on how it began, and that is forgotten here.
++        expect(all.count).toBe(one.count)
++        continue
++      }
++      const rows = (it: typeof one, alpha: number) => [...Array(it.count).keys()].sort((a, b) => it.id(a) - it.id(b)).map(i => {
++        const row = { x: 0, y: 0, width: 0, height: 0, rotation: 0, alpha: 0, tint: 0 }
++        it.write(row, i, alpha)
++        return [it.id(i), ...Object.values(row)]
++      })
++      // It goes on in the same way too.
++      for (let more = 0; more < 3; more++) {
++        for (const alpha of [0.25, 1]) {
++          const a = rows(one, alpha), b = rows(all, alpha)
++          expect(b.length).toBe(a.length)
++          for (const [i, row] of a.entries()) for (const [k, n] of row.entries()) expect(b[i]![k]).toBeCloseTo(n, 8)
++          compared += a.length
++        }
++        for (const it of [one, all]) it.step(at, rate)
++      }
++    }
++    expect(compared).toBeGreaterThan(1000)
++    const ball = Particles3D.make({ capacity: 90, seed: 2, lifetime: [30, 30], speed: [1, 1], gravity: { x: 0, y: -0.1, z: 0 }, size: [1, 1] })
++    ball.replay({ x: 0, y: 0, z: 0 }, 1, 500)
++    expect(ball.count).toBe(30)
++  })
 +})
 diff --git a/packages/three/src/Draw3D.ts b/packages/three/src/Draw3D.ts
 index b568289..4a511cf 100644

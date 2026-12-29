@@ -11,9 +11,9 @@ Status: **proposed, with a prototype that works.** This is C19 of [#973](https:/
 5. Everything an author wrote goes on: `Node.process`, `Node.frame`, handlers, timers, tweens and sounds.
 6. Only a page has it. A game that asks what is in view does not compile, so no simulation can depend on a camera.
 
-Measured with 1,000 units of which 100 are in view, a tick takes 7.8 ms and not 19.4, and a frame 6.0 ms and not 16.5.
+Measured with 1,000 units of which 100 are in view, a tick takes 7.4 ms and not 18.1, and a frame 5.5 ms and not 16.0.
 
-**It has one cost.** When a camera cuts to a crowd that was resting, all of it catches up in that frame. For 100 units that frame takes 3.3 ms and not 0.9. For 1,000 it takes 44 ms and not 17.
+**A cut to a crowd is dearer.** When a camera cuts to a crowd that was resting, all of it catches up in that frame. For 100 units that frame takes 2.4 ms and not 1.0. For 1,000 it takes 32 ms and not 15, but a page with that many in view is too slow for 60 frames a second today, too.
 
 ## The cause
 
@@ -105,7 +105,7 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 **What comes back**
 
 1. **Animations** are at the frame where they would be. A strike that began and ended meanwhile is over. `pose`, `clip` and `play` catch up first, so nobody meets an old one.
-2. **Particles** look as if the emitter had never stopped. What is older than the longest life is dropped, and at most that many ticks are played again, from where the node is now.
+2. **Particles** look as if the emitter had never stopped. What is older than the longest life is dropped, and what was born since then is worked out in one pass, from where the node is now. They are the same particles as if each tick had been played, but may lie in another order over each other. An emitter that is so full that it drops some may keep other ones.
 3. **Smoke** stays in the picture until it has left as well, also when its chimney is gone. A chimney just outside still smokes into the picture.
 
 | Case | What happens |
@@ -144,6 +144,7 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 ## Limits
 
 - **A cut to a crowd is dearer than today.** See the numbers below. The first such cut of a page is the slowest, because its code is cold.
+- **A page with all of its nodes in view** pays for the test and gains nothing. With 1,000 units its frame took 17.9 ms and not 16.2.
 - **Nothing says that a reach is missing or too small.** One that is too small shows as a jump at the edge. An overlay in the devtools that draws the circles would help, and is not designed here.
 - **A long thin thing** has a large circle, so it is asked for more often than it is seen. A box can be added to the call later without a break.
 - **A shadow** reaches as far as it falls. A thing whose reach leaves that out loses its shadow at the edge.
@@ -155,23 +156,25 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 ## What it costs
 
-All in Node, without a renderer. 1,000 units with an animated sprite, a bar and an emitter each. Medians in ms, with the range over the runs.
+All in Node, without a renderer. 1,000 units with an animated sprite, a bar and an emitter each. Medians in ms, with the range over the runs. The builds took turns.
 
-| 100 of 1,000 in view, 7 runs in turns | Tick | Frame |
+| 100 of 1,000 in view, 9 runs | Tick | Frame |
 | --- | --- | --- |
-| Today | 19.4 (18.3 to 19.7) | 16.5 (16.1 to 17.5) |
-| With a reach | 7.8 (7.5 to 8.3) | 6.0 (5.8 to 6.2) |
+| Today | 18.1 (17.3 to 19.0) | 16.0 (15.5 to 16.6) |
+| With a reach | 7.4 (6.6 to 8.2) | 5.5 (5.1 to 6.1) |
 
-With a view that draws nothing a tick takes 2.6 ms. That and a tenth of the rest would be about 4 ms, so 7.8 is more than it should need. Why is not known.
+With a view that draws nothing a tick takes 2.6 ms. That and a tenth of the rest would be about 4 ms, so 7.4 is more than it should need. Why is not known.
 
-**Without a reach** a tick got 4.5% faster and a frame 2.0% slower, by the median of 12 pairs of runs. The frame was slower in 10 of the 12. Together they are level.
+**Without a reach** a tick got 3.6% faster and a frame 1.2% slower, by the median of 9 pairs of runs. Together they are level.
 
-| The frame of a cut, all units come back, 3 runs | Today | With a reach |
-| --- | --- | --- |
-| 100 units, first cut | 1.0 | 4.8 |
-| 100 units, later cuts | 0.9 | 3.3 |
-| 1,000 units, first cut | 13.9 | 51.7 |
-| 1,000 units, later cuts | 16.5 | 43.9 |
+| The frame of a cut, all units come back, 5 runs | Today | With a reach | Before it was made cheaper |
+| --- | --- | --- | --- |
+| 100 units, first cut | 1.0 (0.9 to 1.0) | 8.2 (5.1 to 8.6) | 7.0 (4.5 to 8.7) |
+| 100 units, later cuts | 1.0 (0.9 to 1.6) | 2.4 (2.3 to 3.9) | 3.3 (3.1 to 4.7) |
+| 1,000 units, first cut | 15.3 (14.4 to 16.4) | 39.0 (34.1 to 44.8) | 47.3 (43.0 to 51.3) |
+| 1,000 units, later cuts | 14.9 (14.1 to 17.0) | 31.6 (30.0 to 32.9) | 41.3 (38.5 to 43.3) |
+
+**Why a cut costs what it does.** The first prototype played up to 40 ticks of every emitter again, and started an effect for every animation. Now the way of a particle is worked out from a formula, only those that still live are moved, and a clip goes on by a plain function. What is left is mostly real work: about 20,000 births and 1,000 clips in one frame, and the memory for them. The first cut with 100 units did not get faster.
 
 To run it again, apply the patch, then `pnpm run build:core` and `node bench/offscreen.ts anim+rect+dust+reach`.
 
@@ -206,14 +209,15 @@ On the combined prototype, not only on its parts:
 - **The same picture.** Two pages with the same seed run for 500 frames, with and without a reach, with a camera that jumps, mirrored scales, slowed time and bursts. What lies on the surface is equal to a millionth of a pixel, the step sounds are as many, and less than half is drawn.
 - **Corrections.** In a room with late packets and more than 5 rollbacks, the view of a car that rests has the same pose and as many particles as one that never does.
 - **The 19 cases of the judge.** All are as they should be, now with the lights.
-- **Tests.** All 1,740 unit tests pass, 14 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
-- **Broken on purpose.** An animation that catches up one tick short fails 7 of the new tests. Lights that rest fail 2.
+- **Tests.** All 1,741 unit tests pass, 15 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
+- **Particles in one pass.** For 144 mixes of drag, rate, capacity and time, each particle is where it is when each tick is played, to 8 decimals, and goes on in the same way. For a full emitter after a long rest only their number is compared.
+- **Broken on purpose.** Six faults were put in, such as catching up one tick short, lights that rest and a wrong pull of gravity. Tests catch each.
 
 Not checked: a real game played by a person, a frame rate in a browser, phones, Firefox and Safari, shadows, a crossfade while a node leaves, and the e2e tests. Pixi, vgpu and gpu pass their own tests, and none of those has a reach in it.
 
 ## Open
 
-1. **The peak of a cut.** Particles play again tick by tick. Larger steps would lower it and move them a little. Not tried.
+1. **The rest of the peak.** Going lower means to bring back less than there was, such as a part of the smoke, or to spread it over some frames. Both can be seen, so neither is proposed.
 2. **The name.** [#1039](https://github.com/lucasthevenet/arcadekit/pull/1039) proposes `reach` for how far a light goes. Both are a distance from a node, but one is a prop of a light and this is a call. If that reads badly, `extent` is free.
 3. **The spot light of #1039** needs `everywhere` as the other lights have, whichever lands first.
 4. **Tweens and timelines** could rest in the same way. Signals hang on their ends, so they go on for now.
