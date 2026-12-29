@@ -272,6 +272,52 @@ export const rotation = (aim: Aim) => Quat.fromEuler(aim)
 
 Do not add to angles that you read from a rotation on every step. Straight up and down, yaw and roll are the same turn, so all of it is in `yaw` and `roll` is 0.
 
+## Smooth random numbers
+
+Hills, clouds and a camera that shakes need random numbers in which near places are alike. That is noise. `Noise.simplex` takes a seed, a pattern and a place, and gives a number from -1 to 1:
+
+```ts
+import { Effect, Random } from "effect"
+import { Node } from "arcadekit"
+import { Noise } from "arcadekit/math"
+
+// A hilltop about every 200 m, with smaller hills on it.
+const hills: Noise.Pattern = { size: 200, octaves: 5 }
+// From 0 to 40 m high, for a place in metres.
+export const height = (seed: number, x: number, z: number) => 20 + 20 * Noise.simplex(seed, hills, x, z)
+
+class Planet extends Node.Service<Planet>()("Planet", {
+  make: Effect.gen(function*() {
+    const seed = yield* Node.state(yield* Random.nextInt)
+    return { seed: seed.get }
+  })
+}) {}
+```
+
+The same arguments give the same number on every machine. So the planet draws its seed once, and the rules and the page both ask `height` for the ground. Keep the seed in the state and not the heights: a checkpoint then holds one number, and the ground follows from it.
+
+- **`size`** is how far one hilltop is from the next, on average. It is in the units of the place, such as metres, tiles or ticks.
+- **`octaves`** is the number of layers, from 1 to 16. Each one puts hills on the last that are half as wide and half as high, and costs as much as the first. Without it there is one.
+
+Give one coordinate, two or three:
+
+| What you make | What you write |
+| --- | --- |
+| The ground of a game from the side | `Noise.simplex(seed, dunes, x)` |
+| A second map of the same world, such as where it rains | `Noise.simplex(seed + 1, clouds, x, z) > 0.4` |
+| Air in the rock, for caves that are wider than they are high | `Noise.simplex(seed, caves, x, 2 * y, z) > 0.4` |
+| A flag in the wind | `Noise.simplex(5, cloth, x, y, 1.5 * seconds)` |
+
+**Time is a coordinate too.** Multiply the seconds by how many units go by in one of them.
+
+**A seed is any whole number**, and each one is a noise of its own. Two things that must not look alike need two seeds. `Random.next` gives a fraction, which is refused.
+
+**The ends are rare.** About one place in four is above 0.4, and 98 of 100 are between -0.9 and 0.9. So the hills above seldom come near 0 or 40 m. More octaves do not make them flatter, and a limit such as `> 0.4` keeps its meaning.
+
+**Whole numbers need no care.** Some kinds of noise are 0 at every whole place. This one is not, so tiles and ticks go in as they are. Make `size` several tiles, because with a size of 1 one tile has little to do with the next.
+
+`Noise.value` takes the same arguments and looks squarer: its hills lie along the axes. [Shake the camera](/guides/camera/#shake-the-camera) uses noise over time.
+
 ## Parent transforms
 
 A node already goes where the node above it goes. Put it there with `Node2D.place` or `Node3D.place`, and read where it is in the game with `Node2D.pose` or `Node3D.pose`. Entities of an [ECS world](/guides/ecs/) have no such place. When one entity carries another, give them transforms and link them.
