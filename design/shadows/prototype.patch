@@ -1,0 +1,938 @@
+diff --git a/.changeset/three-shadows.md b/.changeset/three-shadows.md
+new file mode 100644
+index 0000000..5dc0759
+--- /dev/null
++++ b/.changeset/three-shadows.md
+@@ -0,0 +1,17 @@
++---
++"@arcadekit/three": minor
++---
++
++Lights say how they throw shadows, and there are spot lights.
++
++```ts
++yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 40 } })
++yield* Draw3D.SpotLight.add("Torch", { reach: 25, angle: 0.4, intensity: 200, shadow: {} })
++```
++
++- The shadows of a sun are around its node, as far as `reach`, and go along with it in whole pixels of the map. The sun shines the same way wherever its node is.
++- `mapSize`, `softness` and `bias` have defaults that fit each other, so a surface does not darken itself.
++- A light with `intensity: 0` draws no map.
++- Shapes and models throw shadows with both sides, so no light gets in at the foot of a ball, and a plane that faces the light has a shadow.
++
++To migrate, write `from` for the `position` of a `DirectionalLight`. Write `shadow: { reach }` for its `castShadow`, and `shadow: {}` for that of a `PointLight`, which then has to say its `reach`. `shadowSize` is `shadow.mapSize`. A light has no `visible`, so give it an `intensity` of 0. Leave out `shadowBias`, and `shadows: true` in `Three.configure`, which is the default. `Three.Light` is now `Three.AmbientLight`, `Three.DirectionalLight`, `Three.PointLight` and `Three.SpotLight`.
+diff --git a/apps/docs/src/content/docs/guides/lighting.md b/apps/docs/src/content/docs/guides/lighting.md
+index 2c4bd53..d5d7082 100644
+--- a/apps/docs/src/content/docs/guides/lighting.md
++++ b/apps/docs/src/content/docs/guides/lighting.md
+@@ -53,7 +53,7 @@ class MillView extends Node.Service<MillView>()("MillView", {
+   make: Effect.fn(function*(mill: Node.Observed<typeof Mill>) {
+     const angle = Node.between(mill.angle)
+     yield* Eye.add("Eye")
+-    yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 5], intensity: 3 })
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [0, 0, 1], intensity: 3 })
+     yield* Draw3D.Plane.add("Back", { scale: 4, color: 0x51dfcc, lit: true })
+     yield* Draw3D.Box.add("Sail", {
+       position: [0, 0, 1], rotation: Effect.map(angle, angle => [0, 0, angle]), color: 0x51dfcc, lit: true
+@@ -123,7 +123,7 @@ const graph = RenderGraph.shader({
+   uniforms: { picture: RenderGraph.surface(), tint: [1, 0.9, 0.8] },
+   fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
+ })
+-const renderer = Three.configure({ graph, shadows: true })
++const renderer = Three.configure({ graph })
+ ```
+ 
+ ## Migrate existing graphs
+@@ -134,6 +134,28 @@ The host scopes targets, textures and materials to the mounted renderer. Every s
+ 
+ ## Lights and shadows
+ 
+-Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
++Give a light a `shadow`. Set `castShadow` on what stands in its way, and `receiveShadow` and `lit: true` on what the shadow falls on. This is a sun over a world that is larger than its shadows, and a torch in the hand of the player:
++
++```ts
++class HeroView extends Node.Service<HeroView>()("HeroView", {
++  make: Effect.fn(function*(hero: Node.Observed<typeof Hero>) {
++    yield* Draw3D.Box.add("Body", { scale: [0.6, 1.8, 0.4], lit: true, castShadow: true })
++    yield* Draw3D.SpotLight.add("Torch", {
++      position: [0.3, 0.4, -0.3], reach: 25, angle: 0.4, intensity: Effect.map(hero.torch, on => on ? 200 : 0), shadow: {}
++    })
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 40, mapSize: 2048 } })
++  })
++}) {}
++```
++
++- **A sun** comes `from` a direction, which is the same everywhere. Its shadows are around its node, as far as `reach`. They follow the node in whole pixels of the map, so they do not crawl. When several players have a view, put the sun in a node of its own instead, and let that follow the one who watches with `Node3D.bind`. Two suns are twice as bright.
++- **A lamp** stands at a place and shines as far as `reach`. `SpotLight` shines along -z of its node, or to a point with `lookAt`. It draws one map, and a `PointLight` draws six. A lamp without a `shadow` needs no `reach`.
++- **Fine or soft.** A small `reach` and a large `mapSize` show fine things. `softness` is the width of the edge in units of the world. What is lower than that may throw no shadow.
++- **Off and on.** Set `intensity` to 0. Then the map is not drawn, and nothing has to be compiled when the light comes back.
++- **Slow cards.** `Three.configure({ shadows: false })` leaves out all shadows.
++
++What you draw with a material of your own, as with `h.mesh`, keeps the `shadowSide` of that material. Set it to `THREE.DoubleSide`, as the shapes and models here have it. Otherwise some light gets in at the foot of round things.
++
++`Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
+ 
+ Run `pnpm run test:lighting` to check the WebGL output, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.
+diff --git a/apps/docs/src/content/docs/guides/renderers.md b/apps/docs/src/content/docs/guides/renderers.md
+index 8e03169..3e38d0d 100644
+--- a/apps/docs/src/content/docs/guides/renderers.md
++++ b/apps/docs/src/content/docs/guides/renderers.md
+@@ -33,7 +33,7 @@ class Side extends Node.Service<Side>()("Side", {
+ class Front extends Node.Service<Front>()("Front", {
+   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
+     yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 180 })
+-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
+     yield* Draw3D.Sphere.add("Skater", {
+       position: Effect.map(Node.between(rink.x), x => [x - 160, 0, -10]), scale: 16, color: 0x52dfc4, lit: true
+     })
+@@ -210,7 +210,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
+   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
+     const x = Node.between(rink.x)
+     yield* Eye.add("Eye", { x })
+-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
+     yield* Draw3D.Box.add("Wall", { position: [0, 0.5, 2.5], scale: [8, 2, 0.1], color: 0x2f96a0, lit: true })
+     yield* Hand.add("Hand")
+     yield* Draw2D.Rect.add("Place", { x: Effect.map(x, x => x - 6), y: 168, width: 12, height: 4, fill: "#fff4cd" })
+diff --git a/packages/rapier/test/fixtures/dominoes/dominoes-three.ts b/packages/rapier/test/fixtures/dominoes/dominoes-three.ts
+index 4268c89..3539305 100644
+--- a/packages/rapier/test/fixtures/dominoes/dominoes-three.ts
++++ b/packages/rapier/test/fixtures/dominoes/dominoes-three.ts
+@@ -79,7 +79,7 @@ export class DominoPage extends Node.Service<DominoPage>()("DominoPage", {
+     yield* Eye.add("Eye", { overhead: overhead.get })
+     yield* Three.paint(h => [
+       h.ambientLight("sky", { intensity: 1.8 }),
+-      h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15, castShadow: true, shadowSize: 1024 }),
++      h.directionalLight("sun", { from: [-0.2, 0.4, 0.23], intensity: 2.15, shadow: { reach: 0.34 } }),
+       h.box("base", {
+         position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true, receiveShadow: true
+       }),
+@@ -96,13 +96,5 @@ export const boardView = Browser.surface(DominoPage, { size: [1080, 540] })
+ 
+ /** What draws the board. */
+ export const renderer = Three.configure({
+-  background: 0x113546, antialias: true, shadows: true,
+-  beforeRender(stage) {
+-    // The props of a light do not say how far its shadow reaches, and the usual reach is far too wide for a small board.
+-    const { shadow } = stage.getObjectByName("sun") as T.DirectionalLight
+-    if (shadow.normalBias) return
+-    shadow.normalBias = 0.0008
+-    Object.assign(shadow.camera, { left: -0.34, right: 0.34, top: 0.3, bottom: -0.3, near: 0.03, far: 1.4 })
+-    shadow.camera.updateProjectionMatrix()
+-  }
++  background: 0x113546, antialias: true
+ }).layer
+diff --git a/packages/three/README.md b/packages/three/README.md
+index 970c237..9a0babb 100644
+--- a/packages/three/README.md
++++ b/packages/three/README.md
+@@ -74,7 +74,7 @@ Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quat
+ 
+ ## Lighting and post-processing
+ 
+-Provide `Three.configure({ shadows: true, graph }).layer`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. `Draw3D.Fog.add("Haze", { color, density })` puts fog in the picture. With `{ color, near, far }` it goes evenly from one distance to the other. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. A `Draw3D.Model` accepts named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each, such as the pose of a player from `arcadekit/animation`. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances. Pass `{ from, margin }` as well, with what is shown now, so that it does not flicker at 12.
++Give a `Draw3D.DirectionalLight`, `SpotLight` or `PointLight` a `shadow`, set `castShadow` on what stands in its way, and `receiveShadow` on lit surfaces. A sun shines `from` a direction and has shadows around its node, as far as `shadow.reach`. A lamp shines as far as its own `reach`, which it needs for a shadow. `mapSize`, `softness` and `bias` have defaults that fit each other. Provide `Three.configure({ graph }).layer` for render passes. `Draw3D.Fog.add("Haze", { color, density })` puts fog in the picture. With `{ color, near, far }` it goes evenly from one distance to the other. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. A `Draw3D.Model` accepts named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each, such as the pose of a player from `arcadekit/animation`. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances. Pass `{ from, margin }` as well, with what is shown now, so that it does not flicker at 12.
+ 
+ Build a graph once, outside of every node. `RenderGraph.surface()` reads the composed image, including every layer. A shader returns a color image that other shaders can reuse.
+ 
+diff --git a/packages/three/src/Draw3D.ts b/packages/three/src/Draw3D.ts
+index b568289..b014c0b 100644
+--- a/packages/three/src/Draw3D.ts
++++ b/packages/three/src/Draw3D.ts
+@@ -30,7 +30,7 @@
+  * class Page extends Node.Service<Page>()("Page", {
+  *   make: Effect.gen(function*() {
+  *     const match = yield* Session.add("Match", Node.simulation(Buoy))
+- *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
++ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 2, 3], intensity: 3 })
+  *     yield* Node.follow(Buoy, BuoyView, { in: match })
+  *     yield* Eye.add("Eye")
+  *   })
+@@ -162,17 +162,44 @@ export class Particles extends Node.Service<Particles>()("Particles", {
+   )
+ }) {}
+ 
+-/** Light from everywhere. */
++/** Light from everywhere. It throws no shadow. */
+ export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.ambientLight(key, props))
++  make: nodes.shape<Three.AmbientLight>(({ draw }, key, props) => draw.ambientLight(key, props))
+ }) {}
+-/** Light like that of the sun. It shines from its `position` towards the origin of the picture, wherever its node is. */
++/**
++ * Light like that of the sun. It comes `from` the same direction everywhere, so it does not matter for the light where its
++ * node is. Its shadows are around the node, as far as the `reach` of its `shadow`. In a world larger than that, add it to a
++ * node that goes where the player looks.
++ *
++ * What throws a shadow has `castShadow`, and what it falls on has `receiveShadow` and is `lit`.
++ *
++ * @example
++ * ```ts
++ * import { Effect } from "effect"
++ * import { Node, Node3D } from "arcadekit"
++ * import { Draw3D } from "@arcadekit/three"
++ *
++ * export class Daylight extends Node.Service<Daylight>()("Daylight", {
++ *   make: Effect.fn(function*({ around }: { readonly around: Node.Reading<Node3D.At> }) {
++ *     yield* Node3D.bind(around)
++ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 30 } })
++ *   })
++ * }) {}
++ * ```
++ */
+ export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.directionalLight(key, props))
++  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props))
+ }) {}
+-/** Light from one point into all directions. */
++/** Light from one point into all directions, as far as its `reach`. It needs one to throw a shadow. */
+ export class PointLight extends Node.Service<PointLight>()("PointLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props))
++  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props))
++}) {}
++/**
++ * Light in a cone, such as that of a torch or of a lamp on a ceiling. It shines along -z of its node, as a camera looks, or
++ * at a point of the world with `lookAt`.
++ */
++export class SpotLight extends Node.Service<SpotLight>()("SpotLight", {
++  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props))
+ }) {}
+ /**
+  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
+diff --git a/packages/three/src/Three.ts b/packages/three/src/Three.ts
+index 17811d9..dcd2804 100644
+--- a/packages/three/src/Three.ts
++++ b/packages/three/src/Three.ts
+@@ -10,20 +10,21 @@ import * as Passes from "./passes.js"
+ import { Renderer3D } from "./Draw3D.js"
+ import type { Model } from "./gltf.js"
+ import { instancedMesh, type Write } from "./instances.js"
+-import { lightOf, type Light } from "./lights.js"
++import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight } from "./lights.js"
+ import { shapeMaterial, type Material, type Shape } from "./materials.js"
+ import { modelCopy, type ModelProps } from "./models.js"
+ 
+ export type { BillboardProps } from "./billboards.js"
+ export type { Clip } from "./clips.js"
+ export { gltf, type Model } from "./gltf.js"
+-export type { Light } from "./lights.js"
++export type { AmbientLight, DirectionalLight, PointLight, Shadow, SpotLight, SunShadow } from "./lights.js"
+ export type { Shape } from "./materials.js"
+ export type { ModelProps } from "./models.js"
+ 
+ export interface Settings extends WebGL.Options {
+   /** Final color image for the surface, or for the camera bound to its source panel. */
+   readonly graph?: RenderGraph.Color
++  /** With `false` no light throws a shadow, whatever its node says. Give this to a slow card. Defaults to true. */
+   readonly shadows?: boolean
+   /** Caller-owned environment map for physical materials. */
+   readonly environment?: T.Texture
+@@ -94,7 +95,7 @@ type Face = (out: Particles3D.Billboard, index: number) => void
+ export type Node = { readonly key: string } & (
+   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
+   | { readonly _tag: "Camera"; readonly props: Camera }
+-  | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
++  | Lit
+   | { readonly _tag: "Fog"; readonly props: Fog }
+   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
+   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
+@@ -117,9 +118,10 @@ export interface Draw {
+    */
+   readonly layer: (key: string, ...children: readonly Node[]) => Node
+   readonly camera: (key: string, props?: Camera) => Node
+-  readonly ambientLight: (key: string, props?: Light) => Node
+-  readonly directionalLight: (key: string, props?: Light) => Node
+-  readonly pointLight: (key: string, props?: Light) => Node
++  readonly ambientLight: (key: string, props?: AmbientLight) => Node
++  readonly directionalLight: (key: string, props: DirectionalLight) => Node
++  readonly pointLight: (key: string, props?: PointLight) => Node
++  readonly spotLight: (key: string, props?: SpotLight) => Node
+   /** Fog in the whole picture, wherever it is in the list. The first one is used. A layer has its own, or none. */
+   readonly fog: (key: string, props: Fog) => Node
+   readonly box: (key: string, props?: Shape) => Node
+@@ -142,8 +144,9 @@ const draw: Draw = {
+   layer: (key, ...children) => ({ _tag: "Layer", key, children }),
+   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
+   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
+-  directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
++  directionalLight: (key, props) => ({ _tag: "Directional", key, props }),
+   pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
++  spotLight: (key, props = {}) => ({ _tag: "Spot", key, props }),
+   fog: (key, props) => ({ _tag: "Fog", key, props }),
+   box: (key, props = {}) => ({ _tag: "Box", key, props }),
+   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
+@@ -236,13 +239,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
+     }
+     case "Ambient":
+     case "Directional":
+-    case "Point": {
+-      const lamp = lightOf(node._tag)
+-      object = lamp.light
++    case "Point":
++    case "Spot": {
++      const { light, update: shine } = lightOf(node._tag)
++      object = light
+       update = next => {
+-        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point") lamp.update(next.props)
++        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point" || next._tag === "Spot") shine(next)
+       }
+-      release = lamp.dispose
++      release = () => light.dispose()
+       break
+     }
+     case "Fog": {
+@@ -321,7 +325,8 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
+   return {
+     object, ...(compatible && { compatible }),
+     update(next) {
+-      if (next._tag !== "Layer" && next._tag !== "Fog") transform(object, next.props)
++      // These four are at no place of their own.
++      if (next._tag !== "Layer" && next._tag !== "Fog" && next._tag !== "Ambient" && next._tag !== "Directional") transform(object, next.props)
+       update?.(next)
+     },
+     destroy() {
+@@ -422,13 +427,13 @@ interface Configured {
+ }
+ 
+ /**
+- * Draw with other settings than those of {@link layer}. Enable shadows here before configuring lights and meshes that cast them.
++ * Draw with other settings than those of {@link layer}.
+  *
+  * @example
+  * ```ts
+  * import { Three } from "@arcadekit/three"
+  *
+- * export const renderer = Three.configure({ shadows: true })
++ * export const renderer = Three.configure({ background: 0x9ad1d4, antialias: true })
+  * ```
+  *
+  * @category Constructors
+@@ -454,7 +459,7 @@ export function configure(settings: Settings = {}): Configured {
+         device.autoClear = false
+         device.setClearColor(settings.background ?? 0)
+         fit(device)
+-        device.shadowMap.enabled = settings.shadows ?? false
++        device.shadowMap.enabled = settings.shadows ?? true
+         if (plan?.source.scope === "surface") surface = Passes.open(plan)
+         return device
+       } catch (cause) {
+diff --git a/packages/three/src/gltf.ts b/packages/three/src/gltf.ts
+index 3824c28..405d21f 100644
+--- a/packages/three/src/gltf.ts
++++ b/packages/three/src/gltf.ts
+@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
+ import * as T from "three"
+ import type { GLTF } from "three/addons/loaders/GLTFLoader.js"
+ import { Asset } from "arcadekit/assets"
++import { shadowSide } from "./materials.js"
+ 
+ export type Model = Pick<GLTF, "scene" | "scenes" | "animations">
+ 
+@@ -57,6 +58,10 @@ async function parse(bytes: Uint8Array): Promise<Model> {
+   }))
+   const { scene, scenes, animations } = await loader.parseAsync(Uint8Array.from(bytes).buffer, "")
+   aim(scenes)
++  for (const root of scenes) root.traverse(object => {
++    if (!(object instanceof T.Mesh)) return
++    for (const material of [object.material].flat() as T.Material[]) material.shadowSide = shadowSide
++  })
+   return { scene, scenes, animations }
+ }
+ 
+diff --git a/packages/three/src/lights.ts b/packages/three/src/lights.ts
+index beda9a7..742ffe3 100644
+--- a/packages/three/src/lights.ts
++++ b/packages/three/src/lights.ts
+@@ -1,33 +1,250 @@
+ import * as T from "three"
+-import type { Transform } from "./Three.js"
++import type { Vec3 } from "./Three.js"
+ 
+-export interface Light extends Transform {
+-  readonly shadowBias?: number
+-  readonly shadowSize?: number
++interface Light {
+   readonly color?: number
++  /**
++   * How bright it is. To switch a lamp off, set this to 0. Then its map is not drawn and nothing has to be compiled. A new
++   * number of lights, or of lights with a shadow, compiles every lit material once.
++   */
+   readonly intensity?: number
+ }
+ 
+-export function lightOf(kind: "Ambient" | "Directional" | "Point") {
+-  const light = kind === "Ambient" ? new T.AmbientLight()
+-    : kind === "Point" ? new T.PointLight() : new T.DirectionalLight()
+-  return {
+-    light,
+-    update(props: Light) {
+-      light.color.setHex(props.color ?? 0xffffff)
+-      light.intensity = props.intensity ?? 1
+-      if (!(light instanceof T.AmbientLight)) {
+-        const size = props.shadowSize ?? 512
+-        if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Invalid shadow resolution")
+-        light.shadow.bias = props.shadowBias ?? 0
+-        if (light.shadow.mapSize.x !== size) {
+-          light.shadow.map?.dispose()
+-          light.shadow.map = null
+-          light.shadow.mapSize.set(size, size)
+-        }
+-      }
+-      if (kind === "Directional" && !props.position) light.position.y = 1
+-    },
+-    dispose: () => light.dispose()
++/** How a light throws shadows. With `{}` it does so in the usual way. */
++export interface Shadow {
++  /**
++   * Pixels along each side of its map. More of them show finer things and cost more. Defaults to 1024, and to 512 for a
++   * point light, which has six maps. A wide `softness` halves that default until its edge has no grain.
++   */
++  readonly mapSize?: number
++  /**
++   * How wide the edge of a shadow is, in units of the world. It is never narrower than one pixel of the map. Defaults to
++   * three of them. The edge of a lamp gets wider with the distance, and this is its width at the `reach`.
++   */
++  readonly softness?: number
++  /**
++   * How far a surface is held out of its own shadow, as a multiple of what the pixels of the map and the `softness` call
++   * for. Defaults to 1. Raise it against dark stripes on coarse models. Lower it a little where something thin or low throws
++   * no shadow. At 0.5 things begin to darken themselves.
++   */
++  readonly bias?: number
++}
++
++/** How a sun throws shadows. */
++export interface SunShadow extends Shadow {
++  /**
++   * How far around the node of the light there are shadows, in units of the world. Nothing beyond it is dark. The map
++   * covers twice this far, so a small reach shows fine things, and a large one needs a larger `mapSize`.
++   */
++  readonly reach: number
++}
++
++export interface AmbientLight extends Light {}
++
++export interface DirectionalLight extends Light {
++  /**
++   * The direction in which the sun stands, such as `[1, 3, 2]`. Only the direction counts, and it is that of the world,
++   * whatever carries the node.
++   */
++  readonly from: Vec3
++  /**
++   * Lets it throw shadows, around its node. They go along when the node does, in whole pixels of the map, so they do not
++   * crawl.
++   */
++  readonly shadow?: SunShadow | undefined
++}
++
++/** A lamp stands at a place. */
++interface Placed extends Light {
++  readonly position?: Vec3
++}
++/** Without a shadow a lamp may shine without an end. */
++type Reaching = {
++  /** How far it shines, in units of the world. It fades on the way and is dark there. Without it, it only gets weaker. */
++  readonly reach?: number | undefined
++  readonly shadow?: undefined
++} | {
++  readonly reach: number
++  /** Lets it throw shadows, as far as it shines. A spot light draws one map for that, and a point light six. */
++  readonly shadow?: Shadow | undefined
++}
++
++export type PointLight = Placed & Reaching
++
++export type SpotLight = Placed & Reaching & {
++  readonly rotation?: Vec3
++  /** Unit quaternion in XYZW order. Supply either quaternion or Euler rotation. */
++  readonly quaternion?: readonly [x: number, y: number, z: number, w: number]
++  /** A point of the world to shine at, as for a camera. Otherwise it shines along -z of its node. */
++  readonly lookAt?: Vec3
++  /**
++   * From the middle of its cone to the edge, in radians, below a quarter turn. Defaults to 0.5, where the cone is about as
++   * wide as it is long.
++   */
++  readonly angle?: number
++  /** The share of the cone that fades out towards its edge, from 0 to 1. Defaults to 0.3. */
++  readonly penumbra?: number
++}
++
++export type Lit =
++  | { readonly _tag: "Ambient"; readonly props: AmbientLight }
++  | { readonly _tag: "Directional"; readonly props: DirectionalLight }
++  | { readonly _tag: "Point"; readonly props: PointLight }
++  | { readonly _tag: "Spot"; readonly props: SpotLight }
++
++function positive(name: string, value: number) {
++  if (!(value > 0 && value < Infinity)) throw new RangeError(`The ${name} of a light has to be above 0, and this one is ${value}`)
++  return value
++}
++function atLeast0(name: string, value: number) {
++  if (!(value >= 0 && value < Infinity)) throw new RangeError(`The ${name} of a shadow cannot be below 0, and this one is ${value}`)
++  return value
++}
++
++/** How far the map of a sun goes from its middle, towards the sun and away from it, in times its reach. */
++const above = 4, below = 2
++/** How near to a lamp its map begins, as a share of its reach. */
++const near = 1 / 500
++/** Three takes 5 samples for an edge. One that reaches over more pixels than this to each side shows grain. */
++const smooth = 4
++
++/** A sun that shines the same way wherever its node is, and whose map moves with the node in whole pixels. */
++class Sun extends T.DirectionalLight {
++  private readonly z = new T.Vector3(0, 1, 0)
++  private reach = 1
++
++  constructor() {
++    super()
++    // Three puts a new one a unit above its node.
++    this.position.set(0, 0, 0)
++  }
++
++  set({ from, shadow }: DirectionalLight) {
++    const long = Math.hypot(...from), { camera } = this.shadow
++    if (!(long > 0 && long < Infinity)) throw new RangeError(`A sun shines from a direction, and this one is ${from.join(", ")}`)
++    this.z.set(...from).divideScalar(long)
++    // Which way is up on the map. With one along the light there would be none.
++    camera.up.set(0, Math.abs(this.z.y) > 0.99 ? 0 : 1, Math.abs(this.z.y) > 0.99 ? 1 : 0)
++    if (!shadow) return
++    const reach = this.reach = positive("reach", shadow.reach)
++    Object.assign(camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0, far: (above + below) * reach })
++    camera.updateProjectionMatrix()
++  }
++
++  override updateMatrixWorld(force?: boolean) {
++    // What it writes below is not where the node is, so that has to be asked each time.
++    this.matrixWorldNeedsUpdate = true
++    super.updateMatrixWorld(force)
++    const { z, reach } = this, x = new T.Vector3().crossVectors(this.shadow.camera.up, z).normalize(), y = new T.Vector3().crossVectors(z, x)
++    const node = new T.Vector3().setFromMatrixPosition(this.matrixWorld), middle = new T.Vector3()
++    const step = 2 * reach / this.shadow.mapSize.x
++    for (const axis of [x, y, z]) middle.addScaledVector(axis, Math.round(node.dot(axis) / step) * step)
++    this.target.matrixWorld.setPosition(middle)
++    this.matrixWorld.setPosition(middle.addScaledVector(z, above * reach))
++  }
++}
++
++/** A spot light that shines along -z of its node, or at a point of the world. */
++class Spot extends T.SpotLight {
++  lookAtPoint: Vec3 | undefined
++
++  override updateMatrixWorld(force?: boolean) {
++    super.updateMatrixWorld(force)
++    const from = new T.Vector3().setFromMatrixPosition(this.matrixWorld), to = this.target.matrixWorld
++    if (this.lookAtPoint) to.setPosition(...this.lookAtPoint)
++    if (!this.lookAtPoint || from.distanceToSquared(new T.Vector3().setFromMatrixPosition(to)) === 0) {
++      to.setPosition(from.sub(new T.Vector3().setFromMatrixColumn(this.matrixWorld, 2).normalize()))
++    }
++  }
++}
++
++/**
++ * Hands the shadow of a light to three. `width` is how much of the world its map shows from one side to the other, where
++ * that is most, and `radii` what three calls a radius of one pixel.
++ */
++function shadows(light: T.DirectionalLight | T.SpotLight | T.PointLight, usual: number, radii: number) {
++  const { shadow } = light
++  let asked: number | undefined
++  return (props: Shadow | undefined, width: number) => {
++    light.castShadow = props !== undefined
++    const softness = props?.softness === undefined ? undefined : atLeast0("softness", props.softness)
++    /** How far an edge reaches to each side, in pixels. One pixel of its width comes from the card. */
++    const radius = (size: number) => softness === undefined ? 1 : Math.max(0, (softness * size / width - 1) / 2)
++    let size = props?.mapSize ?? usual
++    if (!Number.isSafeInteger(size) || size < 1) throw new RangeError(`The mapSize of a shadow is a whole number of pixels, and this one is ${size}`)
++    if (props?.mapSize === undefined) while (radius(size) > smooth && size > 16) size /= 2
++    const wanted = props && size
++    if (wanted !== asked) {
++      asked = wanted
++      shadow.map?.dispose()
++      shadow.map = null
++      shadow.mapSize.set(size, size)
++    }
++    if (!props) return
++    // Three may have made the map smaller than that, if the card cannot do it.
++    const pixels = shadow.mapSize.x
++    shadow.radius = radius(pixels) * radii
++    // A sample lies up to `radius` pixels aside, and it reads pixels whose middle is up to a diagonal further. A flat surface
++    // that is lifted by all of that along its normal is clear of itself, however steep it is.
++    shadow.normalBias = atLeast0("bias", props.bias ?? 1) * (radius(pixels) + Math.SQRT2) * width / pixels
++    // Nothing is seen of the shadow of a light that is off, so its map can wait. The first one is drawn, so that nothing has
++    // to be compiled when the light goes on.
++    shadow.autoUpdate = light.intensity > 0
++    if (!shadow.map) shadow.needsUpdate = true
++  }
++}
++
++/** A light of three, and what brings it to the props of its node. Where it stands is up to the renderer. */
++export function lightOf(kind: Lit["_tag"]): { readonly light: T.Light; readonly update: (node: Lit) => void } {
++  const shine = (light: T.Light, { color = 0xffffff, intensity = 1 }: Light) => {
++    light.color.setHex(color)
++    light.intensity = intensity
++  }
++  const lamp = (light: T.PointLight | T.SpotLight, { reach, shadow }: PointLight | SpotLight) => {
++    // Three takes 0 for a light without an end.
++    light.distance = reach === undefined && !shadow ? 0 : positive("reach", reach ?? NaN)
++    light.shadow.camera.near = light.distance * near
++  }
++  switch (kind) {
++    case "Ambient": {
++      const light = new T.AmbientLight()
++      return { light, update: node => { if (node._tag === kind) shine(light, node.props) } }
++    }
++    case "Directional": {
++      const light = new Sun(), cast = shadows(light, 1024, 1)
++      return { light, update(node) {
++        if (node._tag !== kind) return
++        shine(light, node.props)
++        light.set(node.props)
++        cast(node.props.shadow, 2 * (node.props.shadow?.reach ?? 1))
++      } }
++    }
++    case "Point": {
++      // Its radius is an angle, and a pixel of a cube is twice that wide.
++      const light = new T.PointLight(), cast = shadows(light, 512, 2)
++      return { light, update(node) {
++        if (node._tag !== kind) return
++        shine(light, node.props)
++        lamp(light, node.props)
++        cast(node.props.shadow, 2 * light.distance)
++      } }
++    }
++    case "Spot": {
++      const light = new Spot(), cast = shadows(light, 1024, 1)
++      return { light, update(node) {
++        if (node._tag !== kind) return
++        const { angle = 0.5, penumbra = 0.3, lookAt, shadow } = node.props
++        if (!(angle > 0 && angle < Math.PI / 2)) throw new RangeError(`The angle of a spot light is above 0 and below a quarter turn, and this one is ${angle}`)
++        if (!(penumbra >= 0 && penumbra <= 1)) throw new RangeError(`The penumbra of a spot light is from 0 to 1, and this one is ${penumbra}`)
++        shine(light, node.props)
++        lamp(light, node.props)
++        Object.assign(light, { angle, penumbra, lookAtPoint: lookAt })
++        cast(shadow, 2 * light.distance * Math.tan(angle))
++      } }
++    }
++    default: {
++      const never: never = kind
++      throw new TypeError(`Unknown light ${String(never)}`)
++    }
+   }
+ }
+diff --git a/packages/three/src/materials.ts b/packages/three/src/materials.ts
+index c71982a..e0eff52 100644
+--- a/packages/three/src/materials.ts
++++ b/packages/three/src/materials.ts
+@@ -17,8 +17,15 @@ export interface Shape extends Transform {
+   readonly wireframe?: boolean
+ }
+ 
++/**
++ * The sides of a thing that a shadow map holds. Three takes the far ones, because its lights have no bias. Then light gets
++ * in below a ball, and a plane that faces the light throws no shadow. Lights here have the bias that both sides need.
++ */
++export const shadowSide = T.DoubleSide
++
+ export function shapeMaterial(lit: boolean) {
+   const material = lit ? new T.MeshStandardMaterial() : new T.MeshBasicMaterial()
++  material.shadowSide = shadowSide
+   return {
+     material,
+     update(props: Shape) {
+diff --git a/packages/three/test/browser/lighting.test.ts b/packages/three/test/browser/lighting.test.ts
+index 048f7b7..4f9b89f 100644
+--- a/packages/three/test/browser/lighting.test.ts
++++ b/packages/three/test/browser/lighting.test.ts
+@@ -1,10 +1,11 @@
+-/** The layers, a configured graph and the lights of a glTF model on a Three surface, in a real browser. */
++/** The layers, a configured graph, lights with their shadows and the lights of a glTF model on a Three surface, in a real browser. */
+ import { Effect, Layer } from "effect"
+ import { KeyValueStore } from "effect/persistence"
+ import { expect, it, vi } from "@effect/vitest"
+ import * as T from "three"
+ import { Input, Node, Node3D, Seat, Session } from "arcadekit"
+ import { Browser } from "arcadekit/browser"
++import { Quat, Vec3 } from "arcadekit/math"
+ import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
+ import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
+ import { model, triangle } from "../triangle.ts"
+@@ -59,10 +60,10 @@ const inverted = <S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>, un
+   })
+ 
+ /** Draw a node on a page, and read one of its pixels, counted from the bottom left. */
+-const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>) => Effect.gen(function*() {
++const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>, look: (renderer: T.WebGLRenderer) => void = () => {}) => Effect.gen(function*() {
+   let scenes: T.Scene[] = []
+   const { layer } = Three.configure({
+-    ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
++    ...settings, preserveDrawingBuffer: true, beforeRender: (scene, _, renderer) => { scenes.push(scene); look(renderer) }
+   })
+   const element = yield* stage
+   const handle = yield* Effect.provide(Browser.attach(view, element).pipe(Effect.provide(Input.layer(PadKeys))), layer)
+@@ -321,7 +322,6 @@ it.live("a glTF model takes the shadow maps of its lights with it", () => Effect
+     })
+   }) {}
+   const { layer } = Three.configure({
+-    shadows: true,
+     beforeRender: (scene, _, renderer) => {
+       device = renderer
+       scene.traverse(it => { if (it instanceof T.Light) it.castShadow = true })
+@@ -339,3 +339,131 @@ it.live("a glTF model takes the shadow maps of its lights with it", () => Effect
+   expect(first).toBeGreaterThan(empty)
+   for (let i = 0; i < 5; i++) expect([textures(true), textures(false)]).toEqual([first, empty])
+ }).pipe(Effect.scoped, Effect.provide(services)))
++
++const ground = { position: [0, 0, -0.5], scale: [400, 400, 1], lit: true, receiveShadow: true } as const
++const crate = { scale: 4, lit: true, castShadow: true } as const
++/** How bright a pixel is. A shadow is near 0, because no scene here has light from everywhere. */
++const bright = ([r = 0]: readonly number[]) => r > 60
++
++it.live("a sun shines the same way from any node, and its shadows go where the node is", () => Effect.gen(function*() {
++  let x = 0, sun: T.DirectionalLight | undefined
++  /** It moves and turns the sun, which lies along the ground to the right of what it lights. */
++  class Day extends Node.Service<Day>()("Day", {
++    make: Effect.fnUntraced(function*() {
++      yield* Node3D.bind(Effect.sync(() => ({ x, y: 0, z: 0, rotation: Quat.fromAxisAngle(Vec3.unitZ, x) })))
++      yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 0, 1], intensity: 3, shadow: { reach: 8 } })
++    })
++  }) {}
++  class Yard extends Node.Service<Yard>()("Yard", {
++    make: Effect.fnUntraced(function*() {
++      yield* Eye.add("Eye")
++      yield* Day.add("Day")
++      yield* Draw3D.Box.add("Ground", ground)
++      yield* Draw3D.Box.add("Near", { ...crate, position: [0, 0, 2] })
++      yield* Draw3D.Box.add("Far", { ...crate, position: [20, 0, 2] })
++    })
++  }) {}
++  const { draw, at } = yield* painted({}, Browser.surface(Yard, { size }))
++  const frame = (to: number) => {
++    x = to
++    const [scene] = draw()
++    scene!.traverse(it => { if (it instanceof T.DirectionalLight) sun = it })
++    const way = new T.Vector3().setFromMatrixPosition(sun!.matrixWorld).sub(new T.Vector3().setFromMatrixPosition(sun!.target.matrixWorld)).normalize()
++    way.toArray().forEach((n, i) => expect(n).toBeCloseTo([Math.SQRT1_2, 0, Math.SQRT1_2][i]!, 6))
++    // The middle of the map is within half a pixel of the node, which is 0.008 here.
++    new T.Vector3().setFromMatrixPosition(sun!.target.matrixWorld).toArray().forEach((n, i) => expect(Math.abs(n - [to, 0, 0][i]!)).toBeLessThan(0.02))
++    // Two units to the left of each crate, which is where its shadow falls.
++    return [at(28, 32), at(48, 32)].map(bright)
++  }
++  expect(frame(0)).toEqual([false, true])
++  expect(frame(20)).toEqual([true, false])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("a spot light shines along its node or at a point, and as far as it reaches", () => Effect.gen(function*() {
++  let turn = 0, lookAt: Three.Vec3 = [16, 0, 0], reach = 60
++  class Hand extends Node.Service<Hand>()("Hand", {
++    make: Effect.fnUntraced(function*() {
++      yield* Node3D.bind(Effect.sync(() => ({ x: 0, y: 0, z: 20, rotation: Quat.fromAxisAngle(Vec3.unitY, turn) })))
++      yield* Draw3D.SpotLight.add("Torch", { reach: Effect.sync(() => reach), angle: 0.3, intensity: 3000, shadow: {} })
++    })
++  }) {}
++  class Cellar extends Node.Service<Cellar>()("Cellar", {
++    make: Effect.fnUntraced(function*() {
++      yield* Eye.add("Eye")
++      yield* Hand.add("Hand")
++      yield* Draw3D.SpotLight.add("Lamp", { position: [0, -20, 20], lookAt: Effect.sync(() => lookAt), reach: 60, angle: 0.2, intensity: 3000 })
++      yield* Draw3D.Box.add("Ground", ground)
++      yield* Draw3D.Box.add("Crate", { ...crate, position: [0, 0, 6], scale: 2 })
++    })
++  }) {}
++  const { draw, at } = yield* painted({}, Browser.surface(Cellar, { size }))
++  const lit = () => {
++    draw()
++    // Beside the crate where its shadow does not fall, to the left, and to the right.
++    return [at(35, 32), at(12, 32), at(48, 32)].map(bright)
++  }
++  expect(lit()).toEqual([true, false, true])
++  turn = Math.PI / 4
++  lookAt = [0, -20, 0]
++  expect(lit()).toEqual([false, true, false])
++  reach = 19
++  expect(lit()).toEqual([false, false, false])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live.each([
++  { name: "sun", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
++    h.directionalLight("lamp", { from: [1, 0, 1], intensity: intensity * 3, shadow: shadow && { reach: 20, ...shadow } }) },
++  { name: "spot light", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
++    h.spotLight("lamp", { position: [20, 0, 20], lookAt: [0, 0, 0], reach: 80, intensity: intensity * 5000, shadow }) },
++  { name: "point light", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
++    h.pointLight("lamp", { position: [20, 0, 20], reach: 80, intensity: intensity * 5000, shadow }) }
++])("a $name draws no new map while it is off, and gives it back without a shadow", ({ light }) => Effect.gen(function*() {
++  let intensity = 0, shadow: Three.Shadow | undefined = {}, device: T.WebGLRenderer | undefined
++  class Shed extends Node.Service<Shed>()("Shed", {
++    make: Effect.fnUntraced(function*() {
++      yield* Eye.add("Eye")
++      yield* Three.paint(h => [light(h, intensity, shadow), h.box("ground", ground), h.box("crate", { ...crate, position: [0, 0, 2] })])
++    })
++  }) {}
++  const { draw, at } = yield* painted({}, Browser.surface(Shed, { size }), renderer => { device = renderer })
++  const see = () => {
++    const lamp = draw()[0]!.getObjectByName("lamp") as T.DirectionalLight
++    return { map: lamp.shadow.map, dark: !bright(at(28, 32)), size: lamp.shadow.mapSize.x, draws: device!.info.render.calls, programs: device!.info.programs!.length }
++  }
++  const off = see()
++  expect(off.dark).toBe(true)
++  intensity = 1
++  const on = see(), { map, size: usual } = on
++  expect(map).not.toBeNull()
++  expect(on.draws).toBeGreaterThan(off.draws)
++  // Switching it on compiles nothing.
++  expect(on.programs).toBe(off.programs)
++  // A size that nobody asked for halves where the edge would be grain, and the map stays from frame to frame.
++  shadow = { softness: 4 }
++  const soft = see()
++  expect(soft.size).toBeLessThan(usual)
++  expect(see().map).toBe(soft.map)
++  shadow = undefined
++  expect(see()).toMatchObject({ map: null, dark: false })
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("the shadow of a ball begins at its foot, and a plane that faces the light has one", () => Effect.gen(function*() {
++  class Table extends Node.Service<Table>()("Table", {
++    make: Effect.fnUntraced(function*() {
++      yield* Eye.add("Eye")
++      yield* Three.paint(h => [
++        // The pixels of so wide a map are large, and so is what holds a surface out of its own shadow.
++        h.directionalLight("sun", { from: [1, 0, 1], intensity: 3, shadow: { reach: 200 } }),
++        h.box("ground", ground),
++        h.sphere("ball", { position: [0, 0, 8], scale: 16, lit: true, castShadow: true }),
++        h.plane("sheet", { position: [0, 20, 4], scale: 6, lit: true, castShadow: true })
++      ])
++    })
++  }) {}
++  const { draw, at } = yield* painted({}, Browser.surface(Table, { size }))
++  // Look through the ball, which hides its foot.
++  const ball = draw()[0]!.getObjectByName("ball") as T.Mesh<T.BufferGeometry, T.Material>
++  Object.assign(ball.material, { colorWrite: false, depthWrite: false })
++  draw()
++  expect([at(29, 32), at(32, 32), at(28, 52), at(50, 32)].map(bright)).toEqual([false, false, false, true])
++}).pipe(Effect.scoped, Effect.provide(services)))
+diff --git a/packages/three/test/fixtures/drones/view.ts b/packages/three/test/fixtures/drones/view.ts
+index 4f013a3..16042ea 100644
+--- a/packages/three/test/fixtures/drones/view.ts
++++ b/packages/three/test/fixtures/drones/view.ts
+@@ -74,7 +74,7 @@ export class SwarmView extends Node.Service<SwarmView>()("SwarmView", {
+   make: Effect.fnUntraced(function*(_: Node.Observed<typeof Swarm>) {
+     const { tile, ground } = yield* Art
+     yield* Draw3D.AmbientLight.add("Sky", { color: 0xbfd7ea, intensity: 1.2 })
+-    yield* Draw3D.DirectionalLight.add("Sun", { position: [4, 9, 3], intensity: 2.5, castShadow: true })
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [4, 9, 3], intensity: 2.5, shadow: { reach: 12 } })
+     // Hundreds of equal tiles are one thing to draw, and not a node each.
+     yield* Three.paint(h => h.instances("tiles", tile, ground, side * side, (matrix, i) =>
+       matrix.makeTranslation(i % side - side / 2, -0.05, Math.floor(i / side) - side / 2), { receiveShadow: true }))
+@@ -109,4 +109,4 @@ export class Page extends Node.Service<Page>()("Page", {
+   })
+ }) {}
+ export const PageView = Browser.surface(Page, { size: [640, 360] })
+-export const layer = Layer.merge(Art.layer, Three.configure({ background: 0x9ad1d4, shadows: true, antialias: true }).layer)
++export const layer = Layer.merge(Art.layer, Three.configure({ background: 0x9ad1d4, antialias: true }).layer)
+diff --git a/packages/three/test/fixtures/lighting/lighting-three.ts b/packages/three/test/fixtures/lighting/lighting-three.ts
+index 2295f42..affeed0 100644
+--- a/packages/three/test/fixtures/lighting/lighting-three.ts
++++ b/packages/three/test/fixtures/lighting/lighting-three.ts
+@@ -63,8 +63,8 @@ function hill(h: Three.Painting, angle: number, night: boolean, distance: number
+     h.box(key, { position, scale, lit: true, color, castShadow: true, receiveShadow: true })
+   return [
+     h.ambientLight("sky", { color: night ? 0x91aeff : 0xfff5dd, intensity: night ? .95 : 1.7 }),
+-    h.directionalLight("sun", { position: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
+-      intensity: night ? 1.2 : 3, castShadow: true, shadowBias: -.0006, shadowSize: 512 }),
++    h.directionalLight("sun", { from: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
++      intensity: night ? 1.2 : 3, shadow: { reach: 5 } }),
+     h.pointLight("lamp", { color: 0xff963b, position: [0, .9, 1.2], intensity: night ? 5 : 0 }),
+     box("soil", [0, -.47, 0], [5.6, .8, 3.7], 0x924d3d),
+     box("grass", [0, -.06, 0], [5.8, .24, 3.9], 0x66a576),
+@@ -106,7 +106,7 @@ export class Island extends Node.Service<Island>()("Island", {
+     // A renderer asks for its background outside the tree, so the chosen sky is kept here for it.
+     let dark = false
+     const { layer } = Three.configure({
+-      graph: glow, shadows: true, preserveDrawingBuffer: true,
++      graph: glow, preserveDrawingBuffer: true,
+       beforeRender(scene) { scene.background = dark ? black : blue }
+     })
+     yield* Eye.add("Eye", hillside).pipe(Effect.provide(layer))
+diff --git a/packages/three/test/lighting.contract.ts b/packages/three/test/lighting.contract.ts
+index b6bb403..45f4bdd 100644
+--- a/packages/three/test/lighting.contract.ts
++++ b/packages/three/test/lighting.contract.ts
+@@ -1,7 +1,9 @@
+-import { RenderGraph, Three } from "@arcadekit/three"
++import { Effect } from "effect"
++import { Node, Node3D } from "arcadekit"
++import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
+ import { bloom, glow, outline } from "./fixtures/lighting/lighting-three.ts"
+ 
+-Three.configure({ shadows: true, graph: glow })
++Three.configure({ shadows: false, graph: glow })
+ const panel = RenderGraph.panel()
+ const surface = RenderGraph.surface()
+ export const local: RenderGraph.Color<"panel"> = panel.color.pipe(bloom)
+@@ -36,3 +38,31 @@ surface.pipe(outline({ ink: [0, 0, 0], threshold: 1 }))
+ RenderGraph.shader({ uniforms: { picture: surface, late: () => panel.depth }, fragment: "" })
+ // @ts-expect-error A sampler needs an image reference.
+ RenderGraph.shader({ uniforms: { picture: "world" }, fragment: "" })
++
++// What a game writes, one light after the other.
++export class Lit extends Node.Service<Lit>()("Lit", {
++  make: Effect.fnUntraced(function*({ player, tense }: { readonly player: Node.Reading<Node3D.At>; readonly tense: Node.Reading<boolean> }) {
++    yield* Draw3D.DirectionalLight.add("Board", { from: [-1, 2, 1], intensity: 2, shadow: { reach: 0.34 } })
++    yield* Node3D.bind(player)
++    yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 40, mapSize: 2048, softness: 0.3 } })
++    yield* Draw3D.SpotLight.add("Torch", { reach: 25, angle: 0.4, intensity: 200, shadow: {} })
++    yield* Draw3D.SpotLight.add("Lamp", { position: [0, 3, 0], lookAt: [0, 0, 0], reach: 8, intensity: Effect.map(tense, tense => tense ? 0 : 40) })
++    yield* Draw3D.PointLight.add("Bulb", { reach: 8, shadow: Effect.map(tense, tense => tense ? undefined : { mapSize: 256 }) })
++    // @ts-expect-error A sun has to say how far around its node there are shadows.
++    yield* Draw3D.DirectionalLight.add("Endless", { from: [0, 1, 0], shadow: {} })
++    const old = { position: [1, 2, 3], intensity: 3 } as const
++    // @ts-expect-error Old props do not become a sun that stands straight above, also when they come from elsewhere.
++    yield* Draw3D.DirectionalLight.add("Kept", old)
++    // @ts-expect-error A sun stands in a direction and not at a place.
++    yield* Draw3D.DirectionalLight.add("Placed", { position: [1, 2, 3] })
++    // @ts-expect-error A sun has to say where it stands.
++    yield* Draw3D.DirectionalLight.add("Nowhere", { intensity: 3 })
++    yield* Draw3D.PointLight.add("Flash", { intensity: 3 })
++    // @ts-expect-error A lamp has to say how far it shines before it can throw a shadow.
++    yield* Draw3D.PointLight.add("Dim", { intensity: 3, shadow: {} })
++    // @ts-expect-error Light from everywhere throws no shadow.
++    yield* Draw3D.AmbientLight.add("Sky", { shadow: {} })
++    // @ts-expect-error A light has `shadow`, and only what stands in its way has `castShadow`.
++    yield* Draw3D.SpotLight.add("Old", { reach: 3, castShadow: true })
++  })
++}) {}
+diff --git a/packages/three/test/node-follow3d.test.ts b/packages/three/test/node-follow3d.test.ts
+index 1a74fa4..ea17f57 100644
+--- a/packages/three/test/node-follow3d.test.ts
++++ b/packages/three/test/node-follow3d.test.ts
+@@ -18,7 +18,7 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4(), path = "",
+     const here = `${path}/${node.key}`
+     if (node._tag === "Layer") return flat(node.children, new T.Matrix4(), here, node.key)
+     if (node._tag === "Fog") return []
+-    const { position = [0, 0, 0], quaternion = [0, 0, 0, 1] } = node.props
++    const { position = [0, 0, 0], quaternion = [0, 0, 0, 1] }: Three.Transform = node._tag === "Ambient" || node._tag === "Directional" ? {} : node.props
+     const at = above.clone().multiply(new T.Matrix4().compose(
+       new T.Vector3(...position), new T.Quaternion(...quaternion), new T.Vector3(1, 1, 1)))
+     return node._tag === "Group" ? flat(node.children, at, here, layer) : [{ shape: node, at, path: here, layer }]
+@@ -26,7 +26,7 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4(), path = "",
+ }
+ const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at).toArray()
+ const near = (expected: readonly number[]) => expected.map(n => expect.closeTo(n, 4))
+-const props = ({ shape }: Found) => (shape as Extract<Three.Node, { readonly props: unknown }>).props as Three.Shape & Three.Camera & Three.Light
++const props = ({ shape }: Found) => (shape as Extract<Three.Node, { readonly props: unknown }>).props as Three.Shape & Three.Camera & Three.PointLight
+ 
+ describe("drones", () => {
+   type Local = Story.Local<any>
+diff --git a/test/fixtures/circuit/three-circuit.ts b/test/fixtures/circuit/three-circuit.ts
+index b4f63d7..6dff3c6 100644
+--- a/test/fixtures/circuit/three-circuit.ts
++++ b/test/fixtures/circuit/three-circuit.ts
+@@ -29,7 +29,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
+         h.box(key, { color, position, scale, lit: true })
+       return h.group("circuit",
+         h.ambientLight("sky", { intensity: 1.6 }),
+-        h.directionalLight("sun", { position: [4, 8, 2], intensity: 2.5 }),
++        h.directionalLight("sun", { from: [4, 8, 2], intensity: 2.5 }),
+         box("water", 0x31959e, [0, -0.5, 0], [12, 0.1, 12]),
+         box("pier", 0x293e5b, [0, -0.4, -2.4], [12, 0.3, 0.9]),
+         box("road", 0x364764, [0, -0.24, 0.7], [11, 0.48, 2.6]),
