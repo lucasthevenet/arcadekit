@@ -199,6 +199,183 @@ it.live("a surface graph reads the world and all layers together", () => Effect.
   expect([at(4, 4), at(32, 32), at(4, 60)]).toEqual([yellow, cyan, [255, 255, 255]])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+/**
+ * What full light gives in a pixel that it covers by half. Inside of an image, the mean is taken of light. A panel ends on
+ * the canvas, which blends the colors of the screen instead, as `antialias` does.
+ */
+const half = 188, blended = 128
+const plain = <S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>) =>
+  RenderGraph.shader<S>({ uniforms: { picture }, fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv); }" })
+/** A square whose left and right edges go through the middle of the pixels at 24 and 40. */
+const Halved = (color: number, panel?: RenderGraph.Panel) => class Halved extends Node.Service<Halved>()("Halved", {
+  make: Effect.fnUntraced(function*() {
+    yield* Eye.add("Eye", panel && { panel })
+    yield* Draw3D.Plane.add("Square", { position: [0.5, 0, 0], scale: 16, color })
+  })
+}) {}
+const close = (is: readonly number[], to: readonly number[]) =>
+  is.forEach((value, i) => expect(Math.abs(value - to[i]!), `${is} is not ${to}`).toBeLessThanOrEqual(2))
+
+it.live.each([
+  { name: "4 samples", options: { samples: 4 }, smooth: true },
+  { name: "more samples than the card has", options: { samples: 64 }, smooth: true },
+  { name: "half-float color", options: { samples: 4, hdr: true }, smooth: true },
+  { name: "one sample", options: { samples: 1 }, smooth: false },
+  { name: "no samples given", options: {}, smooth: false }
+])("a surface and a panel with $name", ({ options, smooth }) => Effect.gen(function*() {
+  const panel = RenderGraph.panel(options)
+  for (const [graph, view, edge] of [
+    [plain(RenderGraph.surface(options)), Halved(0xff0000), half], [plain(panel.color), Halved(0xff0000, panel), blended]
+  ] as const) {
+    // The canvas has smooth edges of its own, and they do not reach what the graph reads.
+    const { draw, at } = yield* painted({ graph, antialias: true }, Browser.surface(view, { size }))
+    draw()
+    expect([at(32, 32), at(20, 32), at(44, 32)]).toEqual([red, black, black])
+    for (const x of [24, 40]) {
+      if (smooth) close(at(x, 32), [edge, 0, 0])
+      else expect([0, 255]).toContain(at(x, 32)[0])
+    }
+  }
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a source at half the size has smooth edges as well", () => Effect.gen(function*() {
+  const graph = plain(RenderGraph.surface({ samples: 4, scale: 0.5 }))
+  class Wide extends Node.Service<Wide>()("Wide", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      // Its left edge is at 25, the middle of a pixel that is two wide.
+      yield* Draw3D.Plane.add("Square", { position: [9, 0, 0], scale: 32, color: 0xff0000 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Wide, { size }))
+  draw()
+  const across = [21, 22, 23, 24, 25, 26, 27, 28].map(x => at(x, 32)[0]!)
+  expect([across[0], across.at(-1)]).toEqual([0, 255])
+  // One sample gives two steps between them, which is only the enlargement.
+  expect(new Set(across.filter(red => red > 0 && red < 255)).size).toBeGreaterThan(2)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a smooth edge of a panel goes over into the background without a dark rim", () => Effect.gen(function*() {
+  const panel = RenderGraph.panel({ samples: 4 })
+  const { draw, at } = yield* painted({ graph: plain(panel.color), background: 0xff0000 },
+    Browser.surface(Halved(0xffff00, panel), { size }))
+  draw()
+  expect([at(20, 32), at(32, 32)]).toEqual([red, yellow])
+  close(at(24, 32), [255, blended, 0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("the depth of a panel with samples is one of a shape, and never a mean", () => Effect.gen(function*() {
+  const panel = RenderGraph.panel({ samples: 4 })
+  const graph = RenderGraph.shader({
+    uniforms: { picture: panel.color, depthMap: panel.depth },
+    fragment: "vec4 shade(vec2 uv) { return vec4(texture2D(picture, uv).r, texture2D(depthMap, uv).r, 0., 1.); }"
+  })
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Halved(0xff0000, panel), { size }))
+  draw()
+  const [, near] = at(32, 32), [, far] = at(20, 32)
+  expect(far).toBe(255)
+  expect(near).toBeLessThan(80)
+  for (const x of [24, 40]) {
+    const [color, depth] = at(x, 32)
+    close([color!], [half])
+    expect([near, far]).toContain(depth)
+  }
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("every layer of a surface with samples has smooth edges, and none is lost", () => Effect.gen(function*() {
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Draw3D.Plane.add("Wall", { position: [-15.5, 0, 0], scale: [32, 64, 1], color: 0x0000ff })
+      yield* Sign.add("Below", { scale: 33, color: 0xff0000 })
+      yield* Sign.add("Above", { scale: 17, color: 0x00ff00 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph: plain(RenderGraph.surface({ samples: 4 })) }, Browser.surface(Hall, { size }))
+  draw()
+  expect([at(4, 32), at(18, 32), at(32, 32), at(60, 32)]).toEqual([blue, red, green, black])
+  // Red over blue, green over red, and red over nothing.
+  close(at(15, 32), [half, 0, half])
+  close(at(23, 32), [half, half, 0])
+  close(at(48, 32), [half, 0, 0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a surface with samples shows the background when nothing is left to draw", () => Effect.gen(function*() {
+  let shown = false
+  class Blink extends Node.Service<Blink>()("Blink", {
+    make: () => Three.paint(h => shown ? h.plane("wall", { scale: 64, color: 0xff0000 }) : null)
+  }) {}
+  const drawn = vi.fn()
+  const { layer } = Three.configure({
+    graph: plain(RenderGraph.surface({ samples: 4 })), background: 0x0000ff, preserveDrawingBuffer: true, beforeRender: drawn
+  })
+  const element = yield* stage
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Blink, { size }), element), layer)
+  const middle = () => { present(handle); return pixel(element.querySelector("canvas")!, 32, 32) }
+  // There is nothing in the first picture either.
+  yield* presentUntil(handle, () => element.querySelector("canvas")?.width === 64)
+  yield* until(() => expect(middle()).toEqual(blue))
+  expect(drawn).not.toHaveBeenCalled()
+  shown = true
+  expect(middle()).toEqual(red)
+  shown = false
+  expect(middle()).toEqual(blue)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each([
+  { name: "fewer samples for half-float color than for the depth", colors: [2], depths: [4, 2], smooth: true },
+  { name: "no samples for half-float color", colors: [], depths: [4], smooth: false },
+  { name: "a count for the depth that half-float color does not have", colors: [4], depths: [4, 2], smooth: true },
+  { name: "a count for half-float color that the depth does not have", colors: [4, 2], depths: [4], smooth: true },
+  { name: "no count that both have", colors: [2], depths: [4], smooth: false }
+])("a card with $name still shows the picture", ({ colors, depths, smooth }) => Effect.gen(function*() {
+  // EXT_color_buffer_float lets a card have fewer counts for one format, whatever MAX_SAMPLES says. This one has 4 alone, so
+  // a real 4 stands for the right count, and one that it refuses for a count that is not there or not the same.
+  const gl = WebGL2RenderingContext.prototype
+  const counts = gl.getInternalformatParameter, store = gl.renderbufferStorageMultisample
+  const made: number[] = []
+  vi.spyOn(gl, "getInternalformatParameter").mockImplementation(function(this: WebGL2RenderingContext, target, format, name) {
+    if (name !== this.SAMPLES) return counts.call(this, target, format, name)
+    return new Int32Array(format === this.RGBA16F ? colors : depths)
+  })
+  vi.spyOn(gl, "renderbufferStorageMultisample").mockImplementation(function(this: WebGL2RenderingContext, target, samples, format, ...size) {
+    // A card rounds a count up to the next one that it has for this format.
+    const has = (format === this.RGBA16F ? colors : depths).findLast(count => count >= samples)
+    if (has !== undefined) made.push(has)
+    store.call(this, target, has !== undefined && new Set(made).size === 1 ? 4 : 1 << 20, format, ...size)
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => vi.restoreAllMocks()))
+  const graph = plain(RenderGraph.surface({ samples: 2, hdr: true }))
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Halved(0xff0000), { size }))
+  draw()
+  expect([at(32, 32), at(20, 32)]).toEqual([red, black])
+  if (smooth) close(at(24, 32), [half, 0, 0])
+  else expect([0, 255]).toContain(at(24, 32)[0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("edges stay smooth when the canvas gets another size and when the card comes back", () => Effect.gen(function*() {
+  const element = yield* stage
+  element.style.cssText = "width:64px;height:64px"
+  const { layer } = Three.configure({
+    graph: plain(RenderGraph.surface({ samples: 4 })), preserveDrawingBuffer: true, pixelRatio: 1
+  })
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Halved(0xff0000), { size: "fill" }), element), layer)
+  const smooth = (x: number) => () => {
+    present(handle)
+    const canvas = element.querySelector("canvas")!
+    expect(pixel(canvas, x + 8, 32)).toEqual(red)
+    close(pixel(canvas, x, 32), [half, 0, 0])
+  }
+  yield* until(smooth(24))
+  element.style.width = "96px"
+  yield* until(smooth(40))
+  const lost = element.querySelector("canvas")!.getContext("webgl2")!.getExtension("WEBGL_lose_context")!
+  lost.loseContext()
+  yield* Effect.sleep("50 millis")
+  lost.restoreContext()
+  yield* until(smooth(40))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 /** What follows a match has a layer, and the page around it has one of its own below that. */
 class World extends Node.Service<World>()("World", {
   make: Effect.fnUntraced(function*(_: Node.Observed<typeof Tile>) {
