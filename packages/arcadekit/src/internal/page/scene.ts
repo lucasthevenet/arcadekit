@@ -11,7 +11,7 @@ import * as Node2D from "../../Node2D.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Bound, Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+import { answering, type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
 import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
@@ -325,20 +325,13 @@ function matrixOf({ scale = 1, pivot: { x, y } = Vec2.zero }: Scaled): Mat3.Mat3
 export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
   readonly draw: { readonly transform: (key: string, matrix: Mat3.Mat3, shapes: readonly any[]) => unknown }
 }>(service: Context.Service<I, S>) => (props: Props<Scaled>) => declaring(service)(by => {
-  const read = reading(props)
-  let asking = false
+  const read = reading(props), asked = {}
   return {
     _tag: "Scale", by, put: by.renderer.draw.transform,
-    own() {
-      // It may depend on where its node is, and that is then where the node is without it.
-      if (asking) return undefined
+    own: node => answering(asked, () => {
       const now = read()
-      if (!Effect.isEffect(now)) return matrixOf(now)
-      return Effect.suspend(() => {
-        asking = true
-        return Effect.ensuring(Effect.map(now as Effect.Effect<Scaled>, matrixOf), Effect.sync(() => { asking = false }))
-      })
-    }
+      return Effect.isEffect(now) ? node.tree.read(node, () => Effect.map(now as Effect.Effect<Scaled>, matrixOf)) : matrixOf(now)
+    }, undefined)
   }
 })
 

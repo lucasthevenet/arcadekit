@@ -211,6 +211,18 @@ interface Place {
   readonly cell: number | undefined
   /** A body moves by itself, so what carries its node does not carry it. */
   readonly free: boolean
+  /** Whether `own` is being asked. Its node is without a place then, and without the scale that comes after that. */
+  asking?: boolean
+}
+/** Ask what can depend on where its node is. While that is being asked, the node is where it would be `without` it. */
+export function answering<A>(asked: { asking?: boolean }, ask: () => A, without: A): A {
+  if (asked.asking) return without
+  asked.asking = true
+  try {
+    return ask()
+  } finally {
+    asked.asking = false
+  }
 }
 
 /** Something with a size, which a layout puts somewhere before a page is drawn. */
@@ -322,10 +334,10 @@ export type Drawing = { readonly by: By } & (
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
   /**
-   * For the node and all below it, after its place. `own` gives a `Mat3`, or an effect that gives one, and nothing while it
-   * is being asked. `put` draws shapes through a matrix.
+   * For the node and all below it, after its place. `own` gives its matrix, and nothing while it is being asked.
+   * `put` draws shapes through a matrix.
    */
-  | { readonly _tag: "Scale"; readonly own: () => unknown; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
+  | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
 )
 /** The renderer that a node draws with, and the name that a program provides it under. */
 export interface By<R = any> {

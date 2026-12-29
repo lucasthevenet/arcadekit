@@ -1,5 +1,4 @@
 /** Where a node of a page is drawn: what carries it, and where the game node is that it follows. */
-import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Mat3 from "../../math/Mat3.js"
 import * as Vec2 from "../../math/Vec2.js"
@@ -58,8 +57,7 @@ function scaleOf(space: Space<any>, node: Live): Mat3.Mat3 | undefined {
   let all: Mat3.Mat3 | undefined
   for (const drawing of node.drawings) {
     if (drawing._tag !== "Scale" || drawing.by.renderer.stage.space !== space) continue
-    const made = drawing.own()
-    const own = (Effect.isEffect(made) ? node.tree.read(node, () => made as Effect.Effect<unknown>) : made) as Mat3.Mat3 | undefined
+    const own = drawing.own(node)
     if (own) all = all ? Mat3.multiply(all, own) : own
   }
   return all
@@ -120,7 +118,7 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
   const above: Spot<P> = layer ? { here: space.identity, frame: undefined } : around, arranged = control?.arranges ?? (!layer && around.arranged)
   if (layer) moved = undefined
   if (control?.at !== undefined) moved = moved ? space.compose(moved, control.at) : control.at as P
-  const carried = moved ? through(space, above, moved) : above, scale = scaleOf(space, node), { here, frame } = carried
+  const carried = moved ? through(space, above, moved) : above, scale = node.place?.asking ? undefined : scaleOf(space, node), { here, frame } = carried
   const spot = scale ? framed<P>(Mat3.multiply(frame?.matrix ?? matrixOf(here), scale), frame?.turn ?? (here as Node2D.Pose).angle) : { here, frame }
   return { ...spot, carried, scale, moved, stands, origin, followed, arranged }
 }

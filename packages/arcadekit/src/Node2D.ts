@@ -140,17 +140,23 @@ export const poseOf = (ref: Ref): Reading<Pose | undefined> => own.poseOf(ref)
  * `Node2D.toLocal(target)`, with what {@link poseOf} says of the target. On a page this takes back what `Draw2D.item`
  * scales too, which {@link relative} cannot do. Nothing, while the node has no size.
  *
+ * What {@link bind} is given can ask this and {@link pose}, and the node is then where it would be without that place and
+ * without a scale of its own. So a gun can turn to its target.
+ *
  * @example
  * ```ts
  * import { Effect } from "effect"
  * import { Node, Node2D } from "arcadekit"
- * import { Canvas } from "arcadekit/browser"
+ * import { Draw2D } from "arcadekit/browser"
  *
- * export class Beam extends Node.Service<Beam>()("Beam", {
- *   make: ({ to }: { readonly to: Node.Ref }) => Canvas.paint(Effect.fn(function*(h) {
- *     const target = yield* Node2D.poseOf(to), end = target && (yield* Node2D.toLocal(target))
- *     return end ? h.circle("End", { ...end, radius: 3, fill: "aqua" }) : null
- *   }))
+ * export class Gun extends Node.Service<Gun>()("Gun", {
+ *   make: Effect.fn(function*({ target }: { readonly target: Node.Ref }) {
+ *     yield* Node2D.bind(Effect.gen(function*() {
+ *       const there = yield* Node2D.poseOf(target), to = there && (yield* Node2D.toLocal(there))
+ *       return to && { x: 10, y: 0, angle: Math.atan2(to.y, to.x - 10) }
+ *     }))
+ *     yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 20, height: 4, fill: "gray" })
+ *   })
  * }) {}
  * ```
  *

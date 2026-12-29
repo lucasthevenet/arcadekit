@@ -5,7 +5,7 @@ import type { Pose } from "../../Node2D.js"
 import { poseFrom, seenFrom, spotOn } from "../page/standing.js"
 import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { actor, Current, type Live, Making, pageOf, pathOf, recall, rest, type Space } from "./tree.js"
+import { actor, answering, Current, type Live, Making, pageOf, pathOf, recall, rest, type Space } from "./tree.js"
 
 export interface Placed<P> {
   /** Put this node somewhere, relative to the nearest node above that is somewhere. */
@@ -53,7 +53,10 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
   bind: pose => Effect.map(Making, node => {
     pageOf(node)
     open(node)
-    node.place = { space, own: () => node.tree.read(node, () => pose as Effect.Effect<P | undefined>), cell: undefined, free: false }
+    const place: Live["place"] & {} = {
+      space, own: () => answering(place, () => node.tree.read(node, () => pose as Effect.Effect<P | undefined>), space.identity), cell: undefined, free: false
+    }
+    node.place = place
   }) as never,
   pose: Effect.map(Current, node => rest(node).page ? spotOn(space, actor(node)).here : poseOf(actor(node), space)),
   poseOf: ref => Effect.map(Current, asker => {

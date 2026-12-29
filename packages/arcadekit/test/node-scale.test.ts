@@ -150,6 +150,21 @@ describe("where a page says that things are", () => {
     expect(at(red!)).toEqual(near(target))
   })))
 
+  it("lets a node turn to a point, with a place that asks where that is", () => run(Effect.gen(function*() {
+    const target = Vec2.make(130, 20), mirrored = Draw2D.item({ scale: { x: 1, y: -1 } })
+    for (const [turret, gun] of [
+      [Effect.void, Effect.void], [Draw2D.item({ scale: { x: -1, y: 1 } }), Effect.void], [Draw2D.item({ scale: { x: 2, y: 0.5 } }), Effect.void],
+      // Its own scale comes after its place.
+      [Draw2D.item({ scale: { x: 2, y: 0.5 } }), mirrored]
+    ] as const) {
+      const aim = Node2D.bind(Effect.map(Node2D.toLocal(target), to => to && { x: 10, y: 0, angle: Math.atan2(to.y, to.x - 10) }))
+      const { seen } = yield* showing(box("Turret", Effect.all([Node2D.place({ x: 50, y: 50, angle: 0.3 }), turret]),
+        box("Gun", Effect.all([aim, gun]), dot("gun"), dot("ahead", { x: 5, y: 0 }))))
+      const all = seen(), from = at(all.gun!), way = (to: Vec2.Vec2) => ({ ...Vec2.normalize(Vec2.subtract(to, from)) })
+      expect(way(at(all.ahead!))).toEqual(near(way(target)))
+    }
+  })))
+
   it("says so in a game too, where nothing has a scale", () => run(Effect.gen(function*() {
     class Turret extends Node.Service<Turret>()("Turret", {
       make: Effect.fnUntraced(function*() {

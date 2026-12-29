@@ -138,7 +138,7 @@ class RunnerView extends Node.Service<RunnerView>()("RunnerView", {
 - **The game never knows.** Only a page has `Draw2D.item`, so a body keeps its shape and a `Node2D` pose has no scale.
 - **A flip is `{ x: -1, y: 1 }`.** Do not take it through `Node.between`, which goes from 1 to -1 by way of 0.
 - **What is below the node is where you see it.** `Node2D.pose` says so, particles are born there, and what a mirrored fighter throws flies the other way. Particles keep their size, and a camera keeps its zoom.
-- **A beam to a target** ends at `Node2D.toLocal(target)`, which is right in any scale.
+- **A beam to a target** ends at `Node2D.toLocal(target)`, which is right in any scale. What `Node2D.bind` is given can ask that too, so a gun can turn to its target.
 - **A control** takes `scale` as a prop. It grows from its middle and keeps its room.
 
 `Draw2D.Rect` also takes a `radius` for its corners and a `stroke: { color, width }`, a line inside its edge. The fill ends where that line begins, so a line that lets light through shows what is behind the rectangle.
