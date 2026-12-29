@@ -19,3 +19,5 @@ yield* Body3D.make(Body.fixed({ shape: hills }), Vec3.zero)
 - `Shape.read` also gives the triangles of a heightfield, to draw it.
 
 `Shape.Shape` has one more kind, `"heightfield"`, so a `switch` over every shape needs a case for it.
+
+The collision overlay of the inspector now also shows the parts of a compound in 3D. It showed nothing for one before.

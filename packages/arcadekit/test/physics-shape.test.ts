@@ -212,6 +212,19 @@ describe("Shape.heightfield", () => {
     expect(Shape.heights(pit).findIndex(Number.isNaN)).toBe(4 * 9 + 4)
   })
 
+  it.each([[0.6, 14], [0.1, 3], [0.7, 15], [1.3, 13], [1 / 3, 1000]])("has ground at every place that `height` was asked for, with cells of %d m", (cell, columns) => {
+    const asked: (readonly [number, number])[] = []
+    const ground = Shape.heightfield({ cell, columns, rows: 3, height: (x, z, column, row) => {
+      asked.push([x, z])
+      return column + row
+    } })
+    // A pose of a body has 32 bits.
+    for (const [x, z] of asked) for (const at of [{ x, z }, { x: Math.fround(x), z: Math.fround(z) }]) {
+      expect(on(ground, at.x, at.z).height).toBeCloseTo(x / cell + columns / 2 + z / cell + 1.5, 3)
+    }
+    expect(Option.isNone(Shape.groundAt(ground, { x: -columns / 2 * cell - 0.001, z: 0 }))).toBe(true)
+  })
+
   it("stays exactly the same where it is not changed", () => {
     const again = Shape.sculpt(hills, (h, x, z) => x === 3 && z === 2 ? h! + 1 : h), before = Shape.heights(hills)
     expect(Shape.heights(again).filter((h, i) => h !== before[i])).toHaveLength(1)
@@ -238,7 +251,9 @@ describe("Shape.heightfield", () => {
   it.each([
     [{ columns: 5000 }, "at most 1024 cells along a side"], [{ heights: "no text" }, "are not the text of 775 numbers"],
     [{ heights: hills.heights.slice(8) }, "are not the text of 775 numbers"], [{ step: 0.3 }, "has no step of 0.3 m"],
-    [{ step: 2 }, "has no step of 2 m"], [{ step: 2 ** -140 }, "Make it with Shape.heightfield"]
+    [{ step: 2 }, "has no step of 2 m"], [{ step: 2 ** -140 }, "Make it with Shape.heightfield"],
+    [{ step: 0 }, ""], [{ step: -1 }, ""], [{ step: Infinity }, ""], [{ cell: Infinity }, ""], [{ cell: NaN }, ""],
+    [{ cell: 2 ** 114, step: 2 ** 104 }, "do not fit 32 bits"]
   ])("refuses a literal with %o", (wrong, message) => {
     const shape = { ...hills, ...wrong }
     expect(() => Body.fixed({ shape })).toThrow(message)

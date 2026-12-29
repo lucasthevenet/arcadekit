@@ -5,6 +5,7 @@ import { Noise, Quat, Vec3 } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
+import { rowsOf, Scene, settings, withSolver } from "./scene.ts"
 import { block, earth, play, run, scene, weightless } from "./solids.ts"
 
 const height = (x: number, z: number) => 2 * Noise.simplex(7, { size: 12, octaves: 3 }, x, z)
@@ -24,12 +25,28 @@ describe("a heightfield", () => {
     }
   })))
   it("answers questions with its surface, from both sides", () => run(Effect.gen(function*() {
-    const { frame } = yield* play(weightless, 1, Body.at(Body.fixed({ shape: hills }), Vec3.zero)), x = 2.3, z = 1.6, { height } = on(hills, x, z)
+    const [{ frame }, { frame: mesh }] = yield* Effect.all([
+      play(weightless, 1, Body.at(Body.fixed({ shape: hills }), Vec3.zero)), play(weightless, 1, Body.at(Body.fixed({ shape: Shape.mesh(Shape.read(hills)) }), Vec3.zero))
+    ]), x = 2.3, z = 1.6, { height } = on(hills, x, z)
     expect(Option.getOrThrow(frame.raycast({ x, y: -20, z }, Vec3.unitY, 40)).point.y).toBeCloseTo(height, 3)
-    expect(Option.getOrThrow(frame.castShape(Shape.sphere(0.5), { x, y: 20, z }, { x: 0, y: -1, z: 0 }, 40)).distance).toBeLessThan(19.5 - height + 0.001)
+    const [falls, falling] = [frame, mesh].map(of => Option.getOrThrow(of.castShape(Shape.sphere(0.5), { x, y: 20, z }, { x: 0, y: -1, z: 0 }, 40)).distance)
+    expect(falls).toBeCloseTo(falling!, 3)
     expect(frame.overlap(Shape.sphere(0.5), { x, y: height + 0.2, z })).toHaveLength(1)
     for (const y of [height - 0.1, height - 5, height + 0.1]) expect(frame.point({ x, y, z })).toHaveLength(0)
   })))
+  it("shows its triangles to the inspector, also when it is turned", () => withSolver(solver => {
+    const world = settings(), small = Shape.heightfield({ cell: 1, columns: 4, rows: 3, height: (x, z) => x * z / 2 })
+    for (const rotation of [Quat.identity, Quat.fromAxisAngle(Vec3.unitY, 0.5), Quat.fromAxisAngle(Vec3.unitX, 0.5)]) {
+      const [corners, expected] = [small, Shape.mesh(Shape.read(small))].map(shape => {
+        const scene = new Scene()
+        scene.spawn(Body.fixed({ shape }), { x: 1, y: 2, z: 3, rotation })
+        const lines = solver.restore(world, solver.step(world, undefined, rowsOf(scene.rows), 1 / 60)).lines()
+        return new Set(Array.from({ length: lines.length / 3 }, (_, i) => [...lines.slice(i * 3, i * 3 + 3)].map(n => Math.round(n * 100) + 0).join()))
+      })
+      expect(expected!.size).toBe(20)
+      expect(corners).toEqual(expected)
+    }
+  }))
   it("lets things fall into a hole, and holds them beside it", () => run(Effect.gen(function*() {
     const pit = Shape.heightfield({ cell: 1, columns: 20, rows: 20, height: (x, z) => Math.abs(x) < 2 && Math.abs(z) < 2 ? null : 0 })
     const { rows } = yield* play(earth, 120, Body.at(Body.fixed({ shape: pit }), Vec3.zero),

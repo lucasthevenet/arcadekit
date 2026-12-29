@@ -15,6 +15,7 @@
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -855,13 +856,19 @@ API int lines(World *w) {
 	BodyIDVector ids;
 	w->system.GetBodies(ids);
 	for (const BodyID &id : ids) {
-		TransformedShape shape = w->body(nameOf(id)).GetTransformedShape();
-		Shape::GetTrianglesContext context;
-		shape.GetTrianglesStart(context, AABox::sBiggest(), RVec3::sZero());
-		Float3 corners[3 * 64];
-		while (int n = shape.GetTrianglesNext(context, 64, corners))
-			for (int t = 0; t < n; t++)
-				for (int e = 0; e < 3; e++) { put(Vec3(corners[3 * t + e])); put(Vec3(corners[3 * t + (e + 1) % 3])); }
+		// Only a leaf gives its triangles. A compound has parts, and a heightfield is turned.
+		TransformedShape whole = w->body(nameOf(id)).GetTransformedShape();
+		AABox bounds = whole.GetWorldSpaceBounds();
+		AllHitCollisionCollector<TransformedShapeCollector> leaves;
+		whole.CollectTransformedShapes(bounds, leaves);
+		for (const TransformedShape &shape : leaves.mHits) {
+			Shape::GetTrianglesContext context;
+			shape.GetTrianglesStart(context, bounds, RVec3::sZero());
+			Float3 corners[3 * 64];
+			while (int n = shape.GetTrianglesNext(context, 64, corners))
+				for (int t = 0; t < n; t++)
+					for (int e = 0; e < 3; e++) { put(Vec3(corners[3 * t + e])); put(Vec3(corners[3 * t + (e + 1) % 3])); }
+		}
 	}
 	return int(output.size());
 }

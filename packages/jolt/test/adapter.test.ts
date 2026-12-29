@@ -54,6 +54,15 @@ describe("a solver of Jolt", () => {
     expect(live.contacts.length).toBeGreaterThan(400)
   }))
 
+  it("shows every part of a compound to the inspector", () => withSolver(solver => {
+    const world = settings(), box = Shape.box(1, 1, 1), lines = [box, Shape.compound([{ shape: box }, { shape: box, position: { x: 2, y: 0, z: 0 } }])].map(shape => {
+      const scene = new Scene()
+      scene.spawn(Body.fixed({ shape }), { x: 0, y: 0, z: 0 })
+      return solver.restore(world, solver.step(world, undefined, rowsOf(scene.rows), dt)).lines().length
+    })
+    expect(lines).toEqual([12 * 3 * 6, 2 * 12 * 3 * 6])
+  }))
+
   it("saves a mesh once, with its body and not in the bytes", () => withSolver(solver => {
     const sizes = [4, 70].map(cells => {
       const scene = new Scene()

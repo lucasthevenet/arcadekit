@@ -71,7 +71,8 @@ export function pack(cell: number, columns: number, rows: number, height: Height
 export function fault({ cell, columns, rows, step, heights }: Packed): string | undefined {
   const large = oversize(columns, rows)
   if (large) return large
-  if (below(step) !== step || step > cell || step < stepFor(cell, 0)) return `A heightfield with cells of ${cell} m has no step of ${step} m. Make it with Shape.heightfield`
+  if (!Number.isFinite(Math.fround(cell * highest))) return `The heights of a heightfield with cells of ${cell} m do not fit 32 bits. Make the cells smaller`
+  if (!(step > 0 && step <= cell) || below(step) !== step || step < stepFor(cell, 0)) return `A heightfield with cells of ${cell} m has no step of ${step} m. Make it with Shape.heightfield`
   const count = (columns + 1) * (rows + 1), numbers = decode(heights, count)
   if (!numbers) return `The heights are not the text of ${count} numbers. Make it with Shape.heightfield`
   return trianglesIn(numbers, columns, rows).next().done ? "The heightfield has no ground, because each of its cells has a hole at a corner" : undefined
@@ -117,20 +118,23 @@ export function read(field: Packed) {
   return { vertices, triangles: at === triangles.length ? triangles : triangles.slice(0, at) }
 }
 
-/** The cells that reach a place on a side of the grid. A line between two cells belongs to both. */
-function* cellsAt(at: number, count: number) {
+/** The cells that reach a place on a side of the grid. A line between two cells belongs to both, as wide as `slack`. */
+function* cellsAt(at: number, count: number, slack: number) {
   const cell = Math.floor(at)
   if (cell >= 0 && cell < count) yield cell
-  if (cell === at && cell > 0 && cell <= count) yield cell - 1
+  if (at - cell <= slack && cell > 0 && cell <= count) yield cell - 1
+  if (cell + 1 - at <= slack && cell + 1 >= 0 && cell + 1 < count) yield cell + 1
 }
 /** The height and the normal at a place, or nothing outside of the grid and in a hole. */
 export function groundAt(field: Packed, x: number, z: number): { readonly height: number; readonly normal: Vec3.Vec3 } | undefined {
   const { cell, columns, rows, step } = field, u = x / cell + columns / 2, v = z / cell + rows / 2, numbers = numbersOf(field)
-  for (const row of cellsAt(v, rows)) for (const column of cellsAt(u, columns)) {
+  // How far a place of 32 bits can be from the one that was meant, in cells.
+  const slack = Math.max(columns, rows) * 2 ** -23
+  for (const row of cellsAt(v, rows, slack)) for (const column of cellsAt(u, columns, slack)) {
     const a = row * (columns + 1) + column, b = numbers[a + columns + 1]!, d = numbers[a + 1]!, s = u - column, t = v - row
     if (b === hole || d === hole) continue
     // The cut belongs to both triangles.
-    for (const [corner, reaches, from] of [[a, s + t <= 1, 0], [a + columns + 2, s + t >= 1, 1]] as const) {
+    for (const [corner, reaches, from] of [[a, s + t <= 1 + 2 * slack, 0], [a + columns + 2, s + t >= 1 - 2 * slack, 1]] as const) {
       const other = numbers[corner]!
       if (!reaches || other === hole) continue
       // How many steps it goes up along x and along z in one cell.

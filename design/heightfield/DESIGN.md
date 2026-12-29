@@ -109,6 +109,7 @@ The ground is part of the definition of a body. So it is in checkpoints, it roll
 | A height out of reach | `The height at column 0, row 0 is 1000000, and with cells of 1 m it is at most 32767. Make the cells larger` |
 | More than 1,024 cells along a side | `A heightfield has at most 1024 cells along a side, and this one has 5000 by 24. Make the cells larger` |
 | No triangle at all | `The heightfield has no ground, because each of its cells has a hole at a corner` |
+| Cells so large that a height does not fit 32 bits | `The heights of a heightfield with cells of 1e+38 m do not fit 32 bits. Make the cells smaller` |
 | A text that was changed | `The heights are not the text of 775 numbers. Make it with Shape.heightfield` |
 | A dynamic body | `A heightfield is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls` |
 | A sensor, or `slide` of one | The sentence of a mesh, with `heightfield` for `mesh` |
@@ -157,6 +158,7 @@ The field wins when a player joins and when the ground changes. Everywhere else 
 - **Turned by 90 degrees.** Jolt cuts its cells the other way, and that cannot be set. Without the turn, in a prototype, bodies stood up to 326 mm off a `PlaneGeometry` with the same heights. A `RotatedTranslatedShape` around the field gives the other cut. It showed in no build, ray or tick.
 - **Filled up to a square.** Jolt takes only square grids. The rest is a hole, which costs memory in the solver and nothing in a checkpoint. A strip of 1,024 by 32 cells takes the 5 MB of the full square.
 - **Kinematic too.** Jolt says that a field must be static, as it says of a mesh. The package gives both a mass of its own, and a deck that moves carries what stands on it.
+- **The overlay of the inspector shows it.** Jolt gives triangles only for the leaves of a shape, so `lines` now asks each leaf. Before, it also left out every compound.
 - **The version stays.** The bytes of the solver hold no shapes. A checkpoint from before the change went on to the same bytes 100 ticks later, and the hashes in `matches.json` stayed. An older program refuses a checkpoint with a heightfield.
 
 ## What a game author has to know
@@ -196,5 +198,5 @@ They disagreed about borders between grounds. That was measured again, and the a
 
 ## Not tried
 
-A phone, a real WebRTC link, and two heightfields that touch each other. Jolt documents that two such surfaces never collide.
+A phone and a real WebRTC link.
 
