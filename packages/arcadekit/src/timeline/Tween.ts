@@ -29,15 +29,17 @@ import { exact, ticksIn, timeIn } from "../internal/node/time.js"
 import { Channel, Making, recall } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
+/** Not `t ** 3`, which engines round in their own way. A product has the same bits in all of them. */
+const cube = (t: number) => t * t * t
 /** The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. */
 export const curves = Object.freeze({
   linear: (t: number) => t,
   inQuad: (t: number) => t * t,
   outQuad: (t: number) => t * (2 - t),
-  inOutQuad: (t: number) => t < .5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2,
-  inCubic: (t: number) => t ** 3,
-  outCubic: (t: number) => 1 - (1 - t) ** 3,
-  inOutCubic: (t: number) => t < .5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3,
+  inOutQuad: (t: number) => t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t),
+  inCubic: cube,
+  outCubic: (t: number) => 1 - cube(1 - t),
+  inOutCubic: (t: number) => t < .5 ? 4 * cube(t) : 1 - 4 * cube(1 - t),
   smooth: (t: number) => t * t * (3 - 2 * t),
   hold: (t: number) => t < 1 ? 0 : 1
 })
@@ -45,7 +47,7 @@ export const curves = Object.freeze({
 export type Ease = keyof typeof curves | readonly [x1: number, y1: number, x2: number, y2: number]
 function bezier(a: number, b: number, t: number) {
   const u = 1 - t
-  return 3 * u * t * (u * a + t * b) + t ** 3
+  return 3 * u * t * (u * a + t * b) + cube(t)
 }
 
 /**
