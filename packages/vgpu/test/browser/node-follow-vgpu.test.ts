@@ -207,6 +207,30 @@ it.live("writes a text again when its font comes in, and draws it on the next de
   }).pipe(Effect.provide(provided), Effect.scoped)
 })
 
+it.live("skips a frame that comes right as the device is lost, and draws the next ones on a new device", () => {
+  const { seen, provided } = watched()
+  return Effect.gen(function*() {
+    const sheet = tiles()
+    class Picture extends Node.Service<Picture>()("Picture", {
+      make: () => Draw2D.Sprite.add("Tile", { x: 0, y: 0, width: 32, height: 32, image: sheet, region: [0, 0, 16, 16] })
+    }) {}
+    const element = yield* stage
+    const handle = yield* Browser.attach(Browser.surface(Picture, { size }), element)
+    const shown = () => pixels(element).at(8, 8)
+    yield* presentUntil(handle, () => shown().some(n => n > 0))
+    const before = shown(), device = seen.gpus[0]!.gpu
+    device.destroy()
+    // Not `lost` of vgpu, which is done later. The surface is not taken down yet, and any wait would hide that.
+    yield* Effect.promise(() => device.lost)
+    present(handle)
+    expect(seen.gpus.length).toBe(1)
+    yield* presentUntil(handle, () => seen.gpus.length === 2)
+    expect(shown()).toEqual(before)
+    yield* Effect.promise(() => seen.gpus[1]!.settled())
+    expect(seen.errors).toEqual([])
+  }).pipe(Effect.provide(provided), Effect.scoped)
+})
+
 it.live("smooths the edge of a circle only when it is asked to", () => Effect.gen(function*() {
   class Disc extends Node.Service<Disc>()("Disc", {
     make: () => Draw2D.Circle.add("Dot", { x: 100, y: 80, radius: 40, fill: "white" })

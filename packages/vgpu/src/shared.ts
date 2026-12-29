@@ -58,7 +58,7 @@ export function sharing(settings: Settings) {
     while ((known = devices.get(host))) {
       const shared = yield* opened(known)
       // It can be lost while this canvas waits for it, and stays known for a moment after that.
-      if (alive(shared)) return shared
+      if (alive(shared.gpu)) return shared
     }
     const forget = () => { devices.delete(host) }
     const device = open(settings, forget)
@@ -71,7 +71,7 @@ export function sharing(settings: Settings) {
 }
 
 /** Whether a device still takes work. vgpu only tells by throwing. */
-function alive({ gpu }: Shared) {
+export function alive(gpu: V.Gpu) {
   try { return !!gpu.device.limits } catch { return false }
 }
 
