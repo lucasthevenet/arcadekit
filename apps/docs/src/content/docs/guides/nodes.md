@@ -90,7 +90,7 @@ class Car extends Node.Service<Car>()("Car", {
 
 `Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Player.Me` is the player this car belongs to, and `Input` gives their controls. [Give each player a branch](#give-each-player-a-branch) shows how the car got its player. `Node.free` ends a node and everything below it, and the connections of a node end with it.
 
-`Node2D.place`, a body and an area give a node a position. The position of a node is relative to the node above it, so the turret goes where the car goes. `Node2D.pose` is where the node is in the game. A body is the exception: the physics moves it, whatever node it is under. [2D physics](/guides/physics2d/) has more about bodies.
+`Node2D.place`, a body and an area give a node a position. The position of a node is relative to the node above it, so the turret goes where the car goes. `Node2D.pose` is where the node is in the game, and `Node2D.toLocal(point)` is where a point of the game is from there. A body is the exception: the physics moves it, whatever node it is under. [2D physics](/guides/physics2d/) has more about bodies.
 
 ## Ask for a node above
 
@@ -310,7 +310,7 @@ export const play = (element: Element) => Effect.runFork(
 
 `Node.follow` makes a `CarView` for each car below the match, however deep it sits, and ends it with the car. `Node.Observed` is what the car offers, without what could change the game.
 
-A follower draws around its own origin. It is where its game node is, and moves smoothly between ticks. What is added or followed later is in front. The camera looks at the origin of the match here. In `CarView` it goes with the car. `Node2D.poseOf(ref)` says where another node is, for a line to a target.
+A follower draws around its own origin. It is where its game node is, and moves smoothly between ticks. What is added or followed later is in front. The camera looks at the origin of the match here. In `CarView` it goes with the car. `Node2D.poseOf(ref)` says where another node is, and `Node2D.toLocal` where that is from here, for a line to a target.
 
 PixiJS and WebGPU draw the same shapes with another layer. In three.js, shapes of `Draw3D` follow `Node3D` poses. [Renderers](/guides/renderers/) compares them.
 

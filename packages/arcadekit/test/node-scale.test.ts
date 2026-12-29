@@ -128,7 +128,7 @@ describe("where a page says that things are", () => {
 
   it("goes on at a scale of 0, with the way it pointed before", () => run(Effect.gen(function*() {
     const said = yield* asking(say => box("Gone", Effect.all([Node2D.place({ x: 10, y: 20, angle: 0.5 }), Draw2D.item({ scale: 0, pivot: { x: 2, y: 0 } })]),
-      box("Child", Node2D.place({ x: 5, y: 5, angle: 0.25 }), say("child", Node2D.pose), say("seen", Draw2D.toLocal(Vec2.make(1, 1))))))
+      box("Child", Node2D.place({ x: 5, y: 5, angle: 0.25 }), say("child", Node2D.pose), say("seen", Node2D.toLocal(Vec2.make(1, 1))))))
     expect(said.child).toEqual(near({ x: 10 + 2 * Math.cos(0.5), y: 20 + 2 * Math.sin(0.5), angle: 0.75 }))
     expect(said.seen).toBeUndefined()
   })))
@@ -144,10 +144,25 @@ describe("where a page says that things are", () => {
     const target = Vec2.make(70, 80)
     const { seen } = yield* showing(box("Outer", Effect.all([Node2D.place({ x: 50, y: 20, angle: 0.3 }), Draw2D.item({ scale: { x: -2, y: 0.5 } })]),
       box("Turned", Node2D.place({ x: 4, y: 5, angle: 0.7 }),
-        Part.add("Beam", { own: Canvas.paint(h => Effect.map(Draw2D.toLocal(target), to => h.circle("End", { ...to!, radius: 1, fill: "red" }))) }))))
+        Part.add("Beam", { own: Canvas.paint(h => Effect.map(Node2D.toLocal(target), to => h.circle("End", { ...to!, radius: 1, fill: "red" }))) }))))
     const { red } = seen()
     expect(axes(red!).a).not.toBeCloseTo(1)
     expect(at(red!)).toEqual(near(target))
+  })))
+
+  it("says so in a game too, where nothing has a scale", () => run(Effect.gen(function*() {
+    class Turret extends Node.Service<Turret>()("Turret", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node2D.place({ x: 5, y: 0, angle: Math.PI / 2 })
+        const target = yield* Node.state<Vec2.Vec2 | undefined>(undefined)
+        yield* Node.process(Effect.flatMap(Node2D.toLocal({ x: 15, y: 40 }), target.set))
+        return { target: target.get }
+      })
+    }) {}
+    class Tank extends Node.Service<Tank>()("Tank", { make: () => Effect.andThen(Node2D.place({ x: 10, y: 20 }), Turret.add("Turret")) }) {}
+    const story = yield* Story.simulate(Node.simulation(Tank))
+    story.tick()
+    expect(story.read(turret => turret.target)).toEqual(near({ x: 20, y: 0 }))
   })))
 })
 

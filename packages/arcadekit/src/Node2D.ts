@@ -17,10 +17,11 @@
  */
 import * as Effect from "effect/Effect"
 import type { Ref, State } from "./internal/node/cell.js"
-import { placed } from "./internal/node/place.js"
+import { localTo, placed } from "./internal/node/place.js"
 import type { Making, Space } from "./internal/node/tree.js"
 import type { Deferred, OnPage, Reading } from "./Node.js"
 import * as Scalar from "./math/Scalar.js"
+import type { Vec2 } from "./math/Vec2.js"
 
 /** A position and a rotation in radians. */
 export interface Pose {
@@ -127,10 +128,33 @@ export const pose: Reading<Pose> = own.pose
  * Where another node is, by the `Node.self` of it. Nothing, once it is gone.
  *
  * A node of a page that follows a game node asks about nodes of that game, and gets where they are drawn. So a beam from
- * this node to its target goes to `Node2D.relative(yield* Node2D.pose, target)`, or to `Draw2D.toLocal(target)` when
- * something scales this node. Any other node asks about its own tree.
+ * this node to its target goes to `Node2D.toLocal(target)`. Any other node asks about its own tree.
  *
  * @category Places
  * @since 1.0.0-alpha.3
  */
 export const poseOf = (ref: Ref): Reading<Pose | undefined> => own.poseOf(ref)
+
+/**
+ * Where a point is as this node sees it, which is how the node has to draw it. So a beam to a target ends at
+ * `Node2D.toLocal(target)`, with what {@link poseOf} says of the target. On a page this takes back what `Draw2D.item`
+ * scales too, which {@link relative} cannot do. Nothing, while the node has no size.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Canvas } from "arcadekit/browser"
+ *
+ * export class Beam extends Node.Service<Beam>()("Beam", {
+ *   make: ({ to }: { readonly to: Node.Ref }) => Canvas.paint(Effect.fn(function*(h) {
+ *     const target = yield* Node2D.poseOf(to), end = target && (yield* Node2D.toLocal(target))
+ *     return end ? h.circle("End", { ...end, radius: 3, fill: "aqua" }) : null
+ *   }))
+ * }) {}
+ * ```
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const toLocal = (point: Vec2): Reading<Vec2 | undefined> => localTo(space, point)

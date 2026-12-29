@@ -138,7 +138,7 @@ class RunnerView extends Node.Service<RunnerView>()("RunnerView", {
 - **The game never knows.** Only a page has `Draw2D.item`, so a body keeps its shape and a `Node2D` pose has no scale.
 - **A flip is `{ x: -1, y: 1 }`.** Do not take it through `Node.between`, which goes from 1 to -1 by way of 0.
 - **What is below the node is where you see it.** `Node2D.pose` says so, particles are born there, and what a mirrored fighter throws flies the other way. Particles keep their size, and a camera keeps its zoom.
-- **A beam to a target** ends at `Draw2D.toLocal(target)`, which is right in any scale.
+- **A beam to a target** ends at `Node2D.toLocal(target)`, which is right in any scale.
 - **A control** takes `scale` as a prop. It grows from its middle and keeps its room.
 
 `Draw2D.Rect` also takes a `radius` for its corners and a `stroke: { color, width }`, a line inside its edge. The fill ends where that line begins, so a line that lets light through shows what is behind the rectangle.
@@ -150,6 +150,7 @@ A node that draws can ask for more than what its game node offers.
 | `Node.between(car.speed)` | A value [between two ticks](/guides/multiplayer/#move-smoothly-between-two-ticks) |
 | `Node.confirmed(flag.owner)` | What [every machine agrees on](/guides/multiplayer/#show-what-is-confirmed-or-predicted) |
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node and another one are drawn. `Node3D` has the same |
+| `Node2D.toLocal(point)` | A point of the picture as this node has to draw it |
 | `Browser.screen` | The size of the surface and what its last draw took |
 
 ### Draw by hand

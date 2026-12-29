@@ -58,3 +58,13 @@ class Squashed extends Node.Service<Squashed>()("Squashed", { make: () => Draw2D
 void Browser.surface(Squashed, { size: [100, 100] })
 // @ts-expect-error a scale is how a page draws a node, so no game has one and its bodies keep their shape
 void Session.run(Node.simulation(Squashed))
+
+class Beam extends Node.Service<Beam>()("Beam", {
+  make: Effect.fnUntraced(function*() {
+    // @ts-expect-error a node without a size sees no point
+    const end: Vec2.Vec2 = yield* Node2D.toLocal(Vec2.zero)
+    return { end }
+  })
+}) {}
+// A game asks for it as a page does.
+void Session.run(Node.simulation(Beam))

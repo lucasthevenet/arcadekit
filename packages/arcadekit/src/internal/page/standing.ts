@@ -139,19 +139,17 @@ export function viewpoint<P>(space: Space<P>, node: Live, alpha: number): P | un
   return spot?.frame ? { ...spot.here, angle: spot.frame.turn } : spot?.here
 }
 
-/** A point of the picture as a node sees it. Nothing, while the node is nowhere or has no size. */
-export function seenFrom(space: Space<Node2D.Pose>, node: Live, point: Vec2.Vec2): Vec2.Vec2 | undefined {
+/** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
+export function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
   const spot = spotted(space, node, node.tree.alpha)
-  if (!spot) return undefined
-  if (spot.frame) return Option.getOrUndefined(Option.map(Mat3.inverse(spot.frame.matrix), back => Mat3.transformPoint(back, point)))
-  const { x, y } = space.relative(spot.here, { x: point.x, y: point.y, angle: 0 })
-  return Vec2.make(x, y)
+  return spot ?? (node.parent ? spotOn(space, node.parent) : { here: space.identity, frame: undefined })
 }
 
-/** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
-export function poseOn<P>(space: Space<P>, node: Live): P {
-  const here = standing(space, node, node.tree.alpha)
-  return here ?? (node.parent ? poseOn(space, node.parent) : space.identity)
+/** A point as it is seen from a spot. Nothing, while that has no size. */
+export function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
+  if (frame) return Option.getOrUndefined(Option.map(Mat3.inverse(frame.matrix), back => Mat3.transformPoint(back, point)))
+  const { x, y } = space.relative(here, { x: point.x, y: point.y, angle: 0 })
+  return Vec2.make(x, y)
 }
 
 /**

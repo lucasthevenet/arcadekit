@@ -42,13 +42,11 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import { type Look2D, optics2D } from "../internal/page/camera2d.js"
-import { actor, Current, pageOf } from "../internal/node/tree.js"
 import { scales, viewports } from "../internal/page/scene.js"
-import { seenFrom } from "../internal/page/standing.js"
 import type { Mat3 } from "../math/Mat3.js"
 import type { Vec2 } from "../math/Vec2.js"
 import * as Node from "../Node.js"
-import * as Node2D from "../Node2D.js"
+import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
 import type { Box, Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
@@ -408,31 +406,3 @@ export const item = ({ scale, pivot, ...seen }: Props<Item>): Effect.Effect<void
   return scale === undefined ? own : Effect.andThen(own, scaled({ scale, ...pivot !== undefined && { pivot } }))
 }
 const faded = nodes.item<Seen>(opacityOf, ({ draw }) => draw.fade), scaled = scales(Renderer2D)
-
-/**
- * Where a point of the picture is as this node sees it, which is how it has to be drawn from here. So a beam to a target
- * ends at `Draw2D.toLocal(target)`, with what `Node2D.poseOf` says of it, however this node is moved, turned and scaled.
- * Nothing, while the node has no size.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node2D } from "arcadekit"
- * import { Canvas, Draw2D } from "arcadekit/browser"
- *
- * export class Beam extends Node.Service<Beam>()("Beam", {
- *   make: ({ to }: { readonly to: Node.Ref }) => Canvas.paint(Effect.fn(function*(h) {
- *     const target = yield* Node2D.poseOf(to), end = target && (yield* Draw2D.toLocal(target))
- *     return end ? h.circle("End", { ...end, radius: 3, fill: "aqua" }) : null
- *   }))
- * }) {}
- * ```
- *
- * @category Places
- * @since 1.0.0-alpha.3
- */
-export const toLocal = ({ x, y }: Vec2): Node.Reading<Vec2 | undefined> => Effect.map(Current, node => {
-  pageOf(node)
-  return seenFrom(Node2D.space, actor(node), { x, y })
-})
-
