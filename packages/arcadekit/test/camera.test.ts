@@ -280,6 +280,17 @@ describe("a part of the surface", () => {
     expect(paint()).toMatchObject([{ children: [{ clip: { ...part, x }, ...inside }] }])
   })))
 
+  it.each(["before", "after"])("is cut to its box when its page paints by hand %s it", order => run(Effect.gen(function*() {
+    const hand = Canvas.paint(h => h.circle("hand", { x: 1, y: 1, radius: 1, fill: "red" }))
+    const map = Node.box("Map", Draw2D.viewport(part), Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "blue" }))
+    const { paint } = yield* showing(Effect.all(order === "before" ? [hand, map] : [map, hand], { discard: true }))
+    // What a node draws itself is behind what is below it, in either order.
+    expect(paint()).toMatchObject([
+      { children: [{ _tag: "Circle", fill: "red" }] },
+      { children: [{ clip: part, children: [{ children: [{ _tag: "Circle", fill: "blue" }] }] }] }
+    ])
+  })))
+
   it("holds controls, which lie in it and are cut at its edge", () => run(Effect.gen(function*() {
     const { story, view } = yield* showing(Node.box("Side", Draw2D.viewport(part), Effect.all([
       UI.Label.add("Corner", { text: "Corner", align: { x: "end", y: "end" } }),

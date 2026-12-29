@@ -11,7 +11,7 @@ import * as Node2D from "../../Node2D.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Bound, Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { answering, type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+import { answering, type By, type Clip, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
 import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
@@ -20,15 +20,15 @@ import { areaOf, bend, layerOf, outside, type Spot, spotted, stand, type Standin
 
 /** A renderer. The shapes and poses are those that it alone knows. */
 type Painter = By<Drawer<unknown, unknown> & {
-  readonly draw?: { readonly element?: unknown; readonly clip?: (key: string, box: Box, shapes: readonly unknown[]) => unknown }
+  readonly draw?: { readonly element?: unknown }
 }>
 interface Picture {
   readonly key: string
   readonly nodes: unknown[]
   /** The camera that it is seen through, and how late that one was made current. */
   camera?: { readonly chosen: number; readonly look: (nodes: readonly unknown[]) => readonly unknown[] }
-  /** The part of the surface that it fills, when that is not all of it. */
-  readonly box: Box | undefined
+  /** The part of the surface that it fills, when that is not all of it, and what cuts it to that. */
+  readonly part: { readonly box: Box; readonly clip: Clip } | undefined
 }
 
 /** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
@@ -88,11 +88,11 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
  * What one renderer draws of a node and all below it, back to front, and which node is at the back. The current camera of
  * a picture looks at all of that picture. What is drawn in another space is not its concern, and neither is where that is.
  */
-function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, over: boolean) {
+function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
   const { tree } = root, { space } = stage, pictures: Picture[] = []
   let behind: number | undefined
-  const open = (key: string, box?: Box) => {
-    const picture: Picture = { key, nodes: [], box }
+  const open = (key: string, part?: Picture["part"]) => {
+    const picture: Picture = { key, nodes: [], part }
     pictures.push(picture)
     return picture
   }
@@ -159,7 +159,7 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
     const { moved, scale } = own, layer = layerOf(space, node)
-    const picture = layer ? open(String(node.id), layer.box && ask<Box>(node, () => layer.box)) : outer
+    const picture = layer ? open(String(node.id), layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
     if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
@@ -176,12 +176,12 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
   const base = open("")
   visit(root, outside(space), base, base.nodes, whole, undefined)
   const nodes = pictures.flatMap(picture => {
-    const { box, camera } = picture
+    const { part, camera } = picture
     let { nodes } = picture as { readonly nodes: readonly unknown[] }
     if (camera) nodes = camera.look(nodes)
     // Without a camera, it is drawn from the corner of its part.
-    else if (box) nodes = [stage.place(`${picture.key}/box`, { x: box.x, y: box.y, angle: 0 } satisfies Node2D.Pose, nodes)]
-    if (box) nodes = [draw!.clip!(`${picture.key}/clip`, box, nodes)]
+    else if (part) nodes = [stage.place(`${picture.key}/box`, { x: part.box.x, y: part.box.y, angle: 0 } satisfies Node2D.Pose, nodes)]
+    if (part) nodes = [part.clip(`${picture.key}/clip`, part.box, nodes)]
     if (picture !== base) return [stage.layer(over ? `layer/plane/${picture.key}` : `layer/${picture.key}`, nodes)]
     // On one canvas with a space, the plane is a layer over that space.
     return over && nodes.length > 0 ? [stage.layer("layer/plane", nodes)] : nodes
@@ -307,8 +307,11 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
 }) as Effect.Effect<void, never, Making | OnPage | I>
 
 /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
-export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: unknown } }>(service: Context.Service<I, S>) =>
-  (box: Bound<Box>) => declaring(service)(by => ({ _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box) }))
+export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: Clip } }>(service: Context.Service<I, S>) =>
+  (box: Bound<Box>) => declaring(service)(by => ({
+    _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box),
+    clip: (key, box, shapes) => (by.renderer as S).draw.clip(key, box, shapes)
+  }))
 
 /** How large a node is drawn, with all below it. */
 export interface Scaled {
