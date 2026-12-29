@@ -1,6 +1,6 @@
 # A sound says where it is as it is heard
 
-Status: **proposed.** This is C22 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). A prototype gave the numbers here, and it is not part of this change. "Today" below is fe83f91e.
+Status: **built.** This is C22 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/audio.md#follow-a-song-or-a-voice) teaches it. "Today" below is fe83f91e, the version before it.
 
 ## In short
 
@@ -206,27 +206,18 @@ I left out a crossfade of B, which tried to hide the loss after a pause. It is a
 
 No second reviewer compared the designs, so the choice rests on this test and on my reading.
 
-## How to build it
+## A fault that this found
 
-Each step ends with tests that pass.
-
-1. **Fix the late `rate`.** This is a fault of today, and `position` shows it. A new `rate` is told to the browser for the first sample of a block, and a rounding error can move it into the next block. That happened in 274 of 3,993 changes at 44.1 kHz and in 242 of 3,993 at 48 kHz. The clip is then off by up to 4 ms for good. Half a sample earlier it happened in none. It is one line in `WebAudio.ts`.
-2. **The moment.** The page says which one is meant, and `Browser.attach` tells it what is drawn.
-3. **The `Cursor` remembers** 2 s.
-4. **`Sound.position` and the `latency` of `Audio.silent`.** All of the table of states can be tested here, without a browser.
-5. **`Ear`, the compressor and `Device.heard`** in `WebAudio.ts`, with the test against the played samples.
-6. **[The guide](../../apps/docs/src/content/docs/guides/audio.md)**, with the rhythm game, the cutscene and the face.
-
-The prototype adds 203 lines to 9 files of `src` and removes 29. `ear.ts` is new and has 45.
+A new `rate` is told to the browser for the first sample of a block, and a rounding error can move it into the next block. That happened in 274 of 3,993 changes at 44.1 kHz and in 242 of 3,993 at 48 kHz. The clip was then off by up to 4 ms for good, and `position` did not know. The time is now half a sample earlier, and it happens in none.
 
 ## What was checked
 
-All of this ran on the prototype, in headless Chromium.
+[audio-position.test.ts](../../packages/arcadekit/test/audio-position.test.ts), the [file in the browser](../../packages/arcadekit/test/browser/audio-position.test.ts) with that name, and the tests of the `Cursor` and the `Ear` hold these checks. The numbers are from the prototype in headless Chromium, before it was built.
 
 - **Against the played samples.** A recorder in the device wrote down what it got, and the clip was noise, so each sample says where it is from. A clip was within 0.01 ms, one through a compressor within 0.03 ms, and one at six speeds within 0.09 ms.
 - **A press and a click.** In two runs, presses of a key were within 0.13 ms of their own events, and clicks in a view within 0.08 ms. A tap test like that of Feral Frets was within 0.10 ms of the recorded click.
 - **A deck that follows a match.** In 13 runs of 5 s its median error was below 0.5 ms, and the highest was 20 ms. Six of the runs wrote down the clocks of the match, the device and `heard()`. In three of them the device lost 10 ms at once, one time or two. `heard` followed each loss, and the deck needed about a second to catch up with 10 ms. In two others the deck was 6 to 9 ms off at the start. I did not find out why. The first tenth of a second above may be the reason.
 - **Around a pause and a hold.** In one run of two a clip was up to 2.9 ms off around a pause, and in the other 0.01 ms. A held stream stands still from the moment that its hold is heard.
-- **The states in the table**, on `Audio.silent`, with a wrong guess and with slow motion among them. All 126 audio tests of the unit project pass, and so do the 46 in the browser.
+- **The states in the table**, on `Audio.silent`, with a wrong guess and with slow motion among them.
 
 Not checked: a real speaker, Bluetooth, Safari, Firefox, a display that is not at 60 Hz, and Feral Frets itself.
