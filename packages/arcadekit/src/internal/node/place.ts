@@ -48,6 +48,14 @@ export function poseOf<P>(node: Live | undefined, space: Space<P>): P {
   return own === undefined ? above : space.compose(above, own)
 }
 
+/** Where a node stood at the last commit. Nothing, if neither it nor a node above has a place of this dimension. */
+export function stood<P>(node: Live, space: Space<P>): P | undefined {
+  const { place, parent } = node, own = place?.space === space ? node.last!.cells[place.cell!] as P : undefined
+  if (own !== undefined && place!.free) return own
+  const above = parent && stood(parent, space)
+  return own === undefined ? above : space.compose(above ?? space.identity, own)
+}
+
 export const placed = <P>(space: Space<P>): Placed<P> => ({
   place: at => Effect.map(Making, node => placeOf(node, space, at, false)),
   bind: pose => Effect.map(Making, node => {
