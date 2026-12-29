@@ -50,7 +50,7 @@ class StreetView extends Node.Service<StreetView>()("StreetView", {
 }) {}
 ```
 
-`Node.follow` draws every lamp below the street, each around its own origin and where its `Node3D` pose is. Load a model with `const car = yield* Node.load(Three.gltf("/car.glb"))`, and give it to a `Draw3D.Model` as `model`. It is not drawn before it is loaded. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
+`Node.follow` draws every lamp below the street, each around its own origin and where its `Node3D` pose is. Load a model with `const car = yield* Node.load(Three.gltf("/car.glb"))`, and give it to a `Draw3D.Model` as `model`. It is not drawn before it is loaded. To [pose its joints](https://arcadekit.dev/guides/renderers/#pose-the-joints-of-a-model) from code, give it `joints` in place of `model`. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
 
 Put what needs a camera of its own into a node with `Draw3D.layer`. It lies over everything else, with its own lights and depth:
 

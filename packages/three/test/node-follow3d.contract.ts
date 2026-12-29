@@ -58,6 +58,18 @@ class Loading extends Node.Service<Loading>()("Loading", {
   make: Effect.fnUntraced(function*() {
     const car = yield* Node.load(Three.gltf("car.glb"))
     yield* Draw3D.Model.add("Car", { model: car })
+    const joints = Effect.map(car, car => car && Three.joints(car, [{ name: "Drive", time: 0 }]))
+    yield* Draw3D.Model.add("Posed", { joints, castShadow: true, morphs: { Dent: 1 } })
+    // A component of a game passes on what it gets.
+    const wrap = (props: Omit<Draw3D.ModelProps, "model">) => Draw3D.Model.add("Wrapped", { model: car, ...props })
+    interface CarProps extends Draw3D.ModelProps { readonly wheels: number }
+    yield* wrap({ castShadow: true } satisfies Partial<CarProps>)
+    // @ts-expect-error the joints have their model
+    yield* Draw3D.Model.add("Both", { model: car, joints })
+    // @ts-expect-error and their clips
+    yield* Draw3D.Model.add("Both", { joints, clips: [{ name: "Drive", time: 0 }] })
+    // @ts-expect-error a place in space is no tuple here
+    yield* Draw3D.Model.add("Tuple", { joints: Effect.map(joints, joints => joints?.put({ Wheel: { position: [0, 0, 0] } })) })
     // @ts-expect-error text is no model
     yield* Draw3D.Model.add("Text", { model: yield* Node.load(Asset.text("car.txt")) })
   })

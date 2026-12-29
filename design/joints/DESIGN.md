@@ -1,11 +1,11 @@
 # Joints that code can pose
 
-Status: **proposal.** This is C27 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and U16 (inverse kinematics) goes on top of it. It was built once as a prototype to check it. The prototype is not in this repository. "Before" is fe83f91.
+Status: **built.** This is C27 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). U16 (inverse kinematics) goes on top of it and is not built. "Before" is fe83f91.
 
 ## In short
 
 1. `Three.joints(model, clips)` gives the joints of a model in the pose of its clips, as a value. `at` reads one, and `put` and `turn` give new joints with some of them moved.
-2. `Draw3D.Model` takes `joints` in place of `model` and `clips`. Both of those stay as they are for a model that only plays clips, so nothing breaks.
+2. `Draw3D.Model` takes `joints` in place of `model` and `clips`. Both of those stay as they are for a model that only plays clips.
 3. All places are in the space of the model, by the names in the file.
 4. A rotation counts from the model's own pose. There every joint has `Quat.identity`, whatever axes the artist gave it.
 5. The weight of the issue is `Three.mixJoints(from, to, t)`. Limbs keep their length on the way.
@@ -40,14 +40,16 @@ export function joints(model: Model, clips?: readonly Clip[]): Joints
 export function mixJoints(from: Joints, to: Joints, t: number): Joints
 
 // Draw3D
-export type ModelProps = Three.ModelProps & (
-  | { readonly model: Three.Model | undefined; readonly joints?: never }
-  | { readonly joints: Three.Joints | undefined; readonly model?: never; readonly clips?: never }
-)
+export interface ModelProps extends Three.ModelProps { readonly model: Three.Model | undefined; readonly joints?: never }
+export interface JointsProps extends Omit<Three.ModelProps, "clips"> {
+  readonly joints: Three.Joints | undefined
+  readonly model?: never
+  readonly clips?: never
+}
 // Three.Draw, for a page that draws by hand
 readonly model: {
   (key: string, model: Model, props?: ModelProps): Node
-  (key: string, joints: Joints, props?: Omit<ModelProps, "clips">): Node
+  (key: string, joints: Joints, props?: Omit<ModelProps, "clips"> & { readonly clips?: never }): Node
 }
 ```
 
@@ -139,15 +141,15 @@ It has a cost: a socket that an artist turned on purpose, so that a sword lies r
 - **`stretch`** needs a matrix, because a joint below a squash that is taken back can lean over. The matrix of a stretched joint is multiplied by `inverse(rest) * S * rest`, and that of a joint below it starts with the inverse of that. Such a node has `matrixAutoUpdate` off for that frame only.
 - **`mixJoints`** mixes each joint on the one above it, with a slerp for the rotation. Mixing places in the model would shorten an arm half way.
 - The name of a node is `userData.name`, where `GLTFLoader` keeps it, unless an extra of the file is called `name` too.
+- **A pivot** that `GLTFExporter` wrote is taken back when the file is loaded. `GLTFLoader` makes one node of its two, and neither clips nor joints go by that.
 
 | File in `packages/three` | Change |
 | --- | --- |
 | `src/joints.ts` | New: `Joints`, `Joint`, `joints`, `mixJoints`, and what shows them on a copy |
+| `src/gltf.ts` | Pivots are nodes again, as in the file |
 | `src/clips.ts` | `poser` becomes a sampler that gives numbers |
 | `src/models.ts`, `src/Three.ts`, `src/Draw3D.ts` | `joints` as a prop and in `h.model` |
-| Docs | The guide for models, the skill, the README and a changeset |
-
-In the prototype `joints.ts` has about 300 lines with its comments. The other files change by about 100 added and 45 removed.
+| Docs | A section "Pose the joints of a model" in the renderer guide, the skill, the README and a changeset |
 
 ## Inverse kinematics on top (U16)
 
@@ -158,7 +160,7 @@ export function reach(joints: Joints, limb: readonly [string, string, string], g
 export function lookAt(joints: Joints, joint: string, target: Vec3.Vec3): Joints
 ```
 
-A weight is `mixJoints` again. The prototype's test has a `reach` of about 15 lines.
+A weight is `mixJoints` again. `three-joints.test.ts` has a `reach` of about 15 lines, called `hold`.
 
 **The elbow does not have to flip, and no state is needed.** With the hint alone, the side of the elbow is the hint without its part along the arm, which is nothing when both point the same way. A goal that moved in steps of 0.1 mm past that point made the elbow jump by 28 cm. `Three.joints(joints.model)` gives the limb at rest, so the side can be taken there once and carried along by `Quat.fromTo(armAtRest, armNow)`. With that, the largest step of the elbow was 0.07 mm. What is left is an arm that points exactly opposite to its rest pose. How much a hint that moves should count is for U16 to decide. The design of the [quaternions](../quaternions/DESIGN.md) expected U16 to keep the plane of the tick before, and this makes that unnecessary.
 
@@ -167,7 +169,9 @@ A weight is `mixJoints` again. The prototype's test has a `reach` of about 15 li
 - **Joints are for a page.** A simulation has no model, so a hit on a hand needs a body of the game's own.
 - **A stretch ends at its joint.** For a big head with big ears, list the ears too.
 - **The clips are played for each node that asks.** A body and a sword that share `joints` play them twice in a frame, at about 0.07 ms each for the model below.
-- **A model whose nodes are mirrored** or scaled unevenly in the file has no clean rotation for the joints below. `at` leaves the scale out there. This was not tried.
+- **A model whose nodes are mirrored or scaled unevenly** in the file gets wrong rotations for the joints below those. Below a mirrored node a joint turns the other way. Places stay right.
+- **The model itself must stay as it was loaded** once it has been drawn. Its nodes and its own pose are read once, for all copies. Before, each copy read them again.
+- **A clip that a page adds to `model.animations`** can move places, rotations, scales and morph targets, which is all that a glTF file has. It no longer shows or hides a node.
 - **A mesh with several materials** is several meshes, which are not in the file and have names of the loader. Put the node above them.
 - **`Draw3D.Instances` and `@arcadekit/gpu`** draw no joints.
 
@@ -177,16 +181,16 @@ Measured in Node 22 on a virtual machine with 4 cores, with a public Mixamo char
 
 | Work | Before | Now |
 | --- | --- | --- |
-| Two clips on one copy, all of it | 82, 78 | 85, 83 |
-| `Three.joints(model, clips)` with two clips | | 74, 72 |
-| `put` of 60 joints, each with a place, a rotation and a stretch | | 53, 53 |
-| Show those on a copy | | 37, 36 |
+| Two clips on one copy, all of it | 82, 82 | 84, 84 |
+| `Three.joints(model, clips)` with two clips | | 73, 75 |
+| `put` of 60 joints, each with a place, a rotation and a stretch | | 52, 47 |
+| Show those on a copy | | 40, 39 |
 | `mixJoints` of two whole poses | | 34, 33 |
-| `at` for 60 joints of a new pose | | 33, 32 |
-| `turn` of 25 joints in one call | | 17, 15 |
-| `turn` of 25 joints in 25 calls | | 133, 119 |
+| `at` for 60 joints of a new pose | | 32, 36 |
+| `turn` of 25 joints in one call | | 19, 15 |
+| `turn` of 25 joints in 25 calls | | 112, 112 |
 
-So a character that code poses whole takes about 0.09 ms per frame, and a model that only plays clips takes about 5% longer than before. Each call copies the pose, so list joints that belong together in one call.
+So a character that code poses whole takes about 0.09 ms per frame, and a model that only plays clips takes about 3% longer than before. Each call copies the pose, so list joints that belong together in one call.
 
 ## How it was chosen
 
@@ -213,11 +217,10 @@ No second judge compared them. The author of this document read all three and ra
 
 ## What was checked
 
-All of it in the prototype of this design:
-
-- **In Chromium**, 12 new tests pass, and so do all others of `packages/three`: 61 in 10 files. They load a skinned model whose bones lie on their back in centimetres and have axes of their own, and compare where the corners of its skin are drawn. The types pass too.
+- **In Chromium**, `three-joints.test.ts` has 16 new tests. They load a skinned model whose bones lie on their back in centimetres and have axes of their own, and compare where the corners of its skin are drawn.
 - **The seven jobs** have a test each: a look, a whole character of 60 joints, a hand on something that a clip moves, two copies, an angle of the simulation between ticks, names, and something in the hand.
-- **Sabotage.** 11 faults were put in one at a time, and each makes at least one test fail. One of them, a `mixJoints` that loses the stretch, passed at first, so the test for it is new.
-- **A real model.** On the Mixamo character a head turned to a target is right to within 0.001 mm, and both parts of an arm keep their length in a mix of two poses. Its bones have straight axes, so only the test model checks those that are turned.
+- **Sabotage.** 15 faults were put in one at a time, and each makes at least one test fail. An earlier round found that a `mixJoints` that loses the stretch passed, so there is a test for it now.
+- **A review** by someone who had not seen the reasons compared 400 random models that only play clips with fe83f91. Their matrices, morphs, lights and culling were the same to the last bit. 300 random skeletons agreed with other maths for `put`, `turn` and `stretch` to about 1e-13. It also found the pivots, two names, a flag that was set on each frame and a type that broke wrappers. Those are fixed. That comparison was not run again after the fixes, and the tests were.
+- **A real model.** On the Mixamo character a head turned to a target is right to within 0.001 mm, and both parts of an arm keep their length in a mix of two poses. This was run on the prototype. Its bones have straight axes, so only the test model checks those that are turned.
 
 Not checked: Firefox and Safari, a model that a person rigged in Blender, a rollback in a running match, and a real game that moved to this.
