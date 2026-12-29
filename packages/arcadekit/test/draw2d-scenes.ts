@@ -267,6 +267,68 @@ export const scenes = {
     yield* Source.add("Pictured", { at: { x: 150, y: 50 }, props: { image: tiles(), colors: [0xffffff, 0xff80ff, 0x808080], opacity: [1, 0.5] } })
     yield* Source.add("Light", { at: { x: 100, y: 110 }, props: { blend: "add", image: spot(), colors: [0xc08040], opacity: [0.8, 0.2], seed: 9 } })
     yield* Source.add("Glow", { at: { x: 150, y: 120 }, props: { blend: "add", colors: [0x104080], opacity: [1, 0], seed: 3 } })
+  }),
+  "scales that are not the same on both sides, over turned nodes and in each other": Effect.gen(function*() {
+    const image = tiles(), box = { x: -20, y: -14, width: 40, height: 28 }
+    class Inner extends Node.Service<Inner>()("Inner", {
+      make: Effect.fnUntraced(function*({ scale }: { readonly scale: Draw2D.Item["scale"] }) {
+        yield* Node2D.place({ x: 10, y: 4, angle: 0.6 })
+        yield* Draw2D.item({ scale: scale!, pivot: { x: 4, y: -6 } })
+        yield* drawnBy(draw => all(draw, box, image))
+        yield* drawnBy((draw, key) => draw.clip(key, { x: -16, y: -10, width: 26, height: 20 }, [
+          draw.rect("all", { x: -99, y: -99, width: 400, height: 400, fill: "#a03060" }),
+          draw.circle("disc", { x: 10, y: 10, radius: 12, fill: "white" })
+        ]))
+      })
+    }) {}
+    class Outer extends Node.Service<Outer>()("Outer", {
+      make: Effect.fnUntraced(function*({ at, scale, inner }: { readonly at: Node2D.At; readonly scale: Draw2D.Item["scale"]; readonly inner: Draw2D.Item["scale"] }) {
+        yield* Node2D.place(at)
+        yield* Draw2D.item({ scale: scale!, opacity: 0.9 })
+        yield* Inner.add("Inner", { scale: inner })
+      })
+    }) {}
+    yield* Outer.add("Leans", { at: { x: 45, y: 40, angle: 0.2 }, scale: { x: 1.4, y: 0.6 }, inner: 1 })
+    yield* Outer.add("Mirrored", { at: { x: 150, y: 45 }, scale: { x: -1, y: 1 }, inner: { x: 1, y: 0.7 } })
+    yield* Outer.add("Both", { at: { x: 55, y: 115 }, scale: { x: 0.7, y: 1.3 }, inner: { x: 1.5, y: -0.8 } })
+    yield* Outer.add("Nothing", { at: { x: 100, y: 80 }, scale: { x: 0, y: 1 }, inner: 1 })
+    yield* Outer.add("Flat", { at: { x: 150, y: 120 }, scale: { x: 1.2, y: 0.4 }, inner: 1 })
+  }),
+  "what is made large stays sharp, under a camera": Effect.gen(function*() {
+    yield* Draw2D.item({ scale: { x: 6, y: 4 }, pivot: { x: 10, y: 5 } })
+    yield* Draw2D.Rect.add("Card", { x: 1, y: -2, width: 14, height: 14, fill: "navy", radius: 4, stroke: { color: "yellow", width: 1.5 } })
+    yield* Draw2D.Circle.add("Disc", { x: 14, y: 9, radius: 2.5, fill: "tomato" })
+    yield* Draw2D.Text.add("Text", { x: 3, y: 7, value: "Rg", font: "bold 7px serif", fill: "white" })
+    yield* Draw2D.Camera.add("Camera", { zoom: 1.2 })
+  }),
+  "what stays in the picture, and a layer, below a node that is scaled": Effect.gen(function*() {
+    class Hud extends Node.Service<Hud>()("Hud", {
+      make: Effect.fnUntraced(function*() {
+        yield* Draw2D.layer
+        yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 200, height: 20, fill: "blue" })
+      })
+    }) {}
+    class Thrower extends Node.Service<Thrower>()("Thrower", {
+      make: Effect.fnUntraced(function*({ at, scale }: { readonly at: Node2D.At; readonly scale: Draw2D.Item["scale"] }) {
+        yield* Node2D.place(at)
+        yield* Draw2D.item({ scale: scale! })
+        yield* Draw2D.Rect.add("Body", { x: -10, y: -10, width: 20, height: 20, fill: "teal" })
+        const sparks = yield* Draw2D.Particles.add("Sparks", {
+          capacity: 20, lifetime: [900, 900], speed: [6, 9], drag: 0.1, size: [14, 14], colors: [0xffc040], spread: 0.6, seed: 4
+        })
+        yield* sparks.burst(9, { x: 12, y: 4, angle: 0.3 })
+      })
+    }) {}
+    yield* Thrower.add("Mirrored", { at: { x: 100, y: 60, angle: 0.3 }, scale: { x: -2, y: 1 } })
+    yield* Thrower.add("Nothing", { at: { x: 110, y: 120 }, scale: 0 })
+    yield* Hud.add("Hud")
+  }),
+  "controls that are made larger and smaller": Effect.gen(function*() {
+    yield* UI.column({ margin: 6, gap: 6 })
+    yield* UI.Button.add("Large", { label: "Craft", scale: { x: 1.2, y: 1.1 }, align: { x: "center" } })
+    yield* UI.ProgressBar.add("Bar", { label: "Hull", value: 0.6, scale: { x: 0.8, y: 1.5 } })
+    yield* UI.Scroll.add("List", { label: "Rows", grow: 1, scale: 0.8 }, UI.Column.add("Rows", { gap: 4 }, Effect.forEach([1, 2, 3, 4, 5, 6], n =>
+      UI.Label.add(`Row${n}`, { text: `Row ${n} of six` }))))
   })
 }
 

@@ -221,6 +221,39 @@ describe.each([["in the canvas", true, Canvas.layer], ["over the canvas", false,
     expect(at(100, 180)).toBe(named("Over"))
   }))
 
+  it.live("a control that is scaled is met where it is drawn, and keeps the focus while nothing is seen of it", () => Effect.gen(function*() {
+    let scale: number | { readonly x: number; readonly y: number } = { x: 1.5, y: 0.5 }
+    const { log, frame, named } = yield* opened(log => Node.box("Card", Node2D.place({ x: 100, y: 50 }), list(
+      field(log, { align: { x: "center", y: "center" }, scale: Effect.sync(() => scale) }),
+      button(log, "Go", { align: { x: "center", y: "end" }, margin: { bottom: 30 }, minWidth: 20, maxWidth: 20, minHeight: 10, maxHeight: 10, scale: 2 })
+    )))
+    const rect = () => { const { x, y, width, height } = named("Name").getBoundingClientRect(); return [x, y, width, height].map(Math.round) }
+    // It is 200 by 80 pixels around 200, 100.
+    expect(rect()).toEqual([50, 80, 300, 40])
+    expect(at(60, 100)).toBe(named("Name"))
+    expect(at(200, 70)).not.toBe(named("Name"))
+    // This one is 40 by 20 pixels around 200, 30, and made twice as large.
+    yield* mouse("mouseMoved", 165, 30)
+    yield* mouse("mousePressed", 165, 30, 1)
+    yield* frame
+    yield* mouse("mouseReleased", 165, 30)
+    yield* frame
+    yield* frame
+    expect(log).toContain("Go")
+    named("Name").focus()
+    yield* frame
+    scale = 0
+    yield* frame
+    yield* frame
+    expect(document.activeElement).toBe(named("Name"))
+    expect(at(200, 100)).not.toBe(named("Name"))
+    scale = 1
+    yield* frame
+    yield* frame
+    expect(rect()).toEqual([100, 60, 200, 80])
+    expect(document.activeElement).toBe(named("Name"))
+  }))
+
   it.live("HTML on a surface is that of the page, and its clicks run in the node that wrote it", () => Effect.gen(function*() {
     const { frame, find, log, element, zoom } = yield* opened(log => list(news, button(log, "Side", { align: { x: "end" } })))
     yield* Effect.promise(() => vi.waitFor(() => expect(find("#like").textContent).toBe("0 likes")))

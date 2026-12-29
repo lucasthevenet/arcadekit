@@ -9,7 +9,7 @@ import type { OnPage, Reading } from "../../Node.js"
 import { type Live, Making, pageOf, type Run, type Seen, touch } from "../node/tree.js"
 import { timeIn } from "../node/time.js"
 import { type Drawer, drawing, reading } from "./drawing.js"
-import { standing } from "./standing.js"
+import { spotted, through } from "./standing.js"
 
 /** What a node that emits particles offers. */
 export interface Emitting<in At> {
@@ -56,9 +56,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
       if (time.pace === 0) return emitter.step(undefined, 0, 0)
       const now = bursts, flows = rate !== 0 && !drained && waiting.size === 0
       bursts = []
-      const at = flows || now.length > 0 ? standing(space, node, 1) as P | undefined : undefined
+      const spot = flows || now.length > 0 ? spotted<P>(space, node, 1) : undefined, at = spot?.here
       emitter.step(flows ? at : undefined, rate, time.pace)
-      if (at) for (const one of now) emitter.burst(one.at ? space.compose(at, whole(one.at)) : at, one.amount)
+      if (spot) for (const one of now) emitter.burst(one.at ? through(space, spot, whole(one.at)).here : spot.here, one.amount)
       if (waiting.size > 0 && over()) {
         drained = true
         for (const done of waiting) done()

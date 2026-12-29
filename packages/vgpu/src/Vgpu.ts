@@ -60,6 +60,7 @@ const plane: Draw2D.Vocabulary<Node> = {
   quads: (key, { image, ...props }) => image && !here(image) ? group(key, {}, [])
     : { _tag: "Batch", key, image: image ?? null, ...props },
   clip: (key, box, shapes) => group(key, {}, shapes, { clip: upright(box) }),
+  transform: (key, matrix, shapes) => group(key, {}, shapes, { matrix }),
   fade: (key, opacity, shape) => group(key, {}, [shape], { opacity })
 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */

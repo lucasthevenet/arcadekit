@@ -115,6 +115,9 @@ export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.E
  * Where this node is, with everything that carries it. On a page the game node that it follows is part of that, and it is
  * where the node is drawn, between the last tick and this one.
  *
+ * What a page scales with `Draw2D.item` is where it is drawn too, and its angle is the way its x axis points there. In a
+ * game nothing has a scale.
+ *
  * @category Places
  * @since 1.0.0-alpha.3
  */
@@ -124,7 +127,8 @@ export const pose: Reading<Pose> = own.pose
  * Where another node is, by the `Node.self` of it. Nothing, once it is gone.
  *
  * A node of a page that follows a game node asks about nodes of that game, and gets where they are drawn. So a beam from
- * this node to its target goes to `Node2D.relative(yield* Node2D.pose, target)`. Any other node asks about its own tree.
+ * this node to its target goes to `Node2D.relative(yield* Node2D.pose, target)`, or to `Draw2D.toLocal(target)` when
+ * something scales this node. Any other node asks about its own tree.
  *
  * @category Places
  * @since 1.0.0-alpha.3

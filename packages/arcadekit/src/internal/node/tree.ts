@@ -25,6 +25,7 @@ import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
+import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
@@ -305,7 +306,7 @@ export class Live {
   }
 }
 
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, how large they are, or what is around them. */
 export type Drawing = { readonly by: By } & (
   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
@@ -320,6 +321,11 @@ export type Drawing = { readonly by: By } & (
   | { readonly _tag: "Layer"; readonly box?: Run<Box> }
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
+  /**
+   * For the node and all below it, after its place. `own` gives a `Mat3`, or an effect that gives one, and nothing while it
+   * is being asked. `put` draws shapes through a matrix.
+   */
+  | { readonly _tag: "Scale"; readonly own: () => unknown; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
 )
 /** The renderer that a node draws with, and the name that a program provides it under. */
 export interface By<R = any> {

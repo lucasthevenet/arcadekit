@@ -61,6 +61,7 @@ import type { Holds } from "../internal/page/holding.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
 import { type Drawn as Content, type HtmlHelper, type HtmlNeeds, htmlViews } from "../internal/page/screen.js"
+import type * as Vec2 from "../math/Vec2.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import type * as Player from "../Player.js"
@@ -101,6 +102,8 @@ export interface Cell {
   readonly maxHeight?: Bound<number>
   /** One that is not visible takes no room, and neither it nor what is below it is drawn. */
   readonly visible?: Bound<boolean>
+  /** How many times as large it is drawn, with all that is in it, from its middle. It keeps its room, and a pointer meets what is drawn. */
+  readonly scale?: Bound<number | Vec2.Vec2>
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -300,7 +303,7 @@ const sides = (name: string, edges: Edges): Record<Layout.Axis, Layout.Sides> =>
 const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, never, Drawn> => Effect.gen(function*() {
   const renderer = yield* Draw2D.Renderer2D, node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
   if (node.control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
-  const { align, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
+  const { align, scale, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
   let now = {} as Said<P>, fixed: Layout.Asked | undefined
   const asked = (all: Said<Omit<Cell, "align">> & { readonly alignX?: Align; readonly alignY?: Align }): Layout.Asked => {
     const { alignX = "fill", alignY = "fill", ...others } = all
@@ -324,6 +327,9 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
     }
   }
   node.control = control
+  if (scale !== undefined) {
+    yield* Draw2D.item({ scale, pivot: Effect.sync(() => ({ x: control.size.width / 2, y: control.size.height / 2 })) })
+  }
   node.tree.controls = true
   const { draw } = kind, used = () => hands.now(node, kind.about(now).disabled === true)
   // The layout has asked for the props just before, so what is drawn is what was laid out.

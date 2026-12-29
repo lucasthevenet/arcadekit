@@ -46,6 +46,8 @@ interface Sheet {
 const adds = 1, soft = 2, disc = 4, boxed = 8, clips = 16
 // One row per clip, as the shader reads it. The first stands for none.
 const wide = 8
+/** What covers less than this cannot be seen, and the shader cannot divide by it. */
+const least = 1e-12
 
 // One row per quad. Attribute order matches vs_main in quads.wgsl.
 const floats = 16
@@ -147,25 +149,28 @@ export function quads(
       more.set(cuts)
       cuts = more
     }
-    const c = Math.cos(at.angle) * at.scale, s = Math.sin(at.angle) * at.scale, middle = x + width / 2, center = y + height / 2
+    const [a, b, , c, d] = at.matrix, middle = x + width / 2, center = y + height / 2
+    // The way back from the surface, which one without any size does not have.
+    const across = (a * d - b * c) * width / 2, down = (a * d - b * c) * height / 2, shut = !(Math.abs(across * height) > least)
     cuts.set([
-      at.x + c * middle - s * center, at.y + s * middle + c * center, at.scale * width / 2, at.scale * height / 2,
-      Math.cos(at.angle), Math.sin(at.angle), around, 0
+      at.x + a * middle + c * center, at.y + b * middle + d * center,
+      ...shut ? [0, 0, 0, 0] : [d / across, -c / across, -b / down, a / down], around, shut ? 1 : 0
     ], index * wide)
     return index
   }
 
-  /** `round` is how far a circle fills its quad. */
-  function write({ at: { x: left, y: top, angle, scale }, opacity, clip }: Leaf, x: number, y: number, width: number, height: number,
-    color: Color, alpha = 1, rotation = 0, kind = 0, frame?: readonly [number, number, number, number], round = 0) {
+  /** Give where its row begins, or nothing when it has no size. */
+  function write({ at: { matrix: [a, b, , d, e, , left, top] }, opacity, clip }: Leaf, x: number, y: number, width: number, height: number,
+    color: Color, alpha = 1, rotation = 0, kind = 0, frame?: readonly [number, number, number, number]) {
+    const half = width / 2, high = height / 2
+    if (!(Math.abs((a * e - b * d) * half * high) > least)) return undefined
     const i = count++ * floats
     const { rgb, alpha: own } = typeof color === "string" ? ink(color) : { rgb: color, alpha: 1 }
-    const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
-    const middle = x + 0.5 * width, center = y + 0.5 * height
-    data[i] = left + c * middle - s * center - 0.5 * scale * width
-    data[i + 1] = top + s * middle + c * center - 0.5 * scale * height
-    data[i + 2] = scale * width
-    data[i + 3] = scale * height
+    const c = Math.cos(rotation), s = Math.sin(rotation), middle = x + half, center = y + high
+    data[i] = left + a * middle + d * center
+    data[i + 1] = top + b * middle + e * center
+    data[i + 2] = half * (a * c + d * s)
+    data[i + 3] = half * (b * c + e * s)
     data[i + 4] = frame ? frame[0] / sheet!.width : 0
     data[i + 5] = frame ? frame[1] / sheet!.height : 0
     data[i + 6] = frame ? frame[2] / sheet!.width : 1
@@ -174,9 +179,9 @@ export function quads(
     data[i + 9] = ((rgb >>> 8) & 255) / 255
     data[i + 10] = (rgb & 255) / 255
     data[i + 11] = opacity * alpha * own
-    data[i + 12] = Math.cos(angle + rotation)
-    data[i + 13] = Math.sin(angle + rotation)
-    data[i + 14] = round
+    const down = data[i + 12] = high * (d * c - a * s), rise = data[i + 13] = high * (e * c - b * s)
+    // How much wider than high it is made. Its corners and its line go with that.
+    data[i + 14] = Math.hypot(data[i + 2]!, data[i + 3]!) / Math.hypot(down, rise) * Math.abs(high / half)
     data[i + 15] = kind | (smooth ? soft : 0) | cut.get(clip)! * clips
     return i
   }
@@ -249,7 +254,6 @@ export function quads(
   }
 
   function push(pass: V.FramePass, node: Shape, leaf: Leaf) {
-    const { at } = leaf
     switch (node._tag) {
       case "Rect": {
         const { x, y, width, height, fill, alpha = 1, rotation, radius = 0, stroke } = node.props
@@ -261,19 +265,19 @@ export function quads(
         const half = Math.min(width, height) / 2
         // It has no picture, so what would be the part of that is how it looks.
         const i = write(leaf, x, y, width, height, fill, alpha, rotation, boxed)
+        if (i === undefined) break
         const { rgb, alpha: own } = typeof stroke?.color === "string" ? ink(stroke.color) : { rgb: stroke?.color ?? 0, alpha: 1 }
-        data[i + 4] = at.scale * Math.min(half, Math.max(0, radius))
-        data[i + 5] = at.scale * Math.min(half, Math.max(0, stroke?.width ?? 0))
+        const unit = Math.hypot(data[i + 12]!, data[i + 13]!) / Math.abs(height / 2)
+        data[i + 4] = unit * Math.min(half, Math.max(0, radius))
+        data[i + 5] = unit * Math.min(half, Math.max(0, stroke?.width ?? 0))
         data[i + 6] = rgb
         data[i + 7] = leaf.opacity * alpha * own
         break
       }
       case "Circle": {
         const { x, y, radius, fill, alpha } = node.props
-        // A smooth edge reaches half a pixel out.
-        const r = smooth ? radius + 1 / (at.scale * ratio) : radius
         select(pass, null)
-        if (radius !== 0) write(leaf, x - r, y - r, 2 * r, 2 * r, fill, alpha, 0, disc, undefined, r / radius)
+        write(leaf, x - radius, y - radius, 2 * radius, 2 * radius, fill, alpha, 0, disc)
         break
       }
       case "Sprite": {
@@ -284,7 +288,8 @@ export function quads(
         break
       }
       case "Text": {
-        const { x, y, alpha } = node.props, raster = written(pass, node.props, at.scale)
+        const { x, y, alpha } = node.props, [a, b, , c, d] = leaf.at.matrix
+        const raster = written(pass, node.props, Math.max(Math.hypot(a, b), Math.hypot(c, d)))
         // Its picture has the color.
         if (raster) write(leaf, x + raster.x, y + raster.y, raster.width, raster.height, 0xffffff, alpha)
         break

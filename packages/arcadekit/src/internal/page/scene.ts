@@ -4,6 +4,9 @@
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Mat3 from "../../math/Mat3.js"
+import * as Vec2 from "../../math/Vec2.js"
 import * as Node2D from "../../Node2D.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Bound, Content, Props } from "../../browser/Renderer.js"
@@ -13,7 +16,7 @@ import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
-import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
+import { areaOf, bend, layerOf, outside, stand, standing, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
 type Painter = By<Drawer<unknown, unknown> & {
@@ -34,6 +37,23 @@ interface Seeing {
   readonly fade: Extract<Drawing, { readonly _tag: "Item" }>["fade"]
 }
 const whole: Seeing = { opacity: 1, fade: (_, __, shape) => shape }
+
+/**
+ * How shapes get into a list that something scales. Each goes there by one matrix and not by one for each node around it,
+ * because there is no way back out of a scale of 0 for what stays in the picture.
+ */
+interface Bent {
+  /** From the node to the list. */
+  readonly matrix: Mat3.Mat3
+  readonly put: Extract<Drawing, { readonly _tag: "Scale" }>["put"]
+  /** Draw what is seen from the origin of the picture. */
+  readonly back: (key: string, shapes: readonly unknown[]) => readonly unknown[]
+}
+/** What is so small that nobody can see it is left out, so that a renderer can turn every matrix around. */
+const nothing = 1e-12
+const sized = (matrix: Mat3.Mat3) => Math.abs(areaOf(matrix)) > nothing
+const drawnBy = ({ matrix, put }: Pick<Bent, "matrix" | "put">, key: string, shapes: readonly unknown[]) =>
+  shapes.length > 0 && sized(matrix) ? [put(key, matrix, shapes)] : []
 
 const flat = ({ renderer }: Painter) => renderer.stage.space === Node2D.space
 
@@ -86,7 +106,7 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
     }
     return seen
   }
-  const said = (node: Live, drawing: Drawing, index: number, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
+  const said = (node: Live, drawing: Drawing, index: number, picture: Picture, into: unknown[], { opacity, fade }: Seeing, bent: Bent | undefined) => {
     if (drawing.by.renderer.stage !== stage) return
     switch (drawing._tag) {
       case "Shapes": {
@@ -96,7 +116,8 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
         const all = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null && one !== undefined)
         const shapes = opacity === 1 ? all : all.map((shape, i) => fade(`${node.id}/item/${index}/${i}`, opacity, shape))
         if (shapes.length > 0) behind ??= node.id
-        if (!drawing.stays) into.push(...shapes)
+        if (bent) into.push(...drawing.stays ? bent.back(`${node.id}/stays`, shapes) : drawnBy(bent, `${node.id}/scaled/${index}`, shapes))
+        else if (!drawing.stays) into.push(...shapes)
         else if (shapes.length > 0) {
           // It takes back what carries the node, and keeps its place among what the others draw.
           const all = standing(space, node, at.alpha)
@@ -113,6 +134,7 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
       }
       case "Around":
       case "Layer":
+      case "Scale":
       case "Item": return
       default: {
         const unknown: never = drawing
@@ -120,23 +142,38 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
       }
     }
   }
-  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing) => {
+  /** Begin to scale at a node whose list is where it is itself. */
+  const scaling = (node: Live, matrix: Mat3.Mat3, carried: unknown): Bent => {
+    const { put } = node.drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Scale" }> =>
+      drawing._tag === "Scale" && drawing.by.renderer.stage.space === space)!
+    return { matrix, put, back: (key, shapes) => shapes.length > 0 ? [stage.place(key, space.relative(carried, space.identity), shapes)] : [] }
+  }
+  /** The same in the list of a node that cuts what is in it. What has no size there shows nothing, so nothing has to stay. */
+  const cutting = ({ put }: Bent, matrix: Mat3.Mat3): Bent => {
+    const back = sized(matrix) ? Option.getOrUndefined(Mat3.inverse(matrix)) : undefined
+    return { matrix: Mat3.identity, put, back: (key, shapes) => back ? drawnBy({ matrix: back, put }, key, shapes) : [] }
+  }
+  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined) => {
     // A control that the layout left out has no place.
     if (node.freed || node.control?.space === space && node.control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
-    const { moved } = own, layer = layerOf(space, node)
+    const { moved, scale } = own, layer = layerOf(space, node)
     const picture = layer ? open(String(node.id), layer.box && ask<Box>(node, () => layer.box)) : outer
-    const base = picture === outer ? into : picture.nodes, inner = moved ? [] : base, seen = seeing(node, shown)
-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen))
-    const around = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
-    const below: unknown[] = around ? [] : inner
-    for (const child of node.children) visit(child, own, picture, below, seen)
-    if (around?._tag === "Around") inner.push(...around.around(`${node.id}/around`, below))
-    if (moved && inner.length > 0) base.push(stage.place(String(node.id), moved, inner))
+    const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale, own.carried)
+    const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
+    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
+    const cut = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
+    const below: unknown[] = cut ? [] : inner, inside = cut && bent ? cutting(bent, own.frame!.matrix) : bent
+    for (const child of node.children) visit(child, own, picture, below, seen, inside)
+    if (cut?._tag === "Around") {
+      const shapes = cut.around(`${node.id}/around`, below)
+      inner.push(...bent ? drawnBy(bent, `${node.id}/around/scaled`, shapes) : shapes)
+    }
+    if (moved && !around && inner.length > 0) base.push(stage.place(String(node.id), moved, inner))
   }
   const base = open("")
-  visit(root, outside(space), base, base.nodes, whole)
+  visit(root, outside(space), base, base.nodes, whole, undefined)
   const nodes = pictures.flatMap(picture => {
     const { box, camera } = picture
     let { nodes } = picture as { readonly nodes: readonly unknown[] }
@@ -271,6 +308,38 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
 /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
 export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: unknown } }>(service: Context.Service<I, S>) =>
   (box: Bound<Box>) => declaring(service)(by => ({ _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box) }))
+
+/** How large a node is drawn, with all below it. */
+export interface Scaled {
+  readonly scale?: number | Vec2.Vec2
+  readonly pivot?: Vec2.Vec2
+}
+function matrixOf({ scale = 1, pivot: { x, y } = Vec2.zero }: Scaled): Mat3.Mat3 {
+  const { x: across, y: down } = typeof scale === "number" ? { x: scale, y: scale } : scale
+  if (!(Number.isFinite(across) && Number.isFinite(down))) throw new RangeError(`Invalid scale ${JSON.stringify(scale, (_, n) => typeof n === "number" ? String(n) : n)}`)
+  if (!(Number.isFinite(x) && Number.isFinite(y))) throw new RangeError(`Invalid pivot at ${x}, ${y}`)
+  return Mat3.make(across, 0, 0, 0, down, 0, x - x * across, y - y * down, 1)
+}
+/** Scale a node with all below it, with a renderer that can put shapes through a matrix. */
+export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
+  readonly draw: { readonly transform: (key: string, matrix: Mat3.Mat3, shapes: readonly any[]) => unknown }
+}>(service: Context.Service<I, S>) => (props: Props<Scaled>) => declaring(service)(by => {
+  const read = reading(props)
+  let asking = false
+  return {
+    _tag: "Scale", by, put: by.renderer.draw.transform,
+    own() {
+      // It may depend on where its node is, and that is then where the node is without it.
+      if (asking) return undefined
+      const now = read()
+      if (!Effect.isEffect(now)) return matrixOf(now)
+      return Effect.suspend(() => {
+        asking = true
+        return Effect.ensuring(Effect.map(now as Effect.Effect<Scaled>, matrixOf), Effect.sync(() => { asking = false }))
+      })
+    }
+  }
+})
 
 export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
   const declare = declaring(service), draw = drawing(service)

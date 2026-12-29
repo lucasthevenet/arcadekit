@@ -10,7 +10,7 @@ import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
 import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
-import { layerOf, standing } from "./standing.js"
+import { layerOf, standing, viewpoint } from "./standing.js"
 
 /** What every camera offers. */
 export interface Looking<P> {
@@ -106,7 +106,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
       // Before it was drawn it has no size to work with, and nothing it is bound to has to be there.
       if (size[0] === 0) return Effect.void
       return Effect.zipWith(asked(some), areaOf(space, node, size), (look, area) => {
-        const goal = standing(space, node, 1)
+        const goal = viewpoint(space, node, 1)
         was = now
         now = goal === undefined ? undefined : now === undefined ? optics.begin(goal, look, area) : optics.step(now, goal, look, area, tree.dt)
         was = now && (was ?? now)
@@ -116,8 +116,8 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
       if (asking) throw new TypeError("A prop of this camera asks the camera itself, which needs that prop to answer")
       asking = true
       return Effect.ensuring(Effect.zipWith(asked(all), areaOf(space, node, size), (look, area) => {
-        const here = standing(space, node, alpha) ?? space.identity
-        const still = now ?? optics.begin(standing(space, node, 1) ?? here, look, area)
+        const here = viewpoint(space, node, alpha) ?? space.identity
+        const still = now ?? optics.begin(viewpoint(space, node, 1) ?? here, look, area)
         return { look, view: optics.view(was ?? still, still, alpha, here, look, area) }
       }), Effect.sync(() => { asking = false }))
     })

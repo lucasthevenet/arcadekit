@@ -112,6 +112,8 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `camera.snap`, `camera.makeCurrent` | Cut to the node after a teleport, and see the picture through this camera. For a shake, bind `offset` to a value that dies away |
 | `Draw2D.viewport({ x, y, width, height })` | Make this node a picture in a part of the surface, with a camera of its own. For a split screen or a small map |
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
+| `Draw2D.item({ scale, pivot })` | Draw this node with all below it larger, squashed as `{ x: 1.3, y: 0.7 }` or mirrored as `{ x: -1, y: 1 }`, about `pivot`. The game and its bodies never have a scale. Bind a flip without `Node.between`. A control takes `scale` as a prop. |
+| `Draw2D.toLocal(point)` | Where a point of the picture is as this node has to draw it, such as the end of a beam |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
 | `Browser.screen` | The `size` of the surface now, and the `cost` and `gpuCost` of an earlier draw in milliseconds. Feed `quality.sample(Math.max(cost, gpuCost ?? 0))` to `Quality.adaptive` in `Node.frame`. |

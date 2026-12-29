@@ -53,3 +53,8 @@ class Ship extends Node.Service<Ship>()("Ship", {
 }) {}
 // @ts-expect-error a game has no camera, only the page that shows it
 void Session.run(Node.simulation(Ship))
+
+class Squashed extends Node.Service<Squashed>()("Squashed", { make: () => Draw2D.item({ scale: 2 }) }) {}
+void Browser.surface(Squashed, { size: [100, 100] })
+// @ts-expect-error a scale is how a page draws a node, so no game has one and its bodies keep their shape
+void Session.run(Node.simulation(Squashed))

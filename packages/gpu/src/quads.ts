@@ -11,30 +11,35 @@ const picture = 1, disc = 2, adds = 4, boxed = 8, clips = 16
 
 // Everything is premultiplied, so a clear pixel does not darken the one beside it. A plain square and a disc cover a pixel as
 // much as they lie in it. Pictures end at the pixel, so that tiles have no gaps between them.
+// A square can lean over, so it is known by the way from its middle to its right side and to its lower one. `at` counts in
+// those, from -1 to 1. `slope` is how fast it changes from pixel to pixel: across in `xy`, and down in `zw`.
 const code = `struct Screen { size: vec2f, ratio: f32 }
-struct Clip { middle: vec2f, reach: vec2f, turn: vec2f, outer: u32 }
+struct Clip { middle: vec2f, across: vec2f, down: vec2f, outer: u32 }
 @group(0) @binding(0) var<uniform> screen: Screen;
 @group(0) @binding(1) var image: texture_2d<f32>;
 @group(0) @binding(2) var reads: sampler;
 @group(1) @binding(0) var<storage, read> clips: array<Clip>;
 struct Corner {
   @builtin(position) clip: vec4f, @location(0) at: vec2f, @location(1) texel: vec2f, @location(2) tint: vec4f,
-  @location(3) @interpolate(flat) reach: vec2f, @location(4) @interpolate(flat) kind: u32, @location(5) place: vec2f,
-  @location(6) @interpolate(flat) look: vec4f
+  @location(3) @interpolate(flat) slope: vec4f, @location(4) @interpolate(flat) kind: u32, @location(5) place: vec2f,
+  @location(6) @interpolate(flat) look: vec4f, @location(7) @interpolate(flat) half: vec2f
 }
 @vertex fn corner(
-  @builtin(vertex_index) i: u32, @location(0) middle: vec2f, @location(1) reach: vec2f, @location(2) turn: vec2f,
-  @location(3) region: vec4f, @location(4) tint: vec4f, @location(5) kind: u32
+  @builtin(vertex_index) i: u32, @location(0) middle: vec2f, @location(1) across: vec2f, @location(2) down: vec2f,
+  @location(3) region: vec4f, @location(4) tint: vec4f, @location(5) kind: u32, @location(6) stretch: f32
 ) -> Corner {
   let side = vec2f(f32(i & 1u), f32(i >> 1u)) * 2. - 1.;
-  let at = side * (reach + select(.5 / screen.ratio, 0., (kind & ${picture}u) != 0u));
-  let place = middle + vec2f(at.x * turn.x - at.y * turn.y, at.x * turn.y + at.y * turn.x);
+  let slope = vec4f(down.y, -down.x, -across.y, across.x) / (across.x * down.y - across.y * down.x) / screen.ratio;
+  let at = side * (1. + select(.5, 0., (kind & ${picture}u) != 0u) / reaches(slope));
+  let place = middle + at.x * across + at.y * down;
   let p = place / screen.size * 2. - 1.;
   return Corner(
-    vec4f(p.x, -p.y, 0., 1.), at * screen.ratio, region.xy + (side * .5 + .5) * region.zw, vec4f(tint.rgb * tint.a, tint.a),
-    reach * screen.ratio, kind, place, region
+    vec4f(p.x, -p.y, 0., 1.), at, region.xy + (side * .5 + .5) * region.zw, vec4f(tint.rgb * tint.a, tint.a),
+    slope, kind, place, region, vec2f(length(across) / stretch, length(down))
   );
 }
+// How many pixels the sides are away from the middle, straight on.
+fn reaches(slope: vec4f) -> vec2f { return 1. / vec2f(length(slope.xy), length(slope.zw)); }
 // How much of a pixel lies in a box. \`at\` is from the middle of it, and all of it is in pixels.
 fn covers(at: vec2f, reach: vec2f) -> f32 {
   let covered = max(min(at + .5, reach) - max(at - .5, -reach), vec2f(0.));
@@ -45,25 +50,36 @@ fn covers(at: vec2f, reach: vec2f) -> f32 {
   if ((v.kind & ${picture}u) != 0u) {
     color *= textureSampleLevel(image, reads, v.texel / vec2f(textureDimensions(image)), 0.);
   } else if ((v.kind & ${disc}u) != 0u) {
-    let r = v.reach.x;
-    color *= saturate(.5 + r - length(v.at)) * min(1., 4. * r * r);
+    let away = length(v.at);
+    let out = v.at / max(away, 1e-6);
+    let near = length(out.x * v.slope.xy + out.y * v.slope.zw);
+    let thin = min(vec2f(1.), 2. * reaches(v.slope));
+    // In the middle there is no way out, and it is as far from the edge as it gets.
+    color *= select(1., saturate(.5 + (1. - away) / near), away > 1e-6) * thin.x * thin.y;
   } else if ((v.kind & ${boxed}u) != 0u) {
     // It has no picture, so what would be the part of that is how round it is, how wide its line, and the color of that.
-    let round = v.look.x * screen.ratio;
-    let away = abs(v.at) - v.reach + round;
-    let deep = round - length(max(away, vec2f(0.))) - min(max(away.x, away.y), 0.);
-    let all = select(covers(v.at, v.reach), saturate(.5 + deep), round > 0.);
-    let fill = min(all, select(1., saturate(.5 + deep - v.look.y * screen.ratio), v.look.y > 0.));
+    // All of that is measured as if the box had not been made wider than high, and then in pixels on the way out.
+    let round = v.look.x;
+    let away = abs(v.at) * v.half - v.half + round;
+    let bend = length(max(away, vec2f(0.)));
+    let deep = round - bend - min(max(away.x, away.y), 0.);
+    let way = select(select(vec2f(0., 1.), vec2f(1., 0.), away.x > away.y), away / max(bend, 1e-6), min(away.x, away.y) > 0.);
+    let out = way * sign(v.at) * v.half;
+    let near = max(length(out.x * v.slope.xy + out.y * v.slope.zw), 1e-6);
+    let reach = reaches(v.slope);
+    let all = select(covers(v.at * reach, reach), saturate(.5 + deep / near), round > 0.);
+    let fill = min(all, select(1., saturate(.5 + (deep - v.look.y) / near), v.look.y > 0.));
     let line = vec3f((vec3u(u32(v.look.z)) >> vec3u(16u, 8u, 0u)) & vec3u(255u)) / 255.;
     color = color * fill + vec4f(line * v.look.w, v.look.w) * (all - fill);
   } else {
-    color *= covers(v.at, v.reach);
+    let reach = reaches(v.slope);
+    color *= covers(v.at * reach, reach);
   }
   for (var i = v.kind / ${clips}u; i != 0u;) {
     let clip = clips[i];
     let away = v.place - clip.middle;
-    let at = vec2f(dot(away, clip.turn), clip.turn.x * away.y - clip.turn.y * away.x);
-    color *= covers(at * screen.ratio, clip.reach * screen.ratio);
+    let reach = reaches(vec4f(clip.across, clip.down)) * screen.ratio;
+    color *= covers(vec2f(dot(away, clip.across), dot(away, clip.down)) * reach, reach);
     i = clip.outer;
   }
   return select(color, vec4f(color.rgb, 0.), (v.kind & ${adds}u) != 0u);
@@ -72,10 +88,10 @@ fn covers(at: vec2f, reach: vec2f) -> f32 {
 /** How many numbers the row of a clip has. */
 const trim = 8
 /** One row for each square, as `corner` reads it. */
-const wide = 12
+const wide = 13
 const rows: GPUVertexBufferLayout = {
   arrayStride: wide * 4, stepMode: "instance",
-  attributes: ([[0, "float32x2"], [2, "float32x2"], [4, "float32x2"], [6, "float32x4"], [10, "unorm8x4"], [11, "uint32"]] as const)
+  attributes: ([[0, "float32x2"], [2, "float32x2"], [4, "float32x2"], [6, "float32x4"], [10, "unorm8x4"], [11, "uint32"], [12, "float32"]] as const)
     .map(([at, format], shaderLocation) => ({ shaderLocation, offset: at * 4, format }))
 }
 
@@ -264,9 +280,10 @@ export class Plane {
     for (const shape of shapes) {
       switch (shape._tag) {
         case "Group": {
-          const { at: own } = shape, c = Math.cos(at.angle) * at.scale, s = Math.sin(at.angle) * at.scale
-          const inner = { x: at.x + c * own.x - s * own.y, y: at.y + s * own.x + c * own.y, angle: at.angle + own.angle, scale: at.scale * own.scale }
-          this.visit(shape.shapes, inner, opacity * shape.opacity, shape.clip ? this.cut(shape.clip, inner, clip) : clip)
+          const { at: own } = shape, [x, y] = to(at, own.x, own.y)
+          const inner = { x: at.x + x, y: at.y + y, across: to(at, ...own.across), down: to(at, ...own.down) }
+          const cut = shape.clip ? this.cut(shape.clip, inner, clip) : clip
+          if (cut !== undefined) this.visit(shape.shapes, inner, opacity * shape.opacity, cut)
           break
         }
         case "Rect": {
@@ -275,10 +292,10 @@ export class Plane {
             this.push(undefined, clip, at, x, y, width, height, rgb, alpha * opacity)
             break
           }
-          const line = this.ink(stroke?.color ?? 0), half = Math.min(Math.abs(width), Math.abs(height)) / 2
+          const high = Math.hypot(...at.down), line = this.ink(stroke?.color ?? 0), half = Math.min(Math.abs(width), Math.abs(height)) / 2
           // Its line may be seen where the fill is not.
           this.push(undefined, boxed | clip, at, x, y, width, height, rgb, alpha * opacity, 0, [
-            at.scale * Math.min(half, Math.max(0, radius)), at.scale * Math.min(half, Math.max(0, stroke?.width ?? 0)), line.rgb, line.alpha * opacity
+            high * Math.min(half, Math.max(0, radius)), high * Math.min(half, Math.max(0, stroke?.width ?? 0)), line.rgb, line.alpha * opacity
           ])
           break
         }
@@ -288,7 +305,7 @@ export class Plane {
           break
         }
         case "Text": {
-          const { x, y } = shape.props, sheet = this.written(shape.props, at.scale), { box } = sheet.print
+          const { x, y } = shape.props, sheet = this.written(shape.props, Math.max(Math.hypot(...at.across), Math.hypot(...at.down))), { box } = sheet.print
           if (box) this.push(sheet, picture | clip, at, x + box.x, y + box.y, box.width, box.height, white, opacity)
           break
         }
@@ -315,16 +332,18 @@ export class Plane {
     }
   }
 
-  /** Take a clip in another one. Gives its number, where the bits of a kind leave room for it. */
-  private cut({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, { x: left, y: top, angle, scale }: Placed, outer: number) {
+  /** Take a clip in another one. Gives its number, where the bits of a kind leave room for it, or nothing when it shows nothing. */
+  private cut({ x, y, width, height }: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, at: Placed, outer: number) {
+    const [middle, center] = to(at, x + width / 2, y + height / 2), across = to(at, width / 2, 0), down = to(at, 0, height / 2), area = areaOf(across, down)
+    if (!(Math.abs(area) > least)) return undefined
     const { clips: rows } = this.next, number = rows.count, i = rows.add(), { floats, words } = rows
-    const turn = Math.cos(angle), rise = Math.sin(angle), middle = scale * (x + width / 2), center = scale * (y + height / 2)
-    floats[i] = left + turn * middle - rise * center
-    floats[i + 1] = top + rise * middle + turn * center
-    floats[i + 2] = scale * Math.abs(width) / 2
-    floats[i + 3] = scale * Math.abs(height) / 2
-    floats[i + 4] = turn
-    floats[i + 5] = rise
+    floats[i] = at.x + middle
+    floats[i + 1] = at.y + center
+    // The way back, as the shader needs it.
+    floats[i + 2] = down[1] / area
+    floats[i + 3] = -down[0] / area
+    floats[i + 4] = -across[1] / area
+    floats[i + 5] = across[0] / area
     words[i + 6] = outer / clips
     words[i + 7] = 0
     return number * clips
@@ -332,20 +351,23 @@ export class Plane {
 
   /** A width below zero reaches to the left, and does not mirror a picture. */
   private push(
-    sheet: Sheet | undefined, kind: number, { x: left, y: top, angle, scale }: Placed, x: number, y: number, width: number, height: number,
+    sheet: Sheet | undefined, kind: number, at: Placed, x: number, y: number, width: number, height: number,
     rgb: number, alpha: number, rotation = 0, region?: readonly [number, number, number, number]
   ) {
-    if (!((alpha > 0 || kind & boxed) && width && height)) return
+    if (!(alpha > 0 || kind & boxed)) return
+    // A batch comes here for each of its rows, so nothing is made on the way.
+    const { across: [a, b], down: [d, e] } = at, half = Math.abs(width) / 2, high = Math.abs(height) / 2
+    if (!(Math.abs(a * e - b * d) * half * high > least)) return
+    const c = rotation ? Math.cos(rotation) : 1, s = rotation ? Math.sin(rotation) : 0, middle = x + width / 2, center = y + height / 2
     const { runs, squares } = this.next, i = squares.add(), { floats, words } = squares, run = runs.at(-1)
     if (!run || sheet && run.group && run.group !== sheet.group) runs.push({ group: sheet?.group, first: squares.count - 1 })
     else if (sheet) run.group = sheet.group
-    const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale, middle = x + width / 2, center = y + height / 2
-    floats[i] = left + c * middle - s * center
-    floats[i + 1] = top + s * middle + c * center
-    floats[i + 2] = Math.abs(scale * width) / 2
-    floats[i + 3] = Math.abs(scale * height) / 2
-    floats[i + 4] = Math.cos(angle + rotation)
-    floats[i + 5] = Math.sin(angle + rotation)
+    floats[i] = at.x + a * middle + d * center
+    floats[i + 1] = at.y + b * middle + e * center
+    floats[i + 2] = half * (a * c + d * s)
+    floats[i + 3] = half * (b * c + e * s)
+    floats[i + 4] = high * (d * c - a * s)
+    floats[i + 5] = high * (e * c - b * s)
     const texture = sheet?.print.texture
     floats[i + 6] = region?.[0] ?? 0
     floats[i + 7] = region?.[1] ?? 0
@@ -353,6 +375,8 @@ export class Plane {
     floats[i + 9] = region?.[3] ?? texture?.height ?? 0
     words[i + 10] = rgb >>> 16 & 255 | rgb & 0xff00 | (rgb & 255) << 16 | Math.round(Math.min(1, alpha) * 255) << 24
     words[i + 11] = kind
+    // How much wider than high it is made. Its corners and its line go with that.
+    floats[i + 12] = Math.hypot(a, b) / Math.hypot(d, e)
   }
 
   private ink(fill: number | string) { return typeof fill === "string" ? this.tools.ink(fill) : { rgb: fill, alpha: 1 } }
@@ -417,6 +441,12 @@ export class Plane {
   }
 }
 const white = 0xffffff
+/** What covers less than this cannot be seen, and the card cannot divide by it. */
+const least = 1e-12
+const areaOf = (across: readonly [number, number], down: readonly [number, number]) => across[0] * down[1] - across[1] * down[0]
+/** Where so much across and down leads from the origin of something. */
+const to = ({ across, down }: Placed, x: number, y: number): readonly [x: number, y: number] =>
+  [across[0] * x + down[0] * y, across[1] * x + down[1] * y]
 
 function same(a: Drawn, b: Drawn) {
   if (!a.squares.same(b.squares) || !a.clips.same(b.clips) || a.runs.length !== b.runs.length) return false

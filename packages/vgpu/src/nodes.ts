@@ -1,18 +1,25 @@
 import type * as V from "vgpu"
 import type { Asset } from "arcadekit/assets"
 import type { Pictures } from "arcadekit/browser"
+import { Mat3 } from "arcadekit/math"
 import type { Use } from "./resources.js"
 
 type Color = Pictures.Color
 type Image = Pictures.Image
 type Text = Pictures.Text
 
-/** Where something is on the surface, turned by `angle` radians and drawn `scale` times as large. */
-export interface Placed {
+interface Turned {
   readonly x: number
   readonly y: number
+  /** Which way its x axis points, in radians. */
   readonly angle: number
+  /** How long one unit of its x axis is there. */
   readonly scale: number
+}
+/** Where something is on the surface. Without a `scale` in `Draw2D.item` the four numbers say all of it. */
+export interface Placed extends Turned {
+  /** What takes each of its points to the surface, also when it leans over, is mirrored or is wider than high. */
+  readonly matrix: Mat3.Mat3
 }
 
 interface Position {
@@ -73,12 +80,24 @@ export interface FrameContext {
 }
 
 /** At the corner of the surface, as large as it is. */
-export const origin: Placed = { x: 0, y: 0, angle: 0, scale: 1 }
-export const group = (key: string, at: Partial<Placed>, children: readonly Node[], look: Pick<Group, "opacity" | "clip"> = {}): Node =>
-  ({ _tag: "Group", key, at: { ...origin, ...at }, children, ...look })
+export const origin: Placed = { x: 0, y: 0, angle: 0, scale: 1, matrix: Mat3.identity }
+/** Where something is that is in a group. Every group comes here for each frame, so it is written out. */
+export function within({ matrix: [a, b, , c, d, , left, top] }: Placed, { at, matrix }: Group): Placed {
+  const cos = Math.cos(at.angle) * at.scale, sin = Math.sin(at.angle) * at.scale
+  const [e, f, , g, h, , u, v] = matrix ?? [cos, sin, 0, -sin, cos, 0, at.x, at.y, 1]
+  const across = a * e + c * f, rise = b * e + d * f, x = left + a * u + c * v, y = top + b * u + d * v
+  return {
+    x, y, angle: Math.atan2(rise, across), scale: Math.sqrt(across * across + rise * rise),
+    matrix: [across, rise, 0, a * g + c * h, b * g + d * h, 0, x, y, 1]
+  }
+}
+export const group = (key: string, at: Partial<Turned>, children: readonly Node[], look: Pick<Group, "opacity" | "clip" | "matrix"> = {}): Node =>
+  ({ _tag: "Group", key, at: { x: 0, y: 0, angle: 0, scale: 1, ...at }, children, ...look })
 /** Shapes that go together. */
 interface Group {
-  readonly at: Placed
+  readonly at: Turned
+  /** Where it is instead, when that cannot say it. */
+  readonly matrix?: Mat3.Mat3
   readonly children: readonly Node[]
   /** Lets through what is behind each of them. A shader of the game does as it likes. */
   readonly opacity?: number
