@@ -82,28 +82,19 @@ index d69a2e8..90d38ee 100644
  
  export const picture = (options: Omit<PictureNode, "given"> & { readonly given: object }): PictureNode =>
 diff --git a/packages/gpu/src/device.ts b/packages/gpu/src/device.ts
-index 2db17c0..bd51db1 100644
+index 2db17c0..06ff36e 100644
 --- a/packages/gpu/src/device.ts
 +++ b/packages/gpu/src/device.ts
-@@ -93,8 +93,16 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
-   multiply: { color: { srcFactor: "dst", dstFactor: "zero" }, alpha: shines }
+@@ -94,7 +94,7 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
  }
  
-+/**
-+ * What one step of `above` is, so that it wins over all that keeps two things at the same place from the same depth.
-+ * `depthBias` is for corners that are rounded, and so grows with how far away something is. `depthBiasSlopeScale` is how much
-+ * the depth changes from one pixel to the next. It is for corners that the card moves a part of a pixel, to where it can
-+ * draw them, which matters most for what is seen from the side.
-+ */
-+const step = { depthBias: 256, depthBiasSlopeScale: 1 }
-+
  function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
 -  const { thing: { shape, sides, blend } } = drawing, { depth, samples } = paperOf(paper)
 +  const { thing: { shape, sides, blend, above } } = drawing, { depth, samples } = paperOf(paper)
    const colors: GPUColorTargetState[] = paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
    if (paper.motion) colors.push({ format: motions, ...blend && (blend === "over" ? { blend: premultiplied } : { writeMask: 0 }) })
    return draw(device, drawing, (vertex, fragment) => ({
-@@ -103,7 +111,11 @@ function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper
+@@ -103,7 +103,13 @@ function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper
        fragment: { module: fragment, entryPoint: "main_", targets: colors }
      },
      primitive: { cullMode: sides === "both" ? "none" : "back" },
@@ -111,24 +102,27 @@ index 2db17c0..bd51db1 100644
 +    depthStencil: {
 +      format: depth!, depthCompare: blend ? "greater-equal" : "greater", depthWriteEnabled: !blend,
 +      // A map of shadows has the true places, or a mark would throw a shadow on the ground that it lies on.
-+      ...paper.colors && { depthBias: above * step.depthBias, depthBiasSlopeScale: above * step.depthBiasSlopeScale }
++      // A step is as much as the depth changes from one pixel to the next, because the card moves corners by a part of a pixel to
++      // where it can draw them. `lifts` in `eyes.ts` is the rest of it.
++      ...paper.colors && { depthBiasSlopeScale: above }
 +    },
      multisample: { count: samples }
    }))
  }
 diff --git a/packages/gpu/src/eyes.ts b/packages/gpu/src/eyes.ts
-index 00198ac..0548d9c 100644
+index 00198ac..b0489ea 100644
 --- a/packages/gpu/src/eyes.ts
 +++ b/packages/gpu/src/eyes.ts
-@@ -27,12 +27,17 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
+@@ -27,12 +27,23 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
    }
    const right = steps(x, width), up = steps(y, height), along = steps(z, width)
    return [
 -    x[0] * near, y[0] * near, -z[0] * far, 0, x[1] * near, y[1] * near, -z[1] * far, 0, x[2] * near, y[2] * near, -z[2] * far, 0,
 -    -right * near, -up * near, along * far + 0.5, 1,
+-    ...([0, 1, 2] as const).map(i => x[i] * right + y[i] * up + z[i] * (along + 2 * reach)), 0, ...z, 1
 +    x[0] * near, y[0] * near, z[0] * far, 0, x[1] * near, y[1] * near, z[1] * far, 0, x[2] * near, y[2] * near, z[2] * far, 0,
 +    -right * near, -up * near, 0.5 - along * far, 1,
-     ...([0, 1, 2] as const).map(i => x[i] * right + y[i] * up + z[i] * (along + 2 * reach)), 0, ...z, 1
++    ...([0, 1, 2] as const).map(i => x[i] * right + y[i] * up + z[i] * (along + 2 * reach)), lifts.orthographic, ...z, 1
    ]
  }
  
@@ -137,19 +131,26 @@ index 00198ac..0548d9c 100644
 + * now and a camera later. A float is finest near 0, and there lies all that is far away.
 + */
 +const reversed = Mat4.make(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1)
++/**
++ * How much nearer one step of `above` is, on top of what `device.ts` does for things that are seen from the side. It wins over
++ * places that are rounded. With perspective it is a share of how far away something is, and without a share of how far an eye
++ * sees. `depthBias` cannot do it: a card may take it from where the near plane cuts a triangle, and there it is far too large.
++ */
++const lifts = { perspective: 2 ** -14, orthographic: 2 ** -20 }
  const vector = (v: Three) => Vec3.make(...three(v))
  /** Up, or what a camera that tips over to look straight down or up comes to have there. */
  const upright = (at: Vec3.Vec3, to: Vec3.Vec3) => at.x !== to.x || at.z !== to.z ? Vec3.unitY : Vec3.make(0, 0, at.y > to.y ? -1 : 1)
-@@ -40,7 +45,7 @@ function cameraNumbers({ eye, target, up, near, far, projection }: Camera, [widt
+@@ -40,7 +51,8 @@ function cameraNumbers({ eye, target, up, near, far, projection }: Camera, [widt
    const at = vector(eye), to = vector(target), aspect = width / height
    const lens = projection.kind === "perspective"
      ? Mat4.perspective(projection.fov, aspect, near, far) : Mat4.orthographic(projection.height, aspect, near, far)
 -  return [...Mat4.multiply(lens, Mat4.lookAt(at, to, up ? vector(up) : upright(at, to))), at.x, at.y, at.z]
-+  return [...Mat4.multiply(Mat4.multiply(reversed, lens), Mat4.lookAt(at, to, up ? vector(up) : upright(at, to))), at.x, at.y, at.z]
++  const lift = projection.kind === "perspective" ? lifts.perspective * near * far / (far - near) : lifts.orthographic
++  return [...Mat4.multiply(Mat4.multiply(reversed, lens), Mat4.lookAt(at, to, up ? vector(up) : upright(at, to))), at.x, at.y, at.z, lift]
  }
  
  /** An eye that is not there looks at a place where nothing is. */
-@@ -57,11 +62,11 @@ function numbersOf(look: Look | null, size: Size) {
+@@ -57,11 +69,11 @@ function numbersOf(look: Look | null, size: Size) {
    return numbers
  }
  
@@ -163,7 +164,7 @@ index 00198ac..0548d9c 100644
    return new Float32Array([...sides.map(([from, sign]) => w.map((n, i) => n + sign * from[i]!)), z].flatMap(plane => {
      const long = Math.hypot(plane[0]!, plane[1]!, plane[2]!) || 1
      return plane.map(n => n / long)
-@@ -87,7 +92,7 @@ function backOf(now: Float32Array, was: Float32Array) {
+@@ -87,7 +99,7 @@ function backOf(now: Float32Array, was: Float32Array) {
    // Whatever stands still has to have moved by exactly 0.
    const sky = differs(now, was, 16) ? Mat4.multiply(Mat4.multiply(clipOf(was), around), way) : Mat4.identity
    // All that is equally far away has the same depth, so two columns become one.
@@ -194,6 +195,36 @@ index 1b33d05..5c99492 100644
      }
    })
    return {
+diff --git a/packages/gpu/src/plan.ts b/packages/gpu/src/plan.ts
+index bec4f7e..2e43d55 100644
+--- a/packages/gpu/src/plan.ts
++++ b/packages/gpu/src/plan.ts
+@@ -68,7 +68,7 @@ fn place_(p: vec3f) -> vec3f { return turn_(p${size ? ` * row_.${size.member}` :
+ 
+ /** The shader of one thing in one eye. Unless it is `colored`, it is for a map of shadows. */
+ function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boolean, what: string): ThingDrawing {
+-  const { each, shape: { corners }, blend, sides } = thing
++  const { each, shape: { corners }, above, blend, sides } = thing
+   // What only shines or darkens leaves the motion of what is behind it alone.
+   const traced = motion && (!blend || blend === "over")
+   const binds = new Binds(), vertex = new Program(binds, "vertex", traced), fragment = new Program(binds, "fragment")
+@@ -138,11 +138,13 @@ ${between}`
+   carry_ = Carry_();
+   `
+   const place = traced ? "now" : clip, shifts = colored && isShifting(eye)
+-  // Only what is painted is shifted. All that is worked out from a place stays exact.
+-  const shifted = shifts ? `shift_(${place})` : place
++  // Only what is painted is nearer or shifted. All that is worked out from a place stays exact.
++  const near = colored && above ? `lift_(${place})` : place, shifted = shifts ? `shift_(${near})` : near
++  const lift = colored && above
++    ? [`fn lift_(at: vec4f) -> vec4f { return at + vec4f(0., 0., ${above}. * ${lookIn(vertex, eye)}.at.w, 0.); }`] : []
+   const shift = shifts
+     ? [`fn shift_(at: vec4f) -> vec4f { return vec4f(at.xy + ${shiftIn(vertex, eye)} * vec2f(2., -2.) * at.w, at.zw); }`] : []
+-  const vertexText = vertex.finish(shared, vertexRow!, placing.text, ...shift, `fn corner_() -> vec3f { ${corner} }
++  const vertexText = vertex.finish(shared, vertexRow!, placing.text, ...lift, ...shift, `fn corner_() -> vec3f { ${corner} }
+ @vertex fn main_(${list(comesIn)}, @builtin(instance_index) copy: u32) -> Between_ {
+   ${traced ? before : ""}${starts}
+   ${traced ? "" : "let "}at = corner_();${traced ? `\n  let now = ${clip};` : ""}
 diff --git a/packages/gpu/src/sorted.ts b/packages/gpu/src/sorted.ts
 index 3896093..821c16b 100644
 --- a/packages/gpu/src/sorted.ts
