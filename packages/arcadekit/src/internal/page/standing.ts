@@ -1,17 +1,80 @@
 /** Where a node of a page is drawn: what carries it, and where the game node is that it follows. */
+import * as Option from "effect/Option"
+import * as Mat3 from "../../math/Mat3.js"
+import * as Vec2 from "../../math/Vec2.js"
+import type * as Node2D from "../../Node2D.js"
 import type { Drawing, Live, Space } from "../node/tree.js"
 import { type Followed, followedBy, followedOf } from "./follow.js"
 
-/** What a node hands to the ones below it. */
-export interface Standing<P> {
-  /** Where it is in its picture. */
+/** How a node gets into its picture when something scales it, which only happens in the plane. */
+export interface Frame {
+  /** What each of its points goes through. It says all, and the pose only where the node is and which way it points. */
+  readonly matrix: Mat3.Mat3
+  /** How far it is turned without what a scale does to that. A side that is mirrored turns the other way. */
+  readonly turn: number
+}
+/** Where something is in a picture. */
+export interface Spot<P> {
+  /** Where its origin is, and which way its x axis points there. */
   readonly here: P
+  /** Without this nothing scales it, and `here` says all. */
+  readonly frame: Frame | undefined
+}
+
+/** How much of a surface something covers for one unit of it. Below zero it is mirrored. */
+export const areaOf = (m: Mat3.Mat3) => m[0] * m[4] - m[1] * m[3]
+const matrixOf = (pose: unknown) => {
+  const { x, y, angle } = pose as Node2D.Pose
+  return Mat3.compose(Vec2.make(x, y), angle)
+}
+function framed<P>(matrix: Mat3.Mat3, turn: number): Spot<P> {
+  // An axis without any length points where it did before. The rounding of a turn can leave a trace of one.
+  const angle = Math.hypot(matrix[0], matrix[1]) < 1e-12 ? turn : Math.atan2(matrix[1], matrix[0])
+  return { here: { x: matrix[6], y: matrix[7], angle } satisfies Node2D.Pose as P, frame: { matrix, turn } }
+}
+/** Where something is that is seen from a spot. */
+export function through<P>(space: Space<P>, { here, frame }: Spot<P>, own: P): Spot<P> {
+  if (!frame) return { here: space.compose(here, own), frame }
+  const { angle } = own as Node2D.Pose
+  return framed(Mat3.multiply(frame.matrix, matrixOf(own)), frame.turn + (areaOf(frame.matrix) < 0 ? -angle : angle))
+}
+const turned = <P>(pose: P, by: number): P => ({ ...pose, angle: (pose as Node2D.Pose).angle + by })
+/**
+ * Where something leaves a spot from, and turned so that what goes `toward` an angle there goes the way that this is drawn.
+ * One turn cannot say that for every angle, because a mirror takes right to left and up to up.
+ */
+export function leaving<P>(space: Space<P>, spot: Spot<P>, own: P, toward: number): P {
+  return spot.frame ? turned(through(space, spot, turned(own, toward)).here, -toward) : space.compose(spot.here, own)
+}
+/** A matrix in the plane that goes on from a pose. */
+export const bend = (matrix: Mat3.Mat3, moved: unknown, scale: Mat3.Mat3 | undefined): Mat3.Mat3 => {
+  const all = moved ? Mat3.multiply(matrix, matrixOf(moved)) : matrix
+  return scale ? Mat3.multiply(all, scale) : all
+}
+
+/** What scales a node itself, in the order in which it was said. */
+function scaleOf(space: Space<any>, node: Live): Mat3.Mat3 | undefined {
+  let all: Mat3.Mat3 | undefined
+  for (const drawing of node.drawings) {
+    if (drawing._tag !== "Scale" || drawing.by.renderer.stage.space !== space) continue
+    const own = drawing.own(node)
+    if (own) all = all ? Mat3.multiply(all, own) : own
+  }
+  return all
+}
+
+/** What a node hands to the ones below it. */
+export interface Standing<P> extends Spot<P> {
+  /** Where it is before its own scale. */
+  readonly carried: Spot<P>
+  /** Its own scale, which comes after `moved`. */
+  readonly scale: Mat3.Mat3 | undefined
   /** Where it is from what carries it. Without this it is at the same place. */
   readonly moved: P | undefined
   /** Where the game node followed last is in its game. */
   readonly stands: P
   /** Where the origin of that game is in the picture, as far as nothing on the page moves what follows it. */
-  readonly origin: P
+  readonly origin: Spot<P>
   readonly followed: Followed | undefined
   /** Whether the nearest control above it says where controls go. What such a one holds does not go with a game node. */
   readonly arranged: boolean
@@ -22,19 +85,22 @@ export const layerOf = (space: Space<any>, node: Live) => node.drawings.find((dr
   drawing._tag === "Layer" && drawing.by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
-  ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined, arranged: false })
+  ({
+    here: identity, frame: undefined, carried: { here: identity, frame: undefined }, scale: undefined, moved: undefined, stands: identity,
+    origin: { here: identity, frame: undefined }, followed: undefined, arranged: false
+  })
 
 /** What following a game node changes for a node, whatever place it has itself. */
-function step<P>(space: Space<P>, own: Followed | undefined, { here, stands, origin, followed, arranged }: Standing<P>, alpha: number) {
+function step<P>(space: Space<P>, own: Followed | undefined, { here, frame, stands, origin, followed, arranged }: Standing<P>, alpha: number) {
   if (!own) return { stands, origin, moved: undefined }
   const pose = own.pose(space, alpha), inside = followed?.match === own.match
   return {
-    stands: pose, origin: inside ? origin : here, moved: arranged ? undefined : inside ? space.relative(stands, pose) : pose
+    stands: pose, origin: inside ? origin : { here, frame }, moved: arranged ? undefined : inside ? space.relative(stands, pose) : pose
   }
 }
 /** Where the origin of the game is in the picture of a node. A layer is a picture of its own. */
-const originOf = <P>(space: Space<P>, node: Live, { stands, origin }: Pick<Standing<P>, "stands" | "origin">) =>
-  layerOf(space, node) ? space.relative(stands, space.identity) : origin
+const originOf = <P>(space: Space<P>, node: Live, { stands, origin }: Pick<Standing<P>, "stands" | "origin">): Spot<P> =>
+  layerOf(space, node) ? { here: space.relative(stands, space.identity), frame: undefined } : origin
 
 /** Take the step from what is around a node to that node. The `first` one that is looked at may follow with one above it. */
 export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha: number, first: boolean): Standing<P> | undefined {
@@ -48,11 +114,13 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     moved = moved ? space.compose(moved, placed) : placed
   }
   const layer = layerOf(space, node) !== undefined, control = node.control?.space === space ? node.control : undefined
-  // Nothing carries a picture of its own, so its node is at the origin of it.
-  const above = layer ? space.identity : around.here, arranged = control?.arranges ?? (!layer && around.arranged)
+  // Nothing carries a picture of its own or scales it, so its node is at the origin of it.
+  const above: Spot<P> = layer ? { here: space.identity, frame: undefined } : around, arranged = control?.arranges ?? (!layer && around.arranged)
   if (layer) moved = undefined
   if (control?.at !== undefined) moved = moved ? space.compose(moved, control.at) : control.at as P
-  return { here: moved ? space.compose(above, moved) : above, moved, stands, origin, followed, arranged }
+  const carried = moved ? through(space, above, moved) : above, scale = node.place?.asking ? undefined : scaleOf(space, node), { here, frame } = carried
+  const spot = scale ? framed<P>(Mat3.multiply(frame?.matrix ?? matrixOf(here), scale), frame?.turn ?? (here as Node2D.Pose).angle) : { here, frame }
+  return { ...spot, carried, scale, moved, stands, origin, followed, arranged }
 }
 
 /** What is around a node in one space, whatever places the nodes above it have in another one. */
@@ -62,16 +130,31 @@ export function around<P>(space: Space<P>, { parent }: Live, alpha: number): Sta
   return above && stand(space, parent, above, alpha, false)
 }
 
-/** Where a node is in its picture, with everything that carries it, or nothing while it is nowhere. */
-export function standing<P>(space: Space<P>, node: Live, alpha: number): P | undefined {
+/** Where a node is in its picture, with everything that carries and scales it, or nothing while it is nowhere. */
+export function spotted<P>(space: Space<P>, node: Live, alpha: number): Standing<P> | undefined {
   const above = around(space, node, alpha)
-  return above && stand(space, node, above, alpha, false)?.here
+  return above && stand(space, node, above, alpha, false)
+}
+/** The same as a pose. */
+export const standing = <P>(space: Space<P>, node: Live, alpha: number): P | undefined => spotted(space, node, alpha)?.here
+
+/** Where a node looks from. A scale moves that, and does not turn it over. */
+export function viewpoint<P>(space: Space<P>, node: Live, alpha: number): P | undefined {
+  const spot = spotted(space, node, alpha)
+  return spot?.frame ? { ...spot.here, angle: spot.frame.turn } : spot?.here
 }
 
 /** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
-export function poseOn<P>(space: Space<P>, node: Live): P {
-  const here = standing(space, node, node.tree.alpha)
-  return here ?? (node.parent ? poseOn(space, node.parent) : space.identity)
+export function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
+  const spot = spotted(space, node, node.tree.alpha)
+  return spot ?? (node.parent ? spotOn(space, node.parent) : { here: space.identity, frame: undefined })
+}
+
+/** A point as it is seen from a spot. Nothing, while that has no size. */
+export function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
+  if (frame) return Option.getOrUndefined(Option.map(Mat3.inverse(frame.matrix), back => Mat3.transformPoint(back, point)))
+  const { x, y } = space.relative(here, { x: point.x, y: point.y, angle: 0 })
+  return Vec2.make(x, y)
 }
 
 /**
@@ -87,5 +170,5 @@ export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undef
   const pose = followed.other(space, tree.alpha, id), above = pose && around(space, asker, tree.alpha)
   if (!above) return undefined
   // The place of the asker is not read, because it can be what asks.
-  return space.compose(originOf(space, asker, step(space, followedOf(asker), above, tree.alpha)), pose)
+  return through(space, originOf(space, asker, step(space, followedOf(asker), above, tree.alpha)), pose).here
 }

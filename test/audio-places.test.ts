@@ -63,6 +63,23 @@ describe("the way to the ears", () => {
     }))
   })
 
+  it("begins where a node that is scaled is drawn, and a mirrored one has its places on the other side", () => {
+    let scale: Draw2D.Item["scale"] & object = { x: -1, y: 1 }
+    return listen(Effect.gen(function*() {
+      yield* Audio.ears2D
+      yield* Node.box("Fighter", Draw2D.item({ scale: Effect.sync(() => scale) }), Effect.gen(function*() {
+        yield* Node.box("Horn", Node2D.place({ x: 50, y: 0 }), hum(Audio.point2D({ near: 100 })))
+        yield* hum(Audio.point2D({ near: 100, at: { x: 200, y: 0 } }), "bell")
+      }))
+    }), ({ tick }) => Effect.gen(function*() {
+      expect((yield* tick()).get("hum")).toMatchObject(is(1, -0.5))
+      expect((yield* tick()).get("bell")).toMatchObject(is(0.5, -1))
+      scale = { x: 2, y: 1 }
+      expect((yield* tick()).get("hum")).toMatchObject(is(1, 1))
+      expect((yield* tick()).get("bell")).toMatchObject(is(0.25, 1))
+    }))
+  })
+
   it("ends at `far`, where a sound has no voice and goes on without one", () => {
     const at = box<Node2D.At | undefined>({ x: 0, y: 0 })
     return listen(Effect.gen(function*() {

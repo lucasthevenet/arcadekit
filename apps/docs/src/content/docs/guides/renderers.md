@@ -122,6 +122,25 @@ class BayView extends Node.Service<BayView>()("BayView", {
 
 `Draw2D.item({ visible, opacity })` says the same for a node with all below it. It is an Effect, as `Node2D.place` is, and its props can be bound. Give it to [`Node.box`](/guides/nodes/#put-a-part-of-a-node-into-a-box) to say it for a part of a node. The opacities of nodes in each other multiply. Each shape is faded by itself, so where two of them lie over each other both are seen. A hidden node goes on ticking, and what it draws is not asked for.
 
+It takes a `scale` too, for a squash, a pop or a flip. `pivot` is the point that stays where it is, and it is the origin of the node by default.
+
+```ts
+class RunnerView extends Node.Service<RunnerView>()("RunnerView", {
+  make: Effect.fn(function*(runner: Node.Observed<typeof Runner>) {
+    const scale = Effect.map(Node.between(runner.squash), n => ({ x: 1 + n, y: 1 / (1 + n) }))
+    // The feet stay on the ground.
+    yield* Node.box("Picture", Draw2D.item({ scale, pivot: { x: 0, y: 16 } }),
+      Draw2D.Rect.add("Body", { x: -8, y: -16, width: 16, height: 32, fill: "tomato" }))
+  })
+}) {}
+```
+
+- **The game never knows.** Only a page has `Draw2D.item`, so a body keeps its shape and a `Node2D` pose has no scale.
+- **A flip is `{ x: -1, y: 1 }`.** Do not take it through `Node.between`, which goes from 1 to -1 by way of 0.
+- **What is below the node is where you see it.** `Node2D.pose` says so, particles are born there, and what a mirrored fighter throws flies the other way. Particles keep their size, and a camera keeps its zoom.
+- **A beam to a target** ends at `Node2D.toLocal(target)`, which is right in any scale. What `Node2D.bind` is given can ask that too, so a gun can turn to its target.
+- **A control** takes `scale` as a prop. It grows from its middle and keeps its room.
+
 `Draw2D.Rect` also takes a `radius` for its corners and a `stroke: { color, width }`, a line inside its edge. The fill ends where that line begins, so a line that lets light through shows what is behind the rectangle.
 
 A node that draws can ask for more than what its game node offers.
@@ -131,6 +150,7 @@ A node that draws can ask for more than what its game node offers.
 | `Node.between(car.speed)` | A value [between two ticks](/guides/multiplayer/#move-smoothly-between-two-ticks) |
 | `Node.confirmed(flag.owner)` | What [every machine agrees on](/guides/multiplayer/#show-what-is-confirmed-or-predicted) |
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node and another one are drawn. `Node3D` has the same |
+| `Node2D.toLocal(point)` | A point of the picture as this node has to draw it |
 | `Browser.screen` | The size of the surface and what its last draw took |
 
 ### Draw by hand
@@ -158,7 +178,7 @@ class Waves extends Node.Service<Waves>()("Waves", {
 
 WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases.
 
-For another backend, provide the service `Draw2D.Renderer2D` as a Layer. Its `draw` makes a shape of yours from the props of each shape. `clip` cuts shapes to a box, which moves and turns with what carries them, and `fade` lets through what is behind one. Both can be in another one of their kind, so clips intersect and opacities multiply. `element` is optional. It draws an element that is in the canvas, for the [fields and the HTML](/guides/controls/#put-html-into-it) of `arcadekit/ui`. Leave it out where the browser cannot do that, and they lie over the canvas. Arcadekit puts the elements there and tells the browser where they take a pointer. Its `stage` has `Node2D.space` as `space` and puts shapes at a pose, before a camera and in a layer. Its `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. What several canvases share belongs in that last scope, which closes after all of them. `open` returns a device, which draws each frame in `present(shapes, foreground, time)`, from back to front. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with. Give it a `gpuCost()` that returns milliseconds, or undefined while there is no result, and nodes read it from [`Browser.screen`](/guides/quality/#where-the-cost-comes-from). `Renderer.nodes(service)` makes nodes for shapes that `Draw2D` does not have.
+For another backend, provide the service `Draw2D.Renderer2D` as a Layer. Its `draw` makes a shape of yours from the props of each shape. `clip` cuts shapes to a box, which moves and turns with what carries them, `transform` puts shapes through a `Mat3` that can always be inverted, and `fade` lets through what is behind one. Both can be in another one of their kind, so clips intersect and opacities multiply. `element` is optional. It draws an element that is in the canvas, for the [fields and the HTML](/guides/controls/#put-html-into-it) of `arcadekit/ui`. Leave it out where the browser cannot do that, and they lie over the canvas. Arcadekit puts the elements there and tells the browser where they take a pointer. Its `stage` has `Node2D.space` as `space` and puts shapes at a pose, before a camera and in a layer. Its `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. What several canvases share belongs in that last scope, which closes after all of them. `open` returns a device, which draws each frame in `present(shapes, foreground, time)`, from back to front. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with. Give it a `gpuCost()` that returns milliseconds, or undefined while there is no result, and nodes read it from [`Browser.screen`](/guides/quality/#where-the-cost-comes-from). `Renderer.nodes(service)` makes nodes for shapes that `Draw2D` does not have.
 
 Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, the time a slow shader takes, an element that changes its size, five forced losses per renderer and a second mount in the same element. For Three.js it also checks the clips of a model. For vgpu it also checks passes with depth, resources that two canvases share, and a return to a canvas that compiles nothing again.
 

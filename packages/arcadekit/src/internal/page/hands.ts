@@ -98,8 +98,11 @@ const middle = ({ x, y, width, height }: Settled["rect"]) => ({ x: x + width / 2
 const holds = ({ x, y, width, height }: Settled["rect"], at: Spot) =>
   at.x >= x && at.x < x + width && at.y >= y && at.y < y + height
 
-const placeIn = ({ x, y, width, height }: Settled["rect"], left: number, top: number): Place =>
-  ({ x: width > 0 ? (left - x) / width : 0.5, y: height > 0 ? (top - y) / height : 0.5 })
+/** A place in a control, from where that begins. */
+function placeIn({ rect: { x, y, width, height }, flips }: Settled, left: number, top: number): Place {
+  const at = { x: width > 0 ? (left - x) / width : 0.5, y: height > 0 ? (top - y) / height : 0.5 }
+  return { x: flips.x ? 1 - at.x : at.x, y: flips.y ? 1 - at.y : at.y }
+}
 
 /** The nearest one of a list that is this way, or nothing. One beside the way counts as farther than it is. */
 function next(from: Settled["rect"], all: readonly Settled[], { axis, by }: Way): Settled | undefined {
@@ -382,14 +385,14 @@ export class Hands {
       // A finger stops what still moves.
       this.gliding.clear()
       if (!over) return false
-      if (first) this.hands.get(id)!.holds = this.begin(over, placeIn(over.rect, x, y), undefined, time)
+      if (first) this.hands.get(id)!.holds = this.begin(over, placeIn(over, x, y), undefined, time)
       if (first && this.usable(over)) {
         // A finger can be about to scroll, and the focus on a field opens the keyboard of a phone.
         const waits = device === "touch" && over.acts!.write
         if (this.scope && inside(over.node, this.scope) && !waits) this.focus(over.node)
         // It is under the pointer, so it does not move away from there.
         this.follows = false
-        this.drag(over, x)
+        this.drag(over, x, y)
       }
       return true
     }
@@ -403,8 +406,8 @@ export class Hands {
     }
     if (held && type === "move" && was!.first) {
       const one = this.record(held)
-      if (one) this.drag(one, x)
-      if (one) was!.holds?.move(placeIn(one.rect, x, y))
+      if (one) this.drag(one, x, y)
+      if (one) was!.holds?.move(placeIn(one, x, y))
     }
     if (type === "up") was?.holds?.end()
     if (held && type === "up" && was!.first && over?.node === held) this.use(held, time)
@@ -422,9 +425,11 @@ export class Hands {
     const chain = [over, ...scrollers(over, node => this.record(node))]
     // A wheel that only goes up and down is all that some mice have.
     const flat = x === 0 && !chain.some(({ scrolled }) => scrolled?.along.y)
-    for (const { node, scrolled } of chain) {
+    for (const { node, scrolled, zoom, flips } of chain) {
       if (!scrolled || this.inert(node)) continue
-      const { offset, most } = scrolled, near = (axis: "x" | "y", by: number) => Math.max(0, Math.min(offset[axis] + by, most[axis]))
+      // What is in it goes as far as the finger, however large it is drawn.
+      const own = (axis: "x" | "y", by: number) => zoom[axis] > 0 ? (flips[axis] ? -by : by) / zoom[axis] : 0
+      const { offset, most } = scrolled, near = (axis: "x" | "y", by: number) => Math.max(0, Math.min(offset[axis] + own(axis, by), most[axis]))
       const next = { x: near("x", flat ? y : x), y: near("y", y) }
       if (next.x === offset.x && next.y === offset.y) continue
       scrolled.offset = next
@@ -475,9 +480,10 @@ export class Hands {
     }
   }
 
-  private drag({ node, acts, rect }: Settled, x: number) {
-    const value = acts?.value
-    if (value) this.later(node, () => value.at(rect.width > 0 ? (x - rect.x) / rect.width : 0))
+  private drag(one: Settled, x: number, y: number) {
+    const value = one.acts?.value
+    // While a scale leaves nothing of it, a pointer is at no part of it.
+    if (value && one.rect.width > 0) this.later(one.node, () => value.at(placeIn(one, x, y).x))
   }
 
   private release() {

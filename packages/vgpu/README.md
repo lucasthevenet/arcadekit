@@ -44,6 +44,8 @@ Use `Vgpu.paint` in a node to draw with the shapes below. Rectangles, circles, s
 yield* Vgpu.paint(h => h.effect("glow", glow, (use, at) => ({ at: [at.x, at.y, at.angle, at.scale] })))
 ```
 
+Those four numbers say all until something scales the node with `Draw2D.item({ scale })`. Then `angle` and `scale` are those of its x axis, and `at.matrix` is exact. A node that is scaled to nothing is not drawn, and neither are its `h.effect`, `h.draw` and `h.frame`.
+
 ## Shapes
 
 - `h.rect`, `h.circle` and `h.sprite` use logical pixels. A `fill` is a number or a CSS color. A rectangle can have a `radius` and a `stroke: { color, width }` inside its edge. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Load a bitmap with `const car = yield* Node.load(Asset.texture("/car.png"))` and ask `yield* car` for it in the paint. Use `frame: [x, y, width, height]` for an atlas region.
