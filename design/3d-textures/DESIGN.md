@@ -189,9 +189,9 @@ A fresh reader went through the prototype before it was merged, and found four f
 
 | Check | Result |
 | --- | --- |
-| Browser tests of `packages/three` | 38 of 38 pass |
+| Browser tests of `packages/three` | 54 of 54 pass, 16 of them new |
 | `test/browser/renderers.test.ts` | 12 of 12 pass |
-| Unit tests, and the types of tests and adapters | 1726 of 1726 pass, and no error |
+| Unit tests, and the types of tests and adapters | 1738 of 1738 pass, and no error |
 | The probe of the judge, again on what was built | The first move of a scroll uploads nothing, and a part that is 0.3 there stays away while the shape fades. The base failed both. Of the rest only the dark rim is off |
 | The calls in the table, and the example of the guide | They compile, and four wrong calls do not |
 | 18 faults put into the prototype on purpose | Its tests caught 14. The four others are caught now |

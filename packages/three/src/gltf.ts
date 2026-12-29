@@ -39,6 +39,19 @@ function aim(scenes: Model["scenes"]) {
   })
 }
 
+/**
+ * GLTFLoader turns the two nodes that GLTFExporter writes for a pivot into one, with numbers that are not in the file. Clips
+ * and joints go by the file, so take that back.
+ */
+function unpivot(scenes: Model["scenes"]) {
+  for (const scene of scenes) scene.traverse(node => {
+    if (!node.pivot) return
+    node.position.add(node.pivot)
+    node.children[0]!.position.copy(node.pivot).negate()
+    node.pivot = null
+  })
+}
+
 async function parse(bytes: Uint8Array): Promise<Model> {
   const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js")
   const loader = new GLTFLoader()
@@ -57,6 +70,7 @@ async function parse(bytes: Uint8Array): Promise<Model> {
   }))
   const { scene, scenes, animations } = await loader.parseAsync(Uint8Array.from(bytes).buffer, "")
   aim(scenes)
+  unpivot(scenes)
   return { scene, scenes, animations }
 }
 

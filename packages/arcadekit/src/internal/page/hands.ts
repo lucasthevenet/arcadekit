@@ -184,6 +184,14 @@ export class Hands {
   inert(node: Live) {
     return this.modal !== undefined && !inside(node, this.modal)
   }
+  /** Whether the node that holds back `Keys` uses them itself, for the cursor of a menu in HTML. */
+  private get taken() {
+    return this.scope !== undefined && this.tree().page!.cursors.has(this.scope)
+  }
+  /** Whether Tab stops at a control. Beside a cursor that is only a field. */
+  stops({ node, acts }: Settled) {
+    return !this.scope || inside(node, this.scope) && (!this.taken || acts?.write !== undefined)
+  }
   private usable = (one: Settled) => one.acts !== undefined && !one.disabled && !one.node.freed && !this.inert(one.node)
 
   /** What the element of a control says to hold what the control does. */
@@ -233,13 +241,13 @@ export class Hands {
 
   /** The controls that the focus can go to, in the order of the tree. */
   private reachable(): readonly Settled[] {
-    const { scope } = this
+    const { taken } = this
     return [...this.pictures.values()].flatMap(({ records }) => {
       const open = records.filter(one => this.usable(one)), served = new Set<Live>()
       for (const one of open) for (const { node } of scrollers(one, node => this.record(node))) served.add(node)
       // What scrolls and holds nothing that could take the focus takes it itself, or keys could not show all of it.
       return [...open, ...records.filter(one => this.scrolls(one) && !served.has(one.node))]
-        .filter(one => !scope || inside(one.node, scope)).toSorted((a, b) => a.order - b.order)
+        .filter(one => this.stops(one) && (!taken || one.node === this.writing)).toSorted((a, b) => a.order - b.order)
     })
   }
   /** Whether there is more in it than it shows. */

@@ -1,5 +1,6 @@
 /** Boxes, spheres and planes, with a picture on each of their faces. */
 import * as T from "three"
+import { throws } from "./lights.js"
 import { shapeMaterial, type Shape } from "./materials.js"
 import { beyond } from "./textures.js"
 
@@ -33,7 +34,7 @@ function sizeOf(tile: Shape["tile"], { width, height }: T.Texture): Size | undef
 export function shapeOf(kind: Kind, lit: boolean) {
   const geometry = made[kind](), look = shapeMaterial(lit)
   const uv = geometry.getAttribute("uv") as T.BufferAttribute, plain = uv.array.slice(), corners = uv.array
-  const mesh = new T.Mesh<T.BufferGeometry, T.Material>(geometry, look.material)
+  const mesh = throws(new T.Mesh<T.BufferGeometry, T.Material>(geometry, look.material))
   let laid: readonly number[] = [], across = false, up = false
   /** Lay the picture over the corners. They are of this shape alone, so no texture has to be. */
   function lay({ scale = 1, tile, scroll = [0, 0] }: Shape, map: T.Texture) {

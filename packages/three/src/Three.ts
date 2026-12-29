@@ -9,8 +9,9 @@ import { type BillboardProps, billboards } from "./billboards.js"
 import * as Passes from "./passes.js"
 import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
+import type { Joints } from "./joints.js"
 import { instancedMesh, type Write } from "./instances.js"
-import { lightOf, type Light } from "./lights.js"
+import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight, throws } from "./lights.js"
 import type { Material, Shape } from "./materials.js"
 import { modelCopy, type ModelProps } from "./models.js"
 import { shapeOf } from "./shapes.js"
@@ -18,7 +19,8 @@ import { shapeOf } from "./shapes.js"
 export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
-export type { Light } from "./lights.js"
+export { type Joint, type Joints, joints, mixJoints } from "./joints.js"
+export type { AmbientLight, DirectionalLight, PointLight, Shadow, SpotLight, SunShadow } from "./lights.js"
 export type { Shape } from "./materials.js"
 export type { ModelProps } from "./models.js"
 export { texture, type TextureOptions } from "./textures.js"
@@ -26,7 +28,10 @@ export { texture, type TextureOptions } from "./textures.js"
 export interface Settings extends WebGL.Options {
   /** Final color image for the surface, or for the camera bound to its source panel. */
   readonly graph?: RenderGraph.Color
+  /** With `false` no light throws a shadow, whatever its node says. Give this to a slow card. Defaults to true. */
   readonly shadows?: boolean
+  /** Smooths what is drawn right on the canvas. For what a `graph` reads, give `samples` to its panel or surface. */
+  readonly antialias?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
   /**
@@ -96,14 +101,14 @@ type Face = (out: Particles3D.Billboard, index: number) => void
 export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
-  | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
+  | Lit
   | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
   | { readonly _tag: "Billboards"; readonly props: Transform & BillboardProps; readonly count: number; readonly write: Face }
-  | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model }
+  | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model; readonly joints?: Joints }
   | { readonly _tag: "Layer"; readonly children: readonly Node[] }
 )
 
@@ -119,16 +124,21 @@ export interface Draw {
    */
   readonly layer: (key: string, ...children: readonly Node[]) => Node
   readonly camera: (key: string, props?: Camera) => Node
-  readonly ambientLight: (key: string, props?: Light) => Node
-  readonly directionalLight: (key: string, props?: Light) => Node
-  readonly pointLight: (key: string, props?: Light) => Node
+  readonly ambientLight: (key: string, props?: AmbientLight) => Node
+  readonly directionalLight: (key: string, props: DirectionalLight) => Node
+  readonly pointLight: (key: string, props?: PointLight) => Node
+  readonly spotLight: (key: string, props?: SpotLight) => Node
   /** Fog in the whole picture, wherever it is in the list. The first one is used. A layer has its own, or none. */
   readonly fog: (key: string, props: Fog) => Node
   readonly box: (key: string, props?: Shape) => Node
   readonly sphere: (key: string, props?: Shape) => Node
   readonly plane: (key: string, props?: Shape) => Node
   readonly mesh: (key: string, geometry: T.BufferGeometry, material: Material, props?: Transform) => Node
-  readonly model: (key: string, model: Model, props?: ModelProps) => Node
+  readonly model: {
+    (key: string, model: Model, props?: ModelProps): Node
+    /** A model with its joints where `joints` put them. */
+    (key: string, joints: Joints, props?: Omit<ModelProps, "clips"> & { readonly clips?: never }): Node
+  }
   /** Write one transformation per instance. The scratch matrix is reused and reset to identity. */
   readonly instances: (key: string, geometry: T.BufferGeometry, material: Material,
     count: number, write: Write, props?: Transform) => Node
@@ -144,14 +154,17 @@ const draw: Draw = {
   layer: (key, ...children) => ({ _tag: "Layer", key, children }),
   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
-  directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
+  directionalLight: (key, props) => ({ _tag: "Directional", key, props }),
   pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
+  spotLight: (key, props = {}) => ({ _tag: "Spot", key, props }),
   fog: (key, props) => ({ _tag: "Fog", key, props }),
   box: (key, props = {}) => ({ _tag: "Box", key, props }),
   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
   plane: (key, props = {}) => ({ _tag: "Plane", key, props }),
   mesh: (key, geometry, material, props = {}) => ({ _tag: "Mesh", key, props, geometry, material }),
-  model: (key, model, props = {}) => ({ _tag: "Model", key, props, model }),
+  model: (key: string, it: Model | Joints, props: ModelProps = {}) => "at" in it
+    ? { _tag: "Model", key, props, model: it.model, joints: it }
+    : { _tag: "Model", key, props, model: it },
   instances(key, geometry, material, count, write, props = {}) {
     if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Invalid instance count")
     return { _tag: "Instances", key, geometry, material, count, write, props }
@@ -238,13 +251,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     }
     case "Ambient":
     case "Directional":
-    case "Point": {
-      const lamp = lightOf(node._tag)
-      object = lamp.light
+    case "Point":
+    case "Spot": {
+      const { light, update: shine } = lightOf(node._tag)
+      object = light
       update = next => {
-        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point") lamp.update(next.props)
+        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point" || next._tag === "Spot") shine(next)
       }
-      release = lamp.dispose
+      release = () => light.dispose()
       break
     }
     case "Fog": {
@@ -280,13 +294,13 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       break
     }
     case "Mesh":
-      object = new T.Mesh(node.geometry, node.material)
+      object = throws(new T.Mesh(node.geometry, node.material))
       compatible = next => next._tag === "Mesh" && next.geometry === node.geometry && next.material === node.material
       break
     case "Instances": {
       const capacity = Math.max(1, node.count)
       const crowd = instancedMesh(node.geometry, node.material, capacity)
-      object = crowd.mesh
+      object = throws(crowd.mesh)
       compatible = next => next._tag === "Instances" && next.geometry === node.geometry &&
         next.material === node.material && next.count <= capacity
       update = next => { if (next._tag === "Instances") crowd.update(next.count, next.write) }
@@ -306,7 +320,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       // Keep the imported root transform.
       object = new T.Group().add(figure.copy)
       compatible = next => next._tag === "Model" && next.model === node.model
-      update = next => { if (next._tag === "Model") figure.update(next.props) }
+      update = next => { if (next._tag === "Model") figure.update(next.props, next.joints) }
       release = figure.dispose
       break
     }
@@ -321,7 +335,8 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   return {
     object, ...(compatible && { compatible }),
     update(next) {
-      if (next._tag !== "Layer" && next._tag !== "Fog") transform(object, next.props)
+      // These four are at no place of their own.
+      if (next._tag !== "Layer" && next._tag !== "Fog" && next._tag !== "Ambient" && next._tag !== "Directional") transform(object, next.props)
       update?.(next)
     },
     destroy() {
@@ -422,13 +437,13 @@ interface Configured {
 }
 
 /**
- * Draw with other settings than those of {@link layer}. Enable shadows here before configuring lights and meshes that cast them.
+ * Draw with other settings than those of {@link layer}.
  *
  * @example
  * ```ts
  * import { Three } from "@arcadekit/three"
  *
- * export const renderer = Three.configure({ shadows: true })
+ * export const renderer = Three.configure({ background: 0x9ad1d4, antialias: true })
  * ```
  *
  * @category Constructors
@@ -454,7 +469,7 @@ export function configure(settings: Settings = {}): Configured {
         device.autoClear = false
         device.setClearColor(settings.background ?? 0)
         fit(device)
-        device.shadowMap.enabled = settings.shadows ?? false
+        device.shadowMap.enabled = settings.shadows ?? true
         if (plan?.source.scope === "surface") surface = Passes.open(plan)
         return device
       } catch (cause) {
@@ -488,11 +503,14 @@ export function configure(settings: Settings = {}): Configured {
           if (settings.environment) scene.environment = settings.environment
           settings.beforeRender?.(scene, camera, renderer)
         }
-        const render = () => views.forEach((view, index) => {
-          if (index > 0) renderer.clearDepth()
-          if (view.effect) view.effect.render(renderer, time / 1000, view)
-          else renderer.render(view.scene, view.camera)
-        })
+        const render = () => {
+          views.forEach((view, index) => {
+            if (index > 0) renderer.clearDepth()
+            if (view.effect) view.effect.render(renderer, time / 1000, view)
+            else renderer.render(view.scene, view.camera)
+          })
+          return views.length > 0
+        }
         if (surface) surface.render(renderer, time / 1000, render)
         else { renderer.clear(); render() }
       },

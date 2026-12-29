@@ -12,6 +12,7 @@
 import type { Pointer, Receiver } from "../input/Devices.js"
 import { picture } from "../internal/canvas.js"
 import { elementOf, isField, islandOf } from "../internal/page/elements.js"
+import { itemMark } from "../internal/page/cursors.js"
 import { type Held, holdMark, type Place } from "../internal/page/holding.js"
 
 export interface Options {
@@ -51,7 +52,7 @@ export interface Seats {
 }
 
 /** Text typed into a field of the page belongs to the field. A release still arrives, so no key sticks. */
-const typing = (target: EventTarget | null) =>
+export const typing = (target: EventTarget | null) =>
   target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null
 
 const control = (target: EventTarget | null) =>
@@ -61,11 +62,16 @@ const turns: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft",
 /** What the browser itself does something with when it is clicked. */
 const natives = "a[href], button, input, label, select, summary, textarea, [contenteditable]"
 const uses = (target: EventTarget | null) =>
-  target instanceof Element && target.closest(`${natives}, [${holdMark}]`) !== null
+  target instanceof Element && target.closest(`${natives}, [${holdMark}], [${itemMark}]`) !== null
 /** The element that holds an action for whatever is done here, unless a picture or another control in it is nearer. */
 const holderOf = (target: EventTarget | null) => {
   const found = target instanceof Element ? target.closest<HTMLElement>(`${natives}, [data-arcadekit-surface], [${holdMark}]`) : null
   return found?.hasAttribute(holdMark) ? found : null
+}
+/** The item of a cursor that a key or a click is for. Another control inside of an item has its own. */
+export const itemOf = (target: EventTarget | null) => {
+  const found = target instanceof Element ? target.closest<HTMLElement>(`${natives}, [${itemMark}]`) : null
+  return found?.hasAttribute(itemMark) ? found : null
 }
 /** Whether the browser does something to this control with this key. */
 const presses = (target: Element, key: string) =>
@@ -139,7 +145,9 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       hold.element.click()
       end(event.code)
     }
-    const own = elementOf(event.target), writes = isField(own)
+    const item = typing(event.target) ? null : itemOf(event.target)
+    // Another game on the same document uses its own items.
+    const own = elementOf(event.target) ?? (item && element.contains(item) ? item : null), writes = isField(own)
     // A menu is left with the keys that it has, also from a field in it. Enter in a field is told to its control.
     const out = writes && leaves.has(event.key) && !event.shiftKey && seats.keyed?.() === true && seats.menu?.() === true
     if (down && (event.isComposing || event.defaultPrevented || (writes ? !out : !own && typing(event.target)))) return

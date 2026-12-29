@@ -46,6 +46,13 @@ test("only intermediate images may change scale or use HDR", () => {
   Three.configure({ graph: pass(.25, true).pipe(bloom) })
 })
 
+test("a source takes a whole number of samples", () => {
+  for (const source of [RenderGraph.panel, RenderGraph.surface]) {
+    for (const samples of [0, -4, 2.5, NaN, Infinity]) assert.throws(() => source({ samples }), RangeError)
+    for (const options of [{ samples: 1 }, { samples: 4 }, {}]) source(options)
+  }
+})
+
 test("distance thresholds are inclusive and ordered", () => {
   assert.equal(detail(9.9), "Full")
   assert.equal(detail(10), "Low")

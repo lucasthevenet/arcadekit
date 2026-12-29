@@ -1,7 +1,9 @@
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
-import { poser, type Clip } from "./clips.js"
+import type { Clip } from "./clips.js"
 import type { Model } from "./gltf.js"
+import { joints as jointsOf, type Joints, posed, shower } from "./joints.js"
+import { throws } from "./lights.js"
 import type { Transform } from "./Three.js"
 
 export interface ModelProps extends Transform {
@@ -29,24 +31,27 @@ function aim(copy: T.Object3D, original: T.Object3D) {
 /** Clones own poses, the asset owns shared geometry and materials. */
 export function modelCopy(model: Model) {
   const copy = clone(model.scene)
-  const pose = poser(model, copy)
+  const show = shower(copy)
+  let shown = false
   aim(copy, model.scene)
   const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
   copy.traverse(child => {
     if (child instanceof T.Mesh) meshes.push({
-      mesh: child, cast: child.castShadow, receive: child.receiveShadow,
+      mesh: throws(child), cast: child.castShadow, receive: child.receiveShadow,
       weights: child.morphTargetInfluences?.slice() ?? []
     })
   })
   return {
     copy,
-    update({ clips, morphs = {}, castShadow, receiveShadow }: ModelProps) {
+    update({ clips, morphs = {}, castShadow, receiveShadow }: ModelProps, joints?: Joints) {
       for (const { mesh, cast, receive, weights } of meshes) {
         mesh.castShadow = castShadow ?? cast
         mesh.receiveShadow = receiveShadow ?? receive
         weights.forEach((weight, i) => { mesh.morphTargetInfluences![i] = weight })
       }
-      pose(clips)
+      // A copy that was never given a pose is left alone.
+      shown ||= joints !== undefined || clips !== undefined
+      if (shown) show(posed(joints ?? jointsOf(model, clips)))
       for (const { mesh } of meshes) {
         for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
           const weight = morphs[name]

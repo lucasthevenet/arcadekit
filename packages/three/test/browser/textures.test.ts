@@ -235,9 +235,9 @@ it.live("the shadow of a fence has its holes, also while it fades", () => Effect
   let opacity = 1
   const { color, loaded, handle } = yield* shown(Effect.gen(function*() {
     const fence = yield* Node.load(Three.texture(url(["rgba(255,0,0,0.3)", red]), { pixels: true }))
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 10], intensity: 3, castShadow: true })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [0, 0, 1], intensity: 3, shadow: { reach: 10 } })
     yield* Draw3D.Plane.add("Wall", { position: [0, 0, -5], scale: 10, lit: true, receiveShadow: true })
-    // Not seen by the camera, which stands before it. A plane casts a shadow when the light is behind it.
+    // Not seen by the camera, which stands before it.
     yield* Draw3D.Plane.add("Fence", {
       map: fence, opacity: Effect.sync(() => opacity), position: [0, 0, 7], rotation: [0, Math.PI, 0], scale: 4, castShadow: true
     })

@@ -33,7 +33,7 @@ class Side extends Node.Service<Side>()("Side", {
 class Front extends Node.Service<Front>()("Front", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 180 })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Sphere.add("Skater", {
       position: Effect.map(Node.between(rink.x), x => [x - 160, 0, -10]), scale: 16, color: 0x52dfc4, lit: true
     })
@@ -174,7 +174,7 @@ class Waves extends Node.Service<Waves>()("Waves", {
 
 **Keys and ownership.** PixiJS and Three.js keep a native tree. A shape that is a node keeps its native object for as long as that node lives, and a rollback does not make it again. In a paint, compatible shapes with the same key retain their objects across frames and sibling reordering. The keys only have to differ within that paint. Changing a shape's kind, removing it or freeing its node retires the object. The vgpu adapter uses a flat draw list with keyed shader bindings.
 
-**Surface lifetime.** One clock drives every surface of the page. `Pixi.configure`, `Three.configure` and `Vgpu.configure` return the `layer` to provide in place of the default one. They accept `pixelRatio` (default 1, or the display's own for a surface that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` in Three.js or `(gpu, surface)` in vgpu. In Three.js it runs once more for every layer, and `scene.name` is the key of that layer. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same on every canvas of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its canvas.
+**Surface lifetime.** One clock drives every surface of the page. `Pixi.configure`, `Three.configure` and `Vgpu.configure` return the `layer` to provide in place of the default one. They accept `pixelRatio` (default 1, or the display's own for a surface that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. In Three.js, `antialias` does not reach what a render graph reads. Give that [`samples`](/guides/lighting/#smooth-the-edges). The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` in Three.js or `(gpu, surface)` in vgpu. In Three.js it runs once more for every layer, and `scene.name` is the key of that layer. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same on every canvas of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its canvas.
 
 WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases.
 
@@ -210,7 +210,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     const x = Node.between(rink.x)
     yield* Eye.add("Eye", { x })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Box.add("Wall", { position: [0, 0.5, 2.5], scale: [8, 2, 0.1], color: 0x2f96a0, lit: true })
     yield* Hand.add("Hand")
     yield* Draw2D.Rect.add("Place", { x: Effect.map(x, x => x - 6), y: 168, width: 12, height: 4, fill: "#fff4cd" })
@@ -344,8 +344,56 @@ export class HikerView extends Node.Service<HikerView>()("HikerView", {
 - To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the node and give each clip that count times its `duration`.
 - What `Node.load` gives has the `name` and the `duration` of every clip in its `animations`. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.
-- To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
+- To turn a bone yourself, such as a head that follows something, [pose the joints](#pose-the-joints-of-a-model).
 - Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`camera.frustum`](/guides/camera/#look-into-space).
+
+## Pose the joints of a model
+
+`Three.joints(model, clips)` gives the joints of a model in the pose of its clips, or in its own pose without any. Move some of them, and give the result to `Draw3D.Model` as `joints`, in place of `model` and `clips`. This guard walks its round and turns its head to the player. The game says how much, from 0 to 1:
+
+```ts
+import { Option } from "effect"
+import { Quat, Vec3 } from "arcadekit/math"
+
+interface GuardProps {
+  readonly clips: Node.Reading<readonly Three.Clip[]>
+  /** The player, seen from the feet of the guard. */
+  readonly target: Node.Reading<Vec3.Vec3>
+  readonly interest: Node.Reading<number>
+}
+export class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.fn(function*({ clips, target, interest }: GuardProps) {
+    const model = yield* Node.load(Three.gltf("/guard.glb"))
+    yield* Draw3D.Model.add("Body", {
+      joints: Effect.map(Effect.all([model, clips, target, interest]), ([model, clips, target, interest]) => {
+        if (!model) return
+        const walking = Three.joints(model, clips)
+        // A glTF model looks along +z, so this is from the target to the head.
+        const look = Quat.lookRotation(Vec3.subtract(walking.at("Head"), target))
+        if (Option.isNone(look)) return walking
+        return Three.mixJoints(walking, walking.put({ Head: { rotation: look.value } }), interest)
+      })
+    })
+  })
+}) {}
+```
+
+| Call | What it does |
+| --- | --- |
+| `joints.at("Head")` | Where a joint is: `x`, `y`, `z` and `rotation` |
+| `joints.put({ Head: { rotation }, Hips: { y: 0.8 } })` | Puts joints somewhere. What you leave out stays |
+| `joints.turn({ Thumb: bend, Index: bend })` | Turns joints further, each around its own axes |
+| `Three.mixJoints(from, to, t)` | The pose this far from one to another. Limbs keep their length |
+
+- **Joints are a value.** `put` and `turn` give new joints and change nothing. Work them out anew for each frame from what the game shows, and a pause, a replay and a rollback just work. List joints that belong together in one call, because each call copies the pose.
+- **Places are in the space of the model**, so a hand can go to a point on the guitar that a clip moves: ask `at("Guitar")` first. What is below a joint goes along, unless you list it too. The order of the list does not matter.
+- **A rotation counts from the model's own pose.** There it is `Quat.identity` for every joint, whatever axes the file gave it. A grip that an artist turned on purpose is not turned either, so put that turn into what the hand holds.
+- **`stretch`** in `put` squashes a joint along the axes of the model at rest. What is below neither moves nor changes its size.
+- **Names** are those in the file, such as `mixamorig:Head`. An unknown one stops the game with an error that lists the names it has, and so does a name that several joints share.
+- **To put something into a hand**, give `at("Hand.R")` to `Node3D.bind` in another node. Both nodes read the same joints, so they fit in every frame.
+- `morphs` works as it does with `model`, and wins over the clips.
+- Below a node that the file mirrors or scales unevenly, rotations come out wrong. Apply such a scale in the tool that made the model.
+- A game never loads a model, so it cannot ask where a hand is. For a hit on a hand, give the game a body of its own.
 
 ## Run compute and offscreen passes in vgpu
 

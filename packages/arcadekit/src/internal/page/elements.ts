@@ -173,7 +173,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
       say("style", `${base};pointer-events:none;overflow:clip;white-space:pre${hidden}${clip}`)
     }
     const usable = one.acts !== undefined || hands.scrolling.has(one.node)
-    say("tabindex", !usable ? undefined : hands.scope && !inside(one.node, hands.scope) ? "-1" : "0")
+    say("tabindex", !usable ? undefined : hands.stops(one) ? "0" : "-1")
     if (one.acts) say("disabled", one.disabled ? "" : undefined)
     say(holdMark, hands.mark(one))
     // What the modal node is in cannot be left out with everything else that is not in it.

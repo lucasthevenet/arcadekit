@@ -30,7 +30,7 @@
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Node.simulation(Buoy))
- *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
+ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 2, 3], intensity: 3 })
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *     yield* Eye.add("Eye")
  *   })
@@ -73,9 +73,18 @@ export interface InstancesProps extends Three.Transform, Meshed {
   /** Write one transformation per instance, before each displayed frame. The matrix is reused and reset to identity. */
   readonly write: (matrix: T.Matrix4, index: number) => void
 }
+/** A model in its own pose, or in that of its `clips`. */
 export interface ModelProps extends Three.ModelProps {
   /** What `Node.load(Three.gltf(url))` gives. It is drawn once that is there. */
   readonly model: Three.Model | undefined
+  readonly joints?: never
+}
+/** A model with its joints where the page puts them. */
+export interface JointsProps extends Omit<Three.ModelProps, "clips"> {
+  /** What `Three.joints` gives for a model, with its clips. It is drawn once that is there. */
+  readonly joints: Three.Joints | undefined
+  readonly model?: never
+  readonly clips?: never
 }
 
 /** A box that is 1 wide, high and deep. `scale` gives it another size. */
@@ -100,9 +109,16 @@ export class Instances extends Node.Service<Instances>()("Instances", {
   make: nodes.shape<InstancesProps>(({ draw }, key, { geometry, material, count, write, ...props }) =>
     geometry && material ? draw.instances(key, geometry, material, count, write, props) : null)
 }) {}
-/** A glTF model, in the pose that its `clips` give it. */
+/** A glTF model, in the pose that its `clips` or its `joints` give it. */
 export class Model extends Node.Service<Model>()("Model", {
-  make: nodes.shape<ModelProps>(({ draw }, key, { model, ...props }) => model ? draw.model(key, model, props) : null)
+  make: nodes.shape<ModelProps | JointsProps>(({ draw }, key, all) => {
+    if (all.joints) {
+      const { joints, model: _, ...props } = all
+      return draw.model(key, joints, props)
+    }
+    const { model, joints: _, ...props } = all
+    return model ? draw.model(key, model, props) : null
+  })
 }) {}
 
 export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
@@ -165,17 +181,44 @@ export class Particles extends Node.Service<Particles>()("Particles", {
   )
 }) {}
 
-/** Light from everywhere. */
+/** Light from everywhere. It throws no shadow. */
 export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.ambientLight(key, props))
+  make: nodes.shape<Three.AmbientLight>(({ draw }, key, props) => draw.ambientLight(key, props))
 }) {}
-/** Light like that of the sun. It shines from its `position` towards the origin of the picture, wherever its node is. */
+/**
+ * Light like that of the sun. It comes `from` the same direction everywhere, so it does not matter for the light where its
+ * node is. Its shadows are around the node, at least as far as the `reach` of its `shadow`. In a world larger than that, add it to a
+ * node that goes where the player looks.
+ *
+ * What throws a shadow has `castShadow`, and what it falls on has `receiveShadow` and is `lit`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * export class Daylight extends Node.Service<Daylight>()("Daylight", {
+ *   make: Effect.fn(function*({ around }: { readonly around: Node.Reading<Node3D.At> }) {
+ *     yield* Node3D.bind(around)
+ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 30 } })
+ *   })
+ * }) {}
+ * ```
+ */
 export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.directionalLight(key, props))
+  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props))
 }) {}
-/** Light from one point into all directions. */
+/** Light from one point into all directions, as far as its `reach`. It needs one to throw a shadow. */
 export class PointLight extends Node.Service<PointLight>()("PointLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props))
+  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props))
+}) {}
+/**
+ * Light in a cone, such as that of a torch or of a lamp on a ceiling. It shines along -z of its node, as a camera looks, or
+ * at a point of the world with `lookAt`.
+ */
+export class SpotLight extends Node.Service<SpotLight>()("SpotLight", {
+  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props))
 }) {}
 /**
  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
