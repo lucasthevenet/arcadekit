@@ -22,7 +22,7 @@ const running = Effect.runFork(
 )
 ```
 
-`Browser.run` owns the clock, the devices and the canvases of one page. It runs until you interrupt it. Then the match ends and the element is empty again. A hidden page stops the clock.
+`Browser.run` owns the clock, the devices and the canvases of one page. It runs until you interrupt it. Then the match ends and the element is empty again. A page that gets hidden runs two last ticks and then stops the clock, so it can [pause by itself](/guides/page/#pause-when-the-player-leaves).
 
 | Option | What it does |
 | --- | --- |

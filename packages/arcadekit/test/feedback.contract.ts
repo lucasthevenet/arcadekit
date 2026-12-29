@@ -16,8 +16,9 @@ export type Checks = [
   // fails only for an asset its store could not load or a surface that could not open, whether or not this page has one.
   Check<Equal<Effect.Services<typeof opening>, Audio.Mixer | Draw2D.Renderer2D | Scope.Scope>>,
   Check<Equal<Effect.Error<typeof opening>, Asset.LoadError | Renderer.Unavailable>>,
-  // The device loads what is played, so the store is a matter of the entry alone.
-  Check<Equal<typeof device, Layer.Layer<Audio.Mixer, Audio.AudioError, Asset.Store>>>
+  // The device loads what is played, so the store is a matter of the entry alone. A game with Web Audio nodes of its own
+  // finds the buses there too.
+  Check<Equal<typeof device, Layer.Layer<Audio.Mixer | WebAudio.Device, Audio.AudioError, Asset.Store>>>
 ]
 // @ts-expect-error no device was supplied
 Effect.runPromise(Effect.scoped(opening))

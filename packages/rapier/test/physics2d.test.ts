@@ -105,6 +105,15 @@ it.effect("queries normalize directions, apply filters, expose portable refs and
     assert.equal(solid.distance, 2)
     assert.ok(Object.isFrozen(solid.point))
     assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { exclude: front.entity })), solid)
+    const gone = { ...solid.entity, generation: 9 }
+    assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { exclude: [gone, front.entity, front.entity] })), solid)
+    assert.ok(Option.isNone(frame.raycast(origin, east, 10, { exclude: [gone, front.entity, solid.entity] })))
+    assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { exclude: [] })), front)
+    const former = { ...front.entity, generation: 9 }
+    assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { exclude: [former] })), front)
+    for (const exclude of [[former, front.entity], [front.entity, former]]) {
+      assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { exclude })), solid)
+    }
     assert.deepEqual(Option.getOrThrow(frame.raycast(origin, east, 10, { groups: Groups.make(1, 1) })), solid)
     assert.ok(Option.isNone(frame.raycast(origin, east, 0.25)))
     const cast = Option.getOrThrow(frame.castShape(Shape.circle(0.5), origin, east, 4, { sensors: "exclude" }))
@@ -113,6 +122,10 @@ it.effect("queries normalize directions, apply filters, expose portable refs and
     assert.ok(Math.abs(cast.point.x - 2) < 0.001)
     assert.deepEqual(frame.overlap(Shape.box(8, 1), origin), [solid.entity, front.entity])
     assert.deepEqual(frame.overlap(Shape.circle(5), origin, { sensors: "only" }), [front.entity])
+    assert.deepEqual(frame.overlap(Shape.box(8, 1), origin, { exclude: [front.entity] }), [solid.entity])
+    assert.deepEqual(frame.overlap(Shape.box(8, 1), origin, { exclude: [front.entity, solid.entity] }), [])
+    assert.ok(Option.isNone(frame.castShape(Shape.circle(0.5), origin, east, 4, { exclude: [front.entity, solid.entity] })))
+    assert.deepEqual(frame.point({ x: 1, y: 0 }, { exclude: [solid.entity, front.entity] }), [])
     assert.equal(Option.getOrThrow(world.resolve(solid.entity)), world.rows(inspect)[0]!.entity)
     const atOne = { x: 1, y: 5 }
     const saved = story.checkpoint()
@@ -122,6 +135,7 @@ it.effect("queries normalize directions, apply filters, expose portable refs and
     const copy = yield* Story.simulate(game)
     copy.restore(saved)
     assert.deepEqual(copy.read(view => view).resource(physics.frame).point(atOne), frame.point(atOne))
+    assert.deepEqual(Option.getOrThrow(copy.read(view => view).resource(physics.frame).raycast(origin, east, 10, { exclude: [front.entity] })), solid)
     copy.tick()
     assert.equal(copy.checkpoint(), story.checkpoint())
     assert.throws(() => frame.raycast(origin, origin, 1), /direction/)

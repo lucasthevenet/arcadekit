@@ -26,6 +26,7 @@ import { byText, draw } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { State, SystemClock } from "../kernel/records.js"
+import type { Attention } from "../page/attention.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
@@ -235,6 +236,14 @@ export const Countdown = Schema.NullOr(Schema.Struct({
   left: Ticks.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
 
+/** What a cell of a page held before a tick changed it. */
+interface Before {
+  readonly tick: number
+  readonly value: unknown
+  /** Whether it had followed from a prediction. */
+  readonly guess: boolean
+}
+
 export class Live {
   /** Null until the node is made. */
   shape: { readonly of: unknown } | undefined
@@ -245,6 +254,8 @@ export class Live {
   touched = true
   last: Saved | undefined
   cells: unknown[] = []
+  /** Only on a page: what the last change of each cell took the place of. A game has the commit before this one. */
+  before: Map<number, Before> | undefined
   readonly codecs: (Codec | undefined)[] = []
   /** What reads each cell of `Node.state`. A tool finds the name of a cell by it, in what the node offers. */
   readonly reads: unknown[] = []
@@ -423,6 +434,27 @@ export function mark(node: Live, at: number, guess = node.tree.guess) {
   else node.guesses?.delete(at)
 }
 
+/**
+ * Put a value in a cell. The first one of a tick leaves behind what was there, because a page is drawn on its way from the
+ * last tick. What is set between two ticks is there at once, and so is what a node that has just come is given.
+ */
+export function write(node: Live, at: number, value: unknown) {
+  const { tree } = node, { tick } = tree
+  if (tree.page) {
+    if (!tree.beat) node.before?.delete(at)
+    else if (node.before?.get(at)?.tick !== tick && bornOf(node).tick < tick) {
+      (node.before ??= new Map()).set(at, { tick, value: node.cells[at], guess: node.guesses?.has(at) === true })
+    }
+  }
+  node.cells[at] = value
+}
+/** What a cell holds, or what it held at the last tick when a page is asked for that. */
+export function valueOf(node: Live, at: number): unknown {
+  const { tick, earlier, agreed } = node.tree, before = earlier ? node.before?.get(at) : undefined
+  // What was only predicted then is not confirmed now.
+  return before?.tick === tick && !(agreed && before.guess) ? before.value : node.cells[at]
+}
+
 /** The tree, for a question about the rest of the game. `make` gets no answer, because it could not get the same one again. */
 export function rest({ tree }: Live): Tree {
   // A page never makes a node a second time, so there is no other answer to be wrong about.
@@ -576,6 +608,8 @@ export interface Page {
   readonly holding: Holding
   /** Where they point. */
   readonly pointing: Pointing
+  /** Whether they are there. */
+  readonly attention: Attention
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */
@@ -618,6 +652,8 @@ export class Tree {
   spent: Routing["spent"] = nobody
   routing: Routing | undefined
   readonly byId = new Map<number, Live>()
+  /** The nodes of a page that ended in this tick. A picture that is on its way from the last one still finds them. */
+  private readonly ended = new Map<number, Live>()
   /** What runs at the end of a tick, after every process and server has moved something, such as the cameras of a page. */
   readonly late = new Set<{ readonly node: Live; readonly step: Run }>()
   readonly servers = new Map<string, Server>()
@@ -835,11 +871,23 @@ export class Tree {
       at.freed = true
       at.gone = gone && !this.page
       for (const undo of at.undo.splice(0)) undo()
-      if (this.byId.get(at.id) === at) this.byId.delete(at.id)
+      if (this.byId.get(at.id) !== at) return
+      this.byId.delete(at.id)
+      if (this.page && this.beat) this.ended.set(at.id, at)
     }
     close(node, gone)
     this.order = undefined
     if (node.parent?.join) node.parent.children = node.parent.children.filter(it => it !== node)
+  }
+
+  /** Whether a node is there, or was at the last tick when a page is asked for that. */
+  has(node: Live): boolean {
+    return !node.freed || this.earlier && this.ended.has(node.id)
+  }
+  /** The node with this number, if it is there. */
+  find(id: number): Live | undefined {
+    const node = this.byId.get(id) ?? this.ended.get(id)
+    return node && this.has(node) ? node : undefined
   }
 
   /** Put the members of a group in another order. */
@@ -969,6 +1017,7 @@ export class Tree {
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
     this.echoes = []
+    this.ended.clear()
     const { players, timer } = beat, before = this.players
     this.players = players
     const missing = (all: readonly Placed[], from: readonly Placed[]) =>
@@ -1035,12 +1084,13 @@ export class Tree {
     if (pace === 0) return Effect.void
     touch(node)
     if (left > pace) {
-      node.cells[cell] = { every, left: exact(left - pace) }
+      write(node, cell, { every, left: exact(left - pace) })
       return Effect.void
     }
     /** It was due this long ago. Where time goes fast, that can be long enough for the next turns too. */
     const due = (ago: number): Run => {
-      const next = node.cells[cell] = every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null
+      const next = every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null
+      write(node, cell, next)
       const told = within(node, () => {
         recall(node, cell)
         return run

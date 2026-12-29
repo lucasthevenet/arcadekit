@@ -562,6 +562,15 @@ See [abilities](/guides/abilities/).
 | --- | --- |
 | `import { Transform2D, Transform3D } from "arcadekit/spatial"` | `import { Transform2D, Transform3D } from "arcadekit/ecs"` |
 
+## Angles of a rotation
+
+`Quat.fromEuler({ x, y, z })` turned around x first, so a y of its own could not mean where something faces. Now it takes names, in the order that games use.
+
+| Before | Now |
+| --- | --- |
+| `Quat.fromEuler({ x: 0, y: angle, z: 0 })`, with one angle | `Quat.fromEuler({ yaw: angle })`, or `pitch` for x and `roll` for z |
+| `Quat.fromEuler({ x, y, z })`, with several | `Quat.fromAxisAngle` for each axis, and `Quat.multiply` in the order x, y, z |
+
 ## Levels
 
 What a map has and its definition does not is an error of the import. `Level.add` turns the objects of a map into nodes, and `Level.world` streams a world in sections. `Partition` and `Region` are gone.

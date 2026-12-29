@@ -17,7 +17,9 @@ import type { TickFailed, Unavailable } from "../internal/errors.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
-import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import type { Heard } from "../internal/node/cell.js"
+import { type Channel, Current, type Kind, type Listener, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import { lastBeats } from "../internal/page/attention.js"
 import { Keys } from "../internal/page/hands.js"
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
@@ -177,6 +179,98 @@ export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | 
   return Effect.map(box, ({ x, y, width, height }) => at.x >= x && at.y >= y && at.x < x + width && at.y < y + height ? at : undefined)
 })
 
+/**
+ * Whether the player can see the page: no other tab is in front of it and its window is not minimized. Whether a window
+ * counts that another one covers is up to the browser.
+ *
+ * A hidden page runs no ticks. It gets two last ones in the moment it is hidden, and there this is false. So a node hears
+ * of it, and a match in a room can still ask for a pause.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Session } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ *
+ * class Board extends Node.Service<Board>()("Board", { make: Effect.succeed({}) }) {}
+ * const Game = Node.simulation(Board)
+ *
+ * export class Table extends Node.Service<Table>()("Table", {
+ *   make: Effect.gen(function*() {
+ *     yield* Session.add("Match", Game, {
+ *       at: Session.room("harbor"), frozen: Effect.map(Browser.visible, visible => !visible)
+ *     })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const visible: Node.Reading<boolean> = Effect.map(Current, node => pageOf(node).attention.now !== "hidden")
+
+/**
+ * Whether what the player types goes to the page. It is false as well while the page is hidden, while another window or the
+ * tools of the browser have the focus, and in a frame of another page until the player clicks in it.
+ *
+ * Use it for what follows the player, such as sound that is quiet while they are elsewhere. To open a menu when they go, use
+ * {@link away}: a page can begin without the focus, and a gamepad can play one that has none.
+ *
+ * It is the same during a whole tick. A test without a browser has the focus until it says otherwise with `story.show`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Audio } from "arcadekit/audio"
+ * import { Browser } from "arcadekit/browser"
+ *
+ * export class Quiet extends Node.Service<Quiet>()("Quiet", {
+ *   make: Audio.mix(Audio.master, { gain: Effect.map(Browser.focused, focused => focused ? 1 : 0) })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const focused: Node.Reading<boolean> = Effect.map(Current, node => pageOf(node).attention.now === "focused")
+
+/**
+ * The player turns away: the page loses the focus or is hidden. Connect to it to open a pause menu.
+ *
+ * It is told before the matches of the page run their tick, so one that is `frozen` by it does not run another. It is told
+ * for a moment between two ticks as well. What it opens stays open until the player closes it. They can go again
+ * while it is open, such as to another tab after another window, so open only one.
+ *
+ * It is not told for a page that begins hidden or without the focus, because nobody has left that one.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Session } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ *
+ * class Board extends Node.Service<Board>()("Board", { make: Effect.succeed({}) }) {}
+ * const Game = Node.simulation(Board)
+ *
+ * export class Table extends Node.Service<Table>()("Table", {
+ *   make: Effect.gen(function*() {
+ *     const paused = yield* Node.state(false)
+ *     yield* Node.connect(Browser.away, () => paused.set(true))
+ *     yield* Session.add("Match", Game, { frozen: paused.get })
+ *     return { paused: paused.get, goOn: paused.set(false) }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const away: Heard<void> = {
+  // It is a plain value and no Effect, so nobody can take it for a third answer that is true or false.
+  "~arcadekit/Node/Signal": { add: (listener: Listener) => pageOf(listener.node).attention.away.add(listener) } as unknown as Channel<void>
+}
+
 /** A class of nodes that follows whatever it is given. */
 type Viewer = Node.Class<any, unknown, any, Node.Making>
 
@@ -291,10 +385,26 @@ const sixty = Tick.fixed(60)
 const reported = Effect.tapCause((cause: Cause.Cause<unknown>) =>
   Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError("The game stopped", cause))
 
-function animationFrame(win: Window) {
-  return Effect.callback<number>(resume => {
-    const id = win.requestAnimationFrame(time => resume(Effect.succeed(time)))
-    return Effect.sync(() => win.cancelAnimationFrame(id))
+/**
+ * The next frame of the display, or nothing at once when the page is hidden and has not been `told` yet. A hidden page gets
+ * no frame. The fiber goes on inside of the event, because a page that is being closed runs nothing after it.
+ */
+function animationFrame(win: Window, told: () => boolean) {
+  return Effect.callback<number | undefined>(resume => {
+    const { document } = win
+    const go = (time?: number) => {
+      stop()
+      resume(Effect.succeed(time))
+    }
+    const hide = () => { if (document.hidden && !told()) go() }
+    const id = win.requestAnimationFrame(go)
+    const stop = () => {
+      win.cancelAnimationFrame(id)
+      document.removeEventListener("visibilitychange", hide)
+    }
+    document.addEventListener("visibilitychange", hide)
+    hide()
+    return Effect.sync(stop)
   })
 }
 
@@ -380,20 +490,26 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
     const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
     const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
+    const doc = element.ownerDocument, win = doc.defaultView!
     if (input.odd) yield* Effect.logWarning(input.odd)
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
-      ...options, seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
+      ...options, presence: () => doc.hidden ? "hidden" : doc.hasFocus() ? "focused" : "visible",
+      seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
+    // A player can be gone and back between two ticks, and a browser can stop a hidden page before its last ones.
+    const noticing = new AbortController(), notice = () => page.attention.notice()
+    doc.addEventListener("visibilitychange", notice, { signal: noticing.signal })
+    for (const name of ["blur", "focus"]) win.addEventListener(name, notice, { signal: noticing.signal })
+    yield* Effect.addFinalizer(() => Effect.sync(() => noticing.abort()))
     const { bindings } = page
     const ask = <A>(effect: Effect.Effect<A>) => page.tree.now(effect)
     const seats = stations({
       listening: () => ask(bindings.listening), changed: () => ask(bindings.changed),
       answer: (seat, source) => ask(bindings.answer(seat, source))
     }, input)
-    const win = element.ownerDocument.defaultView!
     const devices = yield* Effect.map(
       Effect.serviceOption(Devices),
       found => found._tag === "Some" ? found.value : live(win)
@@ -561,8 +677,8 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
 }
 
 /**
- * Mount a page under an element and run it at a fixed rate until the scope closes. A hidden page stops the
- * clock. `Input.layer` says what drives the actions of the page, and `Input.layerSeats` does so for several seats. What a node forks lives as long as the node, and it finds the services this Effect was given.
+ * Mount a page under an element and run it at a fixed rate until the scope closes. A page that gets hidden
+ * runs two last ticks and then stops the clock. `Input.layer` says what drives the actions of the page, and `Input.layerSeats` does so for several seats. What a node forks lives as long as the node, and it finds the services this Effect was given.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
@@ -589,17 +705,28 @@ export function drive<E, PR>(
   return overheard(reported(Effect.gen(function*() {
     const win = element.ownerDocument.defaultView!
     const clock = Tick.driver(options.clock ?? sixty)
-    const next = animationFrame(win)
+    // One that opens hidden has heard so in its first tick.
+    let told = win.document.hidden
+    const next = animationFrame(win, () => told)
     // A tick that fails is a bug in the game, so it ends the run instead of failing again on every frame.
     return yield* Effect.forever(Effect.gen(function*() {
       const time = yield* next
-      if (win.document.hidden) return clock.reset()
+      if (win.document.hidden) {
+        clock.reset()
+        if (told) return
+        told = true
+        for (let beat = 0; beat < lastBeats; beat++) yield* Effect.orDie(handle.tick)
+        return
+      }
+      if (time === undefined) return
+      told = false
       const timing = clock.advance(time)
       for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
       const failed = handle.draw(timing, time)
       // A node that throws while it draws is a bug in the game, so it ends the run instead of failing every frame.
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.
       if (failed) return yield* failed._tag === "PaintFailed" ? Effect.die(failed) : Effect.fail(failed)
-    }))
+      // It waits for the display in each turn. To yield as well would leave a gap in which nobody hears that the page is hidden.
+    }), { disableYield: true })
   }))) as Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR>
 }

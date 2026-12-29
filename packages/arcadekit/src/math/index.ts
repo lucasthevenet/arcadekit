@@ -14,3 +14,5 @@ export * as Mat4 from "./Mat4.js"
 export * as Bounds2 from "./Bounds2.js"
 /** Describe axis-aligned boxes in three dimensions for intersection and distance tests. */
 export * as Bounds3 from "./Bounds3.js"
+/** Sample smooth random numbers for ground, clouds, caves and shakes. The same seed gives the same bits on every machine. */
+export * as Noise from "./Noise.js"

@@ -499,8 +499,8 @@ const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.
 export const part = <Self, Shape>(
   ref: Ref, type: Context.Service<Self, Shape>
 ): Effect.Effect<Option.Option<Shape>, never, Current> => Effect.map(Current, asker => {
-  const node = rest(asker).byId.get(ref.node)
-  const found = node && [node, ...partsOf(node)].find(it => it.kind.key === type.key && !it.freed)
+  const tree = rest(asker), node = tree.find(ref.node)
+  const found = node && [node, ...partsOf(node)].find(it => it.kind.key === type.key && tree.has(it))
   return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
 })
 
@@ -958,7 +958,8 @@ export type Reading<A> = Effect.Effect<A, never, Current>
 const numbers = (from: number, to: number, t: number) => from + (to - from) * t
 
 /**
- * A value of the game as the display shows it, on its way from the last tick to this one, such as the speed of a car.
+ * A value as the display shows it, on its way from the last tick to this one, such as the speed of a car in the game or
+ * the state of a node of the page.
  * Without a function that mixes two values it is a number. Where a node is needs none of this: what follows it already
  * moves with the display.
  *
@@ -966,8 +967,9 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * `Node.between(Effect.map(match.predicted(race => race.speed), Option.getOrElse(() => 0)))`. For what moves, ask
  * `match.predicted` and not `match.read` or `match.model`, because an online match confirms several ticks at once.
  *
- * It gives the value of this tick outside of a drawing, for a node that was not there at the last tick, and for the state
- * of a page.
+ * It gives the value of this tick outside of a drawing and for a node that was not there at the last tick. State of a page
+ * that is set between two ticks, as by a click or in {@link frame}, is there at once. On a page, {@link tick} and the items
+ * of {@link each} are no state, so they have the value of the tick.
  *
  * @example
  * ```ts
