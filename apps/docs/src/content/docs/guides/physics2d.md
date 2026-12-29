@@ -128,7 +128,7 @@ class Guard extends Node.Service<Guard>()("Guard", {
 
 Use `Groups.make(membership, filter)` to combine two 16-bit masks. Pass the result as `groups` of a body or an area. Each collider's filter must accept at least one membership bit of its counterpart. A body with `sensor: true` reports overlap without physical response.
 
-A handler can ask what is where. These functions answer as of the last completed physics step. Before the first tick they find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (a node, as `Node.self` gives it) and `sensors` (`"include"`, `"exclude"` or `"only"`).
+A handler can ask what is where. These functions answer as of the last completed physics step. Before the first tick they find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (a node, as `Node.self` gives it, or a list of them) and `sensors` (`"include"`, `"exclude"` or `"only"`).
 
 | Function | Result |
 | --- | --- |
@@ -144,6 +144,38 @@ const toTheWall = Effect.gen(function*() {
   const me = yield* Node.self
   const hit = yield* Body2D.raycast({ x, y }, { x: 1, y: 0 }, 50, { exclude: me })
   return Option.map(hit, ({ distance }) => distance)
+})
+```
+
+To skip a whole team, let each member offer its `Node.self` and pass the list. Only the bodies of the listed nodes are left out, so list an area below a member too, or ask with `sensors: "exclude"`. An empty list leaves out nothing, and so does a node that is gone.
+
+```ts
+import type { Vec2 } from "arcadekit/math"
+
+class Soldier extends Node.Service<Soldier>()("Soldier", {
+  make: Effect.fn(function*({ team, x }: { readonly team: string; readonly x: number }) {
+    yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 2) }), { x, y: 1 })
+    return { team, ref: yield* Node.self }
+  })
+}) {}
+
+const aim = Effect.fn(function*(team: string, from: Vec2.Vec2, way: Vec2.Vec2) {
+  const mates = (yield* Node.all(Soldier)).filter(it => it.team === team).map(it => it.ref)
+  return yield* Body2D.raycast(from, way, 50, { exclude: mates })
+})
+```
+
+To go on past a hit, add its node to the list and ask again. This shot goes through up to three bodies.
+
+```ts
+const pierce = Effect.fn(function*(from: Vec2.Vec2, way: Vec2.Vec2) {
+  const struck = [yield* Node.self]
+  while (struck.length <= 3) {
+    const hit = yield* Body2D.raycast(from, way, 50, { exclude: struck })
+    if (Option.isNone(hit)) break
+    struck.push(hit.value.node)
+  }
+  return struck.slice(1)
 })
 ```
 
@@ -208,7 +240,7 @@ A session uses the solver of the program that opened it. When that program ends,
 | --- | --- |
 | `version` | Names the solver and its version. It is saved with every game, and one saved by another version is refused. |
 | `step(settings, previous, rows, dt)` | Advances the bodies by one tick. It writes poses and velocities to `rows` and returns a snapshot. `previous` is `undefined` on the first tick. |
-| `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. |
+| `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. `exclude` of a query is one entity reference or a list. |
 
 A snapshot is plain data: the version, the solver's bytes, the link from each body to the solver's own, and the contacts. Never change a snapshot you returned. A rollback steps from it again.
 
