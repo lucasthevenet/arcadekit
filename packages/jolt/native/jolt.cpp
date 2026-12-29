@@ -314,7 +314,7 @@ API int addBody(World *w, uint32 id, uint32 shapeId, uint32 flags, uint32 groups
 	float density = r.f();
 	Own &own = w->own[BodyID(id).GetIndex()];
 	own.kind = kind;
-	own.gravity = r.f();
+	own.gravity = r.f() * (kind == Dynamic);
 	own.linear = r.f();
 	own.angular = r.f();
 	own.surface = flags & Surface;
@@ -365,7 +365,7 @@ API Joint *join(World *w, uint32 a, uint32 b) {
 	Vec3 one = r.v() - parent.GetShape()->GetCenterOfMass(), two = r.v() - child.GetShape()->GetCenterOfMass();
 	TwoBodyConstraint *made = nullptr;
 	auto place = [&](auto &s) { s.mSpace = EConstraintSpace::LocalToBodyCOM; s.mPoint1 = one; s.mPoint2 = two; s.SetEmbedded(); };
-	// Drives like Rapier's: the acceleration is the factor times what is missing to the speed.
+	// The acceleration is the factor times what is missing to the speed.
 	auto motor = [](MotorSettings &m, float factor) { m.mSpringSettings = SpringSettings(ESpringMode::MassNormalizedStiffnessAndDamping, 0, factor); };
 	switch (kind) {
 	case 0: {
@@ -542,8 +542,9 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 		if (own.kind == Dynamic) {
 			body.SetMotionType(pace > 0 ? EMotionType::Dynamic : EMotionType::Kinematic);
 			MotionProperties *motion = body.GetMotionProperties();
+			// What bounces off a held body counts its gravity too.
+			motion->SetGravityFactor(own.gravity * pace * pace);
 			if (pace > 0) {
-				motion->SetGravityFactor(own.gravity * pace * pace);
 				motion->SetLinearDamping(own.linear * pace);
 				motion->SetAngularDamping(own.angular * pace);
 			}

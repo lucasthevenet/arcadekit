@@ -10,7 +10,7 @@ const joined = (s: Physics3D.Snapshot): Physics3D.Snapshot => ({
 const plain = (contacts: readonly Physics.Contact[]) => contacts.map(({ phase, a, b, sensor, substep }) => ({ phase, a: { ...a }, b: { ...b }, sensor, substep }))
 
 describe("a match with every shape and joint", () => {
-  it.each([1, 2, 3, 4, 5, 6, 7, 8])("goes on from its bytes as it does alive, with seed %d", seed => withSolver(solver => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 1348, 2413, 4323])("goes on from its bytes as it does alive, with seed %d", seed => withSolver(solver => {
     const r = random(seed), scene = new Scene(), world = settings({ substeps: seed % 3 + 1, lengthUnit: seed % 4 ? 1 : 0.5 })
     scene.spawn(Body.fixed({ shape: hills(16, 1.5, 0.8) }), { x: 0, y: 0, z: 0 })
     scene.spawn(Body.fixed({ shape: solid(r), sensor: true }), { x: 0, y: 1.5, z: 0 })

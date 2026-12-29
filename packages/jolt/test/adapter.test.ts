@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Option } from "effect"
 import { Vec3 } from "arcadekit/math"
-import { Body, type Physics3D, Shape } from "arcadekit/physics/3d"
-import { hills, random, rowsOf, Scene, settings, withSolver } from "./scene.ts"
+import { Body, Joint, type Physics3D, Shape } from "arcadekit/physics/3d"
+import { hills, random, rowsOf, Scene, settings, solid, withSolver } from "./scene.ts"
 
 const dt = 1 / 60
 const world = settings()
@@ -66,7 +66,78 @@ describe("a solver of Jolt", () => {
   }))
 })
 
-describe("what Rapier 0.21 does not do", () => {
+describe("what 3D solvers often get wrong", () => {
+  it("pulls a small body into place between two hinges that start far apart", () => withSolver(solver => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = random(seed), scene = new Scene(), anchor = { x: 0, y: 1, z: 0 }, axis = Vec3.unitZ
+      const link = (parent: Physics3D.Row) => ({ joints: [Joint.revolute({ parent: parent.entity, parentAnchor: r.vector(0.5), anchor, axis, contacts: false })] })
+      const arm = scene.spawn(Body.dynamic({ shape: Shape.capsule(0.6, 0.3), density: 1.6 }), { ...Vec3.zero, rotation: r.turn(), angular: r.vector(3) })
+      const small = scene.spawn(Body.dynamic({ shape: Shape.cylinder(0.26, 0.19), density: 0.86, ...link(arm) }), anchor)
+      scene.spawn(Body.dynamic({ shape: Shape.cone(0.45, 0.45), density: 0.35, lockRotation: true, ...link(small) }), { ...anchor, y: 2 })
+      let fastest = 0
+      run(solver, scene, 60, () => { for (const { velocity: v } of scene.rows) fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z)) })
+      expect(fastest, `seed ${seed}`).toBeLessThan(100)
+    }
+  }))
+
+  it("turns a chain of hinges with motors of any strength", () => withSolver(solver => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = random(seed), scene = new Scene()
+      let last = scene.spawn(Body.dynamic({ shape: solid(r), density: r.between(0.2, 5) }), Vec3.zero)
+      for (let i = 1; i <= 3; i++) {
+        const motor = { speed: r.between(-3, 3), factor: 1e6 }, axis = Vec3.normalize(r.vector(1))
+        const joints = [Joint.revolute({ parent: last.entity, parentAnchor: r.vector(0.5), anchor: { x: 0, y: 1, z: 0 }, axis, motor })]
+        last = scene.spawn(Body.dynamic({ shape: solid(r), density: r.between(0.2, 5), joints }), { x: 0, y: i, z: 0 })
+      }
+      run(solver, scene, 90)
+      for (const { velocity: v } of scene.rows) expect(Math.hypot(v.angularX, v.angularY, v.angularZ), `seed ${seed}`).toBeLessThan(100)
+    }
+  }))
+
+  it("stops a fast hammer that only its handle brings to a wall", () => withSolver(solver => {
+    // The center of mass is in the head, far from the middle, and it passes under the wall.
+    const hammer = Shape.compound([{ shape: Shape.box(0.6, 0.6, 0.6) }, { shape: Shape.cylinder(1.6, 0.05), position: { x: 0, y: 1.1, z: 0 } }])
+    const r = random(4)
+    for (let i = 0; i < 50; i++) {
+      const scene = new Scene()
+      scene.spawn(Body.fixed({ shape: Shape.box(0.05, 2, 2) }), Vec3.zero)
+      const thrown = scene.spawn(Body.dynamic({ shape: hammer }), { x: -r.between(3, 6), y: r.between(-2.7, -2.1), z: r.between(-0.6, 0.6), vx: 60 })
+      run(solver, scene, 15)
+      expect(thrown.velocity.x).toBeLessThan(59.9)
+    }
+  }))
+
+  it("bounces a ball as high off a platform or a held body as off the ground", () => withSolver(solver => {
+    const height = (body: Body.Definition, pace: number) => {
+      const scene = new Scene()
+      scene.spawn(body, Vec3.zero)
+      for (const row of scene.rows) row.pace = pace
+      // Slow for its size, as Jolt has another way for what is fast.
+      const ball = scene.spawn(Body.dynamic({ shape: Shape.sphere(1), restitution: 1 }), { x: 0, y: 2.5, z: 0 })
+      let live: Physics3D.Snapshot | undefined, top = 0
+      for (let tick = 0; tick < 60; tick++) {
+        live = solver.step(world, live, rowsOf(scene.rows), dt)
+        if (tick > 35) top = Math.max(top, ball.pose.y)
+      }
+      return top
+    }
+    const slab = { shape: Shape.box(4, 1, 4), restitution: 1 }, ground = height(Body.fixed(slab), 1)
+    expect(ground).toBeGreaterThan(2.3)
+    expect(height(Body.kinematic(slab), 1)).toBe(ground)
+    expect(height(Body.dynamic(slab), 0)).toBe(ground)
+  }))
+
+  it.each([1, 0.03, 0.003])("makes a rock with many corners at a size of %d, and a ray finds it", size => withSolver(solver => {
+    const r = random(3)
+    for (const corners of [12, 40]) for (let i = 0; i < 40; i++) {
+      const scene = new Scene()
+      const points = Array.from({ length: corners }, () => Vec3.scale(Vec3.normalize(r.vector(1)), size / 2))
+      scene.spawn(Body.fixed({ shape: Shape.hull([...points, { x: 0, y: size / 2, z: 0 }]) }), Vec3.zero)
+      const frame = solver.restore(world, solver.step(world, undefined, rowsOf(scene.rows), dt))
+      if (frame.point(Vec3.zero).length) expect(Option.isSome(frame.raycast({ x: 0, y: size, z: 0 }, { x: 0, y: -1, z: 0 }, size))).toBe(true)
+    }
+  }))
+
   it("keeps hulls with many corners on a mesh", () => withSolver(solver => {
     const drum = Shape.hull([-0.25, 0.25].flatMap(y => Array.from({ length: 16 }, (_, i) => ({ x: 0.4 * Math.cos(i * Math.PI / 8), y, z: 0.4 * Math.sin(i * Math.PI / 8) }))))
     const scene = new Scene(), r = random(1)
