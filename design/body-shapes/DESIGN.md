@@ -139,7 +139,7 @@ The checks are in the schemas. They run in the constructor, in `Body.*`, and whe
 | A dynamic mesh | `A mesh is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls` |
 | A mesh as a sensor | `A mesh is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls` |
 
-- **`Shape.read` checks the mesh again.** A game can pass a literal to `Body3D.make`, or set `definition`, and no schema sees that today. A wrong index would trap the WASM module and every world in it. With the check, the tick fails with the sentence above, and the next game runs.
+- **The adapter checks each 3D body when it makes it.** A game can pass a literal to `Body3D.make`, or set `definition`, and no schema saw that. A wrong index, or a mesh in a compound, trapped the WASM module that all games share. Now the tick fails with a sentence, and the next game runs.
 - **The limit of 1/100 keeps the faces right.** The prototype had 1/25, because Rapier finds a thin hull too light, by up to 30% at that limit. But its faces are right, down to about 1/300. So the package weighs the faces as a mesh, and the limit can be lower. The check estimates the length, so it refuses every hull below 1/200 and takes every one from 1/100 on.
 - **Rapier needs help with a hull.** It makes wrong faces from points that nearly coincide, so the package keeps one of them. It turns small and very large compounds around the wrong axes, so the package weighs a hull as if it were of a middle size. With both, 64 of 1,065,487 random hulls differ from the volume of Three.js by more than 1%, and the worst by 30%. Most of those have points on a tilted grid.
 - **A -0 is a 0.** JSON has no -0, and the bytes of the solver do. So a peer that joins would differ, and the package drops the sign from polygons, hulls and the parts of a compound.
@@ -207,15 +207,18 @@ Any large game meets this limit, with or without a mesh, so it should be an item
 
 - **Two sides.** The one-sided flag costs less, but a body falls through a floor whose triangles face down. A mirrored model does that.
 
-**A hull can fall through a mesh.** This was found when the mesh was built. A body fell on hills and was pushed about for 5 seconds:
+**Flat round bodies fall through a mesh.** This was found when the mesh was built. A body was dropped once from 2 m, turned at random, on hills of 40 m:
 
-| Hull | Fell through, of 425 |
+| Body | Fell through, of 413 |
 | --- | --- |
-| 6, 8 or 12 sides | 0 |
-| 16 sides | 1 |
-| 32 sides | 5 |
+| Hull with 4, 5 or 6 corners on a flat side, cylinder 0.5 or 0.12 m high | 0 |
+| Hull with 8 corners on a flat side | 9 |
+| 12, 16 and 32 corners | 66, 59 and 92 |
+| Cylinder 0.05 and 0.02 m high | 6 and 9 |
 
-None of about 23,000 balls, boxes, capsules, cylinders and random rocks fell. The one-sided flag has the same fault, a little less often. A skin, `ccd` and two substeps do not help. Without a flag no hull falls, but then every body jumps at the edges. So the flag stays, and the guide says to use `Shape.cylinder`.
+A body that lies on the mesh has a gap of almost 0. Rapier then keeps four contacts at a distance of 0 that push nothing, so the body falls although it "touches". The one-sided flag has the same fault. Without a flag no hull falls, but then every body jumps at the edges, by up to 1.8 m at 12 m/s. A skin of 5 cm, `ccd` and four substeps help too little. Corners that are not level help much, but then a barrel is not the solid that its author drew. So the flag stays, and the guide has the table. 0.21 is the newest Rapier today.
+
+**A mesh has a density of 0.** Rapier turns a body around the middle of its mass, and that of an open surface can be many metres away. A mesh that turned at 1 rad/s left its place by 8 m in two seconds.
 
 **A 3D compound keeps its seams.** The flag removes them, and a ball at 8 m/s on a row of boxes then keeps its speed. But round bodies sink into a compound of stacked boxes or hulls. A block of 27 boxes, hit by a ball with a radius of 0.5 m:
 

@@ -99,3 +99,13 @@ export const swap = Effect.gen(function*() {
   // @ts-expect-error the body may be dynamic
   yield* body.definition.update(now => ({ ...now, shape: ground }))
 })
+
+// What a game with solids only writes goes on to compile.
+const crate = Body.dynamic({ shape: Shape.box(1, 1, 1) }), hero = Body.kinematic({ shape: Shape.capsule(1, 0.4) })
+export const made = (options: Body.Options, more: Partial<Body.Options>) => [
+  Body.dynamic(options), Body.fixed(options), Body.kinematic({ ...options, ...more }), Body.dynamic({ ...crate, density: 5 }), Body.dynamic({ shape: hero.shape })
+]
+export interface Named extends Body.Options { readonly name: string }
+frame.overlap(hero.shape, Body.pose(Vec3.zero))
+Body3D.area({ shape: crate.shape })
+Body.kinematic({ shape: rock, sensor: ref.index > 0 })

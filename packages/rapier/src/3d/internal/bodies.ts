@@ -1,4 +1,5 @@
 import R from "@dimforge/rapier3d-compat"
+import * as Schema from "effect/Schema"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, type Joint, type Physics3D, Shape } from "arcadekit/physics/3d"
@@ -73,13 +74,19 @@ function weigh(parts: readonly Shape.Part[], density: number) {
 }
 
 function colliderOf({ kind, shape, density = 1 }: Body.Definition) {
+  // A body turns around the middle of its mass. A surface has none, so a mesh without a mass turns around its place.
+  if (shape.kind === "mesh") return new R.ColliderDesc(geometry(shape)).setDensity(0)
   const desc = new R.ColliderDesc(geometry(shape)), parts = kind === "dynamic" ? partsOf(shape) : []
   return parts.some(p => p.shape.kind === "hull") ? desc.setMassProperties(...weigh(parts, density)) : desc.setDensity(density)
 }
 
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })
 
+/** A node takes any definition, also one that no schema has seen, and Rapier traps on some of them. */
+const check = Schema.decodeUnknownSync(Body.schema)
+
 function create(world: R.World, { entity, body: config, pose, velocity }: Physics3D.Row): Binding {
+  check(config)
   const desc = config.kind === "dynamic" ? R.RigidBodyDesc.dynamic()
     : config.kind === "kinematic" ? R.RigidBodyDesc.kinematicVelocityBased() : R.RigidBodyDesc.fixed()
   desc.setTranslation(pose.x, pose.y, pose.z).setRotation(Body.rotation(pose))

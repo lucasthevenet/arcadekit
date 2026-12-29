@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert"
+import Rapier from "@dimforge/rapier3d-compat"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
+import { vi } from "vitest"
 import { Node, Player, Session } from "arcadekit"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
@@ -44,4 +46,19 @@ it.effect("a world of compounds restored from a checkpoint keeps simulating the 
       yield* second.tick()
       assert.equal(second.checkpoint(), first.checkpoint(), `tick ${tick}`)
     }
+  }).pipe(Effect.provide(Rapier3D.layer)))
+
+it.effect("a world that goes on from its bytes leaves nothing to the garbage collector, which may be late", () =>
+  Effect.gen(function*() {
+    const frees: (() => number)[] = [], { fromRaw } = Rapier.World
+    const load = vi.spyOn(Rapier.World, "fromRaw").mockImplementation(raw => {
+      const free = vi.spyOn(raw, "free")
+      frees.push(() => free.mock.calls.length)
+      return fromRaw(raw)
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(() => load.mockRestore()))
+    const session = yield* Session.run(Game)
+    for (let tick = 1; tick <= 20; tick++) yield* session.tick()
+    assert.ok(frees.length >= 19)
+    assert.ok(frees.every(count => count() === 1))
   }).pipe(Effect.provide(Rapier3D.layer)))

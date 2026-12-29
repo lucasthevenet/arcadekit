@@ -126,9 +126,20 @@ Every tick saves the whole mesh, so its triangles cost time and bytes. This is a
 | 49,928 | 6.7 ms | 13.6 ms | 12.2 MB |
 
 - Stay below 10,000 triangles. Make a simpler mesh for the body than the one you draw.
-- A player who joins gets a checkpoint in one packet. With the default limit of 1 MiB that works up to about 3,800 triangles, and over WebRTC up to about 800.
+- A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. The game of the table reaches it at about 2,800 triangles, and a game with little but the mesh at about 3,800. Over WebRTC the limit is 256 KiB, which a mesh of about 800 triangles fills alone.
 - Do not let a kinematic mesh overlap another mesh. Two of 5,000 triangles in the same place make a checkpoint of tens of megabytes.
-- Use `Shape.cylinder` for a drum or a coin that lies on a mesh. A hull with a flat side of 12 or more corners can fall through, in our tests about once in 200 times. Boxes, balls, capsules, cylinders and rocks did not in over 20,000.
+- Let `slide` move a capsule or a sphere on a mesh. A box or a cylinder can stick on a slope.
+
+**Some bodies fall through a mesh.** It has no thickness, and Rapier can lose the contact of a flat side that lies on it:
+
+| Body dropped on hills | Fell through |
+| --- | --- |
+| Sphere, box, capsule, a cylinder of 0.5 m, a rock, a hull with at most 6 corners on each flat side | None |
+| Hull with 8 corners on a flat side | 1 in 50 |
+| Hull with 12 or more corners on a flat side | 1 in 5 |
+| Cylinder thinner than 0.1 m, such as a coin | 1 in 50 |
+
+So use `Shape.cylinder` for a barrel, at least 0.12 m high, or give a hull fewer corners. On the ground of a large box, none of them falls.
 
 ## Hundreds of bodies
 

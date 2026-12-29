@@ -69,6 +69,12 @@ describe("a mesh", () => {
   })))
 })
 
+it("turns around its place", () => run(Effect.gen(function*() {
+  const place = { x: 3, y: 1, z: -2 }, { rows } = yield* play(earth, 120, Body.at(Body.kinematic({ shape: hills }), { ...place, angular: Vec3.unitY }))
+  expect(Vec3.distance(rows[0]!.pose, place)).toBeLessThan(1e-3)
+  expect(rows[0]!.pose.qy).toBeCloseTo(Math.sin(1), 2)
+})))
+
 interface Walk { readonly ground: Body.Definition; readonly walker: Body.Definition; readonly velocity: Vec3.Vec3 }
 class Land extends Node.Service<Land>()("Land", {
   make: ({ ground }: { readonly ground: Body.Definition }) => Effect.asVoid(Body3D.make(ground, Vec3.zero))
@@ -117,6 +123,20 @@ describe("a match that rolled back has the checkpoints of one that never did", (
     run(rollsBackAlike(scene({ thing, ground: Body.fixed({ shape: hills }) }))))
   it("with rocks on hills that turn", () => run(rollsBackAlike(scene({ thing: rock, ground: Body.kinematic({ shape: hills }) }))))
 })
+
+it.each<[string, (mesh: Shape.Mesh) => unknown, string]>([
+  ["is dynamic", shape => ({ kind: "dynamic", shape }), "so it has no mass"],
+  ["is a sensor", shape => ({ kind: "kinematic", shape, sensor: true }), "so nothing can be in it"],
+  ["is a part of a compound", shape => ({ kind: "fixed", shape: { kind: "compound", parts: [{ shape }] } }), "SchemaError"]
+])("breaks one game only when a mesh written by hand %s", (_, body, message) => run(Effect.gen(function*() {
+  const other = yield* Session.run(scene({ thing: Shape.sphere(0.4), ground: Body.fixed({ shape: hills }) }))
+  yield* other.tick()
+  // What a caller without types can do. The cast is the mistake under test.
+  const ground = body(hills) as Body.Definition
+  const exit = yield* Effect.exit(walk({ ground, walker: Body.kinematic({ shape: Shape.sphere(1) }), velocity: Vec3.unitX }))
+  expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(message)
+  yield* other.tick()
+})))
 
 it("breaks one game only when a mesh written by hand names a vertex it lacks", () => run(Effect.gen(function*() {
   const other = yield* Session.run(scene({ thing: Shape.sphere(0.4), ground: Body.fixed({ shape: hills }) }))
