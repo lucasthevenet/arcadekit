@@ -5,7 +5,7 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "build:core": "pnpm --filter arcadekit run build",
-    "build:physics": "pnpm --filter @arcadekit/rapier... run build",
+    "build:physics": "pnpm --filter @arcadekit/rapier... --filter @arcadekit/jolt run build",
     "build:devtools": "pnpm --filter @arcadekit/devtools... run build",
     "build": "pnpm --filter './packages/*' run build",
     "version-packages": "changeset version && pnpm install --lockfile-only --no-frozen-lockfile",

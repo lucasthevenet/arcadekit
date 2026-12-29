@@ -7,6 +7,7 @@ import { RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
 import { expected as noise } from "../packages/arcadekit/test/noise.browser.ts"
 import { tabletop } from "./production.browser.ts"
 import { matrix } from "./production/matrix.mjs"
+import "./production/jolt.mjs"
 
 const expected = await tabletop()
 const bundle = await build({

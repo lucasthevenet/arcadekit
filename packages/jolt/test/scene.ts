@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Quat, Vec3 } from "arcadekit/math"
+import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Body, type Joint, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 
@@ -73,11 +73,11 @@ export function solid(r: Random, kind = r.one(kinds)): Shape.Solid {
   })))
 }
 
-/** Hills of triangles, `cells` squares of `size` metres along each side. */
+/** Hills of triangles, `cells` squares of `size` metres along each side. `Math.sin` would differ between browsers. */
 export function hills(cells: number, size: number, height: number): Shape.Mesh {
   const vertices: number[] = [], triangles: number[] = [], n = cells + 1
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
-    vertices.push((x - cells / 2) * size, height * Math.sin(x * 0.7) * Math.cos(z * 0.9), (z - cells / 2) * size)
+    vertices.push((x - cells / 2) * size, height * Vec2.fromAngle(x * 0.7).y * Vec2.fromAngle(z * 0.9).x, (z - cells / 2) * size)
   }
   for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) {
     const a = z * n + x
