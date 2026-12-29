@@ -14,6 +14,104 @@
  
  	// See Shape::GetMassProperties
  	virtual MassProperties	GetMassProperties() const override;
+--- a/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
+@@ -6,6 +6,7 @@
+ 
+ #include <Jolt/Physics/Body/Body.h>
+ #include <Jolt/Physics/Constraints/ConstraintPart/SpringPart.h>
++#include <Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h>
+ #include <Jolt/Physics/Constraints/SpringSettings.h>
+ #include <Jolt/Physics/StateRecorder.h>
+ 
+@@ -170,6 +171,17 @@ public:
+ 			mSpringPart.CalculateSpringPropertiesWithSettings(inDeltaTime, inv_effective_mass, inBias, inC, inSpringSettings, mEffectiveMass);
+ 	}
+ 
++	/// Turn the bodies around a point that holds them together, and not each around its center of mass.
++	/// Call after calculating the properties, and solve the point constraint after each iteration of this one.
++	inline void					TurnAround(const PointConstraintPart &inPoint)
++	{
++		if (IsActive())
++		{
++			float inv_effective_mass = 1.0f / mEffectiveMass;
++			mEffectiveMass = 1.0f / max(inv_effective_mass - inPoint.GetGive(mInvI1_Axis, mInvI2_Axis), 1.0e-5f * inv_effective_mass);
++		}
++	}
++
+ 	/// Deactivate this constraint
+ 	inline void					Deactivate()
+ 	{
+--- a/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
+@@ -209,6 +209,14 @@ public:
+ 		return false;
+ 	}
+ 
++	/// How much more easily a torque turns the bodies (K = J M^-1 J^T) when this constraint does not hold.
++	/// Takes the inverse inertia of each body times the axis.
++	float						GetGive(Vec3Arg inInvI1Axis, Vec3Arg inInvI2Axis) const
++	{
++		Vec3 slip = inInvI1Axis.Cross(mR1) + inInvI2Axis.Cross(mR2);
++		return slip.Dot(mEffectiveMass.Multiply3x3(slip));
++	}
++
+ 	/// Return lagrange multiplier
+ 	Vec3						GetTotalLambda() const
+ 	{
+--- a/Jolt/Physics/Constraints/HingeConstraint.cpp
++++ b/Jolt/Physics/Constraints/HingeConstraint.cpp
+@@ -242,7 +242,12 @@ void HingeConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
+ 	CalculateA1AndTheta();
+ 	CalculateRotationLimitsConstraintProperties(inDeltaTime);
++	// Within the limits, go no faster than to the closest one in this step
++	if (mHasLimits && !mRotationLimitsConstraintPart.IsActive())
++		mRotationLimitsConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, mA1, GetSmallestAngleToLimit() / inDeltaTime);
+ 	CalculateMotorConstraintProperties(inDeltaTime);
++	mRotationLimitsConstraintPart.TurnAround(mPointConstraintPart);
++	mMotorConstraintPart.TurnAround(mPointConstraintPart);
+ }
+ 
+ void HingeConstraint::ResetWarmStart()
+@@ -304,6 +309,8 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 
+ 	// Solve rotation constraint
+ 	bool rot = mRotationConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
++	if (rot)
++		mPointConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
+ 
+ 	// Solve rotation limits
+ 	bool limit = false;
+@@ -326,6 +333,7 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 			max_lambda = 0.0f;
+ 		}
+ 		limit = mRotationLimitsConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2, mA1, min_lambda, max_lambda);
++		pos |= mPointConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
+ 	}
+ 
+ 	return motor || pos || rot || limit;
+--- a/Jolt/Physics/Constraints/SliderConstraint.cpp
++++ b/Jolt/Physics/Constraints/SliderConstraint.cpp
+@@ -271,6 +271,9 @@ void SliderConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, *mBody2, rotation2);
+ 	CalculateSlidingAxisAndPosition(rotation1);
+ 	CalculatePositionLimitsConstraintProperties(inDeltaTime);
++	// Within the limits, go no faster than to the closest one in this step
++	if (mHasLimits && !mPositionLimitsConstraintPart.IsActive())
++		mPositionLimitsConstraintPart.CalculateConstraintProperties(*mBody1, mR1 + mU, *mBody2, mR2, mWorldSpaceSliderAxis, (mD - (mD - mLimitsMin < mLimitsMax - mD? mLimitsMin : mLimitsMax)) / inDeltaTime);
+ 	CalculateMotorConstraintProperties(inDeltaTime);
+ }
+ 
+@@ -330,7 +333,7 @@ bool SliderConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 			min_lambda = -FLT_MAX;
+ 			max_lambda = FLT_MAX;
+ 		}
+-		else if (mD <= mLimitsMin)
++		else if (mD - mLimitsMin < mLimitsMax - mD)
+ 		{
+ 			min_lambda = 0.0f;
+ 			max_lambda = FLT_MAX;
 --- a/Jolt/Physics/PhysicsSystem.cpp
 +++ b/Jolt/Physics/PhysicsSystem.cpp
 @@ -1792,7 +1792,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph

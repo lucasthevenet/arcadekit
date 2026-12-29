@@ -168,24 +168,6 @@ struct Joint {
 	Ref<TwoBodyConstraint> constraint;
 	uint32 a, b;
 	bool contacts;
-	/// Of its motor, with a limit to where it goes.
-	float speed = 0;
-	bool limited = false;
-
-	/// A motor that pushes on at its limit wins against it bit by bit, so it rests there.
-	void drive() const {
-		if (!limited || speed == 0) return;
-		auto set = [this](auto *c, float at, float low, float high) {
-			c->SetMotorState(speed > 0 ? (at < high ? EMotorState::PositionAndVelocity : EMotorState::Off) : at > low ? EMotorState::PositionAndVelocity : EMotorState::Off);
-		};
-		if (constraint->GetSubType() == EConstraintSubType::Hinge) {
-			HingeConstraint *c = static_cast<HingeConstraint *>(constraint.GetPtr());
-			set(c, c->GetCurrentAngle(), c->GetLimitsMin(), c->GetLimitsMax());
-		} else {
-			SliderConstraint *c = static_cast<SliderConstraint *>(constraint.GetPtr());
-			set(c, c->GetCurrentPosition(), c->GetLimitsMin(), c->GetLimitsMax());
-		}
-	}
 };
 struct Found { Vec3 normal; float impulse = 0, gap = FLT_MAX; std::vector<Vec3> points; };
 struct World {
@@ -382,8 +364,6 @@ API Joint *join(World *w, uint32 a, uint32 b) {
 	Body &parent = w->body(a), &child = w->body(b);
 	Vec3 one = r.v() - parent.GetShape()->GetCenterOfMass(), two = r.v() - child.GetShape()->GetCenterOfMass();
 	TwoBodyConstraint *made = nullptr;
-	float push = 0;
-	bool stops = false;
 	auto place = [&](auto &s) { s.mSpace = EConstraintSpace::LocalToBodyCOM; s.mPoint1 = one; s.mPoint2 = two; s.SetEmbedded(); };
 	// Drives like Rapier's: the acceleration is the factor times what is missing to the speed.
 	auto motor = [](MotorSettings &m, float factor) { m.mSpringSettings = SpringSettings(ESpringMode::MassNormalizedStiffnessAndDamping, 0, factor); };
@@ -403,8 +383,6 @@ API Joint *join(World *w, uint32 a, uint32 b) {
 		float low = r.f(), high = r.f();
 		bool driven = r.u();
 		float speed = r.f(), factor = r.f();
-		push = driven ? speed : 0;
-		stops = limited;
 		if (kind == 1) {
 			HingeConstraintSettings s;
 			place(s);
@@ -448,7 +426,7 @@ API Joint *join(World *w, uint32 a, uint32 b) {
 	}
 	made->SetNumVelocityStepsOverride(20);
 	made->SetNumPositionStepsOverride(8);
-	Joint *j = new Joint{ made, a, b, contacts, push, stops };
+	Joint *j = new Joint{ made, a, b, contacts };
 	w->system.AddConstraint(made);
 	w->joints.push_back(j);
 	wake(w, a);
@@ -600,7 +578,6 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	for (int i = 0; i < substeps; i++) {
 		for (uint64 pair : touch)
 			if (sleep(w, pair) && !w->resting.count(pair)) w->resting[pair] = between(w, uint32(pair >> 32), uint32(pair));
-		for (const Joint *j : w->joints) j->drive();
 		if (w->system.Update(dt / substeps, 1, temp, jobs) != EPhysicsUpdateError::None) return -1;
 		std::set<uint64> now = touches(w);
 		for (auto it = w->resting.begin(); it != w->resting.end();) {

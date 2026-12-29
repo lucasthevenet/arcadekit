@@ -103,4 +103,24 @@ describe("what Rapier 0.21 does not do", () => {
       expect(body.pose.y).toBeLessThan(high + 0.05)
     })
   }))
+
+  it.each([["revolute", 3], ["revolute", -20], ["prismatic", 3], ["prismatic", -20]] as const)("stops a %s motor of speed %d at its limit", (kind, speed) => withSolver(solver => {
+    // The hinge is a metre from a small ball, which is much harder to turn around it than on the spot.
+    const turns = kind === "revolute", weightless = settings({ gravity: Vec3.zero })
+    const scene = new Scene()
+    const base = scene.spawn(Body.fixed({ shape: Shape.box(0.1, 0.1, 0.1) }), Vec3.zero)
+    const { pose, velocity } = scene.spawn(Body.dynamic({
+      shape: Shape.sphere(0.1),
+      joints: [{ kind, parent: base.entity, anchor: { x: turns ? -1 : 0, y: 0, z: 0 }, axis: turns ? Vec3.unitZ : Vec3.unitX, limits: [-0.5, 0.5], motor: { speed, factor: 10_000 } }]
+    }), { x: turns ? 1 : 0, y: 0, z: 0 })
+    let snapshot: Physics3D.Snapshot | undefined, fastest = 0
+    for (let i = 0; i < 120; i++) {
+      snapshot = solver.step(weightless, snapshot, rowsOf(scene.rows), dt)
+      const at = Math.sign(speed) * (turns ? 2 * Math.atan2(pose.qz, pose.qw) : pose.x)
+      expect(at).toBeLessThan(0.502)
+      if (i > 60) expect(at).toBeGreaterThan(0.498)
+      fastest = Math.max(fastest, Math.abs(turns ? velocity.angularZ : velocity.x))
+    }
+    if (speed === 3) expect(fastest).toBeCloseTo(3, 1)
+  }))
 })
