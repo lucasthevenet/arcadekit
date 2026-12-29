@@ -2,7 +2,7 @@ import { Effect, type Layer, Schema, type Scope } from "effect"
 import { Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Entity, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
-import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Body, Body2D, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Replay } from "arcadekit/replay"
 import { Property, Story } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
@@ -139,3 +139,13 @@ Effect.runSync(Property.check(DropGame))
 Effect.runSync(Property.run(DropGame, { seed: 1, roster: [], ticks: [] }))
 Effect.runSync(Story.simulate(PlainGame))
 Effect.runSync(Property.check(PlainGame))
+
+declare const nodes: readonly Node.Ref[]
+frame.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 2, { exclude: ref })
+frame.moveCharacter(ref, { x: 1, y: 0 }, { exclude: [ref] })
+Body2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 2, { exclude: nodes })
+Body2D.point({ x: 0, y: 0 }, { exclude: nodes[0]! })
+// @ts-expect-error a world leaves out entities
+frame.point({ x: 0, y: 0 }, { exclude: nodes })
+// @ts-expect-error a game of nodes leaves out nodes
+Body2D.point({ x: 0, y: 0 }, { exclude: [ref] })

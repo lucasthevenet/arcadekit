@@ -1,12 +1,14 @@
 /**
- * What `Node.between` blends: a value of a node of the game, and what a session says, between what it was at the last tick
+ * What `Node.between` blends: a value of a node of the game, what a session says, and the state of the page, between what it was at the last tick
  * and what it is at this one. A frame at the start of a tick has to show what the frame at the end of the tick before it did, whatever the
  * session did in between, or the picture jumps.
  */
 import { Effect, Option, Schema, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Node, Node2D, Player, Seat, Session } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
+import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing, type Room } from "./page-room.ts"
@@ -290,6 +292,210 @@ describe("a node that was not there at the last tick", () => {
     yield* story.click(Menu, menu => Effect.andThen(menu.leave, menu.play))
     yield* story.tick()
     expect(drawn()).toEqual([0, 0])
+  }).pipe(Effect.provide(Canvas.layer))))
+})
+
+describe("the state of a page", () => {
+  /** What each frame of a tick draws, from its first moment on. */
+  const frames = (story: Story.Local, view: Parameters<Story.Local["paint"]>[0], seen: unknown[], ...alphas: readonly number[]) => {
+    seen.length = 0
+    for (const alpha of alphas) story.paint(view, { alpha })
+    return [...seen]
+  }
+
+  it("is on its way between two ticks, with what is worked out from it, and stands still when nothing changed it", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Clock extends Node.Service<Clock>()("Clock", {
+      make: Effect.fnUntraced(function*() {
+        const hand = yield* Node.state(0), place = yield* Node2D.place({ x: 0, y: 0 })
+        yield* Node.connect(Seat.anyone.pressed(Pad.Go), () => hand.update(n => n + 100))
+        yield* Node.process(Effect.gen(function*() {
+          if ((yield* Node.tick) > 2) return
+          yield* hand.update(n => n + step)
+          yield* place.update(at => ({ ...at, x: at.x + step }))
+        }))
+        yield* asked(Effect.all([
+          Node.between(hand.get), Node.between(Effect.map(hand.get, n => n * 2)),
+          Effect.map(Node.between(Node2D.pose, Node2D.lerp), ({ x }) => x)
+        ]), all => seen.push(all))
+      })
+    }) {}
+    const view = Browser.surface(Clock, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
+    const drawn = () => frames(story, view, seen, 0, 0.5, 1)
+    yield* story.tick()
+    expect(drawn()).toEqual([[0, 0, 0], [5, 10, 5], [10, 20, 10]])
+    yield* story.tick()
+    expect(drawn()).toEqual([[10, 20, 10], [15, 30, 15], [20, 40, 20]])
+    yield* story.tick()
+    expect(drawn()).toEqual([[20, 40, 20], [20, 40, 20], [20, 40, 20]])
+    // A press is heard in a tick, so what it does is on its way too.
+    yield* story.hold(0, Pad.Go, true)
+    yield* story.tick()
+    expect(drawn()).toEqual([[20, 40, 20], [70, 140, 20], [120, 240, 20]])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("starts from the last tick when something changes twice in one, and when the display missed a tick", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Twice extends Node.Service<Twice>()("Twice", {
+      make: Effect.fnUntraced(function*() {
+        const x = yield* Node.state(0)
+        yield* Node.process(Effect.andThen(x.update(x => x + step), x.update(x => x + step)))
+        yield* asked(Node.between(x.get), x => seen.push(x))
+      })
+    }) {}
+    const view = Browser.surface(Twice, { size }), story = yield* Story.run(view)
+    yield* story.tick(3)
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([40, 50, 60])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("counts down a timer on its way, also in the tick in which it is due", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Bomb extends Node.Service<Bomb>()("Bomb", {
+      make: Effect.fnUntraced(function*() {
+        const fuse = yield* Node.after("50 millis", Effect.void)
+        yield* asked(Node.between(fuse.left), left => seen.push(Math.round(left * 600) / 10))
+      })
+    }) {}
+    const view = Browser.surface(Bomb, { size }), story = yield* Story.run(view)
+    for (const expected of [[3, 2.5, 2], [2, 1.5, 1], [1, 0.5, 0], [0, 0, 0]]) {
+      yield* story.tick()
+      expect(frames(story, view, seen, 0, 0.5, 1)).toEqual(expected)
+    }
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("is there at once when it is set between two ticks, and goes on from there", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Slider extends Node.Service<Slider>()("Slider", {
+      make: Effect.fnUntraced(function*() {
+        const x = yield* Node.state(0), shown = yield* Node.state(0)
+        yield* Node.process(x.update(x => x + step))
+        yield* Node.frame(seconds => shown.update(n => n + seconds))
+        yield* asked(Effect.all([Node.between(x.get), Node.between(shown.get)]), all => seen.push(all))
+        return { jump: x.set(500) }
+      })
+    }) {}
+    const view = Browser.surface(Slider, { size }), story = yield* Story.run(view)
+    yield* story.tick(2)
+    expect(frames(story, view, seen, 0.5)).toEqual([[15, 0]])
+    // What moves with the display has the value of this frame, and not a part of the way to it.
+    yield* story.display(4)
+    expect(frames(story, view, seen, 0.5)).toEqual([[15, 4]])
+    yield* story.click(Slider, slider => slider.jump)
+    expect(frames(story, view, seen, 0.5)).toEqual([[500, 4]])
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[500, 4], [505, 4], [510, 4]])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("does not come from what a new node began with", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Spark extends Node.Service<Spark>()("Spark", {
+      make: Effect.fnUntraced(function*() {
+        const x = yield* Node.state(0)
+        yield* Node.process(x.update(x => x + step))
+        yield* asked(Node.between(x.get), x => seen.push(x))
+        return { put: x.set }
+      })
+    }) {}
+    class Sky extends Node.Service<Sky>()("Sky", {
+      make: Effect.fnUntraced(function*() {
+        const sparks = yield* Node.group("Sparks", Spark)
+        yield* Node.connect(Seat.anyone.pressed(Pad.Do), () => Effect.flatMap(sparks.spawn(), spark => spark.put(200)))
+      })
+    }) {}
+    const view = Browser.surface(Sky, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
+    yield* story.tick()
+    yield* story.hold(0, Pad.Do, true)
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([200, 200, 200])
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([200, 205, 210])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("still finds the node that a state pointed to at the last tick", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Buoy extends Node.Service<Buoy>()("Buoy", {
+      make: Effect.fnUntraced(function*({ at }: { readonly at: number }) {
+        const x = yield* Node.state(at)
+        yield* Node2D.place({ x: at, y: 0 })
+        return { x: x.get, self: yield* Node.self }
+      })
+    }) {}
+    class Bay extends Node.Service<Bay>()("Bay", {
+      make: Effect.fnUntraced(function*() {
+        const buoys = yield* Node.group("Buoys", Buoy), target = yield* Node.state<Node.Ref | null>(null)
+        const aim = (at: number) => Effect.andThen(buoys.free(), Effect.flatMap(buoys.spawn({ at }), buoy => target.set(buoy.self)))
+        yield* Node.connect(Seat.anyone.pressed(Pad.Go), () => aim(100))
+        yield* Node.connect(Seat.anyone.pressed(Pad.Do), () => aim(120))
+        const x = Effect.flatMap(target.get, ref => ref === null ? Effect.succeed(0)
+          : Effect.flatMap(Node.part(ref, Buoy), Option.match({ onNone: () => Effect.succeed(0), onSome: buoy => buoy.x })))
+        const pose = Effect.flatMap(target.get, ref => ref === null ? Effect.succeed(0) : Effect.map(Node2D.poseOf(ref), at => at?.x ?? 0))
+        yield* asked(Effect.all([Node.between(x), Node.between(pose)]), all => seen.push(all))
+        return { clear: buoys.free() }
+      })
+    }) {}
+    const view = Browser.surface(Bay, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
+    yield* story.hold(0, Pad.Go, true)
+    yield* story.tick(2)
+    yield* story.hold(0, Pad.Do, true)
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[100, 100], [110, 110], [120, 120]])
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[120, 120], [120, 120], [120, 120]])
+    // One that a click ends is gone at once.
+    yield* story.click(Bay, bay => bay.clear)
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[0, 0], [0, 0], [0, 0]])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("does not start from a guess when it is asked for what is confirmed", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() {
+        const match = yield* Session.add("Duel", DuelGame), kept = yield* Node.state(0)
+        yield* Node.process(Effect.flatMap(Node.tick, tick => tick === 2
+          ? Effect.flatMap(match.predicted(duel => duel.tick), at => kept.set(100 + none(at))) : Effect.void))
+        yield* Node.process(Effect.flatMap(Node.tick, tick => tick > 2 ? kept.set(tick * 100) : Effect.void))
+        const sure = Effect.map(Node.confirmed(kept.get), kept => kept ?? -1)
+        yield* asked(Effect.all([Node.between(kept.get), Node.between(sure)]), all => seen.push(all))
+      })
+    }) {}
+    const view = Browser.surface(Page, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
+    yield* story.tick(3)
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[102, 300], [201, 300], [300, 300]])
+    yield* story.tick()
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([[300, 300], [350, 350], [400, 400]])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("blends a world of entities that the page holds", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    const Ember = Component.struct("Ember", { heat: Field.f32() }), Hot = Prefab.make("Hot", { ember: Ember })
+    const Embers = World.define({ components: [Ember], systems: [] })
+    class Fire extends Node.Service<Fire>()("Fire", {
+      make: Effect.fnUntraced(function*() {
+        const embers = yield* World.add("Embers", Embers)
+        yield* Node.process(embers.change(world => { world.spawn(Hot, { ember: { heat: 1 } }) }))
+        yield* asked(Node.between(Effect.map(embers.view, embers => embers.size)), n => seen.push(n))
+      })
+    }) {}
+    const view = Browser.surface(Fire, { size }), story = yield* Story.run(view)
+    yield* story.tick(3)
+    expect(frames(story, view, seen, 0, 0.5, 1)).toEqual([2, 2.5, 3])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("fades to the clip that a tick plays from what the last tick showed", () => open(Effect.gen(function*() {
+    const seen: unknown[] = []
+    const Clips = Animation.model({ initial: "Walk", clips: { Walk: { ticks: 60 }, Run: { ticks: 30 } } })
+    class Actor extends Node.Service<Actor>()("Actor", {
+      make: Effect.fnUntraced(function*() {
+        const body = yield* Animation.add("Body", Clips)
+        yield* Node.connect(Seat.anyone.pressed(Pad.Do), () => body.play("Run"))
+        yield* asked(Node.between<Animation.Pose, never>(body.pose, (from, to) => [from[0]!, to[0]!]), pose => seen.push(pose.map(({ name }) => name)))
+      })
+    }) {}
+    const view = Browser.surface(Actor, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
+    yield* story.tick(2)
+    yield* story.hold(0, Pad.Do, true)
+    yield* story.tick()
+    expect(frames(story, view, seen, 0.5)).toEqual([["Walk", "Run"]])
   }).pipe(Effect.provide(Canvas.layer))))
 })
 
