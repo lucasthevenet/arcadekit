@@ -110,8 +110,10 @@ const open = Effect.gen(function*() {
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
     if (room.host && room.beat && room.sent > room.host.session.confirmed.tick + 2) {
-      yield* Effect.orDie(room.host.advance({ "1": room.rival }))
+      // Taken before the tick runs, so what a test sets during it is left for the next one.
+      const frame = room.rival
       room.rival = Input.neutral
+      yield* Effect.orDie(room.host.advance({ "1": frame }))
     }
     yield* Effect.sleep("16 millis")
   })))
