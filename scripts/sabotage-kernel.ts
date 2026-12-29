@@ -1,7 +1,7 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
- * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities, behavior trees and hit
- * stops, which stand on it, of what goes after a target, of what speeds up and brakes, and of what slides over a floor.
+ * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and behavior trees, which
+ * stand on it, of what goes after a target, of what speeds up and brakes, and of what slides over a floor.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -525,20 +525,6 @@ const rules: readonly Sabotage[] = [
   { rule: "any cast can be cancelled", breaks: "stops when it is cancelled", file: "abilities/Ability.ts",
     edits: [[" || ruleOf(ability).interruptible === false", ""]] },
 
-  // Hit stop
-  { rule: "a short hit cuts a long stop", breaks: "ends when the longest one does", file: "combat/HitStop.ts",
-    edits: [["if (ticks > 0 && ticks * tree.dt >= (yield* stop.left))", "if (ticks > 0)"]] },
-  { rule: "a press ends a stop a tick before a process does", breaks: "ends in the same tick, whether a press", file: "combat/HitStop.ts",
-    edits: [["ticks * tree.dt >= (yield* stop.left)", "ticks * tree.dt > (yield* stop.left)"]] },
-  { rule: "a swing through two targets counts twice", breaks: "get shorter for who runs through many targets", file: "combat/HitStop.ts",
-    edits: [["before.tick === tick ? before.share : before.share * keeps", "before.share * keeps"]] },
-  { rule: "the hits that a node takes shorten those that it lands", breaks: "leave a full stop for the first hit back", file: "combat/HitStop.ts",
-    edits: [["lands = yield* streak", "lands = takes"]] },
-  { rule: "a streak runs out while the node stands still", breaks: "stop for less and less", file: "combat/HitStop.ts",
-    edits: [["yield* Node.timer(within, last.set(null))", "yield* Node.unscaled(Node.timer(within, last.set(null)))"]] },
-  { rule: "a knock is released as whoever struck", breaks: "releases as the node that was hit", file: "combat/HitStop.ts",
-    edits: [["knock => released.emit(knock)", "knock => release!(knock) as Effect.Effect<unknown>"]] },
-
   // Behavior trees
   { rule: "a mind counts its turns and not time", breaks: "a wait takes as long as it says", file: behavior,
     edits: [["name === now?.active ? now : { active: name, since: began }", "{ active: name, since: name === now?.active ? exact(began - age(now) - time.pace) : began }"]] },
@@ -720,7 +706,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

@@ -94,8 +94,6 @@ Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stac
 
 Give a node abilities with `Ability.make` from `arcadekit/abilities`. Each has a price of costs, charges and cooldowns, and a timeline that plays while it is cast.
 
-Use `HitStop.make` from `arcadekit/combat` to let who strikes and who is struck stand still for a moment. The knockback waits until the stop ends, and hits that follow each other stop for less.
-
 Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Keep their state in a node or a save profile, with the `schema` of the definition.
 
 Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Keep a track in a node or a save profile, with the `schema` of the definition.
