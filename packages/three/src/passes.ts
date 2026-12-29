@@ -8,6 +8,7 @@ interface Size {
 }
 export interface Source<S extends Scope> extends Size {
   readonly scope: S
+  readonly samples: number
 }
 export interface Pass extends Size {
   readonly uniforms: Readonly<Record<string, Uniform<Scope> | Uniform<"panel">>>
@@ -42,9 +43,25 @@ type View = Pick<Frame<"panel">, "camera" | "scene">
 
 function target(size: Size, scene: boolean, depth = false) {
   return new T.WebGLRenderTarget(1, 1, {
-    depthBuffer: scene, type: size.hdr ? T.HalfFloatType : T.UnsignedByteType,
+    depthBuffer: scene, resolveDepthBuffer: depth, type: size.hdr ? T.HalfFloatType : T.UnsignedByteType,
     ...(depth && { depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) })
   })
+}
+
+/**
+ * The least count from the wanted one on that this card has for the color and the depth alike, or else the most. Three only
+ * knows MAX_SAMPLES. A card may have fewer for half-float color, or none, and it makes no image of two counts. The picture
+ * would be black.
+ */
+function samplesOn(renderer: T.WebGLRenderer, { samples, hdr }: Source<Scope>) {
+  if (samples === 1) return 0
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  // From the most to the least. A lost context has no answer.
+  const counts = (format: number): number[] =>
+    Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES) as Int32Array | null ?? [])
+  const depths = counts(gl.DEPTH_COMPONENT24)
+  const both = counts(hdr ? gl.RGBA16F : gl.RGBA8).filter(count => depths.includes(count))
+  return both.findLast(count => count >= samples) ?? both[0] ?? 0
 }
 
 function resize(t: T.WebGLRenderTarget, size: T.Vector2, scale: number) {
@@ -135,12 +152,15 @@ export function open(graph: Plan) {
   mesh.frustumCulled = false
   const screen = new T.Scene()
   screen.add(mesh)
+  const nothing = new T.Scene()
   const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   const size = new T.Vector2()
   const color = new T.Color()
   const viewport = new T.Vector4(), scissor = new T.Vector4()
+  let samples: number | undefined
 
-  function render(renderer: T.WebGLRenderer, seconds: number, view: View | (() => void)) {
+  /** A function says whether it has drawn anything. */
+  function render(renderer: T.WebGLRenderer, seconds: number, view: View | (() => boolean)) {
     const original = renderer.getRenderTarget()
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel()
     const auto = renderer.autoClear, alpha = renderer.getClearAlpha(), test = renderer.getScissorTest()
@@ -153,6 +173,7 @@ export function open(graph: Plan) {
     const context = typeof view === "function" ? frame : { ...frame, camera: view.camera, scene: view.scene }
     try {
       renderer.autoClear = false
+      input.samples = samples ??= samplesOn(renderer, graph.source)
       resize(input, size, graph.source.scale)
       renderer.setRenderTarget(input)
       // Three converts the clear color for the currently bound target. Clear panels to
@@ -160,8 +181,10 @@ export function open(graph: Plan) {
       if (local) renderer.setClearColor(0, 0)
       else renderer.setClearColor(color, alpha)
       renderer.clear()
-      if (typeof view === "function") view()
-      else renderer.render(view.scene, view.camera)
+      if (typeof view === "function") {
+        // Three copies the samples into the image at the end of each `render`. Without one, the last picture would stay.
+        if (!view()) renderer.render(nothing, camera)
+      } else renderer.render(view.scene, view.camera)
       for (const step of steps) {
         const dst = step.destination
         if (dst) {

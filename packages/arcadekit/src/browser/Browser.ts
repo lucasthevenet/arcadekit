@@ -34,6 +34,7 @@ import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
+import { cursors } from "./cursor.js"
 import { live } from "./devices.js"
 import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
@@ -572,6 +573,9 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
 
+    const menus = cursors(element, page, keys.taken, message => { Effect.runForkWith(services)(Effect.logWarning(message)) })
+    yield* Effect.addFinalizer(() => Effect.sync(menus.close))
+
     let latest = page.frame()
     const spot = { source: "", node: page.root.id }, path = placeOf(page.root)
     const shows = (frame: Frame): Shows => ({ frame, spot, path })
@@ -602,6 +606,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       latest = page.frame(at)
       past = at
       root.setProps(shows(latest))
+      menus.sync()
     }
     const step = 1000 * (options.clock ?? sixty).dt
     const beat = (end?: number) => Effect.gen(function*() {

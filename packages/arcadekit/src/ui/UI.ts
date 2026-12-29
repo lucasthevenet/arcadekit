@@ -56,6 +56,7 @@ import type { Action, Axis, Pressable, Vector } from "../input/actions.js"
 import { refOf } from "../internal/node/cell.js"
 import { Channel, Making, pageOf, pathOf, type Run } from "../internal/node/tree.js"
 import { reading } from "../internal/page/drawing.js"
+import { cursor as menuCursor } from "../internal/page/cursors.js"
 import type { Now as Used } from "../internal/page/hands.js"
 import type { Holds } from "../internal/page/holding.js"
 import type * as Layout from "../internal/page/layout.js"
@@ -66,7 +67,46 @@ import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import type * as Player from "../Player.js"
 
+export { type Cursor, type Rows } from "../internal/page/cursors.js"
 export { DefaultKeys, Keys } from "../internal/page/hands.js"
+
+/**
+ * Declare the cursor of a menu that a view shows in HTML. The node that is made owns it. {@link Keys} move it, and the
+ * newest menu has them, not the game behind it. In a view, `h.item` says which element stands for which item, so that a mouse,
+ * a finger, Tab and a screen reader use the same cursor.
+ *
+ * Up and Down go to the next row, and round at the ends. They keep their column, also through a shorter row. Left and Right
+ * go along a row of several items, and turn an item that has its row for itself. In the branch of a seat it hears that seat,
+ * and else everybody at this machine.
+ *
+ * The node holds back all of `Keys`, and `Keys.Cancel` is one of them. Hear that in this node or below it, because a node
+ * above it does not. Controls that are drawn there are left to pointers, and only a field among them can get the focus.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ * import { UI } from "arcadekit/ui"
+ *
+ * class Title extends Node.Service<Title>()("Title", {
+ *   make: Effect.gen(function*() {
+ *     const last = yield* Node.state("")
+ *     const menu = yield* UI.cursor(["play", "options"])
+ *     yield* Node.connect(menu.chosen, ({ id }) => last.set(id))
+ *     return { menu, last: last.get }
+ *   })
+ * }) {}
+ * export const TitleView = Browser.node(Title, (h, { menu }) => h.nav(
+ *   h.button.attrs(h.item(menu, "play")).children("Play"),
+ *   h.button.attrs(h.item(menu, "options")).children("Options")
+ * ))
+ * ```
+ *
+ * @category Menus
+ * @since 1.0.0-alpha.3
+ */
+export const cursor = menuCursor
 
 /** In logical units of the surface, like everything that `Draw2D` draws. */
 export interface Size {
