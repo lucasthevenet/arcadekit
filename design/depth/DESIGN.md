@@ -1,6 +1,6 @@
 # Depth: far surfaces keep apart, and a mark says that it lies on top
 
-Status: **designed, with a prototype.** This is I19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). The prototype is `prototype.patch` next to this file and applies to 8c46873. "Before" below is fe83f91, and `@arcadekit/gpu` is the same in both. Numbers are measured on the prototype unless they are marked as cited or *inferred*. The card was always SwiftShader, a card in software.
+Status: **designed, with a prototype.** This is I19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). The prototype is `prototype.patch` next to this file and applies to d9a6290. "Before" below is fe83f91, and `@arcadekit/gpu` is the same in both. Numbers are measured on the prototype unless they are marked as cited or *inferred*. The card is SwiftShader, a card in software, unless a number names the RTX 5090. That one ran in Chrome 159 on Windows.
 
 ## In short
 
@@ -8,7 +8,7 @@ Status: **designed, with a prototype.** This is I19 of [#973](https://github.com
 2. `Gpu.thing` takes `above`, and so do `Draw3D.Box`, `Sphere` and `Plane`. The ground has none, its stripes have 1 and the stains on them have 2.
 3. `above` counts steps, from 0 to 8, and is no length. The renderer knows how large a step has to be at each distance. A game cannot know that.
 4. `above` decides only what is seen. Places, sorting and shadows stay as they are.
-5. Neither adds work to a frame. A step is a setting of the pipeline. The turn changes the sign in two functions of the shaders.
+5. Neither adds a pass or a buffer to a frame. A step is a setting of the pipeline and one addition for each corner of a thing that has `above`. The turn changes the sign in two functions of the shaders.
 
 ## The cause
 
@@ -34,7 +34,16 @@ The second one is easy to miss. The first measurements used a lens of 0.05, whic
 
 The numbers are the share of pixels of the front wall that show the one behind it, over 12 views from up to 70° to the side. The last column was run at 240 by 160, where the errors are larger.
 
-That the rest comes from the corners is tested. An image that is four times as large has pixels that are four times as small. After the turn, 10 cm in the small image loses 2.7% and 3 cm in the large one 1.9%. Before the turn the size of the image makes no difference. Many real cards have finer places than SwiftShader, so they should lose less (*inferred*).
+The same walls on the RTX 5090:
+
+| Two walls, image 960 by 640, lens 0.9 | Before | Reversed | Reversed, and `above: 1`, at 240 by 160 |
+| --- | --- | --- | --- |
+| 1 cm apart, 200 m away | 52.9% | 0 | 0 |
+| 10 cm apart, 1000 m away | 60.3% | 0 | 0 |
+| 1 cm apart, 1000 m away | 74.6% | 0 | 0 |
+| 1 mm apart, 1000 m away | 81.2% | 4.9% | 0 |
+
+That the rest comes from the corners is tested. An image that is four times as large has pixels that are four times as small. After the turn, 10 cm in the small image loses 2.7% and 3 cm in the large one 1.9%. Before the turn the size of the image makes no difference. The RTX 5090 loses less after the turn, as a card with finer places would.
 
 ## The API
 
@@ -86,15 +95,17 @@ The issue says "a depth offset on shapes". In three.js `Shape` is the name of th
 1. **Two things with the same number** in one plane flicker, as before. Give each layer its own.
 2. **From everywhere.** Straight on, from the side and along the ground, with and without perspective, with hard, smooth and shifting edges.
 3. **What lets light through** is held against the depth of solid things, so a stain on the ground needs a step. Between each other such things go by sorting, and `above` has no say in that.
-4. **What stands on a mark** loses pixels at its foot. With perspective that is at most one row for each step:
+4. **What stands on a mark** loses pixels at its foot. With perspective that is about one row for each step:
 
    | `above` | From 1.7 m high | From 30 m high | Without perspective, `far` 2000 | Without perspective, `far` 20000 |
    | --- | --- | --- | --- | --- |
-   | 1 | 1 row | 1 | 1 | 2 |
-   | 2 | 2 | 2 | 2 | 4 |
-   | 8 | 8 | 6 | 7 | 14 |
+   | 1 | 1 row | 1 | 1 | 1 |
+   | 2 | 2 | 2 | 2 | 2 |
+   | 8 | 8 | 6 | 7 | 7 |
 
-   Without perspective a part of the step is a share of `far`, up to 1/65,000 of it. With `far` at 5000 that is 8 cm, which is a lot when the image shows only a meter. So keep `far` close there.
+   The RTX 5090 gives the same table. A mark that runs on below the eye as one piece costs up to 9 rows with 8 steps there, and 3 with 2.
+
+   Without perspective a part of the step is a share of `far`, one millionth of it. With `far` at 5000 that is 5 mm.
 5. **Shadows.** The map of a sun has the true places. With the steps in the map too, boxes under a low sun put themselves in the shade. A test keeps that out.
 6. **A sun and then a camera for one eye.** `Look` may change from one to the other while the pipeline stays. So all eyes are reversed, suns too, and there is no exception.
 7. **`away`, `point` and `behind`** give distances as before. Of a thing with `above` they read a place that is nearer by the size of its steps.
@@ -104,20 +115,21 @@ The issue says "a depth offset on shapes". In three.js `Shape` is the name of th
 
 ## State
 
-`ThingNode` has one more field, `above: number`. No buffer, uniform or bind group changes.
+`ThingNode` has one more field, `above: number`. The numbers of an eye have a place that was always 0, `at.w`. It now holds how large the constant part of a step is for that eye. No buffer or bind group changes.
 
 | State | Owner | Written |
 | --- | --- | --- |
 | Which layer a thing is | The game | In gpu when the thing is made. In three.js whenever a prop changes |
-| What a step means to a card | `step` in `device.ts`, and two lines in `materials.ts` | In the code |
+| What a step means to a card | `lifts` in `eyes.ts`, `depthBiasSlopeScale` in `device.ts`, and two lines in `materials.ts` | In the code |
 | Which way depth runs | `eyes.ts`. The clear value, the comparisons and the sampler follow it | In the code |
 
 ## What changes in each file
 
 | File | Change |
 | --- | --- |
-| `gpu/eyes.ts` | `reversed` turns the lens of a camera around, `sunNumbers` has the other sign, and the far end in `backOf` is 0. The near plane comes first in `planes` |
-| `gpu/device.ts` | `greater` and `greater-equal`. `step`, for each thing in an eye with colors |
+| `gpu/eyes.ts` | `reversed` turns the lens of a camera around, `sunNumbers` has the other sign, and the far end in `backOf` is 0. The near plane comes first in `planes`. `lifts` is the constant part of a step |
+| `gpu/device.ts` | `greater` and `greater-equal`. The slope part of a step, for each thing in an eye with colors |
+| `gpu/plan.ts` | The vertex shader of a thing with `above` adds the constant part to the depth, in an eye with colors |
 | `gpu/memory.ts` | Depth is cleared to 0. The sampler compares with `greater-equal` |
 | `gpu/declare.ts` | `seenIn` reads 0 as "nothing there". `lit` adds its margin instead of taking it off. `above` is checked |
 | `gpu/sorted.ts` | How far away a row is comes from the near plane |
@@ -127,9 +139,14 @@ The issue says "a depth offset on shapes". In three.js `Shape` is the name of th
 
 ## How large a step is
 
-In gpu it is `depthBias: 256, depthBiasSlopeScale: 1`. For a float format [the first one](https://gpuweb.github.io/gpuweb/#abstract-opdef-biased-fragment-depth) counts in steps of a float at the nearest depth of the triangle, so it grows with the distance by itself. The second one is how much the depth changes to the next pixel. In three.js `polygonOffset` gets -1 and -2 for each step. Those are other numbers, because its depth has steps that are equally large everywhere.
+In gpu it has two parts, and each answers one of the errors in "The cause":
 
-Both numbers come from random scenes: 240 for the slope part, and two times 300 for the constant part.
+- **The slope part** is `depthBiasSlopeScale: 1`, as much as the depth changes to the next pixel.
+- **The constant part** is added in the vertex shader. With perspective it is 1/16,384 of how far away something is, so 6 cm at 1000 m. Without perspective it is a millionth of how far the eye sees.
+
+In three.js `polygonOffset` gets -1 and -2 for each step. Those are other numbers, because its depth has steps that are equally large everywhere.
+
+The slope part comes from 240 random scenes:
 
 | Slope part | Lost in scenes seen from the side |
 | --- | --- |
@@ -137,21 +154,35 @@ Both numbers come from random scenes: 240 for the slope part, and two times 300 
 | 1/2 | 1 of 96, 14% |
 | **1** | 0 of 96, and 0 of 120 in each of two later runs |
 
-| Constant part, at slope 1 | Lost | Pixels that show through a box on the mark, without perspective, `far` 5000 |
-| --- | --- | --- |
-| 64 | 3 of 60 and 2 of 60 scenes 2.8 km from the origin | 1579 and 1623 |
-| **256** | 1 of 60 and 1 of 60 | 4817 and 4182 |
-| 1024 | 1 of 60 and 1 of 60 | 9962 and 12888 |
+The constant part comes from 300 more. They ran on the prototype of design C, which has the same two parts:
 
-With perspective the constant part makes almost no difference to what shows through. The one scene that every size loses is far from the origin, see "Limits".
+| Constant part, at slope 1 | Lost | Pixels that show through a box on the mark, without perspective |
+| --- | --- | --- |
+| None, and no slope part | 254 of 300 | 8 |
+| **1/16,384 and 2^-20** | 2 of 300 | 1249 |
+| Four times that | 2 of 300 | 1578 |
+
+One of the two is far from the origin, see "Limits". The other loses less than 0.05% of its mark.
+
+**Why not `depthBias`.** The first version of this design used `depthBias: 256` for the constant part, and on SwiftShader nothing was wrong with it. For a float format [it counts](https://gpuweb.github.io/gpuweb/#abstract-opdef-biased-fragment-depth) in steps of a float at the nearest depth of the triangle. Direct3D [adds it after it cuts triangles at the near plane](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias). A long mark that passes below the eye then has its nearest depth close to 1, and all of it gets the step of that depth. On the RTX 5090 it showed through the foot of a wall that stands on it:
+
+| One long mark, on the RTX 5090 | `depthBias: 256` | In the vertex shader |
+| --- | --- | --- |
+| 1 step, eye 10 m high, wall 200 m away | 3 rows | 1 |
+| 1 step, eye 30 m high, wall 1000 m away | 31 | 2 |
+| 2 steps, eye 30 m high, wall 1000 m away | 49 | 3 |
+| 8 steps, eye 10 m high, wall 200 m away | 20 | 8 |
+| 8 steps, eye 30 m high, wall 1000 m away | 49 | 9 |
+
+SwiftShader gives 1, 1, 2, 8 and 8 rows for both. So the tests in CI cannot see this error. `measure.test.ts` does, on a real card.
 
 ## Limits
 
-- **A ground of one large square.** The card works out depth from the corners of a triangle, and a corner that is far away or behind the eye makes that rough. For an eye 1.7 m high, one step held on squares of up to 400 m, in 24 of 24 places. At 700 m it failed in 6, and two steps in 1. Cut the ground into tiles of up to 200 m. The guide says so.
+- **A ground of one large square.** The card works out depth from the corners of a triangle, and a corner that is far away or behind the eye makes that rough. For an eye 1.7 m high, one step held on squares of up to 400 m, in 24 of 24 places. At 700 m it failed in 6, and two steps in 1. That is SwiftShader. On the RTX 5090 one step held up to 2000 m, the largest that was tried. Cut the ground into tiles of up to 200 m. The guide says so.
 - **Far from the origin.** The places of rows are floats, so two sheets that should share a plane do not quite. A road 10 km away held. One random scene at 2.8 km lost 55% with every size of a step.
 - **Rows of one thing** share its steps. Cards that lie on each other in one list have to be a little apart.
 - **`@arcadekit/three` keeps its depth as it was.** Surfaces that are only close still flicker there far away. A larger `near` helps, and so does `above`.
-- **Real cards may count the constant part differently.** Direct3D [adds it after it cuts triangles at the near plane](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias). A long ground below the eye then has its nearest depth close to 1, and the whole triangle gets the step of that depth. With 256 that should cost less than two more rows of pixels (*inferred*). It did not happen on SwiftShader. If it does on a real card, the constant part can move into the vertex shader as a share of the distance. One of the three designs did that, and it works.
+- **three.js still has a constant part from the card**, because `polygonOffset` is all that a material can set. Its depth has steps that are equally large everywhere, so where a triangle is cut should make no difference (*inferred*).
 
 ## What is left out
 
@@ -169,9 +200,9 @@ Three designs were made apart from each other, each with a prototype and tests. 
 | --- | --- | --- |
 | **B** | `depthOffset`, any number, with a constant of 1024 and slope 1 | **The base.** The smallest change, no shader code, and the only one that sorts with an endless `far` |
 | **A** | `nearer`, whole numbers from 0 to 8, with 16 and slope 1/4 | From it come the whole numbers, the limit, the message, and tests for `lit`, for `backOf` and for `blend` at the same depth. Its step is too small for some views from the side |
-| **C** | `above`, a number or `"solid"` for a marker over everything. The constant part is a share of the distance in the vertex shader | From it come the name, the road with cars in the tests, and the way out for real cards. `"solid"` is left out, because a second eye does it |
+| **C** | `above`, a number or `"solid"` for a marker over everything. The constant part is a share of the distance in the vertex shader | From it come the name, the road with cars in the tests, and later its constant part, a fourth as large. `"solid"` is left out, because a second eye does it |
 
-Changed after that: 256 in place of 1024, because it shows through half as much without perspective, and the claims about far walls.
+Changed after that: the constant part, from `depthBias` to the vertex shader, after the run on a real card. Also the claims about far walls.
 
 Also not taken:
 
@@ -189,13 +220,16 @@ Also not taken:
 
 | Check | Result |
 | --- | --- |
-| All of `browser-gpu` and `browser-gpu-weak`, with 18 new tests | 96 of 96 pass on each. No old test had to change |
-| All browser tests of `packages/three`, `packages/vgpu` and `packages/pixi` | 87 of 87 pass, 2 of them new |
-| All browser tests in `test/browser` | 663 of 663 pass |
+| All of `browser-gpu` and `browser-gpu-weak` on d9a6290, with 18 new tests | 96 of 96 pass on each. No old test had to change |
+| The same on the RTX 5090 | 189 of 192 pass, all new ones among them. The 3 that fail also fail without the prototype, see below |
+| `above.test.ts` of three.js on the RTX 5090 | 2 of 2 pass |
+| All browser tests of `packages/three`, `packages/vgpu` and `packages/pixi` | 145 of 145 pass, 2 of them new |
+| All browser tests in `test/browser` | 734 of 734 pass |
 | Unit tests of gpu and three, types, docs build, `sabotage:check` | Pass |
-| The patch on 8c46873: `browser-gpu`, the browser tests of three.js, unit tests, types | Pass. The other rows are from fe83f91 |
+| Which version | Tests, unit tests and types are from the patch on d9a6290. The docs build, `sabotage:check`, the next row and the twelve rules are from the version with `depthBias` |
 | The new tests on the code before | 9 of 18 fail in gpu. The others guard what a wrong turn could break: shadows, motion, sorting, the marker |
 | Twelve rules broken on purpose, see below | Each is caught by at least one new test |
+| Four more, on the new constant part | Three are caught: none of it, the wrong sign, and the slope part in the map of shadows. The constant part in that map is not. It is so small there that nothing changes |
 
 The rules were: no constant part, no slope part, a half and a quarter of it, steps in the map of shadows, `lit` with the wrong sign, the far end in `backOf`, `greater` for `blend`, a sun that is not reversed, a camera that is not, sorting by the depth in the matrix, and any number for `above`.
 
@@ -203,4 +237,6 @@ The rules were: no constant part, no slope part, a half and a quarter of it, ste
 
 "surface tint samples the configured background in linear color" failed once while four suites ran at the same time. It passes alone, with and without the prototype.
 
-**Not checked:** a real graphics card, which matters most here. Also Firefox, Safari, a real game, and the time of a frame, which should not change (*inferred*).
+On the RTX 5090 two old tests fail, with and without the prototype, and one of them on both sets of limits. "Gpu measures what a picture costs the card" expects its long picture to take three times as long as an empty one, and this card is too fast for that. "Gpu names the list that has outgrown the card" expects room for 256 images, and this card probably has more (*inferred*).
+
+**Not checked:** a card of AMD, Intel, Apple or a phone. Also Firefox, Safari, a real game, and the time of a frame, which should hardly change (*inferred*).
