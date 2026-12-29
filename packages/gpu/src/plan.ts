@@ -1,7 +1,7 @@
 import type { Wgsl } from "./types.js"
 import {
   behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, lookIn, type MadeNode, motionIn, numberIn,
-  type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, shiftIn, type SourceNode, type ThingNode
+  type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, type Sees, shiftIn, type SourceNode, type ThingNode
 } from "./declare.js"
 import { cellOf, isWhole, kinds, layoutOf } from "./kinds.js"
 import type { Paper } from "./memory.js"
@@ -23,9 +23,15 @@ export interface Making {
   readonly shader: Shader
   readonly binds: Binds
 }
+/**
+ * Things that an eye paints in one go. With `sorted`, their rows are painted far to near, whatever thing they belong to, and
+ * otherwise one thing after the other.
+ */
+export interface Layer { readonly sorted: boolean; readonly draws: readonly ThingDrawing[] }
 /** What has to be painted for a picture. */
 export type Step =
-  | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly draws: readonly ThingDrawing[] }
+  /** The first layer has all that lets nothing through. */
+  | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly layers: readonly Layer[] }
   /** `before` says whether it reads what it was in the last picture. */
   | { readonly kind: "paint"; readonly paint: PaintNode; readonly draw: Drawing; readonly before: boolean }
   | { readonly kind: "blur"; readonly blur: BlurNode }
@@ -220,10 +226,30 @@ fn make_() -> bool { ${made} }
 }
 
 const reads = ({ binds }: Drawing, what: Place["of"]) => Array.from(binds.all.values()).some(({ place }) => place.of === what)
-const drawings = (step: Step) => step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : []
+const drawings = (step: Step): readonly Drawing[] => step.kind === "eye" ? step.layers.flatMap(layer => layer.draws) : step.kind === "paint" ? [step.draw] : []
 const places = (step: Step): readonly Place[] =>
   step.kind === "blur" ? [{ of: "source", source: step.blur.of }]
     : drawings(step).flatMap(({ binds }) => Array.from(binds.all.values(), bind => bind.place))
+
+/**
+ * What lets light through, in layers that are painted one after the other. Only the rows of a list that have a place can be
+ * sorted. Whatever stands nowhere is a layer of its own, so it stays between what is listed before it and after it.
+ */
+function layersOf(sees: Sees): ThingNode[][] {
+  const layers: ThingNode[][] = [[]]
+  for (const one of sees) {
+    if ("length" in one) {
+      const inner = layersOf(one)
+      if (inner.length) layers.push(...inner, [])
+    } else if (one.blend) {
+      if (one.each?.kind === "list" && cellOf(one.each.layout, "at")) layers.at(-1)!.push(one)
+      else layers.push([one], [])
+    }
+  }
+  return layers.filter(layer => layer.length)
+}
+/** Light that is only added comes out the same in any order, and so does shade. The card can then find out alone what is seen. */
+const needsOrder = (layer: readonly ThingNode[]) => layer.some(({ blend }) => blend === "over" || blend !== layer[0]!.blend)
 
 /** Write every shader of a picture and find the order in which its images are painted. */
 export function planOf({ given, sees, show }: PictureNode): Plan {
@@ -236,18 +262,19 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     JSON.stringify(source.kind === "eye" ? source.name : source.kind === "paint" ? source.options.name : "glow")
 
   function writeEye(eye: EyeNode, map: boolean, motion: boolean): Step {
-    const things = sees[eye.name] ?? []
+    const seen = sees[eye.name] ?? [], things = seen.flat()
     for (const { shape } of things) {
       if (shape.from === "given" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
     }
-    const solid = things.filter(thing => !thing.blend)
-    const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {
+    const drawOf = (thing: ThingNode) => {
       const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
       return drawThing(thing, eye, !map, motion, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
-    })
-    const behind = draws.some(draw => reads(draw, "behind"))
+    }
+    const layers = [things.filter(thing => !thing.blend), ...map ? [] : layersOf(seen)]
+      .map((layer, i): Layer => ({ sorted: i > 0 && needsOrder(layer), draws: layer.map(drawOf) }))
+    const behind = layers.some(({ draws }) => draws.some(draw => reads(draw, "behind")))
     const depth = map || deep.has(eye) ? "kept" : "thrown"
-    return { kind: "eye", eye, draws, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
+    return { kind: "eye", eye, layers, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
   }
   function write(source: SourceNode, map: boolean): Step {
     switch (source.kind) {

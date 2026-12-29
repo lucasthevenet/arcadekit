@@ -165,6 +165,9 @@ Gpu.thing({
 })
 // @ts-expect-error every eye is told what it sees
 Gpu.picture({ given: world, sees: { camera: [cubes] }, show: world.camera })
+Gpu.picture({ given: world, sees: { camera: [cubes, [smoke, ground], statue], sun: [] }, show: world.camera })
+// @ts-expect-error a list in a list is one step in the order, and has none of its own
+Gpu.picture({ given: world, sees: { camera: [[[smoke]]], sun: [] }, show: world.camera })
 // @ts-expect-error a list is no image
 Gpu.picture({ given: world, sees: { camera: [], sun: [] }, show: world.cubes })
 

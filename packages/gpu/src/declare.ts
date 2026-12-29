@@ -105,9 +105,10 @@ export interface GivenNode {
   /** The lists, tables, images, meshes and eyes that were declared with it, each with its name. */
   readonly names: ReadonlyMap<unknown, string>
 }
+export type Sees = readonly (ThingNode | readonly ThingNode[])[]
 export interface PictureNode {
   readonly given: GivenNode
-  readonly sees: Readonly<Record<string, readonly ThingNode[]>>
+  readonly sees: Readonly<Record<string, Sees>>
   readonly show: SourceNode
 }
 

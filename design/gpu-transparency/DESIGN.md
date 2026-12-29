@@ -1,22 +1,22 @@
 # Transparency in the GPU renderer: an eye sorts rows, not things
 
-Status: **proposed, with a prototype.** This is I18 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Main" below is 821b08b. The prototype is [`prototype.patch`](prototype.patch), and nothing in `packages/` has changed.
+Status: **built.** This is I18 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/gpu.md) teaches it. "Before" below is 821b08b.
 
 ## In short
 
 1. An eye paints all rows that let light through far to near, whatever thing they belong to. A game changes nothing to get this.
 2. `"add"` and `"multiply"` take part when the page gives their rows. So a pane covers the spark behind it.
-3. What has no `at` is painted where `sees` lists it, as today.
+3. What has no `at` is painted where `sees` lists it, as before.
 4. One public type grows. `sees` can hold a list in the list, which keeps things in an order of the game's own.
-5. **One case gets worse until the game changes a line.** A wide mark on the ground is now sorted by its middle. It needs a list of its own, see "What changes for a game of today".
+5. **One case gets worse until the game changes a line.** A wide mark on the ground is now sorted by its middle. It needs a list of its own, see "What changes for a game".
 
-![The same scene from two sides, on main above and with the prototype below](look.png)
+![The same scene from two sides, before above and now below](look.png)
 
-Above is main, below is the prototype, and left and right are the two sides. The scene lists smoke, panes, water and sparks in this order. So on main the water and the panes lie over smoke that is in front of them, and sparks shine through panes that should cover them.
+Above is before, below is now, and left and right are the two sides. The scene lists smoke, panes, water and sparks in this order. So before, the water and the panes lay over smoke that is in front of them, and sparks shone through panes that should cover them.
 
 ## The cause
 
-`Sight.sort` in `sets.ts` sorts the rows of one thing with `"over"`. `Seen.paint` in `frame.ts` then paints one thing after the other, in the order of `sees`. When rows of two lists stand between each other, no order of `sees` is right. For smoke between two panes, both orders are wrong from at least one side.
+`Sight.sort` in `sets.ts` sorted the rows of one thing with `"over"`. `Seen.paint` in `frame.ts` then painted one thing after the other, in the order of `sees`. When rows of two lists stand between each other, no order of `sees` is right. For smoke between two panes, both orders were wrong from at least one side.
 
 ## What others do
 
@@ -35,27 +35,27 @@ sees: { camera: [ground, [tracks], [stains], smoke, panes] } // Marks on the gro
 
 | Question | Answer |
 | --- | --- |
-| Where does a row stand? | At its `at`, not at its corners. The depth is along the view, as on main, so orthographic cameras work too |
+| Where does a row stand? | At its `at`, not at its corners. The depth is along the view, as before, so orthographic cameras work too |
 | A spark behind glass | Is covered. In front of the glass it shines over it |
 | A lake of one piece | It has no `at`. List it first, and all smoke is in front of it |
 | Smoke before and behind a lake | Cut the lake into tiles, each a row. The picture above does that |
-| Rows of `Gpu.rows` | Only the card knows them. They are painted where `sees` lists them, as on main |
+| Rows of `Gpu.rows` | Only the card knows them. They are painted where `sees` lists them, as before |
 | This one first, or this one last | `[[marks], smoke, panes]` or `[smoke, panes, [marker]]`. Solid things still hide a marker |
 | The same depth | The order in `sees`, then the order of the rows. It does not depend on the last picture, so a still picture cannot flicker |
 | Two eyes that see the same thing | Each has its own `sees`, so each can have its own order |
 
 **The one trap.** What has no `at` parts what is before it from what is after it. In `[smoke, haze, panes]` smoke and panes are not sorted between each other. An inner list in the middle does the same. The guide says to put such things first or last.
 
-## What changes for a game of today
+## What changes for a game
 
-| In `sees` today | What happens | What to do |
+| In `sees` | What happens | What to do |
 | --- | --- | --- |
 | Several lists with `at` that let light through | They are sorted between each other | Nothing. This is what the issue asks for |
 | Tracks and stains on the ground, in lists with `at` | They can swap when the camera turns | `[tracks], [stains]` |
-| A wide mark in a list with `at`, and smoke above its far half | The middle of the mark is nearer than the smoke, so the mark covers it. Main had it right if the mark came first | `[marks]` |
-| Things without `at`, or from `Gpu.rows` | The same as today | Nothing |
+| A wide mark in a list with `at`, and smoke above its far half | The middle of the mark is nearer than the smoke, so the mark covers it. Before, it was right if the mark came first | `[marks]` |
+| Things without `at`, or from `Gpu.rows` | The same as before | Nothing |
 
-No game or example in this repository has two such things in one eye, so nothing here has to change. One test does. In `gpu-images.test.ts` a flare in front of a pane was covered by half, because `sees` listed it first. It now shines over the pane.
+No game or example in this repository has two such things in one eye, so nothing here had to change. One test did. In `gpu-images.test.ts` a flare in front of a pane was covered by half, because `sees` listed it first. It now shines over the pane.
 
 ## Public types that change
 
@@ -63,7 +63,7 @@ No game or example in this repository has two such things in one eye, so nothing
 readonly sees: { readonly [K in …]: readonly (Thing | readonly Thing[])[] }   // was readonly Thing[]
 ```
 
-The comments of `sees` and `blend` change with it. Marks on the ground are why any change is needed. On main two lists keep the order of `sees`, and sorting takes that away, so a game needs a way to ask for it.
+The comments of `sees` and `blend` change with it. Marks on the ground are why any change is needed. Before, two lists kept the order of `sees`, and sorting takes that away, so a game needs a way to ask for it.
 
 ## Data shape
 
@@ -75,7 +75,7 @@ const needsOrder = (layer: readonly ThingNode[]) => …   // It has "over", or b
 
 // sets.ts. `Sight` was both of these at once, with a branch for "over". It keeps what they share.
 interface Painting { solid; changed; prepare(view): readonly Counted[]; paint(pass): void; rest(); destroy() }
-class Counted implements Painting {}                    // One thing, culled on the card and drawn from a kept bundle, as today.
+class Counted implements Painting {}                    // One thing, culled on the card and drawn from a kept bundle, as before.
 
 // sorted.ts, new. One sorted layer in one eye.
 class Sorted implements Painting {}
@@ -87,11 +87,11 @@ interface Run { readonly part: Part; readonly mesh: Mesh; readonly start: number
 | Which things are sorted together | `Plan` | Once per picture |
 | The rows of a thing in painted order (`seen`, on the card) | `Sight` | When the order changes |
 | The runs | `Sorted` | When the order changes |
-| The order of the last picture | Nobody. Main kept it in `Sight.sorted` | |
+| The order of the last picture | Nobody. It was in `Sight.sorted` | |
 
 ## What happens in a frame
 
-1. An eye in which nothing has changed is not touched, as today.
+1. An eye in which nothing has changed is not touched, as before.
 2. If only a light changed, or edges that shift, the order stays and only the drawing is repeated.
 3. Otherwise `Sorted.prepare` leaves out the rows that the eye does not see. It writes one number for each other row, the depth above and its place below. The number stays under 2^53, so a `Float64Array` holds it exactly.
 4. `Float64Array.sort` without a comparator puts them in order. The place settles ties.
@@ -102,9 +102,9 @@ No shader, pipeline or bind group changes. Solid things, and lights without `"ov
 
 ## What it costs
 
-Time in the page from `present` until the commands are sent. The real renderer on Chromium, with a camera that turns a little in each picture. Two runs of 20 pictures for each side, main and prototype in turns. Each cell has the median of both runs in ms.
+Time in the page from `present` until the commands are sent. The real renderer on Chromium, with a camera that turns a little in each picture. Two runs of 20 pictures for each side, before and now in turns. Each cell has the median of both runs in ms.
 
-| Picture | Draws | Main | Prototype |
+| Picture | Draws | Before | Now |
 | --- | --- | --- | --- |
 | 10,000 solid rows | kept bundle | 0.6, 0.5 | 0.5, 0.5 |
 | 60 solid things | kept bundles | 0.9, 0.8 | 0.9, 1.0 |
@@ -119,7 +119,7 @@ Time in the page from `present` until the commands are sent. The real renderer o
 | The same, with `[sparks]` in a list of its own | 1 | 0.6, 0.5 | 0.6, 0.5 |
 
 - **What limits it.** For things apart it is the work on the rows. In Node, 10,000 rows took 1.3 ms, of which 0.6 were the sort. For things in turns the draw calls come on top, and the worst case has one for each row.
-- **One thing with `"over"`** is 0.3 to 0.8 ms slower while the camera creeps, because main starts from the order of the last picture. After a jump it is about 2 ms faster.
+- **One thing with `"over"`** is 0.3 to 0.8 ms slower while the camera creeps, because it no longer starts from the order of the last picture. After a jump it is about 2 ms faster.
 - **A game without `"over"` pays nothing** that can be measured.
 - **Sparks pay once glass is in the same eye**, about 2 ms for 10,000. A game with very many can give them a list of their own. Then the card culls them again, but they no longer sort against the glass.
 - **The card.** The time until it was done was 160 to 200 ms for each big picture on both sides. This machine paints on the processor, so that says nothing about 10,000 draws on a real card.
@@ -145,7 +145,7 @@ Three designs were made apart from each other, each with a prototype that passes
 
 The judge picked B too, with the same graft. It also pointed out that a wide mark now goes wrong unless the game acts, which none of the three had said to a game author.
 
-If you prefer an option on a thing to a list in `sees`, take the name `order: "sees"`. The rest of the design stays the same.
+An option on a thing, `order: "sees"`, was the other choice. It is easier to find. But it holds for every eye, and it hides the exception in the place where the thing is made.
 
 Also not taken:
 
@@ -158,26 +158,16 @@ Also not taken:
 
 ## What was checked
 
-On the prototype in the patch:
-
 | Check | Result |
 | --- | --- |
-| New tests, 22 | All pass. On main 21 fail, some of them only because main takes no list in `sees` |
-| Whole `browser-gpu`, 88 tests | 87 pass. "Gpu measures what a picture costs the card" fails, as it does on main |
-| Whole `browser-gpu-weak`, a card with low limits | 88 of 88 pass |
+| New tests in `gpu-mixed.test.ts`, 12 | All pass, also on a card with low limits. On the old code all 12 fail, some of them only because it takes no list in `sees` |
+| Thirteen rules broken on purpose | Each is caught by at least one of the new tests |
+| All of `browser-gpu` and `browser-gpu-weak` | All pass but one, on some runs. "Gpu measures what a picture costs the card" failed here in most runs, with this change and without it. It passes in CI |
 | `renderers`, `gpu-cost` and `fill` in all browser projects | 92 of 92 pass |
-| Unit tests of the package, both type checks, docs build, `sabotage:check` | Pass |
-| Ten rules broken on purpose | Each is caught by at least one new test |
+| Unit tests of the package, types, docs build, `sabotage:check` | Pass |
 
-The new tests paint random scenes of up to five things and compare pixels with a painter in the test that adds up the light row by row. They do so in perspective and orthographic, from both sides, and with a camera that goes around.
+One of the new tests paints 40 random scenes of five things and compares pixels with a painter in the test, which adds up the light row by row. It does so in perspective and orthographic, and from both sides.
 
 **Not checked:** a real graphics card, Firefox, Safari, two players on one screen, and how often the worst mix happens in a real game.
 
-"Gpu brings a picture back on a new device after a loss" failed once while design B was tested and once for C, each time on a busy machine. It did not come back in 100 losses, nor in the runs above. Watch it when this is built.
-
-## How to build it
-
-1. **Split `Sight`** into what is shared and `Counted`. No picture changes, and all tests of today pass as they are.
-2. **Add layers and `Sorted`**, with the type of `sees`, the guide, the changeset and the tests. The changeset names the marks on the ground, because no type error will.
-
-The patch has both steps. Apply it to 821b08b with `git apply design/gpu-transparency/prototype.patch`.
+"Gpu brings a picture back on a new device after a loss" failed once for the prototype of B and once for that of C, each time on a busy machine. It did not come back in 100 losses, nor in any run since.
