@@ -112,12 +112,12 @@ test("quaternions compose in matrix order, interpolate the short arc and reject 
 
 test("column-major transform composition, points, rotations and inverses agree with Three.js", () => {
   for (let i = 0; i < 256; i++) {
-    const angles = Vec3.make(i / 17, i / 111, -i / 23)
+    const angles = { pitch: i / 17, yaw: i / 111, roll: -i / 23 }
     const q = Quat.fromEuler(angles)
     const position = Vec3.make(10 - i, i * 0.5, 9)
     const scale = Vec3.make(i % 2 ? 2 : -2, 0.3 + i / 10, 1)
     const matrix = Mat4.compose(position, q, scale)
-    const rotation = new Three.Quaternion().setFromEuler(new Three.Euler(...Vec3.toTuple(angles)))
+    const rotation = new Three.Quaternion().setFromEuler(new Three.Euler(angles.pitch, angles.yaw, angles.roll, "YXZ"))
     const other = new Three.Matrix4().compose(
       new Three.Vector3(...Vec3.toTuple(position)), rotation, new Three.Vector3(...Vec3.toTuple(scale))
     )
@@ -153,7 +153,7 @@ test("closed bounds account for shear, reflection and degenerate boxes", () => {
   assert.ok(Bounds2.contains(area, Vec2.make(2, 3)))
   assert.throws(() => Bounds2.make(Vec2.one, Vec2.zero), RangeError)
   const box = Bounds3.make(Vec3.make(-2, 1, 1), Vec3.make(1, 5, 2))
-  const matrix = Mat4.multiply(Mat4.scaling(Vec3.make(-3, 2, 0.5)), Mat4.rotation(Quat.fromEuler(Vec3.one)))
+  const matrix = Mat4.multiply(Mat4.scaling(Vec3.make(-3, 2, 0.5)), Mat4.rotation(Quat.fromEuler({ yaw: 1, pitch: 1, roll: 1 })))
   const transformed = Bounds3.transform(box, matrix)
   const expected = new Three.Box3(
     new Three.Vector3(-2, 1, 1), new Three.Vector3(1, 5, 2)

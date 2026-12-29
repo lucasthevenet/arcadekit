@@ -120,7 +120,7 @@ it.live.each(Object.keys(views))("a camera in space %s", name =>
     const mark = Vec3.make(1.2, 0.8, -0.5)
     class Eye extends Node.Service<Eye>()("Eye", {
       make: Effect.gen(function*() {
-        const at = yield* Node3D.place({ x: 0, y: 0.5, z: 7, rotation: Quat.fromEuler(Vec3.make(-0.05, 0.1, 0.2)) })
+        const at = yield* Node3D.place({ x: 0, y: 0.5, z: 7, rotation: Quat.fromEuler({ pitch: -0.05, yaw: 0.1, roll: 0.2 }) })
         yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 0.05 })))
         camera = yield* Draw3D.Camera.add("Camera", views[name]!)
       })
