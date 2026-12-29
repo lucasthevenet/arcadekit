@@ -292,6 +292,35 @@ describe("a time scale", () => {
     expect(through(Node.simulation(Free), Free, quiet(2), seen => seen)).toEqual([[1, 1], [1, 1, 1]])
   })
 
+  it("tells what a timeline does the seconds of the time that it is in, whoever plays it", () => {
+    class Film extends Node.Service<Film>()("Film", {
+      make: Effect.gen(function*() {
+        const lines = yield* Node.state<readonly string[]>([])
+        const note = (what: string) =>
+          Effect.flatMap(Node.delta, dt => lines.update(all => [...all, `${what} ${Math.round(dt * 60)}`]))
+        const film = (name: string) => Timeline.make({
+          play: Timeline.sequence(
+            Timeline.call(note(`${name} starts`)), Timeline.during(ticks(1), () => note(`${name} goes on`)),
+            Timeline.call(note(`${name} is there`)), Timeline.wait(ticks(9)), Timeline.call(note(`${name} is skipped`), { onSkip: true })
+          )
+        })
+        yield* Node.timeScale(0)
+        const own = yield* film("own"), free = yield* Node.unscaled(film("free"))
+        const cast = yield* Node.unscaled(Ability.make<{ Dash: void }>()("Cast", {}, () => ({ Dash: { cast: Timeline.call(note("cast")) } })))
+        yield* Node.connect(Input.pressed(Pad.A), () => Effect.andThen(free.play, Effect.ignore(cast.cast("Dash"))))
+        yield* Node.connect(Input.pressed(Pad.B), () => free.skip)
+        yield* Node.unscaled(Node.after(ticks(4), Effect.andThen(own.play, own.skip)))
+        return lines.get
+      })
+    }) {}
+    const game = Node.simulation(Film, { input: [Pad], players: 1 })
+    const script = [does(Pad.A), does(), does(Pad.B), ...quiet(2)]
+    everywhere(game, script)
+    expect(through(game, Film, script, lines => lines).at(-1)).toEqual([
+      "free starts 1", "cast 1", "free goes on 1", "free is there 1", "free is skipped 1", "own starts 0", "own is skipped 0"
+    ])
+  })
+
   it("belongs to a mode only while that is on", () => {
     class Guard extends Node.Service<Guard>()("Guard", {
       make: Effect.gen(function*() {
