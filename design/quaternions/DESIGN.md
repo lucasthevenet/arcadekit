@@ -1,12 +1,12 @@
 # Quaternions: aim, turn evenly and read angles
 
-Status: **proposed.** This is I15 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). A prototype passes every check below, and none of it is on `main`. "Before" is 1f9bc9f.
+Status: **built.** This is I15 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Before" is 1f9bc9f.
 
 ## In short
 
 1. `Quat` gets `lookRotation`, `fromTo`, `angleBetween`, `rotateTowards` and `toEuler`, and nothing else.
 2. A thing looks along -z with +y up, as cameras and `Audio.ears3D` do.
-3. `lookRotation` gives `undefined` for a direction of 0, so the types ask what counts then.
+3. `lookRotation` gives an `Option`. It is none for a direction of 0, so the types ask what counts then.
 4. Angles are `{ yaw, pitch, roll }`. **Breaking:** `fromEuler` takes them in place of `{ x, y, z }`.
 5. The camera has had a private `lookRotation` all along, called `towards`. It goes away.
 
@@ -17,7 +17,7 @@ Status: **proposed.** This is I15 of [#973](https://github.com/lucasthevenet/arc
 type Direction = Vec3.Vec3 & { readonly w?: never }
 
 /** The rotation that looks along a direction, with its top as near to `up` as that allows. There is none for a direction of 0. */
-export function lookRotation(direction: Direction, up: Direction = Vec3.unitY): Quat | undefined
+export function lookRotation(direction: Direction, up: Direction = Vec3.unitY): Option.Option<Quat>
 /** The shortest turn that takes one direction to another. Also `pipe(from, Quat.fromTo(to))`. */
 export const fromTo: (from: Direction, to: Direction) => Quat
 /** The angle of the shortest turn between two rotations, in radians from 0 to π. Also in a pipe. */
@@ -44,7 +44,7 @@ export function toEuler(rotation: Quat): Euler
 
 | A game wants to | It writes |
 | --- | --- |
-| Aim | `const aim = Quat.lookRotation(Vec3.subtract(to, at)) ?? rotation` |
+| Aim | `const aim = Option.getOrElse(Quat.lookRotation(Vec3.subtract(to, at)), () => rotation)` |
 | Turn by 90 degrees per second | `Quat.rotateTowards(rotation, aim, Scalar.radians(90) * dt)` |
 | Fire when it is aimed | `Quat.angleBetween(rotation, aim) < Scalar.radians(2)` |
 | Put a craft on a road that loops | `Quat.lookRotation(frame.forward, frame.up)` |
@@ -71,7 +71,7 @@ With names there is no order to know. An old call does not compile, so no game g
 
 | Case | Result |
 | --- | --- |
-| `lookRotation` of 0, such as a stick at rest or a target that is reached | `undefined` |
+| `lookRotation` of 0, such as a stick at rest or a target that is reached | `Option.none()` |
 | `lookRotation` along `up` or against it, to within 1e-6, or with an `up` of 0 | +y of the world is up instead |
 | `lookRotation` straight up or down the world | The right side is +x, as the camera has it now |
 | `fromTo` with a direction of 0 | `identity`, because there is nothing to turn |
@@ -93,7 +93,7 @@ All of it is + - * /, a square root, `sinCos` and `atan2`, so every engine gives
 - **`fromTo`** adds the two directions. With `s = a + b` the turn is `make(cross(a, s), |s|² / 2)`. The usual `1 + dot(a, b)` has no digits left when they are nearly opposite.
 - **`lookRotation`** is `fromTo(-z, direction)`, then a lean until the top is up. The direction stays exact next to straight up, where a matrix loses digits.
 - **`angleBetween`** is `4 * atan2` of the lengths of `a - b` and `a + b`, the shorter one first. An arc cosine loses half of the digits of a small angle.
-- **`rotateTowards`** uses the `delta` of `damp` and the `part` of `moveTowards`. It also arrives when at most 1e-12 is left, because each step rounds by about 1e-17 and a slow turn would take a tick more.
+- **`rotateTowards`** uses the `delta` of `damp` and the `part` of `moveTowards`. It also arrives when at most 1e-12 is left, as `damp` does. Each step rounds by up to about 1e-15, and a slow turn would take a tick more.
 - **`toEuler`** reads yaw - roll and yaw + roll from two pairs, `atan2(y - z, w + x)` and `atan2(y + z, w - x)`. Their lengths say the pitch, so it needs no arc sine.
 
 ## What changes in the code
@@ -111,17 +111,17 @@ All of it is + - * /, a square root, `sinCos` and `atan2`, so every engine gives
 
 - `rotateTowards` can lean on its way when the pitch changes too: 24 degrees in a turn of 143 to the left and 57 up. A turret keeps yaw and pitch, and moves each with `Scalar.moveTowardsAngle`.
 - What passes straight overhead turns around quickly there. No rule for `up` avoids that.
-- A `lookRotation` takes 0.9 µs, a few times as long as `towards`. A thousand per tick are about 1 ms.
+- A `lookRotation` takes 0.8 µs, a few times as long as `towards`. A thousand per tick are about 1 ms.
 - `Vec3.angleBetween` takes a `Quat` without an error, because that has an x, y and z too. `Quat.angleBetween` refuses a `Vec3`.
 - **U16** gets the swing of a bone from `fromTo`. When the arm points along its hint, `lookRotation` cannot say where the elbow goes, so U16 has to keep the plane of the tick before.
 
-## Decisions to make
+## Decisions
 
-| Question | Recommendation |
+| Question | Answer |
 | --- | --- |
-| Break `fromEuler`? | Yes, while the package is in alpha. The way without a break is to take both shapes, and then one function has two orders |
-| `undefined` or `Option`? | `undefined`. Nearly every caller writes `?? rotation`, and `worldToScreen` does the same. But `Mat4.inverse` gives an `Option` |
-| `rotateTowards` or `Quat.moveTowards`? | `rotateTowards`, the name in the issue, Unity and Three.js. `Vec3.moveTowards` speaks for the other |
+| Break `fromEuler`? | Yes, while the package is in alpha. To take both shapes would give one function two orders |
+| `undefined` or `Option`? | `Option`, as `Mat4.inverse` and `raycast` give |
+| `rotateTowards` or `Quat.moveTowards`? | `rotateTowards`, the common name, as in Unity and Three.js. `lookRotation` is Unity's name too |
 
 ## How it was chosen
 
@@ -129,7 +129,7 @@ Three designs were made apart from each other, each with a prototype. All three 
 
 | | A | B | C | This design |
 | --- | --- | --- | --- | --- |
-| `lookRotation(0)` | `identity` | `undefined` | `undefined` | `undefined` |
+| `lookRotation(0)` | `identity` | `undefined` | `undefined` | `Option.none()` |
 | Angles | XYZ and five other orders | Names, and XYZ too | Names only | Names only |
 | Off its direction, near straight up | 5.0e-7 | 2.1e-14 | 9.3e-16 | 9.3e-16 |
 | `fromTo` off its target, near opposite | 1.0e-12 | 5.0e-8 | 1.4e-14 | 1.4e-14 |
@@ -146,11 +146,9 @@ Not taken:
 
 ## What was checked
 
-On the prototype of this design:
-
-- All 1550 unit tests pass on 1f9bc9f, 23 of them new. The types pass too. The prototype was made on 821b08b, and the browser, e2e and sabotage runs are from there.
+- All unit tests pass, 24 of them new, and so do the types and the docs build.
 - `quat.test.ts` compares with Three.js, and a missile goes on the same from every checkpoint and after every rollback.
-- The fingerprint is the same in Node and Chromium, and the old ones did not change. The camera tests in Chromium and `spatial.e2e.mjs` pass.
+- The fingerprint is the same in Node and Chromium, and the old ones did not change.
 - Each of the 15 new sabotage rules is caught by its test.
 - 170 degrees at 90 per second take 114 ticks at 60 per second.
-- Not run: the docs build, WebKit, Firefox, the other browser and e2e tests, and the older sabotage rules beyond `--check`.
+- Not run: WebKit, Firefox, and the older sabotage rules beyond `--check`.

@@ -18,6 +18,7 @@ const spread = (all: readonly number[]) => Math.max(...all) - Math.min(...all)
 let seed = 20261228
 const random = (from: number, to: number) => from + (to - from) * ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2 ** 32)
 const anywhere = () => Vec3.make(random(-9, 9), random(-9, 9), random(-9, 9))
+const turned = () => Quat.fromEuler({ yaw: random(-9, 9), pitch: random(-9, 9), roll: random(-9, 9) })
 
 /** The equation itself in small steps, with a target that goes evenly from `was` to `to`. */
 function solved({ value: x, velocity: v }: Scalar.Motion, was: number, to: number, { frequency, damping }: Scalar.Spring, dt: number) {
@@ -69,7 +70,7 @@ describe("the way to a target", () => {
     for (let i = 0; i < 5000; i++) {
       const dt = random(0, 0.2), a = dt * random(0, 1), b = dt - a, spring = { frequency: random(0.2, 4), damping: random(0, 3) }
       const s = { value: random(-90, 90), velocity: random(-90, 90) }, to = random(-90, 90), angle = { value: random(-90, 90), velocity: 0 }
-      const v = { value: anywhere(), velocity: anywhere() }, far = anywhere(), q = { value: Quat.fromEuler(anywhere()), velocity: Vec3.zero }, turn = Quat.fromEuler(anywhere())
+      const v = { value: anywhere(), velocity: anywhere() }, far = anywhere(), q = { value: turned(), velocity: Vec3.zero }, turn = turned()
       const flat = (v: Vec3.Vec3) => Vec2.make(v.x, v.y), p = { value: flat(v.value), velocity: flat(v.velocity) }
       const [oneQ, twoQ] = [Quat.smoothDamp(q, turn, 0.2, dt), Quat.smoothDamp(Quat.smoothDamp(q, turn, 0.2, a), turn, 0.2, b)]
       worst = Math.max(worst,
@@ -127,7 +128,7 @@ describe("a follower", () => {
       if (Math.abs(to) <= 100) expect(state).toEqual({ value: to, velocity: 0 })
       else expect(Math.abs(state.value / to - 1)).toBeLessThan(1e-14)
     }
-    const far = Vec2.make(30, -4), turn = Quat.fromEuler(Vec3.make(2, 1, -1)), high = Vec3.make(1, 2, 3)
+    const far = Vec2.make(30, -4), turn = Quat.fromEuler({ yaw: 1, pitch: 2, roll: -1 }), high = Vec3.make(1, 2, 3)
     const v = run<Vec2.Motion>({ value: Vec2.zero, velocity: Vec2.zero }, 30, 60, (s, _, dt) => Vec2.spring(s, far, hit, dt))
     const u = run<Vec3.Motion>({ value: Vec3.zero, velocity: Vec3.zero }, 30, 60, (s, _, dt) => Vec3.spring(s, high, hit, dt))
     const q = run(still, 30, 60, (s, _, dt) => Quat.spring(s, turn, hit, dt)), x = run(100, 30, 60, (x, _, dt) => Scalar.damp(x, 0, 0.15, dt))

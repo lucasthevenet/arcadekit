@@ -11,7 +11,7 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
   // Playwright evaluates this same function against the browser bundle.
   function poses({ Vec3, Quat, Mat4 } = globalThis.survey) {
     return Array.from({ length: 1000 }, (_, i) => {
-      const start = Quat.fromEuler(Vec3.make(i / 15, -i / 8, (i - 12) / 19))
+      const start = Quat.fromEuler({ pitch: i / 15, yaw: -i / 8, roll: (i - 12) / 19 })
       const end = Quat.fromAxisAngle(Vec3.make(3, 8, i), i / 34)
       return Mat4.compose(Vec3.normalize(Vec3.make(i, -1, 0.01)), Quat.slerp(start, end, 0.33))
     })
