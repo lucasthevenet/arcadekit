@@ -1,7 +1,7 @@
 /** What `scale` in `Draw2D.item` changes: what is drawn, and where a page says that things are. The game keeps its shape. */
 import { Effect, Layer, Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Mat3, Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
@@ -208,6 +208,25 @@ describe("what a scale does not reach", () => {
     paint()
     expect(yield* camera.pose).toMatchObject(near({ x: 100 - 30 * Math.cos(0.2), y: 50 - 30 * Math.sin(0.2), angle: 0.1 }))
     expect((yield* camera.visible).max.x - (yield* camera.visible).min.x).toBeCloseTo(100 * Math.cos(0.1) + 50 * Math.sin(0.1), 6)
+  })))
+
+  it("is around a match whose camera looks at where its node is drawn", () => run(Effect.gen(function*() {
+    class Car extends Node.Service<Car>()("Car", { make: () => Node2D.place({ x: 50, y: 20 }) }) {}
+    class Road extends Node.Service<Road>()("Road", { make: () => Effect.asVoid(Car.add("Car")) }) {}
+    class CarView extends Node.Service<CarView>()("CarView", {
+      make: (_: Node.Observed<typeof Car>) => Effect.andThen(dot("car"), Draw2D.Camera.add("Camera"))
+    }) {}
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() {
+        yield* Draw2D.item({ scale: 3 })
+        yield* Node.follow(Car, CarView, { in: yield* Session.add("Match", Node.simulation(Road)) })
+      }) as () => Effect.Effect<void, never, never>
+    }) {}
+    const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+    yield* story.tick()
+    const [car] = dots(story.paint(view) as readonly Canvas.Node[])
+    expect(at(car!)).toEqual(near({ x: 100, y: 50 }))
+    expect(axes(car!)).toEqual(near({ a: 3, b: 0, c: 0, d: 3 }))
   })))
 
   it("leaves a layer below it alone, and scales what is in one that says so itself", () => run(Effect.gen(function*() {

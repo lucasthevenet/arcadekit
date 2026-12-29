@@ -445,6 +445,8 @@ const rules: readonly Sabotage[] = [
     edits: [["layer ? undefined : held, bent", "held, bent"]] },
   { rule: "a camera is turned over by what is scaled", breaks: "moves a camera and does not turn it over", file: standing,
     edits: [["{ ...spot.here, angle: spot.frame.turn }", "spot.here"]] },
+  { rule: "a camera looks at where the game has its node, whatever scales the match", breaks: "is around a match whose camera", file: standing,
+    edits: [["{ ...spot.here, angle: spot.frame.turn }", "{ ...spot.stands, angle: spot.frame.turn }"]] },
   { rule: "a mirrored side turns as any other when it is scaled", breaks: "moves a camera and does not turn it over", file: standing,
     edits: [["areaOf(frame.matrix) < 0 ? -angle : angle", "angle"]] },
   { rule: "a node sees a point as if nothing scaled the node", breaks: "says where to draw a point of the picture from inside", file: standing,
