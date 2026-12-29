@@ -153,6 +153,9 @@ export function straighten(rows: Rows, from: Point, cells: readonly Point[], rad
   return less(best.cost, direct) ? best : { path: [from, points[goal]!], cost: direct }
 }
 
+/** A corner that is farther away than this is good enough to go for. A path of cells has a corner in each of them. */
+const Far = 12
+
 const along = (a: Point, b: Point, t: number): Point => t === 1 ? b : { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 
 /**
@@ -164,19 +167,17 @@ const along = (a: Point, b: Point, t: number): Point => t === 1 ? b : { x: a.x +
 export function rejoin(rows: Rows | undefined, path: readonly Point[], at: Point, radius: number): { to: Point; left: number } | undefined {
   const sees = (to: Point) => !rows || fits(rows, at, to, radius)
   const last = path.length - 1
-  let to: Point | undefined = last === 0 && sees(path[0]!) ? path[0]! : undefined, corner = 0, near = Infinity
-  for (let i = 0; i < last; i++) {
-    const a = path[i]!, b = path[i + 1]!, dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
-    const p = along(a, b, length > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / length)) : 1), far = Vec2.distance(at, p)
-    // Of two at one distance it is the later one, which is the way on from a corner.
-    if (far > near || !sees(p)) continue
-    near = far
-    to = p
-    corner = i + 1
-  }
-  if (!to) return undefined
+  const parts = path.map((b, i) => {
+    const a = path[Math.max(0, i - 1)]!, dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
+    const p = along(a, b, length > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / length)) : 1)
+    return { p, corner: i, far: Vec2.distance(at, p) }
+  })
+  // Of two at one distance it is the later one, which is the way on from a corner.
+  const joins = parts.sort((a, b) => a.far - b.far || b.corner - a.corner).find(({ p }) => sees(p))
+  if (!joins) return undefined
+  let { p: to, corner } = joins
   if (sees(path[corner]!)) {
-    while (corner < last && sees(path[corner + 1]!) && (!rows || ground(rows, at, path[corner + 1]!) * slack <=
+    while (corner < last && Vec2.distance(at, path[corner]!) < Far && sees(path[corner + 1]!) && (!rows || ground(rows, at, path[corner + 1]!) * slack <=
       ground(rows, at, path[corner]!) + ground(rows, path[corner]!, path[corner + 1]!))) corner++
     to = path[corner]!
   } else {

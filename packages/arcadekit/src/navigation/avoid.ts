@@ -34,12 +34,12 @@ export interface Mover extends Vec2 {
   /** Whether it steered in the last tick. Who did not gives way to nobody. */
   readonly steers: boolean
   readonly turn: Turn
-  /** Its own place among those who go first. */
-  readonly rank: number
   /** The goal that it came for, once it was there. */
   readonly goal?: Vec2 | undefined
 }
 export interface Task {
+  /** Its own place among those who go first. */
+  readonly rank: number
   readonly wanted: Vec2
   readonly speed: number
   readonly dt: number
@@ -138,7 +138,7 @@ function solve(planes: readonly Plane[], soft: number, speed: number, wanted: Ve
   return best
 }
 
-/** Which way two units go that stand on one spot. Each has a direction of its own, and any two of them differ. */
+/** Which way two units go that stand on one spot. Each has a direction of its own, unless their ids are 1024 apart. */
 function between(a: number, b: number): Vec2 {
   const of = (id: number) => {
     const t = id * 633 % 1024 / 512 - 1, s = 1 + t * t
@@ -156,9 +156,9 @@ function limits(me: Mover, other: Mover, dt: number, hard: Plane[], soft: Plane[
   hard.push({
     ...n, most: me.steers
       // The line goes along with the two, as far as that leaves room for both to stand still.
-      ? other.steers ? half + Math.max(-half, Math.min(half, (mine + its) / 2)) : Math.max(0, 2 * half + its)
-      // The others do not know yet that this one steers. They count on it to go on as it did.
-      : other.steers ? Math.max(0, mine) : half
+      ? other.steers ? half + Math.max(-half, Math.min(half, (mine + its) / 2)) : Math.max(0, 2 * half + Math.min(0, its))
+      // The others do not know yet that this one steers. They leave it the room to go on as it did, up to where they are.
+      : other.steers ? Math.min(2 * half, Math.max(0, mine)) : half
   })
   // Who does not steer will not stop either, so a unit goes back as fast as that one comes.
   const apart = Math.min(0, d - both) * (other.steers ? 0.5 : 1) / Apart, most = other.steers ? apart : Math.min(apart, 2 * half + its)
@@ -198,8 +198,8 @@ function strikes(px: number, py: number, vx: number, vy: number, radius: number)
 /** The blocked cells around a unit, and what is outside of the map. */
 function blocks(rows: Rows, { x, y, radius }: Mover) {
   const found: Vec2[] = [], reach = radius + Walls
-  for (let j = Math.ceil(y - reach); j <= y + reach; j++) {
-    for (let i = Math.ceil(x - reach); i <= x + reach; i++) if (!rows[j]?.[i]) found.push({ x: i, y: j })
+  for (let j = Math.max(-1, Math.ceil(y - reach)); j <= Math.min(rows.length, y + reach); j++) {
+    for (let i = Math.max(-1, Math.ceil(x - reach)); i <= Math.min(rows[0]!.length, x + reach); i++) if (!rows[j]?.[i]) found.push({ x: i, y: j })
   }
   return found
 }
@@ -218,7 +218,7 @@ function choose(me: Mover, others: readonly Mover[], { wanted, speed, rows, left
     const x = o.x - me.x, y = o.y - me.y
     // Of two that both steer, each does half of what it takes.
     const solid = !o.steers || rests(o), shared = !solid && me.steers
-    return [{ x, y, both: me.radius + o.radius, by: shared ? 2 : 1, solid, stern: solid && magnitude(o.vx, o.vy) > speed / 10 ? Stern : 1,
+    return [{ x, y, both: me.radius + o.radius, by: shared ? 2 : 1, solid, stern: !o.steers && magnitude(o.vx, o.vy) > speed / 10 ? Stern : 1,
       vx: shared ? me.vx + o.vx : o.vx, vy: shared ? me.vy + o.vy : o.vy }]
   })
   if (length === 0 && met.length === 0) return wanted
@@ -268,15 +268,15 @@ function walls(rows: Rows, { x, y, radius }: Mover, speed: number, dt: number, h
       if (beside && level) continue
       if (beside) flat(0, Math.sign(dy), Math.abs(dy) - 0.5)
       else if (level) flat(Math.sign(dx), 0, Math.abs(dx) - 0.5)
-      else if (!blocked(i - Math.sign(dx), j) && !blocked(i, j - Math.sign(dy))) corners.push({ x: i, y: j })
+      else corners.push({ x: i, y: j })
     }
   }
   return corners
 }
 
 /** Whoever goes first among those that are stuck right behind this unit. */
-function pusher(me: Mover, others: readonly Mover[], resting: boolean): Mover | undefined {
-  let first: Mover | undefined, turn: Turn = { x: 0, y: 0, rank: me.rank }
+function pusher(me: Mover, rank: number, others: readonly Mover[], resting: boolean): Mover | undefined {
+  let first: Mover | undefined, turn: Turn = { x: 0, y: 0, rank }
   for (const o of others) {
     if (!o.steers || o.turn.rank >= (resting ? Math.min(turn.rank, Later) : turn.rank)) continue
     const px = me.x - o.x, py = me.y - o.y, d = magnitude(px, py), { x, y } = o.turn, w = x * x + y * y
@@ -291,9 +291,9 @@ function pusher(me: Mover, others: readonly Mover[], resting: boolean): Mover | 
 /** The velocity for this tick. Everybody in `others` may matter to the unit, the nearest ones first. */
 export function steer(me: Mover, others: readonly Mover[], task: Task): { readonly velocity: Vec2; readonly turn: Turn } {
   const { speed, dt, rows, left = Infinity } = task, length = magnitude(task.wanted.x, task.wanted.y)
-  let { wanted } = task, { rank } = me
+  let { wanted, rank } = task
   if (length > speed) wanted = { x: wanted.x * speed / length, y: wanted.y * speed / length }
-  const behind = speed > 0 ? pusher(me, others, length === 0) : undefined
+  const behind = speed > 0 ? pusher(me, rank, others, length === 0) : undefined
   if (behind) {
     // Out of its way: ahead of it, and to the side that the unit is on.
     const { turn: its } = behind, w = magnitude(its.x, its.y), px = me.x - behind.x, py = me.y - behind.y, d = magnitude(px, py)
