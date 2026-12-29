@@ -537,12 +537,12 @@ index 0000000..43e4feb
 +  for (const above of [0.01, -1, 9, Infinity, NaN]) expect(() => Gpu.thing({ shape, above, color: red })).toThrow("a whole number from 0 to 8")
 +})
 diff --git a/packages/three/README.md b/packages/three/README.md
-index b2a5d75..b80d01b 100644
+index c3ad6e6..90075e7 100644
 --- a/packages/three/README.md
 +++ b/packages/three/README.md
-@@ -70,6 +70,8 @@ See [Put a HUD or a weapon over a 3D world](https://arcadekit.dev/guides/rendere
+@@ -85,6 +85,8 @@ class Platform extends Node.Service<Platform>()("Platform", {
  
- A shape with an `opacity` below 1 never hides what is behind it. For leaves and fences, give `Draw3D.Mesh` a material with a texture and an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. A glTF material with the alpha mode `MASK` does the same.
+ The clear parts of a `map` are cut out, which is right for leaves and fences. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. For a `Draw3D.Mesh`, give your material an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. A glTF material with the alpha mode `MASK` does the same. A shape with an `opacity` below 1 or `alpha: "blend"` never hides what is behind it.
  
 +A box, sphere or plane that lies on something else at the same place, such as a mark on the ground, needs `above: 1`, or the two of them flicker. What lies on the mark gets `2`. For a material of your own, set its `polygonOffset`. What is far away flickers less with a larger `near` on the camera.
 +
@@ -550,10 +550,10 @@ index b2a5d75..b80d01b 100644
  
  ## Lighting and post-processing
 diff --git a/packages/three/src/materials.ts b/packages/three/src/materials.ts
-index c71982a..419475e 100644
+index c838371..f8f88f1 100644
 --- a/packages/three/src/materials.ts
 +++ b/packages/three/src/materials.ts
-@@ -15,6 +15,15 @@ export interface Shape extends Transform {
+@@ -39,6 +39,15 @@ export interface Shape extends Transform {
     */
    readonly opacity?: number
    readonly wireframe?: boolean
@@ -569,7 +569,7 @@ index c71982a..419475e 100644
  }
  
  export function shapeMaterial(lit: boolean) {
-@@ -35,6 +44,14 @@ export function shapeMaterial(lit: boolean) {
+@@ -73,6 +82,14 @@ export function shapeMaterial(lit: boolean) {
          material.emissive.setHex(props.emissive ?? 0)
        }
        material.wireframe = props.wireframe ?? false
@@ -586,7 +586,7 @@ index c71982a..419475e 100644
  }
 diff --git a/packages/three/test/browser/above.test.ts b/packages/three/test/browser/above.test.ts
 new file mode 100644
-index 0000000..bef134d
+index 0000000..9976767
 --- /dev/null
 +++ b/packages/three/test/browser/above.test.ts
 @@ -0,0 +1,75 @@
@@ -663,5 +663,5 @@ index 0000000..bef134d
 +
 +it("steps are whole numbers from 0 to 8", () => {
 +  const { update } = shapeMaterial(false)
-+  for (const above of [0.01, -1, 9, Infinity, NaN]) expect(() => update({ above })).toThrow("a whole number from 0 to 8")
++  for (const above of [0.01, -1, 9, Infinity, NaN]) expect(() => update({ above }, undefined)).toThrow("a whole number from 0 to 8")
 +})

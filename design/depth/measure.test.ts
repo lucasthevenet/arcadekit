@@ -121,3 +121,30 @@ it.live("the foot of a wall that stands on a mark", () => Effect.gen(function*()
   }
   yield* write("foot", rows)
 }).pipe(Effect.scoped, Effect.provide(services)), minutes)
+
+it.live("the foot of a wall on a long road that passes below the eye", () => Effect.gen(function*() {
+  const rows: string[] = []
+  for (const above of [1, 2, 8]) {
+    const screen = yield* game(above, small)
+    for (const [high, away, fov] of [[1.7, 15, 1], [1.7, 100, 0.2], [10, 200, 0.2], [30, 1000, 0.05]] as const) {
+      const most = [0, 0]
+      // The same mark, once in tiles that end before the eye and once as one piece that the near plane cuts.
+      for (const [way, long] of [[0, false], [1, true]] as const) for (let k = 0; k < 6; k++) {
+        const wide = away / 5, x = k * 0.013 * wide, start = -away - 2 * wide
+        const marks = long ? [{ at: [0, 0, 0], size: [wide * 2, away * 4, 1], turn: up }] as const
+          : Array.from({ length: 12 }, (_, i) => ({ at: [0, 0, start + (i + 0.5) * wide / 3], size: [wide * 2, wide / 3, 1], turn: up } as const))
+        const data = {
+          camera: { eye: [x, high, 0], target: [0, 0, -away], near: 0.1, far: 2000, projection: { kind: "perspective", fov } },
+          ground: null, marks, walls: [{ at: [0, wide / 4, -away], size: [wide / 2, wide / 2, wide / 20], turn: none }]
+        } as const
+        const seen = colors(screen.show(data)), columns = new Array<number>(small[0]).fill(0)
+        for (const [i, right] of colors(screen.show({ ...data, marks: null })).entries()) {
+          if (right === 2 && seen[i] === 1) columns[i % small[0]]!++
+        }
+        most[way] = Math.max(most[way]!, ...columns)
+      }
+      rows.push(`above ${above}, eye ${high} m high, wall ${away} m away: ${most[0]} rows on tiles, ${most[1]} on one piece`)
+    }
+  }
+  yield* write("long", rows)
+}).pipe(Effect.scoped, Effect.provide(services)), minutes)
