@@ -12,8 +12,9 @@ import type { Model } from "./gltf.js"
 import type { Joints } from "./joints.js"
 import { instancedMesh, type Write } from "./instances.js"
 import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight, throws } from "./lights.js"
-import { shapeMaterial, type Material, type Shape } from "./materials.js"
+import type { Material, Shape } from "./materials.js"
 import { modelCopy, type ModelProps } from "./models.js"
+import { shapeOf } from "./shapes.js"
 
 export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
@@ -22,6 +23,7 @@ export { type Joint, type Joints, joints, mixJoints } from "./joints.js"
 export type { AmbientLight, DirectionalLight, PointLight, Shadow, SpotLight, SunShadow } from "./lights.js"
 export type { Shape } from "./materials.js"
 export type { ModelProps } from "./models.js"
+export { texture, type TextureOptions } from "./textures.js"
 
 export interface Settings extends WebGL.Options {
   /** Final color image for the surface, or for the camera bound to its source panel. */
@@ -280,17 +282,15 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     case "Box":
     case "Sphere":
     case "Plane": {
-      const geometry = node._tag === "Box" ? new T.BoxGeometry()
-        : node._tag === "Sphere" ? new T.SphereGeometry(0.5) : new T.PlaneGeometry()
       const lit = node.props.lit ?? false
-      const look = shapeMaterial(lit)
-      object = throws(new T.Mesh(geometry, look.material))
+      const shape = shapeOf(node._tag, lit)
+      object = shape.mesh
       compatible = next => (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane")
         && (next.props.lit ?? false) === lit
       update = next => {
-        if (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane") look.update(next.props)
+        if (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane") shape.update(next.props)
       }
-      release = () => { geometry.dispose(); look.material.dispose() }
+      release = shape.dispose
       break
     }
     case "Mesh":
