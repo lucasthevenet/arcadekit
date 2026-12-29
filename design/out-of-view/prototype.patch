@@ -319,29 +319,30 @@ index 8bb0a6b..f8b9df1 100644
  
 diff --git a/packages/arcadekit/src/internal/node/clocks.ts b/packages/arcadekit/src/internal/node/clocks.ts
 new file mode 100644
-index 0000000..217f78b
+index 0000000..3bff477
 --- /dev/null
 +++ b/packages/arcadekit/src/internal/node/clocks.ts
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,18 @@
 +/** A node whose time goes at a pace of its own. */
 +import * as Effect from "effect/Effect"
 +import { jsonOf } from "../json.js"
 +import { cellOf } from "./cell.js"
-+import { Clock, timeAround, timeOf } from "./time.js"
++import { Clock, type Scaled, timeAround, timeOf } from "./time.js"
 +import type { Live, Run } from "./tree.js"
 +
 +/** Multiply how fast time goes for a node and all below it. It gives how fast that is, with every scale above it. */
-+export function scaledBy(node: Live, scale: Run<number> | (() => number)): Effect.Effect<number> {
++export function scaledBy(node: Live, scale: Run<number> | (() => number) | undefined, tiers?: Scaled["tiers"]): Effect.Effect<number> {
 +  // It starts at the time around it, so it makes no difference what the node declared before this.
 +  const around = timeAround(node), time = timeOf(node)
-+  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
-+  node.scaled.scales.push(scale)
++  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.rate, every: 1, whose: 0, owed: 0, tier: 0 }, jsonOf(Clock)).at, scales: [] }
++  if (scale) node.scaled.scales.push(scale)
++  if (tiers) node.scaled.tiers = tiers
 +  node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
 +  // A tool names a cell by what the node offers of it.
-+  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
++  return node.reads[node.scaled.cell] = Effect.sync(() => time.rate)
 +}
 diff --git a/packages/arcadekit/src/internal/node/near.ts b/packages/arcadekit/src/internal/node/near.ts
-index ad24007..43d53b2 100644
+index ad24007..5d3ce30 100644
 --- a/packages/arcadekit/src/internal/node/near.ts
 +++ b/packages/arcadekit/src/internal/node/near.ts
 @@ -10,6 +10,7 @@ import { type Box, bvh, type Leaf, type Point, type Search } from "../../spatial
@@ -352,7 +353,20 @@ index ad24007..43d53b2 100644
  import { actor, Current, type Live, Making, pathOf, rest, type Saved, type Space, type Tree } from "./tree.js"
  
  export interface Near<out Shape, out P> {
-@@ -93,31 +94,46 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
+@@ -22,6 +23,12 @@ export interface Near<out Shape, out P> {
+   readonly distance: number
+ }
+ 
++/** Up to how far, and in each how many ticks it has a turn there. */
++export interface Tier {
++  readonly within: number
++  readonly every?: number
++}
++
+ interface Member<P> extends Leaf {
+   /** The node that declared it, which can be a mode. A rollback can make that node again, so this is its id. */
+   readonly id: number
+@@ -93,31 +100,54 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
      node.parts.set(name, radius)
    })
  
@@ -406,14 +420,22 @@ index ad24007..43d53b2 100644
      })
  
 -  return { member, nearest }
-+  /** Let time stand still for a node while no member of a class is near. */
-+  const awakeNear = (type: { readonly key: string }, within: number): Effect.Effect<Effect.Effect<boolean>, never, Making> => Effect.flatMap(Making, node => {
++  /** How often a node has its turn, by how near a member of a class is. Past the last tier its time stands still. */
++  const awakeNear = (type: { readonly key: string }, near: number | readonly Tier[]): Effect.Effect<Effect.Effect<boolean>, never, Making> => Effect.flatMap(Making, node => {
 +    if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and ${name}.awakeNear is for a game. Say how far it reaches with Draw${dimensions}D.reach`)
-+    if (!(within >= 0)) throw new RangeError("Expected a nonnegative distance")
-+    const { tree } = node
++    const { tree } = node, tiers: readonly Tier[] = typeof near === "number" ? [{ within: near }] : near, last = tiers.at(-1)
++    const everyOf = ({ every = 1 }: Tier) => every
++    if (!last || !tiers.every(({ within }, i) => within >= (tiers[i - 1]?.within ?? 0))) throw new RangeError("Expected nonnegative distances that go up")
++    if (!tiers.every((tier, i) => Number.isSafeInteger(everyOf(tier)) && everyOf(tier) >= (i === 0 ? 1 : everyOf(tiers[i - 1]!)))) throw new RangeError("Expected whole ticks that do not go down")
++    if (node.scaled?.tiers) throw new TypeError(`${pathOf(node)} is awake near somebody already`)
 +    // Before the first commit nobody knows who is near. It goes on then, as a node that joins does.
-+    const awake = () => !tree.root.last || find(node, tree, type.key, within) !== undefined
-+    return Effect.as(scaledBy(node, () => awake() ? 1 : 0), Effect.sync(awake))
++    const now = () => {
++      if (!tree.root.last) return 0
++      const found = find(node, tree, type.key, last.within)
++      return found ? tiers.findIndex(({ within }) => found.distance <= within) : tiers.length
++    }
++    const awake = scaledBy(node, undefined, { now, every: tier => everyOf(tiers[tier] ?? last), rate: tier => tier < tiers.length ? 1 : 0 })
++    return Effect.as(awake, Effect.sync(() => now() < tiers.length))
 +  })
 +
 +  return { member, nearest, awakeNear }
@@ -492,20 +514,85 @@ index 0000000..58b6067
 +  }
 +}
 diff --git a/packages/arcadekit/src/internal/node/time.ts b/packages/arcadekit/src/internal/node/time.ts
-index bfb4696..09778eb 100644
+index bfb4696..6155976 100644
 --- a/packages/arcadekit/src/internal/node/time.ts
 +++ b/packages/arcadekit/src/internal/node/time.ts
-@@ -41,7 +41,8 @@ export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
+@@ -32,16 +32,49 @@ export const Ticks = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+  * tick after that. So it is written when the pace changes, and not while time passes.
+  */
+ export type Clock = typeof Clock.Type
+-export const Clock = Schema.Struct({ at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks })
++export const Clock = Schema.Struct({
++  at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks,
++  /** It has a turn in each of this many ticks, and takes all of them in one step then. */
++  every: Schema.Int.check(Schema.isGreaterThan(0)),
++  /** Which of the turns are its own. See `turnsOf`. */
++  whose: Schema.Int,
++  /** Its own time that went by since its last turn, up to `since`. */
++  owed: Ticks,
++  /** Which tier it is in, for a node that is awake near somebody. */
++  tier: Schema.Int
++})
++
++/**
++ * Which of the turns are those of a node. Nodes of one class often have numbers with the same distance, and would all have
++ * theirs in the same tick. So the number is scattered first.
++ */
++export const turnsOf = (id: number): number => Math.imul(id, 0x9e3779b1) >>> 16
++
++/** The last tick in which it had its turn, or `since` when it had none after that. */
++export const turnAt = ({ since, every, whose, pace }: Clock, tick: number): number =>
++  pace === 0 ? since : Math.max(since, tick - (tick + whose) % every)
+ 
+ /** Where a clock is after a tick of the match. The parts are multiplied as whole numbers, so nothing is lost. */
+-export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
+-  exact(at + Math.round(pace * parts) * (tick - since) / parts)
++export const clockAt = (clock: Clock, tick: number): number => {
++  const { at, since, pace, owed } = clock, turn = turnAt(clock, tick)
++  return turn === since ? at : exact(at + owed + Math.round(pace * parts) * (turn - since) / parts)
++}
++/** How far it goes in a tick of the match, which is nothing between two turns. */
++export const stepIn = (clock: Clock, tick: number): number => {
++  const { since, every, pace, owed } = clock
++  if (every === 1 && owed === 0) return pace
++  const turn = turnAt(clock, tick)
++  if (turn !== tick || turn === since) return 0
++  return exact(clockAt(clock, tick) - clockAt(clock, tick - 1))
++}
+ 
  /** What a node declared about its time: the cell of its clock, and what says how fast it goes. */
  export interface Scaled {
    readonly cell: number
 -  readonly scales: Run<number>[]
 +  /** What a function says is known without entering the node. */
 +  readonly scales: (Run<number> | (() => number))[]
++  /** For a node that is awake near somebody: the tier it is in now, and how often it has a turn in each. */
++  tiers?: { readonly now: () => number; readonly every: (tier: number) => number; readonly rate: (tier: number) => number }
  }
  
  /** The node whose clock counts for what is around this one. Nothing is the clock of the match. */
-@@ -97,7 +98,10 @@ export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, tr
+@@ -54,7 +87,7 @@ export class Time {
+   /** It never changes once the nodes above are made. Null is the match. */
+   private keeper: Live | null | undefined
+   constructor(private readonly node: Live, private readonly around: boolean) {}
+-  private clock(): Clock | undefined {
++  clock(): Clock | undefined {
+     const { node } = this
+     let { keeper } = this
+     if (keeper === undefined) {
+@@ -74,6 +107,11 @@ export class Time {
+   }
+   /** How many ticks the last tick of the match was, which is 1 without a scale and 0 while time stands still. */
+   get pace(): number {
++    const clock = this.clock()
++    return clock ? stepIn(clock, this.node.tree.tick) : 1
++  }
++  /** How fast it goes on average, for what goes on between its turns too, as a body does. */
++  get rate(): number {
+     return this.clock()?.pace ?? 1
+   }
+ }
+@@ -97,7 +135,10 @@ export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, tr
  /** Run something in each tick in which time goes on for what declares it. */
  export function paced(node: Live, run: Run): Run {
    const time = timeIn(node), own = timed(node, run)
@@ -518,9 +605,18 @@ index bfb4696..09778eb 100644
  
  /** Seconds that go by for a node in one tick of the match. While it is made that is a whole tick, whenever that is. */
 diff --git a/packages/arcadekit/src/internal/node/tree.ts b/packages/arcadekit/src/internal/node/tree.ts
-index 9765dc8..50c8c8f 100644
+index 9765dc8..8f6e97a 100644
 --- a/packages/arcadekit/src/internal/node/tree.ts
 +++ b/packages/arcadekit/src/internal/node/tree.ts
+@@ -35,7 +35,7 @@ import { type Drive, driven } from "./bots.js"
+ import type { Turn } from "./maps.js"
+ import { canName, unnameable } from "./name.js"
+ import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
+-import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
++import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround, turnAt, turnsOf } from "./time.js"
+ 
+ export type Run<A = void> = Effect.Effect<A, never, any>
+ 
 @@ -278,6 +278,11 @@ export class Live {
    place: Place | undefined
    control: Control | undefined
@@ -592,52 +688,60 @@ index 9765dc8..50c8c8f 100644
    focus: Focus | undefined
    /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
    restoring = false
-@@ -956,23 +981,34 @@ export class Tree {
+@@ -955,24 +980,40 @@ export class Tree {
+    * the same for all of it. Whatever is around the node has gone on by then.
     */
    private wind(node: Live): Run {
-     const { cell, scales } = node.scaled!
--    const read = within(node, () => {
--      const around = timeAround(node).pace, reading = this.reading
--      let scale = 1
--      this.reading = true
--      return Effect.ensuring(
--        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
--        Effect.sync(() => { this.reading = reading })
--      )
--    })
--    return Effect.map(read, pace => {
+-    const { cell, scales } = node.scaled!
++    const { cell, scales, tiers } = node.scaled!, since = this.tick - 1, was = node.cells[cell] as Kept
++    // Who is near is asked right after a turn. So nothing is owed when it stands still from then on.
++    const asks = tiers !== undefined && (was.every === 1 || (since + was.whose) % was.every === 0)
++    const tier = asks ? tiers.now() : was.tier
 +    const wound = (pace: number | undefined) => {
-       const was = node.cells[cell] as Kept
-       mark(node, cell, this.learned)
-       if (pace === undefined || pace === was.pace) return
-       const since = this.tick - 1
-       touch(node)
-       node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
++      mark(node, cell, this.learned)
++      if (pace === undefined) return
++      const above = timeAround(node).clock(), own = tiers?.every(tier) ?? 1
++      const every = Math.max(own, above?.every ?? 1), whose = every === 1 ? 0 : own >= every ? turnsOf(node.id) : above!.whose
++      if (pace === was.pace && every === was.every && whose === was.whose && tier === was.tier) return
++      const turn = turnAt(was, since), owed = exact((turn === was.since ? was.owed : 0) + was.pace * (since - turn))
++      touch(node)
++      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace, every, whose, owed, tier })
 +    }
-+    let known = 1
++    let known = tiers?.rate(tier) ?? 1
 +    const asked: Run<number>[] = []
 +    for (const one of scales) {
 +      if (typeof one === "function") known *= one()
 +      else asked.push(one)
 +    }
 +    if (asked.length === 0) {
-+      wound(paceAt(timeAround(node).pace, known))
++      wound(paceAt(timeAround(node).rate, known))
 +      return Effect.void
 +    }
-+    const read = within(node, () => {
-+      const around = timeAround(node).pace, reading = this.reading
+     const read = within(node, () => {
+-      const around = timeAround(node).pace, reading = this.reading
+-      let scale = 1
++      const around = timeAround(node).rate, reading = this.reading
 +      let scale = known
-+      this.reading = true
-+      return Effect.ensuring(
+       this.reading = true
+       return Effect.ensuring(
+-        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
 +        Effect.map(Effect.forEach(asked, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
-+        Effect.sync(() => { this.reading = reading })
-+      )
+         Effect.sync(() => { this.reading = reading })
+       )
      })
+-    return Effect.map(read, pace => {
+-      const was = node.cells[cell] as Kept
+-      mark(node, cell, this.learned)
+-      if (pace === undefined || pace === was.pace) return
+-      const since = this.tick - 1
+-      touch(node)
+-      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+-    })
 +    return Effect.map(read, pace => wound(pace as number | undefined))
    }
  
    /** The bots, in the order in which they joined. */
-@@ -1056,7 +1092,10 @@ export class Tree {
+@@ -1056,7 +1097,10 @@ export class Tree {
      }
      try {
        this.now(Effect.gen({ self: this }, function*() {
@@ -649,7 +753,7 @@ index 9765dc8..50c8c8f 100644
          if (this.bots().length > 0) {
            const frames = yield* this.think(sent)
            done = beat.read(frames)
-@@ -1079,11 +1118,16 @@ export class Tree {
+@@ -1079,11 +1123,16 @@ export class Tree {
            yield* this.did(action).tell({ player, data }, node =>
              may(node) && !shared.some(other => routing.hears(node, other, action)))
          }
@@ -788,8 +892,44 @@ index 29d0a29..011caf2 100644
 +  if (lingers) hold(node)
 +  node.drawings.push({ _tag: "Shapes", by, stays, lingers, radius, draw: at => make(renderer, key, at) })
  }) as never
+diff --git a/packages/arcadekit/src/internal/page/follow.ts b/packages/arcadekit/src/internal/page/follow.ts
+index 8ade4e1..57bb239 100644
+--- a/packages/arcadekit/src/internal/page/follow.ts
++++ b/packages/arcadekit/src/internal/page/follow.ts
+@@ -68,6 +68,8 @@ export class Followed {
+   /** The newest commit that every machine agrees on and that had it, as far as anybody asked. */
+   private known: View<unknown> | undefined
+   private rest: { readonly at: View<unknown>; readonly space: Space<any>; readonly pose: unknown } | undefined
++  /** The way to where its last turn took it, which is shown until the next one. */
++  private way: { readonly turn: number; readonly every: number; readonly from: unknown; shown: unknown; left: number | undefined } | undefined
+   /** The last commit that was asked whether it has the node, and the answer. */
+   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
+   constructor(
+@@ -181,7 +183,21 @@ export class Followed {
+     const game = this.match.shown()?.now.game, past = this.earlier()
+     const here = game && posesOf(game, space).get(id), then = past && posesOf(past.at, space).get(past.id)
+     if (!here) return space.identity
+-    return then?.type === type ? space.lerp(then.pose, here.pose, alpha) : here.pose
++    const before = then?.type === type ? then.pose : here.pose
++    const { tick } = this.match.shown()!.now, { way } = this
++    if (!here.turn) {
++      const now = space.lerp(before, here.pose, alpha)
++      if (!way) return now
++      // What is shown is behind by up to a turn, and makes that up in as long as the turn took.
++      way.left ??= tick
++      const part = (tick - way.left + alpha) / way.every
++      if (part < 1) return space.lerp(way.shown as P, now, Math.max(0, part))
++      this.way = undefined
++      return now
++    }
++    const { at, every } = here.turn
++    if (way?.turn !== at) this.way = { turn: at, every, from: way && way.left === undefined && way.turn === at - every ? way.shown : before, shown: undefined, left: undefined }
++    return (this.way!.shown = space.lerp(this.way!.from as P, here.pose, Math.min(1, (tick - at + alpha) / every))) as P
+   }
+ }
+ 
 diff --git a/packages/arcadekit/src/internal/page/particles.ts b/packages/arcadekit/src/internal/page/particles.ts
-index 370bb20..34a462e 100644
+index 370bb20..17c7548 100644
 --- a/packages/arcadekit/src/internal/page/particles.ts
 +++ b/packages/arcadekit/src/internal/page/particles.ts
 @@ -6,8 +6,9 @@ import * as Context from "effect/Context"
@@ -854,7 +994,7 @@ index 370bb20..34a462e 100644
        if (from) for (const { at, amount } of now) emitter.burst(from(at && whole(at)), amount)
        if (waiting.size > 0 && over()) {
          drained = true
-@@ -68,10 +81,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -68,10 +81,27 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
          waiting.clear()
        }
      })
@@ -863,7 +1003,13 @@ index 370bb20..34a462e 100644
 -      const now = look(), shown = (look: object) => draw(renderer, key, emitter, { ...look, ...seen } as never)
 -      return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<object>, shown) : shown(now)
 +    // Who waits until it is empty hears of that, and a burst begins where its node is then.
-+    const resting: Resting = new Resting(node, time, sightOf(node), () => waiting.size > 0 || bursts.length > 0, step)
++    const { tree } = node, near = sightOf(node)
++    // What flows from a node that moves is left along its way, and nobody knows that way afterwards.
++    const flowing = rate !== 0
++    /** The tick of the last picture that asked for it. */
++    let read = -1
++    const inSight = () => tree.drawn === undefined || read >= tree.drawn || flowing && near()
++    const resting: Resting = new Resting(node, time, inSight, () => waiting.size > 0 || bursts.length > 0, step)
 +    // It rests once nothing of it can be in the picture. Until then it is drawn, also when its node is not.
 +    const lingers: Lingers = (sees, at, radius) => {
 +      if (rate !== 0 && !drained && sees(at, radius + emitter.far)) return true
@@ -871,6 +1017,7 @@ index 370bb20..34a462e 100644
 +      return all !== undefined && sees(all, all.radius + (behind > 0 ? emitter.far : 0))
 +    }
 +    yield* drawing(service, true, lingers)<N>((renderer, key, seen) => {
++      read = tree.tick
 +      const shown = (look: object) => draw(renderer, key, emitter, { ...look, ...seen } as never)
 +      const now = look(), made = Effect.isEffect(now) ? Effect.map(now as Effect.Effect<object>, shown) : undefined
 +      // It comes back into the picture.
@@ -879,7 +1026,7 @@ index 370bb20..34a462e 100644
      })
      return {
        burst: (amount, at) => Effect.sync(() => {
-@@ -87,6 +110,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+@@ -87,6 +117,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
          waiting.add(done)
          return Effect.sync(() => { waiting.delete(done) })
        }),
@@ -890,8 +1037,42 @@ index 370bb20..34a462e 100644
 +      })
      } satisfies Emitting<At>
    }) as never
+diff --git a/packages/arcadekit/src/internal/page/poses.ts b/packages/arcadekit/src/internal/page/poses.ts
+index 54f1d57..b0439f0 100644
+--- a/packages/arcadekit/src/internal/page/poses.ts
++++ b/packages/arcadekit/src/internal/page/poses.ts
+@@ -1,4 +1,5 @@
+ /** Where the nodes of a game are. */
++import { timeOf, turnAt } from "../node/time.js"
+ import type { Space, View } from "../node/tree.js"
+ 
+ export interface Stood<P> {
+@@ -6,6 +7,8 @@ export interface Stood<P> {
+   readonly pose: P
+   /** Whether it, or what carries it, has a place. */
+   readonly placed: boolean
++  /** Its last turn, for one that does not move in every tick. A body does, whoever steers it. */
++  readonly turn: { readonly at: number; readonly every: number } | undefined
+ }
+ const stood = new WeakMap<object, Map<Space<any>, ReadonlyMap<number, Stood<any>>>>()
+ 
+@@ -16,10 +19,12 @@ export function posesOf<P>(view: View<unknown>, space: Space<P>): ReadonlyMap<nu
+   const found = known.get(space)
+   if (found) return found
+   const poses = new Map<number, Stood<P>>()
+-  for (const { id, place, parent, kind } of view.tree.lease(view).nodes()) {
++  const tree = view.tree.lease(view)
++  for (const node of tree.nodes()) {
++    const { id, place, parent, kind } = node, clock = timeOf(node).clock(), still = place?.free || !clock || clock.every === 1
+     const above = parent && poses.get(parent.id)!, carried = above?.pose ?? space.identity
+     const own = place?.space === space ? place.own() as P : undefined
+-    poses.set(id, { type: kind.key, placed: own !== undefined || above?.placed === true, pose: own === undefined ? carried : place!.free ? own : space.compose(carried, own) })
++    poses.set(id, { turn: still ? undefined : { at: turnAt(clock, tree.tick), every: clock.every }, type: kind.key, placed: own !== undefined || above?.placed === true, pose: own === undefined ? carried : place!.free ? own : space.compose(carried, own) })
+   }
+   known.set(space, poses)
+   return poses
 diff --git a/packages/arcadekit/src/internal/page/scene.ts b/packages/arcadekit/src/internal/page/scene.ts
-index 3458cca..42abad3 100644
+index 3458cca..604b6eb 100644
 --- a/packages/arcadekit/src/internal/page/scene.ts
 +++ b/packages/arcadekit/src/internal/page/scene.ts
 @@ -10,9 +10,10 @@ import * as Vec2 from "../../math/Vec2.js"
@@ -903,7 +1084,7 @@ index 3458cca..42abad3 100644
 -import { cameras, type Sight } from "./cameras.js"
 +import type { Deferred, OnPage, Reading } from "../../Node.js"
 +import { sightOf } from "../node/sight.js"
-+import { answering, type By, type Clip, type Drawing, hold, type Live, Making, pageOf, type Screen, type Seen, type Sees, type Tree } from "../node/tree.js"
++import { answering, type By, type Clip, type Drawing, hold, type Lingers, type Live, Making, pageOf, type Screen, type Seen, type Sees, type Tree } from "../node/tree.js"
 +import { cameraIn, cameras, type Sight } from "./cameras.js"
  import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
  import { lay, type Settled, settled } from "./layout.js"
@@ -932,7 +1113,7 @@ index 3458cca..42abad3 100644
  /** What is so small that nobody can see it is left out, so that a renderer can turn every matrix around. */
  const nothing = 1e-12
  const sized = (matrix: Mat3.Mat3) => Math.abs(areaOf(matrix)) > nothing
-@@ -91,12 +102,42 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
+@@ -91,12 +102,45 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
  function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
    const { tree } = root, { space } = stage, pictures: Picture[] = []
    let behind: number | undefined
@@ -972,13 +1153,16 @@ index 3458cca..42abad3 100644
 +    }
 +    return undefined
 +  }
++  /** Whether an emitter has nothing in the picture, and nothing that it emits can be there. It knows that itself. */
++  const spent = ({ lingers }: { readonly lingers?: Lingers | undefined }, { here }: Spot<unknown>, picture: Picture) =>
++    lingers !== undefined && !lingers(picture.sees ??= seesOf(picture), here as Node2D.Pose, 0)
 +  /** Whether a shape of which the size is certain is out of sight. */
 +  const outOf = (radius: number | undefined, { here, frame }: Spot<unknown>, picture: Picture) => radius !== undefined
 +    && !(picture.sees ??= seesOf(picture))(here as Node2D.Pose, radius * (frame ? stretchOf(frame.matrix) : 1))
    /** What a node says of itself multiplies with what is said around it. */
    const seeing = (node: Live, around: Seeing) => {
      let seen = around
-@@ -136,7 +177,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+@@ -136,7 +180,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
        }
        case "Camera": {
          // Each one is asked, so one that is not current knows what it would show.
@@ -987,7 +1171,7 @@ index 3458cca..42abad3 100644
          if (picture.camera && chosen <= picture.camera.chosen) return
          picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes) }
          return
-@@ -144,7 +185,8 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+@@ -144,7 +188,8 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
        case "Around":
        case "Layer":
        case "Scale":
@@ -997,7 +1181,7 @@ index 3458cca..42abad3 100644
        default: {
          const unknown: never = drawing
          throw new TypeError(`Unknown drawing ${String(unknown)}`)
-@@ -153,28 +195,60 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+@@ -153,28 +198,60 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
    }
    /** Begin to scale at a node, whose list is where it would be without its own scale. */
    const scaling = (node: Live, matrix: Mat3.Mat3): Bent => ({ matrix, put: putOf(node), list: () => spotted(space, node, at.alpha)?.carried })
@@ -1040,7 +1224,7 @@ index 3458cca..42abad3 100644
 +        if (!lasts(drawing, away)) return
 +        node.seen = tree.tick
 +      }
-+      if (drawing._tag === "Shapes" && drawing.by.renderer.stage === stage && outOf(drawing.radius, own, picture)) {
++      if (drawing._tag === "Shapes" && drawing.by.renderer.stage === stage && (outOf(drawing.radius, own, picture) || !away && spent(drawing, own, picture))) {
 +        if (seen.opacity !== undefined) behind ??= node.id
 +        return
 +      }
@@ -1065,7 +1249,7 @@ index 3458cca..42abad3 100644
    const nodes = pictures.flatMap(picture => {
      const { part, camera } = picture
      let { nodes } = picture as { readonly nodes: readonly unknown[] }
-@@ -221,6 +295,7 @@ export function sheets(
+@@ -221,6 +298,7 @@ export function sheets(
            `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
          )
        }
@@ -1073,7 +1257,7 @@ index 3458cca..42abad3 100644
        const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
        if (over) made[0] = { open, flat: false, holds: holds || below!.holds, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
        else made.push({ open, flat: flat(painter), holds, nodes, behind })
-@@ -278,7 +353,7 @@ export interface Nodes<I, S extends Drawer<any, any>> {
+@@ -278,7 +356,7 @@ export interface Nodes<I, S extends Drawer<any, any>> {
      view: (h: H & Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
    ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
    /** The `make` of a node that is one shape. Its props may be bound. */
@@ -1082,7 +1266,7 @@ index 3458cca..42abad3 100644
      (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
    /**
     * The `make` of a node that emits particles. `make` gives the emitter for its props, `whole` completes a place that a
-@@ -293,11 +368,27 @@ export interface Nodes<I, S extends Drawer<any, any>> {
+@@ -293,11 +371,27 @@ export interface Nodes<I, S extends Drawer<any, any>> {
    readonly camera: ReturnType<typeof cameras<I, S>>
    /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
    readonly layer: Effect.Effect<void, never, Making | OnPage | I>
@@ -1110,7 +1294,7 @@ index 3458cca..42abad3 100644
  type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
  
  const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) => Drawing) => Effect.gen(function*() {
-@@ -308,10 +399,10 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
+@@ -308,10 +402,10 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
  
  /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
  export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: Clip } }>(service: Context.Service<I, S>) =>
@@ -1123,7 +1307,7 @@ index 3458cca..42abad3 100644
  
  /** How large a node is drawn, with all below it. */
  export interface Scaled {
-@@ -339,20 +430,29 @@ export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
+@@ -339,20 +433,29 @@ export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
  })
  
  export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
@@ -1377,8 +1561,21 @@ index 128cfdf..8a37c2b 100644
      reset() { count = dropped = credit = 0; went = 1; state = seed >>> 0 }
    }
  }
+diff --git a/packages/arcadekit/src/physics/internal/nodes.ts b/packages/arcadekit/src/physics/internal/nodes.ts
+index 5ab0a8b..6b19a16 100644
+--- a/packages/arcadekit/src/physics/internal/nodes.ts
++++ b/packages/arcadekit/src/physics/internal/nodes.ts
+@@ -158,7 +158,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+       step: Effect.suspend(() => {
+         const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
+         const rows = nodes.map((node): Row<B> => {
+-          const { definition, velocity, impulse, time: { pace } } = partOf(node)!
++          const { definition, velocity, impulse, time: { rate: pace } } = partOf(node)!
+           const at = flat(poseOf(node, space))
+           // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
+           if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
 diff --git a/packages/arcadekit/src/spatial/Spatial2D.ts b/packages/arcadekit/src/spatial/Spatial2D.ts
-index b65f7e9..a987d7a 100644
+index b65f7e9..d97232b 100644
 --- a/packages/arcadekit/src/spatial/Spatial2D.ts
 +++ b/packages/arcadekit/src/spatial/Spatial2D.ts
 @@ -66,3 +66,39 @@ export const member: (options?: { readonly radius?: number }) => Effect.Effect<v
@@ -1419,10 +1616,10 @@ index b65f7e9..a987d7a 100644
 + * }) {}
 + * ```
 + */
-+export const awakeNear = <Self, Shape>(type: Context.Service<Self, Shape>, within: number): Effect.Effect<Reading<boolean>, never, Making> =>
++export const awakeNear = <Self, Shape>(type: Context.Service<Self, Shape>, within: number | readonly Nearby.Tier[]): Effect.Effect<Reading<boolean>, never, Making> =>
 +  nodes.awakeNear(type, within) as Effect.Effect<Reading<boolean>, never, Making>
 diff --git a/packages/arcadekit/src/spatial/Spatial3D.ts b/packages/arcadekit/src/spatial/Spatial3D.ts
-index d19f977..76c5325 100644
+index d19f977..98ec2ed 100644
 --- a/packages/arcadekit/src/spatial/Spatial3D.ts
 +++ b/packages/arcadekit/src/spatial/Spatial3D.ts
 @@ -66,3 +66,39 @@ export const member: (options?: { readonly radius?: number }) => Effect.Effect<v
@@ -1463,19 +1660,19 @@ index d19f977..76c5325 100644
 + * }) {}
 + * ```
 + */
-+export const awakeNear = <Self, Shape>(type: Context.Service<Self, Shape>, within: number): Effect.Effect<Reading<boolean>, never, Making> =>
++export const awakeNear = <Self, Shape>(type: Context.Service<Self, Shape>, within: number | readonly Nearby.Tier[]): Effect.Effect<Reading<boolean>, never, Making> =>
 +  nodes.awakeNear(type, within) as Effect.Effect<Reading<boolean>, never, Making>
 diff --git a/packages/arcadekit/test/awake-near.test.ts b/packages/arcadekit/test/awake-near.test.ts
 new file mode 100644
-index 0000000..a4e7a4c
+index 0000000..3382c1a
 --- /dev/null
 +++ b/packages/arcadekit/test/awake-near.test.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,193 @@
 +/** Nodes of a game that stand still while nobody is near. */
 +import { Effect } from "effect"
 +import { describe, expect, it } from "vitest"
 +import { Input, Node, Node2D, Node3D, Player } from "arcadekit"
-+import { Browser, Canvas } from "arcadekit/browser"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 +import { Spatial2D, Spatial3D } from "arcadekit/spatial"
 +import { Story } from "arcadekit/testing"
 +import { does, everywhere, quiet, they, through } from "./everywhere.ts"
@@ -1572,6 +1769,92 @@ index 0000000..a4e7a4c
 +    expect(asked).toBeLessThan(14)
 +  })
 +
++  it("has a turn less often further away, makes up what it skipped, and nothing of what it stood still", () => {
++    class Half extends Node.Service<Half>()("Half", {
++      make: Effect.gen(function*() {
++        yield* Node.timeScale(0.5)
++        const age = yield* Node.state(0)
++        yield* Node.process(Effect.flatMap(Node.delta, dt => age.update(n => n + 60 * dt)))
++        return { age: age.get }
++      })
++    }) {}
++    const far = Array.from({ length: 40 }, (_, n) => n)
++    class Foe extends Node.Service<Foe>()("Foe", {
++      make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
++        yield* Node2D.place({ x, y: 0 })
++        yield* Spatial2D.awakeNear(Hero, [{ within: 60 }, { within: 150, every: 4 }])
++        const age = yield* Node.state(0), turns = yield* Node.state(0), beats = yield* Node.state(0)
++        yield* Node.every("100 millis", beats.update(n => n + 1))
++        yield* Node.process(Effect.flatMap(Node.delta, dt => Effect.andThen(age.update(n => n + 60 * dt), turns.update(n => n + 1))))
++        const half = (yield* Half.add("Half")).age
++        return { age: Effect.map(age.get, Math.round), turns: turns.get, beats: beats.get, half: Effect.map(half, n => Math.round(n * 2)) }
++      })
++    }) {}
++    class Field extends Node.Service<Field>()("Field", {
++      make: Effect.gen(function*() {
++        const pace = yield* Node.state(1)
++        yield* Node.timeScale(pace.get)
++        yield* Node.connect(Player.anyone.pressed(Pad.Shout), () => pace.update(n => n === 1 ? 0 : 1))
++        yield* Hero.add("Hero")
++        const foes = yield* Node.group("Foes", Foe)
++        for (const x of [0, 500, ...far.map(n => 100 + n)]) yield* foes.spawn({ x })
++        return { all: Effect.flatMap(foes.all, all => Effect.all(all.map(it => Effect.all(it)))) }
++      })
++    }) {}
++    const Fields = Node.simulation(Field, { input: [Pad], players: 1 })
++    const script = [...quiet(41), does(Pad.Shout), ...quiet(9), does(Pad.Shout), ...quiet(20), does(Pad.Go), ...quiet(20)]
++    const seen = through(Fields, Field, script, root => root.all), ages = seen.map(all => all.map(({ age }) => age))
++    // They take turns, so in no tick many of them have theirs.
++    for (let tick = 20; tick < 40; tick++) {
++      const now = ages[tick]!, moved = far.filter(foe => now[foe + 2] !== ages[tick - 1]![foe + 2])
++      expect(moved.length).toBeGreaterThan(3)
++      expect(moved.length).toBeLessThan(20)
++      for (const foe of far) expect(now[0]! - now[foe + 2]!).toBeLessThan(4)
++    }
++    for (const foe of far) expect(seen[40]![foe + 2]!.turns).toBeLessThan(14)
++    // What was scaled below has gone half as far, in the same turns.
++    for (const all of seen) for (const { age, half } of all) expect(half).toBe(age)
++    // A pause holds in the middle of a turn, and what was skipped before it is still made up after it.
++    expect(new Set(ages.slice(42, 51).map(String)).size).toBe(1)
++    for (let tick = 53; tick < 71; tick++) for (const foe of far) {
++      if (ages[tick]![foe + 2] !== ages[tick - 1]![foe + 2]) expect(ages[tick]![foe + 2]).toBe(ages[tick]![0])
++    }
++    // Nobody is near any more, so the last turn is the end, except for the time before the first commit.
++    expect(ages.at(-1)).toEqual(ages.at(-10))
++    expect(ages.at(-1)![1]).toBeLessThanOrEqual(1)
++    everywhere(Fields, script)
++  })
++
++  it("is drawn on its way between two turns, and does not jump when it comes near", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++    class Post extends Node.Service<Post>()("Post", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
++    class Foe extends Node.Service<Foe>()("Foe", {
++      make: Effect.gen(function*() {
++        const place = yield* Node2D.place({ x: 100, y: 0 })
++        yield* Spatial2D.awakeNear(Post, [{ within: 80 }, { within: 150, every: 4 }])
++        yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x - 60 * dt }))))
++      })
++    }) {}
++    class Road extends Node.Service<Road>()("Road", { make: Effect.andThen(Post.add("Post"), Effect.asVoid(Foe.add("Foe"))) }) {}
++    class FoeView extends Node.Service<FoeView>()("FoeView", {
++      make: Effect.fnUntraced(function*(_: Node.Observed<typeof Foe>) { yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red" }) })
++    }) {}
++    class RoadView extends Node.Service<RoadView>()("RoadView", { make: Effect.fnUntraced(function*(_: Node.Observed<typeof Road>) { yield* Node.follow(Foe, FoeView) }) }) {}
++    const view = Browser.game(Node.simulation(Road, { players: 1 }), RoadView, { size: [200, 200] }), story = yield* Story.run(view)
++    const at = () => JSON.stringify(story.paint(view, { alpha: 1, size: [0, 0] })).match(/"transform":\[1,0,0,0,1,0,([^,]+),0,1\],"key":"\d+","_tag":"Group","children":\[\{"x":0/)?.[1]
++    const steps: number[] = []
++    let last = NaN
++    for (let tick = 0; tick < 40; tick++) {
++      yield* story.tick(1)
++      const now = Number(at())
++      if (tick > 4) steps.push(last - now)
++      last = now
++    }
++    for (const step of steps) {
++      expect(step).toBeGreaterThan(0.8)
++      expect(step).toBeLessThan(2.8)
++    }
++  }).pipe(Effect.provide([Canvas.layer, Input.layer()]))) as Effect.Effect<void>))
++
 +  it("says what is wrong", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
 +    class Page extends Node.Service<Page>()("Page", { make: Effect.asVoid(Spatial2D.awakeNear(Hero, 5)) }) {}
 +    const why = yield* Effect.sandbox(Story.run(Browser.surface(Page, { size: [10, 10] }))).pipe(Effect.flip)
@@ -1592,7 +1875,7 @@ index 8018368..4f7a92e 100644
  
    it("moves with the display along its own way, and carries what is below it", () => inPage((story, drawn) => Effect.gen(function*() {
 diff --git a/packages/arcadekit/test/node-drawing.test.ts b/packages/arcadekit/test/node-drawing.test.ts
-index 01dddb5..ebacab6 100644
+index 01dddb5..6c6c58b 100644
 --- a/packages/arcadekit/test/node-drawing.test.ts
 +++ b/packages/arcadekit/test/node-drawing.test.ts
 @@ -126,7 +126,7 @@ it("draws the match that each node of a page holds where that node is, between t
@@ -1604,6 +1887,28 @@ index 01dddb5..ebacab6 100644
      expect(all).toMatchObject([{ x: 155, y: 0, fill: "55" }, { x: 500, y: 40, fill: "0" }, { x: 25, y: 90, fill: "25" }])
      expect(new Set(all.map(({ key }) => key)).size).toBe(3)
    })))
+@@ -199,6 +199,8 @@ it("hides a node with all below it, or lets what is behind them through", () =>
+   }) {}
+   const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+   const paint = () => story.paint(view) as readonly Canvas.Node[]
++  // The spark is there from the first tick on, and an emitter without any is not drawn.
++  yield* story.tick(1)
+   const near = (list: readonly (readonly [string, number])[]) => list.map(([fill, seen]) => [fill, expect.closeTo(seen, 6)])
+   expect(seen(paint())).toEqual(near([
+     ["white", 1], ["blue", 0.8], ["red", 0.4], ["lime", 0.2], ["red", 0], ["lime", 0], ["particles", 0.8], ["red", 0.2], ["lime", 0.1]
+diff --git a/packages/arcadekit/test/node-particles.test.ts b/packages/arcadekit/test/node-particles.test.ts
+index 08c6fbc..7b1cbb8 100644
+--- a/packages/arcadekit/test/node-particles.test.ts
++++ b/packages/arcadekit/test/node-particles.test.ts
+@@ -43,7 +43,7 @@ const flat = (nodes: readonly Shape[], above: Mat3.Mat3 = Mat3.identity): readon
+       return { ...Mat3.transformPoint(above, { x: row.x + row.width / 2, y: row.y + row.height / 2 }), size: row.width, alpha: row.alpha }
+     })] as const]
+   })
+-const size = [100, 100] as const
++const size = [200, 200] as const
+ const still = { capacity: 50, lifetime: [10, 10], speed: [0, 0], size: [2, 2] } as const
+ const near = (...of: readonly (readonly [x: number, y: number])[]) =>
+   of.map(([x, y]) => expect.objectContaining({ x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) }))
 diff --git a/packages/arcadekit/test/node-reach.contract.ts b/packages/arcadekit/test/node-reach.contract.ts
 new file mode 100644
 index 0000000..d14e5e6
@@ -1631,10 +1936,10 @@ index 0000000..d14e5e6
 +export const sized = Sized
 diff --git a/packages/arcadekit/test/node-reach.test.ts b/packages/arcadekit/test/node-reach.test.ts
 new file mode 100644
-index 0000000..6a1d201
+index 0000000..d7714f1
 --- /dev/null
 +++ b/packages/arcadekit/test/node-reach.test.ts
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,548 @@
 +/** What `Draw2D.reach` leaves out: nothing that anybody could see or hear. */
 +import { Effect, Option } from "effect"
 +import { describe, expect, it } from "vitest"
@@ -1719,7 +2024,7 @@ index 0000000..6a1d201
 + * The same page three times. Nothing is left out where a prop is bound, because a size is not certain then. With plain
 + * numbers the shapes are left out by themselves, and with a reach the particles rest too.
 + */
-+const twin = (how: "all" | "plain" | "reach") => Effect.gen(function*() {
++const twin = (how: "all" | "plain" | "reach", flows = 0) => Effect.gen(function*() {
 +  let steps = 0, asked = 0
 +  class WalkerView extends Node.Service<WalkerView>()("WalkerView", {
 +    make: Effect.fnUntraced(function*(walker: Node.Observed<typeof Walker>) {
@@ -1736,7 +2041,7 @@ index 0000000..6a1d201
 +      }))
 +      const loud = yield* Animation.add("Loud", Body)
 +      yield* Node.connect(loud.markers.Step, () => Effect.sync(() => { steps++ }))
-+      const dust = yield* Draw2D.Particles.add("Dust", { capacity: 60, lifetime: [20, 60], speed: [1, 3], drag: 0.02, spin: [0, 1], size: [4, 1] })
++      const dust = yield* Draw2D.Particles.add("Dust", { rate: how === "reach" ? 0 : how === "all" ? Effect.succeed(flows) : flows, capacity: 60, lifetime: [20, 60], speed: [1, 3], drag: 0.02, spin: [0, 1], size: [4, 1] })
 +      yield* Node.connect(walker.struck, () => dust.burst(8))
 +    })
 +  }) {}
@@ -1750,12 +2055,16 @@ index 0000000..6a1d201
 +    })
 +  }) {}
 +  const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
-+  return { story, paint: (alpha: number) => marks(story.paint(view, { alpha }) as readonly Canvas.Node[]), count: () => ({ steps, asked }) }
++  return { story, paint: (alpha: number) => {
++    // Without a size all is seen, so nothing of the one to compare with ever rests.
++    if (how === "all") story.paint(view, { alpha, size: [0, 0] })
++    return marks(story.paint(view, { alpha }) as readonly Canvas.Node[])
++  }, count: () => ({ steps, asked }) }
 +})
 +
 +describe("how far a node reaches", () => {
 +  it.each(["plain", "reach"] as const)("changes nothing that is seen or heard, and asks for much less: %s", how => run(Effect.gen(function*() {
-+    const all = yield* twin("all"), some = yield* twin(how)
++    const all = yield* twin("all", how === "plain" ? 0.3 : 0), some = yield* twin(how, 0.3)
 +    let seen = 0, drawn = 0, whole = 0
 +    for (let frame = 0; frame < 500; frame++) {
 +      // Some frames come late, and some come twice.
@@ -2179,6 +2488,55 @@ index 0000000..6a1d201
 +    expect(paint({ size: [0, 0] })).toBe(4)
 +  })))
 +})
+diff --git a/packages/rapier/test/time-scale.test.ts b/packages/rapier/test/time-scale.test.ts
+index 66f352b..3098d4e 100644
+--- a/packages/rapier/test/time-scale.test.ts
++++ b/packages/rapier/test/time-scale.test.ts
+@@ -1,10 +1,11 @@
+ /** Bodies in a branch with a time of its own, on the real solver. */
+ import { Effect } from "effect"
+ import { expect, it } from "vitest"
+-import { Node } from "arcadekit"
++import { Node, Node2D } from "arcadekit"
+ import { Body, Body2D, Shape } from "arcadekit/physics/2d"
+ import * as Space from "arcadekit/physics/3d"
+ import { Story } from "arcadekit/testing"
++import { Spatial2D } from "arcadekit/spatial"
+ import { Rapier2D } from "@arcadekit/rapier/2d"
+ import { Rapier3D } from "@arcadekit/rapier/3d"
+ 
+@@ -217,3 +218,31 @@ it("comes out the same from any tick, with bodies that stop, go slow and go fast
+     expect(story.checkpoint(), `from ${tick}`).toBe(end)
+   })
+ }).pipe(Effect.provide(Rapier2D.layer))))
++
++it("moves a body in every tick, also when its node has a turn in each fourth only", () => Effect.runPromise(Effect.gen(function*() {
++  class Post extends Node.Service<Post>()("Post", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
++  class Puck extends Node.Service<Puck>()("Puck", {
++    make: Effect.gen(function*() {
++      const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.2) }), { x: 0, y: 0, vx: 6 })
++      yield* Spatial2D.awakeNear(Post, [{ within: 100, every: 4 }])
++      return { at: body.pose.get }
++    })
++  }) {}
++  class Rink extends Node.Service<Rink>()("Rink", {
++    make: Effect.gen(function*() {
++      yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
++      yield* Node.box("Wall", Effect.void, Body2D.make(Body.fixed({ shape: Shape.box(0.1, 20) }), { x: 5, y: 0 }))
++      yield* Post.add("Post")
++      return yield* Puck.add("Puck")
++    })
++  }) {}
++  const story = yield* Story.simulate(Node.simulation(Rink)), x = () => story.read(puck => puck.at).x
++  story.tick(10)
++  for (let tick = 0; tick < 8; tick++) {
++    const before = x()
++    story.tick(1)
++    expect(x() - before).toBeCloseTo(0.1, 4)
++  }
++  story.tick(100)
++  expect(x()).toBeLessThan(5)
++}).pipe(Effect.provide(Rapier2D.layer))))
 diff --git a/packages/three/src/Draw3D.ts b/packages/three/src/Draw3D.ts
 index b568289..0910f4c 100644
 --- a/packages/three/src/Draw3D.ts
