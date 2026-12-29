@@ -1,4 +1,4 @@
-import { Cause, Effect, Fiber, Layer } from "effect"
+import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import * as T from "three"
 import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js"
@@ -6,9 +6,8 @@ import { Draw3D, Three } from "@arcadekit/three"
 import { Input, Node, Node3D, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
-import { type Physics3D, Shape } from "arcadekit/physics/3d"
+import { Shape } from "arcadekit/physics/3d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Hero, Playground, PlaygroundGame, Thing, Yard, YardKeys } from "./playground.ts"
 
 const geometries = new Map<Shape.Shape, T.BufferGeometry>()
@@ -127,24 +126,9 @@ const play = Effect.scoped(Browser.run(Page, panel, { swallow: ["ArrowLeft", "Ar
   ])
 ))
 
-const engines: Record<string, Layer.Layer<Physics3D.Engine, unknown>> = { Jolt: Jolt3D.layer, Rapier: Rapier3D.layer }
-let run: Fiber.Fiber<void> | undefined
-/** A new yard with this engine, once the last one has ended. */
-async function start(name: string) {
-  const last = run
-  run = undefined
-  if (last) await Effect.runPromise(Fiber.interrupt(last))
-  run = Effect.runFork(play.pipe(Effect.provide(engines[name]!), Effect.catchCause(cause => Effect.sync(() => {
-    if (Cause.hasInterruptsOnly(cause)) return
-    panel.textContent = "Could not start the yard. Check WebGL 2 support."
-    console.error(cause)
-  }))))
-  for (const button of buttons) button.setAttribute("aria-pressed", String(button.value === name))
-}
-const buttons = [...document.querySelectorAll<HTMLButtonElement>("nav button")]
-for (const button of buttons) button.addEventListener("click", () => {
-  button.blur()
-  void start(button.value)
-})
-void start("Jolt")
-window.addEventListener("pagehide", () => run?.interruptUnsafe(), { once: true })
+const run = Effect.runFork(play.pipe(Effect.provide(Jolt3D.layer), Effect.catchCause(cause => Effect.sync(() => {
+  if (Cause.hasInterruptsOnly(cause)) return
+  panel.textContent = "Could not start the yard. Check WebGL 2 support."
+  console.error(cause)
+}))))
+window.addEventListener("pagehide", () => run.interruptUnsafe(), { once: true })

@@ -1,7 +1,7 @@
 import { standalone } from "../../../../arcadekit/test/fixtures/shared/standalone.mjs"
 
 await standalone("dominoes", "Domino Run", `<main>
-  <div class="brand"><i></i> Arcadekit &nbsp;/&nbsp; Rapier 3D</div>
+  <div class="brand"><i></i> Arcadekit &nbsp;/&nbsp; Jolt</div>
   <div id="ui"></div>
   <footer>Tap the board to tip the first tile. With the board focused, press Space to start or R to reset.</footer>
 </main>`, `
@@ -46,4 +46,4 @@ await standalone("dominoes", "Domino Run", `<main>
     small { font-size: 10px }
     .bar { display: none }
   }
-`, "packages/rapier/test/fixtures/dominoes/dominoes-view.ts")
+`, "packages/jolt/test/fixtures/dominoes/dominoes-view.ts")

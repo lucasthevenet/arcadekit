@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { Node, Session } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
-import { rollsBackAlike } from "./rollback.ts"
+import { rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
 import { block, earth, play, type Points, run, scene, weightless } from "./solids.ts"
 
 const moved = (points: Points, by: Vec3.Vec3) => points.map(p => Vec3.add(p, by))

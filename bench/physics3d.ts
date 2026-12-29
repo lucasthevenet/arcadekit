@@ -1,9 +1,9 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { count, DominoRunGame, Tabletop } from "../packages/rapier/test/fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "../packages/jolt/test/fixtures/dominoes/dominoes.ts"
 
 const player = Player.Id.make("player")
 // Time only live simulation. Include ECS, contact processing and binary snapshots.
@@ -43,4 +43,4 @@ const run = Effect.gen(function*() {
   })
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer)))
+await Effect.runPromise(run.pipe(Effect.provide(Jolt3D.layer)))

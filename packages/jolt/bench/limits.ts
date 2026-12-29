@@ -1,13 +1,11 @@
-// The limits of issue 1031, measured through both solver packages. `node packages/jolt/bench/limits.ts jolt falls`
-import { Effect, type Layer } from "effect"
+// The limits of the solver, measured through its layer. `node packages/jolt/bench/limits.ts falls`
+import { Effect } from "effect"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { hills, random, rowsOf, Scene, settings } from "../test/scene.ts"
 
-const [name = "jolt", probe = "falls"] = process.argv.slice(2)
-const layers: Record<string, Layer.Layer<Physics3D.Engine, unknown>> = { jolt: Jolt3D.layer, rapier: Rapier3D.layer }
+const [probe = "falls"] = process.argv.slice(2)
 const dt = 1 / 60
 type Solver = Physics3D.Solver
 type Snapshot = Physics3D.Snapshot
@@ -57,7 +55,7 @@ const probes: Record<string, (solver: Solver) => unknown> = {
   falls(solver) {
     const bodies = {
       "hull of 8": drum(8, 0.4, 0.25), "hull of 12": drum(12, 0.4, 0.25), "hull of 16": drum(16, 0.4, 0.25), "hull of 32": drum(32, 0.4, 0.25),
-      cylinder: Shape.cylinder(0.5, 0.4), cone: Shape.cone(0.6, 0.4), "coin of 5 cm": Shape.cylinder(0.05, 0.3), "coin of 2 cm": Shape.cylinder(0.02, 0.3)
+      sphere: Shape.sphere(0.4), box: Shape.box(0.6, 0.5, 0.7), capsule: Shape.capsule(0.5, 0.3), cylinder: Shape.cylinder(0.5, 0.4), cone: Shape.cone(0.6, 0.4), "coin of 5 cm": Shape.cylinder(0.05, 0.3), "coin of 2 cm": Shape.cylinder(0.02, 0.3)
     }
     return Object.fromEntries(Object.entries(bodies).map(([name, shape]) => {
       const r = random(1), scene = new Scene(), world = settings()
@@ -173,5 +171,5 @@ const probes: Record<string, (solver: Solver) => unknown> = {
   }
 }
 
-const found = await Effect.runPromise(Effect.map(Physics3D.Engine, probes[probe]!).pipe(Effect.provide(layers[name]!)))
-console.log(JSON.stringify({ [name]: { [probe]: found } }, undefined, 1))
+const found = await Effect.runPromise(Effect.map(Physics3D.Engine, probes[probe]!).pipe(Effect.provide(Jolt3D.layer)))
+console.log(JSON.stringify({ [probe]: found }, undefined, 1))

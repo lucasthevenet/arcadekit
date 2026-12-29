@@ -11,8 +11,8 @@ const longest = (vectors: readonly Vec3.Vec3[]) => {
 const cross = (a: Vec3.Vec3, b: Vec3.Vec3) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x })
 
 /**
- * What is wrong with the points of a hull, as the solver sees them: in 32 bits. Rapier makes wrong faces for a hull that is
- * thinner than about 1/300 of its length, and says nothing.
+ * What is wrong with the points of a hull, as the solver sees them: in 32 bits. A solver can make wrong faces for a
+ * hull that is much thinner than it is long, and say nothing.
  */
 export function fault(points: readonly Vec3.Vec3[]): string | undefined {
   const n = points.length

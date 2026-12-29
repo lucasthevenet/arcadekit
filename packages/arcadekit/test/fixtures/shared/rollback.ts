@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Input, Player } from "arcadekit"
-import { present } from "../../arcadekit/src/internal/kernel/players.js"
-import { many, shared } from "../../arcadekit/test/hosting.ts"
+import { present } from "../../../src/internal/kernel/players.js"
+import { many, shared } from "../../hosting.ts"
 
 /** A button for a game of these tests, which throws something up. */
 export const Hands = Input.actions("Hands", { Toss: Input.button() })

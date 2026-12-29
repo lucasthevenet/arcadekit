@@ -5,16 +5,16 @@ import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import type { Physics2D } from "arcadekit/physics/2d"
 import { Body, Body3D, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 
 declare const ref: Entity.Ref
 const physics: Physics3D.Definition = Physics3D.define({ gravity: Vec3.make(0, -9.81, 0) })
-const running: Layer.Layer<Physics3D.Engine, Rapier3D.InitializationError> = Rapier3D.layer
+const running: Layer.Layer<Physics3D.Engine, Jolt3D.InitializationError> = Jolt3D.layer
 void running
 // @ts-expect-error the solver can fail to load
-const infallible: Layer.Layer<Physics3D.Engine> = Rapier3D.layer
+const infallible: Layer.Layer<Physics3D.Engine> = Jolt3D.layer
 // @ts-expect-error the options belong to the definition
-Rapier3D.layer({ lengthUnit: 2 })
+Jolt3D.layer({ lengthUnit: 2 })
 class Drop extends Node.Service<Drop>()("Drop", {
   make: () => Effect.map(World.add("World", World.define(physics)), held => held.view)
 }) {}

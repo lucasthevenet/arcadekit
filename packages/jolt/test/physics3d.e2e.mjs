@@ -3,11 +3,11 @@ import { build } from "esbuild"
 import { buildExample, test } from "../../arcadekit/test/example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Replay } from "arcadekit/replay"
 import { count, DominoRunGame, Tabletop } from "./fixtures/dominoes/dominoes.ts"
 
-test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
+test("the domino chain matches 300 ticks of Node and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
     const match = yield* Session.run(DominoRunGame, { record: true, checkpointInterval: 60 })
     match.press("0", Tabletop.Push)
@@ -16,27 +16,27 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
       json: Replay.encode(match.recording()), checkpoint: match.checkpoint(),
       fallen: match.read(({ run }) => run).fallen
     }
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
   const bundle = await build({
     stdin: {
       contents: `import { Effect } from "effect"
         import { Session } from "arcadekit"
-        import { Rapier3D } from "@arcadekit/rapier/3d"
+        import { Jolt3D } from "@arcadekit/jolt/3d"
         import { Replay } from "arcadekit/replay"
-        import { DominoRunGame } from "./packages/rapier/test/fixtures/dominoes/dominoes.ts"
+        import { DominoRunGame } from "./packages/jolt/test/fixtures/dominoes/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
           const result = yield* Replay.run(DominoRunGame, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return result.checkpoint
-        }).pipe(Effect.provide(Rapier3D.layer)))`,
+        }).pipe(Effect.provide(Jolt3D.layer)))`,
       resolveDir: process.cwd()
     },
     bundle: true, globalName: "checks", write: false, metafile: true
   })
   assert.equal(run.fallen, count, "the tabletop chain should have finished")
-  assert.ok(!Object.keys(bundle.metafile.inputs).some(path => /rapier2d|node_modules\/three\//.test(path)))
+  assert.ok(!Object.keys(bundle.metafile.inputs).some(path => /rapier|node_modules\/three\//.test(path)))
   const modules = Object.values(bundle.metafile.outputs).flatMap(output => Object.keys(output.inputs))
   assert.ok(!modules.some(path => /\/dist\/(?:browser|ui)\//.test(path)), "headless replay bundles no UI")
   const page = await browser.newPage({ viewport: { width: 1160, height: 880 } })

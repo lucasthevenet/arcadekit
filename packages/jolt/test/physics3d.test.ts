@@ -5,7 +5,7 @@ import { Input, Node, Player, Session } from "arcadekit"
 import { type Component, Entity, Phase, Query, type Resource, System, World } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Story } from "arcadekit/testing"
 import { count, DominoRunGame, Tabletop, tiles } from "./fixtures/dominoes/dominoes.ts"
 import { present } from "../../arcadekit/src/internal/kernel/players.js"
@@ -81,7 +81,7 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
     const restored = yield* Story.simulate(Studio)
     restored.restore(story.checkpoint())
     assert.deepEqual(restored.read(studio => studio.view).resource(physics.frame).manifolds(a, b), [m])
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("3D rays, shape casts, rotated overlaps and points use the requested snapshot and filter", () =>
   Effect.gen(function*() {
@@ -136,7 +136,7 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     assert.throws(() => frame.castShape(rod, Vec3.zero, forward, -1), /distance/)
     assert.throws(() => frame.point(Vec3.zero, { groups: -1 }), /groups/)
     assert.throws(() => frame.point({ x: 1, y: 2, z: NaN }), /coordinate/)
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("compound parts keep their local offsets, rotations and a single ECS identity after restore", () =>
   Effect.gen(function*() {
@@ -164,7 +164,7 @@ it.effect("compound parts keep their local offsets, rotations and a single ECS i
     story.tick()
     restored.tick()
     assert.equal(story.checkpoint(), restored.checkpoint())
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("collision masks are mutual and a fast kinematic sensor crossing retains both substeps", () =>
   Effect.gen(function*() {
@@ -182,7 +182,7 @@ it.effect("collision masks are mutual and a fast kinematic sensor crossing retai
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
     story.tick()
     assert.deepEqual(story.read(view => view).resource(physics.frame).contacts, [])
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("direct edits, angular velocity and linear and torque impulses cross the physics phase exactly once", () =>
   Effect.gen(function*() {
@@ -224,7 +224,7 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
     const third = story.read(view => view).rows(inspect)[0]!
     close(third.pose.z, 5)
     close(Quat.rotate(Body.rotation(third.pose), Vec3.unitX).y, 1)
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
   Effect.gen(function*() {
@@ -264,7 +264,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
       story.restore(saved)
     }
     assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "end", 2], [4, "begin", 2], [5, "stay", 2]])
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
   Effect.gen(function*() {
@@ -310,7 +310,7 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
       story.tick()
       assert.equal(story.checkpoint(), after)
     }
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and closed engines free native state", () => Effect.gen(function*() {
   const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.5) }), { ...Vec3.zero, angular: Vec3.unitY })
@@ -323,8 +323,8 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     const save = story.checkpoint()
     const json = JSON.parse(save)
     const info = framesOf(json)[0]
-    assert.equal(info.solver, "rapier3d/0.21.0/1")
-    for (const patch of [{ solver: "rapier2d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
+    assert.equal(info.solver, "jolt3d/5.6.0/1")
+    for (const patch of [{ solver: "rapier3d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
       framesOf(json)[0] = { ...info, ...patch }
       assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
     }
@@ -335,7 +335,7 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     }
     assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
     return { frame, story, save }
-  }).pipe(Effect.provide(Rapier3D.layer))
+  }).pipe(Effect.provide(Jolt3D.layer))
   assert.throws(() => frame.point(Vec3.zero), /scope has closed/)
   assert.throws(() => story.tick(), /scope has closed/)
   assert.equal(story.checkpoint(), save)
@@ -350,14 +350,14 @@ it.effect("a 3D world that has not ticked needs no solver, and a save carries on
     const asked = Story.simulate(game)
     const untyped = yield* asked as Effect.Effect<Effect.Success<typeof asked>>
     assert.deepEqual(untyped.read(view => view).resource(physics.frame).point(Vec3.zero), [])
-    assert.throws(() => untyped.tick(), /Physics3D\.Engine is missing\..*Rapier3D\.layer/)
+    assert.throws(() => untyped.tick(), /Physics3D\.Engine is missing\..*Jolt3D\.layer/)
 
     const play = (ticks: number, saved?: string) => Effect.gen(function*() {
       const story = yield* Story.simulate(game)
       if (saved) story.restore(saved)
       story.tick(ticks)
       return story.checkpoint()
-    }).pipe(Effect.provide(Rapier3D.layer))
+    }).pipe(Effect.provide(Jolt3D.layer))
     const [first, steady] = yield* Effect.all([play(2), play(3)], { concurrency: 2 })
     assert.equal(yield* play(1, first), steady)
   }))
@@ -428,7 +428,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     // Every tick from the push on was simulated twice, solver and contact history included.
     assert.notEqual(predicted, slow.checkpoint())
     assert.equal(slow.checkpoint(), clean.checkpoint())
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh engine and resets", () => Effect.gen(function*() {
   const run = (saved?: string) => Effect.gen(function*() {
@@ -453,7 +453,7 @@ it.effect("the full domino chain finishes from a mid-turn checkpoint on a fresh 
     assert.deepEqual(model(), { running: false, elapsed: 0, fallen: 0, impacts: 0 })
     for (const { pose } of story.read(({ table }) => table).rows(tiles)) close(pose.y, 0.025)
     return { turn, finish }
-  }).pipe(Effect.provide(Rapier3D.layer))
+  }).pipe(Effect.provide(Jolt3D.layer))
   const live = yield* run()
   const restored = yield* run(live.turn)
   assert.ok(restored.turn === live.turn)

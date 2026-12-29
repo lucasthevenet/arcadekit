@@ -1,6 +1,7 @@
 import core from "../../../packages/arcadekit/package.json" with { type: "json" }
 import devtools from "../../../packages/devtools/package.json" with { type: "json" }
 import gpu from "../../../packages/gpu/package.json" with { type: "json" }
+import jolt from "../../../packages/jolt/package.json" with { type: "json" }
 import pixi from "../../../packages/pixi/package.json" with { type: "json" }
 import rapier from "../../../packages/rapier/package.json" with { type: "json" }
 import three from "../../../packages/three/package.json" with { type: "json" }
@@ -17,7 +18,7 @@ interface Manifest {
 export const packageGroups: { label: string; packages: Manifest[] }[] = [
   { label: "Core", packages: [core] },
   { label: "Renderers", packages: [pixi, three, gpu, vgpu] },
-  { label: "Physics", packages: [rapier] },
+  { label: "Physics", packages: [rapier, jolt] },
   { label: "Tools", packages: [devtools] }
 ]
 

@@ -1,11 +1,19 @@
 {
   "name": "@arcadekit/jolt",
-  "version": "0.0.0",
-  "private": true,
-  "description": "A prototype of a Jolt physics layer for 3D Arcadekit games",
+  "version": "1.0.0-alpha.2",
+  "description": "Jolt physics layer for 3D Arcadekit games",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/jolt"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "sideEffects": false,
+  "files": ["dist", "wasm"],
   "imports": {
     "#jolt": "./wasm/jolt.js"
   },
@@ -16,10 +24,11 @@
     }
   },
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b",
+    "prepack": "pnpm run build"
   },
   "peerDependencies": {
-    "arcadekit": "workspace:*",
+    "arcadekit": "1.0.0-alpha.2",
     "effect": "^4.2.1"
   },
   "devDependencies": {

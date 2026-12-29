@@ -2,7 +2,7 @@ import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { count, DominoRun, Tabletop, TabletopKeys } from "./dominoes.ts"
 import { boardView, DominoPage, Pieces, renderer } from "./dominoes-three.ts"
 
@@ -58,7 +58,7 @@ const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.m
   )))
 
 const play = Effect.scoped(Browser.run(Page, panel).pipe(Effect.provide(Input.layer(TabletopKeys)))).pipe(Effect.provide([
-  Rapier3D.layer, Pieces.layer, renderer,
+  Jolt3D.layer, Pieces.layer, renderer,
   Layer.provide(Input.layerStore({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))
 

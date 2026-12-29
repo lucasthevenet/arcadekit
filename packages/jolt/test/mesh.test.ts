@@ -4,7 +4,7 @@ import { Node, Session } from "arcadekit"
 import { Vec3 } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
-import { rollsBackAlike } from "./rollback.ts"
+import { rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
 import { block, earth, play, run, scene, weightless } from "./solids.ts"
 
 /** Squares of two triangles on the plane of x and z, `cells` on each side, at a height. They face up, or down. */

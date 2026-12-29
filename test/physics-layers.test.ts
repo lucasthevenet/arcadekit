@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { build } from "esbuild"
 
-// Keep the large WASM peers external so we can inspect which solvers a browser bundler would resolve.
+// Keep the large WASM peer external so we can inspect which solvers a browser bundler would resolve.
 async function graph(entry: string) {
   const { metafile } = await build({
     stdin: { contents: `export * from "${entry}"`, resolveDir: process.cwd() },
@@ -12,7 +12,8 @@ async function graph(entry: string) {
   return metafile.inputs
 }
 
-const isSolver = (path: string) => path.startsWith("@dimforge/")
+/** Rapier is a peer, and Jolt is a file of its package. */
+const isSolver = (path: string) => path.startsWith("@dimforge/") || path.endsWith("/wasm/jolt.js")
 
 /** Follow dynamic imports as well as the initial graph. */
 async function solvers(entry: string) {
@@ -30,22 +31,22 @@ async function initial(entry: string) {
   return [...reached]
 }
 
-it("core physics entry points are independent of both Rapier solvers", async () => {
+const layers = { "@arcadekit/rapier/2d": "@dimforge/rapier2d-compat", "@arcadekit/jolt/3d": "packages/jolt/wasm/jolt.js" }
+
+it("core physics entry points are independent of both solvers", async () => {
   for (const entry of ["arcadekit/physics", "arcadekit/physics/2d", "arcadekit/physics/3d"]) {
     assert.deepEqual(await solvers(entry), [], entry)
   }
 })
 
-it("each Rapier entry point only needs the matching optional peer", async () => {
-  for (const dimension of ["2d", "3d"]) {
-    assert.deepEqual(await solvers(`@arcadekit/rapier/${dimension}`), [`@dimforge/rapier${dimension}-compat`])
-  }
+it("each layer only needs its own solver", async () => {
+  for (const [entry, solver] of Object.entries(layers)) assert.deepEqual(await solvers(entry), [solver])
 })
 
-it("importing a Rapier entry point leaves its solver for the layer to load", async () => {
-  for (const dimension of ["2d", "3d"]) {
-    const modules = await initial(`@arcadekit/rapier/${dimension}`)
-    assert.ok(modules.some(path => path.endsWith(`Rapier${dimension.toUpperCase()}.js`)), "follows the entry point")
-    assert.deepEqual(modules.filter(isSolver), [], dimension)
+it("importing a layer leaves its solver for the program to load", async () => {
+  for (const entry of Object.keys(layers)) {
+    const modules = await initial(entry)
+    assert.ok(modules.some(path => /\/(Rapier2D|Jolt3D)\.js$/.test(path)), "follows the entry point")
+    assert.deepEqual(modules.filter(isSolver), [], entry)
   }
 })

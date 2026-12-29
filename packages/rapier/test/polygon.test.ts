@@ -1,11 +1,12 @@
+import Rapier from "@dimforge/rapier2d-compat"
 import { Effect, Option } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { Node, Player, Session } from "arcadekit"
 import { Query, World } from "arcadekit/ecs"
 import type { Vec2 } from "arcadekit/math"
 import { Body, Body2D, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Hands, rollsBackAlike } from "./rollback.ts"
+import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
 
 type Points = readonly Vec2.Vec2[]
 const outline = (...points: readonly (readonly [number, number])[]): Points => points.map(([x, y]) => ({ x, y }))
@@ -219,6 +220,19 @@ describe("a match that rolled back has the checkpoints of one that never did", (
   it("with boxes on hills", () => run(rollsBackAlike(scene({ ground: hills, thing: Shape.box(1, 1) }))))
   it("with stars on a box", () => run(rollsBackAlike(scene({ ground: Shape.box(60, 1), thing: star }))))
 })
+
+it("a world that goes on from its bytes leaves nothing to the garbage collector, which may be late", () => run(Effect.gen(function*() {
+  const frees: (() => number)[] = [], { fromRaw } = Rapier.World
+  const load = vi.spyOn(Rapier.World, "fromRaw").mockImplementation(raw => {
+    const free = vi.spyOn(raw, "free")
+    frees.push(() => free.mock.calls.length)
+    return fromRaw(raw)
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => load.mockRestore()))
+  yield* play(earth, 20, Body.at(Body.dynamic({ shape: Shape.polygon(cut) }), { x: 0, y: 1 }))
+  expect(frees.length).toBeGreaterThan(18)
+  expect(frees.every(count => count() === 1)).toBe(true)
+}).pipe(Effect.scoped)))
 
 it("is the same body after JSON, which has no -0", () => run(Effect.gen(function*() {
   const box = [{ x: -0, y: -0 }, { x: 2, y: -0 }, { x: 2, y: 1 }, { x: -0, y: 1 }]

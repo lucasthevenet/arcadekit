@@ -3,8 +3,8 @@ import { Node, Player, Session } from "arcadekit"
 import { Query, World } from "arcadekit/ecs"
 import type { Vec3 } from "arcadekit/math"
 import { Body, Body3D, Physics3D, Shape } from "arcadekit/physics/3d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
-import { Hands } from "./rollback.ts"
+import { Jolt3D } from "@arcadekit/jolt/3d"
+import { Hands } from "../../arcadekit/test/fixtures/shared/rollback.ts"
 
 export type Points = readonly Vec3.Vec3[]
 export const block = (width: number, height: number, depth: number): Points =>
@@ -12,7 +12,7 @@ export const block = (width: number, height: number, depth: number): Points =>
 
 export const weightless = Physics3D.define({ gravity: { x: 0, y: 0, z: 0 } }), earth = Physics3D.define()
 const inspect = Query.make({ read: Body.parts })
-export const run = <A>(effect: Effect.Effect<A, unknown, Physics3D.Engine>) => Effect.runPromise(effect.pipe(Effect.provide(Rapier3D.layer)))
+export const run = <A>(effect: Effect.Effect<A, unknown, Physics3D.Engine>) => Effect.runPromise(effect.pipe(Effect.provide(Jolt3D.layer)))
 /** Tick a game that is one world of these bodies. The rows are its bodies, in the order they are given in. */
 export const play = Effect.fnUntraced(function*(physics: Physics3D.Definition, ticks: number, ...bodies: readonly ReturnType<typeof Body.at>[]) {
   const session = yield* Session.run(Node.simulation(Node.Service<{ readonly Arena: true }>()("Arena", {
