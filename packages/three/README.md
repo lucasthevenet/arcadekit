@@ -68,7 +68,22 @@ See [Put a HUD or a weapon over a 3D world](https://arcadekit.dev/guides/rendere
 
 `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
-A shape with an `opacity` below 1 never hides what is behind it. For leaves and fences, give `Draw3D.Mesh` a material with a texture and an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. A glTF material with the alpha mode `MASK` does the same.
+Put a picture on a box, sphere or plane with `map`. `tile` is how large one picture is, in the units of `scale`:
+
+```ts
+const bricks = Three.texture("/bricks.png")
+
+class Platform extends Node.Service<Platform>()("Platform", {
+  make: Effect.gen(function*() {
+    const map = yield* Node.load(bricks)
+    yield* Draw3D.Box.add("Platform", { map, tile: 1, scale: [8, 0.5, 3], lit: true })
+  })
+}) {}
+```
+
+`scroll` moves the picture, for water or a belt. See [Put a picture on a shape](https://arcadekit.dev/guides/renderers/#put-a-picture-on-a-shape).
+
+The clear parts of a `map` are cut out, which is right for leaves and fences. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. For a `Draw3D.Mesh`, give your material an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. A glTF material with the alpha mode `MASK` does the same. A shape with an `opacity` below 1 or `alpha: "blend"` never hides what is behind it.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 
