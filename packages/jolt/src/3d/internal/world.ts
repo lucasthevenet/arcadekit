@@ -135,7 +135,9 @@ export class World {
     for (const link of links) if (!this.links.has(link.entity.index)) this.add(link, origin)
     this.connect(links)
     const { native } = this
-    new Uint8Array(native.memory.buffer, native.in(Math.ceil(bytes.length / 4) + 1), bytes.length).set(bytes)
+    // Room for the bytes may grow the memory, and that takes its buffer away. So ask for it first.
+    const at = native.in(Math.ceil(bytes.length / 4) + 1)
+    new Uint8Array(native.memory.buffer, at, bytes.length).set(bytes)
     if (!native.load(this.pointer, bytes.length)) throw new Error("The bytes of a Jolt snapshot do not fit its bodies")
   }
 
