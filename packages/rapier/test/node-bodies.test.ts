@@ -5,7 +5,7 @@ import { Node, Node2D } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { engines } from "./engines.ts"
 
 const only = <A, R>(name: string, make: () => Effect.Effect<A, never, R>) =>
   Node.implement(Node.Contract<{ readonly [name]: true }, A>()(name), { make })
@@ -14,7 +14,7 @@ const Wall = Node.Service<{ readonly Wall: true }>()("Wall", {
     Effect.asVoid(Body2D.make(Body.fixed({ shape: Shape.box(w, h) }), { x, y }))
 })
 
-it("notices what enters an area that another node carries", () => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("$name: notices what enters an area that another node carries", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const Reach = only("Reach", Effect.fnUntraced(function*() {
     const area = yield* Body2D.area({ shape: Shape.circle(1) }, { x: 3, y: 0 })
     const log = yield* Node.state<readonly string[]>([])
@@ -43,10 +43,10 @@ it("notices what enters an area that another node carries", () => Effect.runProm
   story.restore(story.checkpoint())
   story.tick(20)
   expect(read()).toEqual({ log: ["in", "out"], touching: 0 })
-}).pipe(Effect.provide(Rapier2D.layer))))
+}).pipe(Effect.provide(layer))))
 const Target = only("Target", () => Effect.asVoid(Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 10, y: 0 })))
 
-it("slides along a wall and sees it with a ray", () => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("$name: slides along a wall and sees it with a ray", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const Hero = only("Hero", Effect.fnUntraced(function*() {
     const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 0 })
     const seen = yield* Node.state<number | null>(null)
@@ -71,9 +71,9 @@ it("slides along a wall and sees it with a ray", () => Effect.runPromise(Effect.
   expect(pose.x).toBeLessThan(2.01)
   expect(pose.y).toBeGreaterThan(2.5)
   expect(seen).toBeCloseTo(2.5 - pose.x, 1)
-}).pipe(Effect.provide(Rapier2D.layer))))
+}).pipe(Effect.provide(layer))))
 
-it("leaves a list of nodes out of its questions and out of its way", () => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("$name: leaves a list of nodes out of its questions and out of its way", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const east = { x: 1, y: 0 }, foeX = 7, width = 1
   const Fighter = Node.Service<{ readonly team: string; readonly ref: Node.Ref }>()("Fighter", {
     make: Effect.fnUntraced(function*({ team, x, until }: { readonly team: string; readonly x: number; readonly until?: Duration.Input }) {
@@ -123,9 +123,9 @@ it("leaves a list of nodes out of its questions and out of its way", () => Effec
   expect(story.read(() => Body2D.point(at, { exclude: [one] }))).toEqual([two])
   expect(story.read(() => Body2D.point(at, { exclude: [one, two] }))).toEqual([])
   expect(story.read(() => Body2D.point(at, { exclude: [] }))).toEqual([two])
-}).pipe(Effect.provide(Rapier2D.layer))))
+}).pipe(Effect.provide(layer))))
 
-it("is on its way between two ticks for a body of the page", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.each(engines)("$name: is on its way between two ticks for a body of the page", ({ layer }) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const seen: (readonly [y: number, speed: number])[] = []
   const Stone = only("Stone", Effect.fnUntraced(function*() {
     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
@@ -147,4 +147,4 @@ it("is on its way between two ticks for a body of the page", () => Effect.runPro
     expect(to![i]).toBeLessThan(from![i])
     expect(half![i]).toBeCloseTo((from![i] + to![i]) / 2, 9)
   }
-})).pipe(Effect.provide([Rapier2D.layer, Canvas.layer]))))
+})).pipe(Effect.provide([layer, Canvas.layer]))))

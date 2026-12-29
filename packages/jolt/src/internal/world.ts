@@ -1,18 +1,19 @@
 import * as Equal from "effect/Equal"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
-import type { Joint as Handle, Native, World as Pointer } from "./native.js"
-import { type Shapes, xyz, xyzw } from "./shapes.js"
+import { Groups } from "arcadekit/physics/3d"
+import { type Joint as Handle, type Native, type World as Pointer, xyz, xyzw } from "./native.js"
+import type { Shapes } from "./shapes.js"
+import type { Joined, Link, Snapshot, Space, Start, Types } from "./space.js"
 
-type Link = Physics3D.Link
-interface Joined { readonly link: Link; readonly parent: Link; readonly joint: Joint.Definition; readonly handle: Handle }
+interface Wanted<T extends Types> { readonly link: Link<T>; readonly parent: Link<T>; readonly joint: Joined<T> }
+interface Made<T extends Types> extends Wanted<T> { readonly handle: Handle }
 export interface Room { readonly bodies: number; readonly contacts: number }
 
 const kinds = { fixed: 0, kinematic: 1, dynamic: 2 } as const
 const flag = { sensor: 4, canSleep: 8, lockRotation: 16, surface: 32 } as const
 
 /** The links that hold a joint and the bodies they hold it to, in the order of the links. A parent that is gone holds nothing. */
-function joints(links: readonly Link[]) {
+function joints<T extends Types>(links: readonly Link<T>[]): readonly Wanted<T>[] {
   if (!links.some(l => l.config.joints?.length)) return []
   const byIndex = new Map(links.map(l => [l.entity.index, l]))
   return links.flatMap(link => (link.config.joints ?? []).flatMap(joint => {
@@ -24,33 +25,37 @@ function joints(links: readonly Link[]) {
 }
 
 /** A native world and the links behind its bodies. */
-export class World {
+export class World<T extends Types> {
   readonly pointer: Pointer
-  readonly links = new Map<number, Link>()
+  readonly links = new Map<number, Link<T>>()
   /** The shape that each body took. The one of its link is equal, and may be another object after a load. */
-  private readonly held = new Map<number, Shape.Shape>()
-  private joined: readonly Joined[] = []
+  private readonly held = new Map<number, T["shape"]>()
+  private joined: readonly Made<T>[] = []
   /** Whether Jolt may have the joints in another order than `joined`. */
   private shuffled = false
 
   constructor(
-    private readonly native: Native, private readonly shapes: Shapes,
-    readonly settings: Physics3D.Settings, readonly room: Room
+    private readonly native: Native, private readonly space: Space<T>, private readonly shapes: Shapes<T>,
+    readonly settings: T["settings"], readonly room: Room
   ) {
-    const { gravity, lengthUnit } = settings
-    this.pointer = native.create(room.bodies, room.contacts, ...xyz(gravity), lengthUnit, 0)
+    const { gravity, lengthUnit } = space.world(settings)
+    this.pointer = native.create(room.bodies, room.contacts, ...xyz(gravity), lengthUnit, space.flat ? 1 : 0)
   }
 
-  add(link: Link, { pose, velocity: v }: Pick<Physics3D.Row, "pose" | "velocity">) {
-    const { config: c, body } = link, { native } = this
+  add(link: Link<T>, { position, rotation, linear, angular }: Start) {
+    const { config: c, body } = link, { native, space } = this
     const shape = this.shapes.take(c.shape)
     native.words.f(
-      ...xyz(pose), pose.qx + 0, pose.qy + 0, pose.qz + 0, pose.qw + 0, ...xyz(v), v.angularX + 0, v.angularY + 0, v.angularZ + 0,
+      ...xyz(position), ...xyzw(rotation), ...xyz(linear), ...xyz(angular),
       c.friction ?? 0.5, c.restitution ?? 0, c.density ?? 1, c.gravityScale ?? 1, c.linearDamping ?? 0, c.angularDamping ?? 0
     )
+    if (space.mass && c.kind === "dynamic") {
+      const { mass, inertia } = space.mass(c.shape)
+      native.words.f(mass, inertia)
+    }
     native.send()
     const flags = kinds[c.kind] | (c.sensor ? flag.sensor : 0) | (c.canSleep ?? true ? flag.canSleep : 0) |
-      (c.lockRotation ? flag.lockRotation : 0) | (c.shape.kind === "mesh" ? flag.surface : 0)
+      (c.lockRotation ? flag.lockRotation : 0) | (space.hollow(c.shape) ? flag.surface : 0)
     if (!native.addBody(this.pointer, body, shape, flags, c.groups ?? Groups.all)) {
       this.shapes.leave(c.shape)
       throw new Error("Jolt has no room for a body")
@@ -60,7 +65,7 @@ export class World {
   }
 
   /** What was joined to it wakes up. */
-  remove(link: Link) {
+  remove(link: Link<T>) {
     for (const joined of this.joined) {
       if (joined.link !== link && joined.parent !== link) continue
       this.native.wake(this.pointer, (joined.link === link ? joined.parent : joined.link).body)
@@ -75,8 +80,8 @@ export class World {
   }
 
   /** Make the joints of these links, and keep those that are there. */
-  connect(links: readonly Link[]) {
-    const wanted = joints(links), { joined, native } = this
+  connect(links: readonly Link<T>[]) {
+    const wanted = joints<T>(links), { joined, native } = this
     if (!this.shuffled && wanted.length === joined.length && wanted.every((w, i) => w.joint === joined[i]!.joint && w.link === joined[i]!.link && w.parent === joined[i]!.parent)) return
     const old = new Map(joined.map(j => [j.joint, j]))
     this.joined = wanted.map(w => {
@@ -92,8 +97,8 @@ export class World {
     this.shuffled = false
   }
 
-  private join({ link, parent, joint: j }: Omit<Joined, "handle">) {
-    const { words } = this.native
+  private join({ link, parent, joint }: Wanted<T>) {
+    const { words } = this.native, j = this.space.joint(joint)
     const start = (kind: number) => words.u(kind, j.contacts ? 1 : 0).f(...xyz(j.parentAnchor ?? Vec3.zero), ...xyz(j.anchor ?? Vec3.zero))
     switch (j.kind) {
       case "fixed": start(0).f(...xyzw(j.rotation ?? Quat.identity)); break
@@ -120,7 +125,7 @@ export class World {
   }
 
   /** Take on the state of a snapshot. Bodies that this world has already stay, and get their state from the bytes. */
-  load({ links, bytes }: Physics3D.Snapshot) {
+  load({ links, bytes }: Snapshot<T>) {
     const next = new Map(links.map(l => [l.entity.index, l]))
     for (const [index, link] of this.links) {
       const other = next.get(index)
@@ -147,7 +152,4 @@ export class World {
     this.held.clear()
   }
 }
-const origin = {
-  pose: { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 },
-  velocity: { x: 0, y: 0, z: 0, angularX: 0, angularY: 0, angularZ: 0 }
-}
+const origin: Start = { position: Vec3.zero, rotation: Quat.identity, linear: Vec3.zero, angular: Vec3.zero }

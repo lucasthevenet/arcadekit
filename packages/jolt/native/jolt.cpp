@@ -211,10 +211,6 @@ struct World {
 	Own &of(const BodyID &id) { return own[id.GetIndex()]; }
 };
 
-static Quat spin(float angle) { return Quat::sRotation(Vec3::sAxisZ(), angle); }
-/// Of a turn around z, from -pi to pi.
-static float angleOf(QuatArg q) { return 2 * (q.GetW() < 0 ? ATan2(-q.GetZ(), -q.GetW()) : ATan2(q.GetZ(), q.GetW())); }
-
 static TempAllocator *temp;
 static JobSystem *jobs;
 static BroadPhaseLayerInterfaceTable *broad;
@@ -227,7 +223,6 @@ struct Seams final : CollideShapeCollector {
 	/// Further than Jolt looks ahead.
 	static inline Vec3 up = Vec3::sAxisY();
 	static inline float lift = 0;
-	static inline bool flat = false;
 	CollideShapeCollector &next;
 	std::vector<CollideShapeResult> ahead;
 	explicit Seams(CollideShapeCollector &next) : CollideShapeCollector(next), next(next) {}
@@ -238,60 +233,36 @@ struct Seams final : CollideShapeCollector {
 		return abs(normal.Dot(way)) > 0.9998f;
 	}
 	/// The side of something, or an edge. A slope is neither.
-	static bool blocks(const CollideShapeResult &r, Vec3Arg up) {
+	static bool blocks(const CollideShapeResult &r) {
 		Vec3 way = r.mPenetrationAxis.NormalizedOr(up);
 		float rise = abs(way.Dot(up));
 		return rise < 0.1f || (rise < 0.985f && !along(r.mShape1Face, way) && !along(r.mShape2Face, way));
 	}
 	void AddHit(const CollideShapeResult &r) override {
-		if (lift > 0 && r.mPenetrationDepth < 0 && (aside ? blocks(r, side[0]) || blocks(r, side[1]) || blocks(r, up) : blocks(r, up))) { ahead.push_back(r); return; }
-		give(r);
+		if (lift > 0 && r.mPenetrationDepth < 0 && blocks(r)) { ahead.push_back(r); return; }
+		next.AddHit(r);
 		UpdateEarlyOutFraction(next.GetEarlyOutFraction());
 	}
-	/// Two prisms touch along lines through the plane. One point of each is enough.
-	void give(const CollideShapeResult &r) {
-		if (flat) {
-			CollideShapeResult &own = const_cast<CollideShapeResult &>(r);
-			own.mPenetrationAxis.SetZ(0);
-			own.mContactPointOn1.SetZ(0);
-			own.mContactPointOn2.SetZ(0);
-			if (r.mShape1Face.size() >= 3 && r.mShape2Face.size() >= 3) {
-				CollideShapeResult::Face cut;
-				for (uint i = 0, n = r.mShape1Face.size(); i < n && cut.size() < 2; i++) {
-					Vec3 a = r.mShape1Face[i], b = r.mShape1Face[(i + 1) % n];
-					if ((a.GetZ() < 0) != (b.GetZ() < 0)) { Vec3 p = a + (b - a) * (a.GetZ() / (a.GetZ() - b.GetZ())); p.SetZ(0); cut.push_back(p); }
-				}
-				if (cut.size() == 2) own.mShape1Face = cut;
-			}
-		}
-		next.AddHit(r);
-	}
-	/// Of a tile, which has seams also where no gravity says what is up.
-	Vec3 side[2];
-	bool aside = false;
 	struct Any final : CollideShapeCollector {
 		bool met = false;
-		Vec3 up;
 		void AddHit(const CollideShapeResult &r) override {
-			if (blocks(r, up)) { met = true; ForceEarlyOut(); }
+			if (blocks(r)) { met = true; ForceEarlyOut(); }
 		}
 	};
 	void finish(const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, const CollideShapeSettings &settings, const ShapeFilter &filter) {
 		if (ahead.empty()) return;
-		auto passes = [&](Vec3Arg up) {
-			if (std::none_of(ahead.begin(), ahead.end(), [&](const CollideShapeResult &r) { return blocks(r, up); })) return false;
-			for (float by : { lift, -lift }) {
-				Any any;
-				any.up = up;
-				CollisionDispatch::sCollideShapeVsShape(a.GetShape(), b.GetShape(), Vec3::sOne(), Vec3::sOne(), ta.PostTranslated(up * by), tb, SubShapeIDCreator(), SubShapeIDCreator(), settings, any, filter);
-				if (!any.met) return true;
-			}
-			return false;
-		};
-		if (passes(up) || (aside && (passes(side[0]) || passes(side[1])))) return;
-		for (const CollideShapeResult &r : ahead) give(r);
+		for (float by : { lift, -lift }) {
+			Any any;
+			CollisionDispatch::sCollideShapeVsShape(a.GetShape(), b.GetShape(), Vec3::sOne(), Vec3::sOne(), ta.PostTranslated(up * by), tb, SubShapeIDCreator(), SubShapeIDCreator(), settings, any, filter);
+			if (!any.met) return;
+		}
+		for (const CollideShapeResult &r : ahead) next.AddHit(r);
 	}
 };
+#include "flat.h"
+/// The system of the world that steps, when it is a flat one.
+static const PhysicsSystem *plane;
+
 API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, float unit, uint32 flat) {
 	if (!temp) {
 		RegisterDefaultAllocator();
@@ -330,13 +301,13 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 	// A mesh stops bodies from both sides.
 	w->system.SetSimCollideBodyVsBody([](const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, CollideShapeSettings &settings, CollideShapeCollector &collector, const ShapeFilter &filter) {
 		settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
-		Seams seams(collector);
-		if (Seams::flat && a.IsDynamic() != b.IsDynamic()) {
-			Quat turn = (a.IsDynamic() ? b : a).GetRotation();
-			seams.aside = true;
-			seams.side[0] = turn.RotateAxisX();
-			seams.side[1] = turn.RotateAxisY();
+		if (plane) {
+			Outline outline{ *plane, a, b, a.GetCenterOfMassPosition() - ta.GetTranslation(), false };
+			Flat of(collector, outline, settings.mMaxSeparationDistance);
+			PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, ta, tb, settings, of, filter);
+			return;
 		}
+		Seams seams(collector);
 		PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, ta, tb, settings, seams, filter);
 		seams.finish(a, b, ta, tb, settings, filter);
 	});
@@ -389,7 +360,8 @@ API int addBody(World *w, uint32 id, uint32 shapeId, uint32 flags, uint32 groups
 	c.mIsSensor = sensor;
 	c.mAllowSleeping = (flags & CanSleep) && !sensor;
 	c.mCollideKinematicVsNonDynamic = type != EMotionType::Static;
-	c.mEnhancedInternalEdgeRemoval = true;
+	// It drops contacts where outlines meet at an angle. In the plane, `Outline` does this.
+	c.mEnhancedInternalEdgeRemoval = !w->flat;
 	c.mMotionQuality = kind == Dynamic ? EMotionQuality::LinearCast : EMotionQuality::Discrete;
 	c.mMaxLinearVelocity = c.mMaxAngularVelocity = 1e9f;
 	c.mGravityFactor = own.gravity;
@@ -607,13 +579,16 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 		ids.push_back(id);
 		Body &body = w->body(id);
 		const Own &own = w->of(body.GetID());
-		auto flat = [&]() { float x = r.f(), y = r.f(); return Vec3(x, y, 0); };
-		auto around = [&]() { return Vec3(0, 0, r.f()); };
-		Vec3 at = w->flat ? flat() : r.v();
-		Quat turn = body.GetRotation();
-		if (!w->flat) turn = r.q();
-		else if (float angle = r.f(); angle != angleOf(turn)) turn = isfinite(angle) ? ::spin(angle) : Quat(angle, 0, 0, NAN);
-		Vec3 linear = w->flat ? flat() : r.v(), angular = w->flat ? around() : r.v(), push = w->flat ? flat() : r.v(), spin = w->flat ? around() : r.v();
+		Vec3 at, linear, angular, push, spin;
+		Quat turn;
+		if (w->flat) {
+			at = across(r);
+			// A quaternion that goes to an angle and back is another one, and the body would count as moved.
+			float angle = r.f();
+			if (!isfinite(angle)) return -2;
+			turn = angle == angleOf(body.GetRotation()) ? body.GetRotation() : around(angle);
+			linear = across(r); angular = Vec3(0, 0, r.f()); push = across(r); spin = Vec3(0, 0, r.f());
+		} else { at = r.v(); turn = r.q(); linear = r.v(); angular = r.v(); push = r.v(); spin = r.v(); }
 		float pace = r.f();
 		if (!finite(at) || turn.IsNaN() || !finite(linear) || !finite(angular) || !finite(push) || !finite(spin)) return -2;
 		// The same steps for a live world and a restored one, so nothing here may ask what the body was in the tick before.
@@ -645,9 +620,13 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	}
 	Vec3 gravity = w->system.GetGravity();
 	Seams::up = -gravity.NormalizedOr(-Vec3::sAxisY());
-	Seams::flat = w->flat;
+	Seams::lift = gravity == Vec3::sZero() ? 0 : 0.03f * w->unit;
+	plane = w->flat ? &w->system : nullptr;
 	ContactConstraintManager::sSolvePairs = w->flat;
-	Seams::lift = gravity == Vec3::sZero() && !w->flat ? 0 : 0.03f * w->unit;
+	PhysicsSystem::sCastHit = !w->flat ? nullptr : [](const Body &a, const Body &b, RVec3Arg base, ShapeCastResult &r) {
+		r.mPenetrationAxis.SetZ(0);
+		return b.IsDynamic() || Outline{ *plane, a, b, base, true }.mend(r);
+	};
 	std::set<uint64> touch;
 	for (int i = 0; i < pairs; i++) { uint32 a = r.u(), b = r.u(); touch.insert(pairOf(a, b)); }
 	if (!moved.empty()) wakeOther(w, touch, moved);
@@ -921,12 +900,9 @@ API int lines(World *w) {
 		while (int n = shape.GetTrianglesNext(context, 64, corners))
 			for (int t = 0; t < n; t++) {
 				if (w->flat) {
-					for (int e = 0; e < 3; e++) {
-						Vec3 a(corners[3 * t + e]), b(corners[3 * t + (e + 1) % 3]);
-						if ((a.GetZ() < 0) == (b.GetZ() < 0)) continue;
-						Vec3 p = a + (b - a) * (a.GetZ() / (a.GetZ() - b.GetZ()));
-						put(p.GetX()); put(p.GetY());
-					}
+					StaticArray<Vec3, 3> face;
+					for (int e = 0; e < 3; e++) face.push_back(Vec3(corners[3 * t + e]));
+					if (Side side = cut(face); side.any) for (Vec3 p : { side.from, side.to }) { put(p.GetX()); put(p.GetY()); }
 					continue;
 				}
 				for (int e = 0; e < 3; e++) { put(Vec3(corners[3 * t + e])); put(Vec3(corners[3 * t + (e + 1) % 3])); }

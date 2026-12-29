@@ -1,18 +1,14 @@
 import * as Arr from "effect/Array"
 import * as Option from "effect/Option"
-import * as Schema from "effect/Schema"
 import type { Entity } from "arcadekit/ecs"
-import { Quat, Scalar, Vec3 } from "arcadekit/math"
+import { Scalar, Vec3 } from "arcadekit/math"
 import type { Physics } from "arcadekit/physics"
-import { Body, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { freeze } from "arcadekit/Utils"
 import { compare } from "./contacts.js"
-import type { Native } from "./native.js"
-import { build, xyz, xyzw } from "./shapes.js"
+import { type Native, xyz, xyzw } from "./native.js"
+import { build } from "./shapes.js"
+import type { Space, Types } from "./space.js"
 import type { World } from "./world.js"
-
-type Vector = Physics3D.Vector
-const validShape = Schema.decodeUnknownSync(Shape.solid, { onExcessProperty: "error" })
 
 function finite(n: number): number {
   if (!Number.isFinite(n) || !Number.isFinite(Math.fround(n))) throw new RangeError("Expected a finite coordinate")
@@ -26,13 +22,12 @@ function slope(n: number) {
   if (finite(n) < 0 || n > Math.PI / 2) throw new RangeError("Expected a slope between 0 and π/2")
   return n
 }
-const vector = ({ x, y, z }: Vector): Vector => ({ x: finite(x) + 0, y: finite(y) + 0, z: finite(z) + 0 })
-function unit(v: Vector, distance: number) {
-  const direction = Vec3.normalize(vector(v))
+const all = ({ x, y, z }: Vec3.Vec3): Vec3.Vec3 => ({ x: finite(x) + 0, y: finite(y) + 0, z: finite(z) + 0 })
+function unit(v: Vec3.Vec3, distance: number) {
+  const direction = Vec3.normalize(all(v))
   if (direction === Vec3.zero || finite(distance) < 0) throw new RangeError("Expected a direction and a nonnegative distance")
   return direction
 }
-const rotation = (pose: Physics3D.Pose) => "qw" in pose ? Body.rotation(pose) : Quat.normalize(pose.rotation ?? Quat.identity)
 
 function groupsOf(groups: number | undefined, message: string) {
   if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) throw new RangeError(message)
@@ -41,50 +36,56 @@ function groupsOf(groups: number | undefined, message: string) {
 const sensing = { include: 0, exclude: 1, only: 2 } as const
 
 /** The queries of one snapshot. `read` returns its world, which another snapshot may have taken in between. */
-export function queries(native: Native, read: () => World): Physics.Queries<Vector, Physics3D.Pose, Shape.Solid> {
+export function queries<T extends Types>(native: Native, space: Space<T>, read: () => World<T>): Physics.Queries<T["vector"], T["pose"], T["solid"]> {
   const { words } = native
+  type Vector = T["vector"]
+  const vector = (x: number, y: number, z: number): Vector => space.vector(all({ x, y, z }))
+  const place = (v: Vector) => xyz(all(space.place(v)))
+  const toward = (v: Vector, distance: number) => xyz(unit(space.place(v), distance))
+  /** Every pose has the coordinates of a point. */
+  const posed = (pose: T["pose"]) => [...place(pose), ...xyzw(space.rotation(pose))]
   /** The entity's body, if it is the same entity still. */
-  const find = (world: World, entity: Entity.Ref) => {
+  const find = (world: World<T>, entity: Entity.Ref) => {
     const link = world.links.get(entity.index)
     return link && compare(link.entity, entity) === 0 ? link : undefined
   }
-  const named = (world: World, id: number) => world.links.get(id % 0x80_0000)!
-  function filter(world: World, { exclude = [], sensors = "include", groups }: Physics.Filter = {}) {
+  const named = (world: World<T>, id: number) => world.links.get(id % 0x80_0000)!
+  function filter(world: World<T>, { exclude = [], sensors = "include", groups }: Physics.Filter = {}) {
     groupsOf(groups, "Invalid collision groups")
     const left = Arr.ensure(exclude).flatMap(ref => find(world, ref)?.body ?? [])
     words.u(...left)
     native.send()
     native.filter(sensing[sensors], groups === undefined ? 0 : 1, groups ?? 0, left.length)
   }
-  function withShape<A>(shape: Shape.Solid, use: (id: number) => A): A {
-    const id = build(native, validShape(shape))
+  function withShape<A>(shape: T["solid"], use: (id: number) => A): A {
+    const id = build(native, space, space.checkSolid(shape))
     try {
       return use(id)
     } finally {
       native.unshape(id)
     }
   }
-  function hit(world: World, found: number): Option.Option<Physics.Hit<Vector>> {
+  function hit(world: World<T>, found: number): Option.Option<Physics.Hit<Vector>> {
     if (!found) return Option.none()
     const [, distance, x, y, z, nx, ny, nz] = native.floats(8) as unknown as readonly [number, number, number, number, number, number, number, number]
     const { entity, config } = named(world, native.integers(1)[0]!)
     return Option.some(freeze({
-      entity, sensor: !!config.sensor, point: vector({ x, y, z }), normal: vector({ x: nx, y: ny, z: nz }), distance
+      entity, sensor: !!config.sensor, point: vector(x, y, z), normal: vector(nx, ny, nz), distance
     }))
   }
-  const list = (world: World, count: number) =>
+  const list = (world: World<T>, count: number) =>
     Object.freeze(Array.from(native.integers(count), id => named(world, id).entity).sort(compare))
 
   return {
     raycast(origin, direction, distance, options) {
-      const from = xyz(vector(origin)), way = xyz(unit(direction, distance)), world = read()
+      const from = place(origin), way = toward(direction, distance), world = read()
       filter(world, options)
       words.f(...from, ...way, distance)
       native.send()
       return hit(world, native.castRay(world.pointer))
     },
     castShape(shape, pose, direction, distance, options) {
-      const at = [...xyz(vector(pose)), ...xyzw(rotation(pose)), ...xyz(unit(direction, distance)), distance], world = read()
+      const at = [...posed(pose), ...toward(direction, distance), distance], world = read()
       return withShape(shape, id => {
         filter(world, options)
         words.f(...at)
@@ -93,7 +94,7 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       })
     },
     overlap(shape, pose, options) {
-      const at = [...xyz(vector(pose)), ...xyzw(rotation(pose))], world = read()
+      const at = posed(pose), world = read()
       return withShape(shape, id => {
         filter(world, options)
         words.f(...at)
@@ -102,7 +103,7 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       })
     },
     point(point, options) {
-      const at = xyz(vector(point)), world = read()
+      const at = place(point), world = read()
       filter(world, options)
       words.f(...at)
       native.send()
@@ -115,7 +116,7 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       const result: Physics.Manifold<Vector>[] = []
       for (let i = 0, at = 0; i < count; i++) {
         const points = native.integers(at + 5)[at + 4]!, out = native.floats(at + 5 + points * 3)
-        const read = (from: number) => vector({ x: out[from]!, y: out[from + 1]!, z: out[from + 2]! })
+        const read = (from: number) => vector(out[from]!, out[from + 1]!, out[from + 2]!)
         result.push({
           normal: read(at), impulse: out[at + 3]!,
           points: Array.from({ length: points }, (_, i) => read(at + 5 + i * 3))
@@ -124,11 +125,11 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       }
       return freeze(result)
     },
-    moveCharacter(entity, desired, options = {}): Option.Option<Physics3D.CharacterMotion> {
+    moveCharacter(entity, desired, options = {}): Option.Option<Physics.CharacterMotion<Vector>> {
       const world = read(), body = find(world, entity)
       if (!body) return Option.none()
       if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
-      if (body.config.shape.kind === "mesh") {
+      if (space.hollow(body.config.shape)) {
         throw new TypeError("A mesh is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls")
       }
       const {
@@ -137,7 +138,7 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       } = options
       groupsOf(groups, "Invalid character groups")
       const numbers = [
-        ...xyz(vector(desired)), ...xyz(up ? unit(up, 1) : { x: 0, y: 1, z: 0 }), positive(offset),
+        ...place(desired), ...up ? toward(up, 1) : [0, 1, 0], positive(offset),
         snap === undefined ? 0 : positive(snap), step ? positive(step.height) : 0, step ? positive(step.width) : 0,
         Scalar.cos(slope(maxSlope)), Scalar.cos(slope(minSlide)), world.settings.substeps
       ]
@@ -146,7 +147,7 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       native.send()
       const count = native.move(world.pointer, body.body, (slide ? 1 : 0) | (step?.includeDynamic ? 2 : 0))
       const out = native.floats(4 + count * 7), ids = native.integers(4 + count * 7)
-      const at = (from: number) => vector({ x: out[from]!, y: out[from + 1]!, z: out[from + 2]! })
+      const at = (from: number) => vector(out[from]!, out[from + 1]!, out[from + 2]!)
       return Option.some(freeze({
         movement: at(0), grounded: ids[3] === 1,
         collisions: Array.from({ length: count }, (_, i) => ({

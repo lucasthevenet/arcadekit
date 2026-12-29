@@ -1,3 +1,4 @@
+import type { Quat, Vec3 } from "arcadekit/math"
 import wasm from "#jolt"
 
 /** Pointers into the memory of the module. */
@@ -33,6 +34,10 @@ interface Exports {
   readonly move: (world: World, body: number, flags: number) => number
   readonly lines: (world: World) => number
 }
+
+/** JSON has no -0, and the bytes of the solver do. A peer that joins would differ. */
+export const xyz = ({ x, y, z }: Vec3.Vec3) => [x + 0, y + 0, z + 0] as const
+export const xyzw = ({ x, y, z, w }: Quat.Quat) => [x + 0, y + 0, z + 0, w + 0] as const
 
 /** Words for the next call, floats and integers one after another. */
 export class Words {

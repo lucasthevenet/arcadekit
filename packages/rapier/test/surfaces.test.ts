@@ -4,7 +4,7 @@ import { Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { engines } from "./engines.ts"
 
 class Shot extends Node.Service<Shot>()("Shot", {
   make: Effect.fn(function*({ from, velocity }: { readonly from: Vec2.Vec2; readonly velocity: Vec2.Vec2 }) {
@@ -35,7 +35,7 @@ class Room extends Node.Service<Room>()("Room", {
   })
 }) {}
 
-it("keeps a shot in a room at the same speed, and lets one that starts in a wall out", () => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("$name: keeps a shot in a room at the same speed, and lets one that starts in a wall out", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   for (const from of [Vec2.zero, Vec2.make(-5, 0)]) {
     const story = yield* Story.simulate(Node.simulation(Room, { rate: 60 }), { props: { from } })
     let bounces = 0, before = story.read(shot => shot).velocity
@@ -49,4 +49,4 @@ it("keeps a shot in a room at the same speed, and lets one that starts in a wall
     expect(bounces).toBeGreaterThan(100)
     expect(Vec2.length(before)).toBeCloseTo(Vec2.length(Vec2.make(13, 8)), 9)
   }
-}).pipe(Effect.scoped, Effect.provide(Rapier2D.layer))))
+}).pipe(Effect.scoped, Effect.provide(layer))))

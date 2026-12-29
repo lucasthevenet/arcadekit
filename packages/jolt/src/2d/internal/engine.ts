@@ -1,200 +1,120 @@
-import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
-import { Entity } from "arcadekit/ecs"
-import { Physics } from "arcadekit/physics"
-import { Body, type Physics2D } from "arcadekit/physics/2d"
-import { compare, publish, touching } from "../../3d/internal/contacts.js"
-import { native as load, type Native } from "../../3d/internal/native.js"
-import { queries } from "./queries.js"
-import { Shapes } from "./shapes.js"
-import { type Room, World } from "./world.js"
+import { type Quat, Vec2, Vec3 } from "arcadekit/math"
+import { Body, type Joint, type Physics2D, Shape } from "arcadekit/physics/2d"
+import type { Joint as Joint3 } from "arcadekit/physics/3d"
+import { open } from "../../internal/engine.js"
+import type { Words } from "../../internal/native.js"
+import type { Space } from "../../internal/space.js"
+import { massOf, parts } from "./outline.js"
 
-type Link = Physics2D.Link
-type Snapshot = Physics2D.Snapshot
-
-/** Part of every checkpoint: the release of Jolt, and the layout of the bytes and the ids of this package. */
-const version = "jolt2d/5.6.0/1"
-/** Live worlds one solver keeps. Beyond it, the least recently used one takes on the state that is needed. */
-const capacity = 16
-
-/** A node takes any definition, also one that no schema has seen, and Jolt traps on some of them. */
-const decode = Schema.decodeUnknownSync(Body.schema)
-const checked = new WeakSet<Body.Definition>()
-function check(config: Body.Definition) {
-  if (checked.has(config)) return
-  decode(config)
-  checked.add(config)
+interface Types {
+  readonly settings: Physics2D.Settings
+  readonly shape: Shape.Shape
+  readonly solid: Shape.Shape
+  readonly body: Body.Definition
+  readonly row: Physics2D.Row
+  readonly vector: Physics2D.Vector
+  readonly pose: Physics2D.Pose
 }
 
-/** Bits 23 to 30 of an id tell two bodies apart that had the same index. The highest bit is Jolt's. */
-const idOf = (index: number, sequence: number) => index + (sequence & 0xff) * 0x80_0000
-const sequenceOf = (id: number) => Math.floor(id / 0x80_0000)
+const cut = new WeakMap<object, ReturnType<typeof parts>>()
 
-function roomFor(bodies: number, contacts = 0): Room {
-  let size = 64
-  while (size < bodies) size *= 2
-  return { bodies: size, contacts: Math.max(1024, size * 8, contacts) }
-}
-
-/** The links of a tick, and those of the tick before that it has no more. */
-function reconcile(previous: readonly Link[], rows: Physics2D.Rows) {
-  const prior = new Map(previous.map(link => [link.entity.index, link]))
-  const links: Link[] = [], retired = new Map(prior)
-  rows.forEach(({ entity, body: config }) => {
-    const old = prior.get(entity.index)
-    if (old && old.entity.generation === entity.generation && Equal.equals(old.config, config)) {
-      retired.delete(entity.index)
-      links.push(old)
+/**
+ * Prisms, spheres and capsules around z = 0. A prism is as deep as it is thin, twice: two of them always come apart sooner
+ * in the plane than out of it.
+ */
+function write(words: Words, shape: Shape.Shape): void {
+  switch (shape.kind) {
+    case "circle": return void words.u(0).f(shape.radius)
+    case "box": return void words.u(1).f(shape.width / 2, shape.height / 2, Math.min(shape.width, shape.height))
+    case "capsule": return void words.u(2).f(shape.length / 2, shape.radius)
+    case "polygon": {
+      let pieces = cut.get(shape.points)
+      if (!pieces) cut.set(shape.points, pieces = parts(shape.points))
+      const size = (of: "x" | "y") => {
+        let low = Infinity, high = -Infinity
+        for (const { [of]: n } of shape.points) {
+          low = Math.min(low, n)
+          high = Math.max(high, n)
+        }
+        return high - low
+      }
+      words.u(8).f(Math.min(size("x"), size("y"))).u(pieces.length)
+      for (const piece of pieces) {
+        words.u(piece.length)
+        for (const { x, y } of piece) words.f(x, y)
+      }
       return
     }
-    check(config)
-    const id = idOf(entity.index, old ? sequenceOf(old.body) + 1 : entity.generation)
-    links.push({ entity: Entity.ref(entity), config, body: id, collider: id })
-  })
-  return { links, retired }
+    default: {
+      const unknown: never = shape
+      throw new TypeError(`Jolt has no shape ${JSON.stringify(unknown)}`)
+    }
+  }
 }
 
-function open(native: Native): { readonly solver: Physics2D.Solver; readonly close: () => void } {
-  const shapes = new Shapes(native)
-  // A native world is only a cache of the snapshot it was read from or stepped to, least recently used first.
-  const cache = new Map<Snapshot, World>()
-  let closed = false
-
-  const alive = () => {
-    if (closed) throw new Error("Jolt scope has closed")
-  }
-  function attempt<A>(world: World, use: (world: World) => A): A {
-    try {
-      return use(world)
-    } catch (error) {
-      world.free()
-      throw error
+function mass(shape: Shape.Shape): { readonly mass: number; readonly inertia: number } {
+  switch (shape.kind) {
+    case "circle": {
+      const mass = Math.PI * shape.radius * shape.radius
+      return { mass, inertia: mass * shape.radius * shape.radius / 2 }
     }
-  }
-  /** A world with the state of a snapshot. The caller puts it in the cache, or moves it on. */
-  function take(settings: Physics2D.Settings, snapshot: Snapshot | undefined, least: Room): World {
-    const live = snapshot && cache.get(snapshot)
-    if (live) {
-      cache.delete(snapshot)
-      if (live.room.bodies >= least.bodies && live.room.contacts >= least.contacts) return live
-      live.free()
+    case "box": {
+      const mass = shape.width * shape.height
+      return { mass, inertia: mass * (shape.width * shape.width + shape.height * shape.height) / 12 }
     }
-    // Every contact in the bytes takes more than 32 of them.
-    const room = { bodies: least.bodies, contacts: Math.max(least.contacts, snapshot ? Math.ceil(snapshot.bytes.length / 32) : 0) }
-    let world: World | undefined
-    if (cache.size >= capacity) {
-      const [oldest, spare] = cache.entries().next().value!
-      cache.delete(oldest)
-      const fits = spare.settings === settings && spare.room.bodies >= room.bodies && spare.room.contacts >= room.contacts
-      if (fits && snapshot) world = spare
-      else spare.free()
-    }
-    return attempt(world ?? new World(native, shapes, settings, room), world => {
-      if (snapshot) world.load(snapshot)
-      return world
-    })
-  }
-  function read(settings: Physics2D.Settings, snapshot: Snapshot): World {
-    alive()
-    const world = take(settings, snapshot, roomFor((snapshot.links.at(-1)?.entity.index ?? 0) + 1))
-    cache.set(snapshot, world)
-    return world
-  }
-
-  return {
-    solver: {
-      version,
-      step(settings, previous, rows, dt) {
-        alive()
-        const { links, retired } = reconcile(previous?.links ?? [], rows)
-        const before = touching(previous?.contacts ?? []), changes: Physics.Contact[] = [], woken: number[] = []
-        for (const [id, { a, b, sensor }] of before) {
-          const first = retired.has(a.index), second = retired.has(b.index)
-          if (!first && !second) continue
-          before.delete(id)
-          changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
-          if (!first || !second) woken.push(first ? b.index : a.index)
-        }
-        const byIndex = new Map(links.map(l => [l.entity.index, l]))
-
-        const run = (contacts: number): Snapshot => {
-          const world = take(settings, previous, roomFor((links.at(-1)?.entity.index ?? 0) + 1, contacts))
-          const count = attempt(world, () => {
-            const { words } = native, { pointer } = world
-            for (const index of woken) native.wake(pointer, byIndex.get(index)!.body)
-            for (const link of retired.values()) world.remove(link)
-            let i = 0
-            rows.forEach(row => {
-              const link = links[i++]!
-              if (!world.links.has(link.entity.index)) world.add(link, row)
-            })
-            world.connect(links)
-            i = 0
-            rows.forEach(({ pose: p, velocity: v, impulse: j, body, pace = 1 }: Physics2D.Row) => {
-              if (body.kind !== "dynamic" && (j.x || j.y || j.angular)) {
-                words.take()
-                throw new TypeError("Only dynamic bodies can receive impulses")
-              }
-              words.u(links[i++]!.body).f(
-                p.x, p.y, p.angle, v.x, v.y, v.angular, j.x, j.y, j.angular, pace
-              )
-            })
-            for (const { a, b } of before.values()) words.u(byIndex.get(a.index)!.body, byIndex.get(b.index)!.body)
-            native.send()
-            const count = native.step(pointer, links.length, before.size, dt, settings.substeps)
-            if (count === -2) throw new RangeError("Expected a finite coordinate")
-            return count
-          })
-          if (count < 0) {
-            const { contacts } = world.room
-            world.free()
-            return run(contacts * 2)
-          }
-          const last = finish(count)
-          const snapshot: Snapshot = { solver: version, bytes: world.save(), links, contacts: last }
-          cache.set(snapshot, world)
-          return snapshot
-        }
-
-        const finish = (count: number) => {
-          const size = links.length * 6, out = native.floats(size)
-          let at = 0
-          rows.forEach(({ pose, velocity, impulse }) => {
-            pose.x = out[at++]!
-            pose.y = out[at++]!
-            pose.angle = out[at++]!
-            velocity.x = out[at++]!
-            velocity.y = out[at++]!
-            velocity.angular = out[at++]!
-            impulse.x = impulse.y = impulse.angular = 0
-          })
-          const events = native.integers(size + count * 4)
-          for (; at < events.length; at += 4) {
-            const [a, b] = [events[at]!, events[at + 1]!].map(id => byIndex.get(id % 0x80_0000)!).sort((x, y) => compare(x.entity, y.entity)) as [Link, Link]
-            changes.push(new Physics.Contact({
-              phase: events[at + 2] ? "begin" : "end", a: a.entity, b: b.entity,
-              sensor: !!(a.config.sensor || b.config.sensor), substep: events[at + 3]!
-            }))
-          }
-          return publish(before, changes, settings.substeps - 1)
-        }
-        return run(0)
-      },
-      restore(settings, snapshot) {
-        const live = () => read(settings, snapshot)
-        live()
-        return {
-          ...queries(native, live),
-          lines: () => native.floats(native.lines(live().pointer)).slice()
-        }
+    case "capsule": {
+      const { length: l, radius: r } = shape, middle = 2 * r * l, ends = Math.PI * r * r, half = l / 2
+      return {
+        mass: middle + ends,
+        inertia: middle * (4 * r * r + l * l) / 12 + ends * (r * r / 2 + half * half + 2 * half * (4 * r / (3 * Math.PI)))
       }
-    },
-    close() {
-      closed = true
-      for (const world of cache.values()) world.free()
-      cache.clear()
     }
+    case "polygon": return massOf(shape.points)
   }
 }
 
-export const start = async () => open(await load())
+const place = ({ x, y }: Vec2.Vec2): Vec3.Vec3 => ({ x, y, z: 0 })
+/** `Math.sin` would differ between browsers. */
+function around(angle: number): Quat.Quat {
+  if (!Number.isFinite(angle)) throw new RangeError("Expected a finite angle")
+  const { x, y } = Vec2.fromAngle(angle / 2)
+  return { x: 0, y: 0, z: y, w: x }
+}
+
+function joint(j: Joint.Definition): Joint3.Definition {
+  const ends = { parentAnchor: place(j.parentAnchor ?? Vec2.zero), anchor: place(j.anchor ?? Vec2.zero) }
+  switch (j.kind) {
+    case "fixed": return { ...j, ...ends, rotation: around(j.rotation ?? 0) }
+    case "revolute": return { ...j, ...ends, axis: { x: 0, y: 0, z: 1 } }
+    case "prismatic": return { ...j, ...ends, axis: place(j.axis) }
+    case "rope": case "spring": return { ...j, ...ends }
+  }
+}
+
+const space: Space<Types> = {
+  version: "jolt2d/5.6.0/1",
+  flat: true,
+  world: ({ gravity }) => ({ gravity: place(gravity), lengthUnit: 1 }),
+  checkBody: Schema.decodeUnknownSync(Body.schema),
+  checkSolid: Schema.decodeUnknownSync(Shape.schema, { onExcessProperty: "error" }),
+  write, mass, joint, place,
+  hollow: () => false,
+  vector: ({ x, y }) => ({ x, y }),
+  rotation: ({ angle = 0 }) => around(angle),
+  start: ({ pose, velocity: v }) => ({ position: place(pose), rotation: around(pose.angle), linear: place(v), angular: { x: 0, y: 0, z: v.angular } }),
+  pushed: ({ impulse: j }) => !!(j.x || j.y || j.angular),
+  send: (words, { pose: p, velocity: v, impulse: j, pace = 1 }) => void words.f(p.x, p.y, p.angle, v.x, v.y, v.angular, j.x, j.y, j.angular, pace),
+  size: 6,
+  receive({ pose, velocity, impulse }, from, at) {
+    pose.x = from[at++]!
+    pose.y = from[at++]!
+    pose.angle = from[at++]!
+    velocity.x = from[at++]!
+    velocity.y = from[at++]!
+    velocity.angular = from[at++]!
+    impulse.x = impulse.y = impulse.angular = 0
+  }
+}
+
+export const start = () => open(space)

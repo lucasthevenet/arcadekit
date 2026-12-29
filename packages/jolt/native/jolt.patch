@@ -275,7 +275,26 @@
  	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
  	settings.mReturnDeepestPoint = true;
  	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
-@@ -1854,7 +1854,9 @@
+@@ -1836,12 +1836,16 @@
+ 			{
+ 			}
+ 
+-			virtual void				AddHit(const ShapeCastResult &inResult) override
++			virtual void				AddHit(const ShapeCastResult &inHit) override
+ 			{
+ 				// Check if this is a possible earlier hit than the one before
+-				float fraction = inResult.mFraction;
++				float fraction = inHit.mFraction;
+ 				if (fraction < mCCDBody.mFractionPlusSlop)
+ 				{
++					ShapeCastResult inResult = inHit;
++					if (sCastHit != nullptr && !sCastHit(mBodyManager.GetBody(mCCDBody.mBodyID1), mBodyManager.GetBody(inResult.mBodyID2), mBodyManager.GetBody(mCCDBody.mBodyID1).GetCenterOfMassPosition(), inResult))
++						return;
++
+ 					// Normalize normal
+ 					Vec3 normal = inResult.mPenetrationAxis.Normalized();
+ 
+@@ -1854,7 +1858,9 @@
  					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
  					{
  						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
@@ -286,7 +305,7 @@
  						{
  							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
  
-@@ -1982,6 +1984,13 @@
+@@ -1982,6 +1988,13 @@
  				if (mBody1.GetID() == inResult.mBodyID)
  					return;
  
@@ -300,7 +319,7 @@
  				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
  				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
  				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
-@@ -2007,12 +2016,12 @@
+@@ -2007,12 +2020,12 @@
  				AABox bounds = body2.GetWorldSpaceBounds();
  				bounds.mMin -= mBody1Extent;
  				bounds.mMax += mBody1Extent;
@@ -316,7 +335,7 @@
  				mCollector.mValidateBodyPair = true;
  				mCollector.mRejectAll = false;
  
-@@ -2026,11 +2035,13 @@
+@@ -2026,11 +2039,13 @@
  				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
  				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
  
@@ -332,3 +351,15 @@
  			const CCDBody &				mCCDBody;
  			const Body &				mBody1;
  			Vec3						mBody1Extent;
+--- a/Jolt/Physics/PhysicsSystem.h
++++ b/Jolt/Physics/PhysicsSystem.h
+@@ -104,6 +104,9 @@
+ 	void						SetSimCollideBodyVsBody(const SimCollideBodyVsBody &inBodyVsBody) { mSimCollideBodyVsBody = inBodyVsBody; }
+ 	const SimCollideBodyVsBody &GetSimCollideBodyVsBody() const								{ return mSimCollideBodyVsBody; }
+ 
++	/// Sees each hit of the continuous collision before it counts, and may turn its normal. False when it is none.
++	static inline bool			(*sCastHit)(const Body &inBody1, const Body &inBody2, RVec3Arg inBaseOffset, ShapeCastResult &ioResult) = nullptr;
++
+ 	/// Advanced use only: Default function that is used to collide two bodies during simulation.
+ 	static void					sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body &inBody2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, CollideShapeSettings &ioCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter);
+ 

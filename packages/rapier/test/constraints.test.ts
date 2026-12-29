@@ -4,7 +4,7 @@ import { Effect, Option } from "effect"
 import { Node } from "arcadekit"
 import { type Component, Entity, Query, type Resource, World } from "arcadekit/ecs"
 import { Body, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { engines } from "./engines.ts"
 import { Story } from "arcadekit/testing"
 
 const parent = { index: 0, generation: 1 }
@@ -25,7 +25,7 @@ it("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", (
   assert.throws(() => Joint.revolute({ parent, motor: { speed: 1, factor: -1 } }))
 })
 
-it.effect("revolute joints survive a body rebuild and rollback but never follow a recycled slot", () =>
+it.effect.each(engines)("$name: revolute joints survive a body rebuild and rollback but never follow a recycled slot", ({ layer }) =>
   Effect.gen(function*() {
     const p = Physics2D.define({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
@@ -68,9 +68,9 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
     const [newPin, ball] = live.read(view => view).rows(all)
     assert.equal(newPin!.entity.generation, 2)
     assert.ok(ball!.pose.y < -5)
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(layer)))
 
-it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
+it.effect.each(engines)("$name: kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", ({ layer }) =>
   Effect.gen(function*() {
     const p = Physics2D.define()
     const Walk = studio(World.define(p), world => {
@@ -104,4 +104,4 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
       result
     )
     assert.equal(story.checkpoint(), saved)
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(layer)))
