@@ -59,3 +59,17 @@ it("refuses an opacity that is no part of one", () => Effect.runPromise(Effect.s
   const GhostView = Browser.surface(Ghost, { size }), story = yield* Story.run(GhostView)
   expect(() => story.paint(GhostView)).toThrow("Invalid opacity 1.5")
 })).pipe(Effect.provide(Pixi.layer))))
+
+it.each(["before", "after"])("cuts a viewport to its box when its page paints by hand %s it", order => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const part = { x: 0, y: 0, width: 50, height: 50 }
+  const hand = Pixi.paint(h => h.circle("hand", { x: 1, y: 1, radius: 1, fill: "red" }))
+  const map = Node.box("Map", Draw2D.viewport(part), Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "blue" }))
+  class Page extends Node.Service<Page>()("Page", {
+    make: () => Effect.all(order === "before" ? [hand, map] : [map, hand], { discard: true })
+  }) {}
+  const PageView = Browser.surface(Page, { size }), story = yield* Story.run(PageView)
+  expect(story.paint(PageView)).toMatchObject([
+    { _tag: "Container", children: [{ _tag: "Circle", props: { fill: "red" } }] },
+    { children: [{ _tag: "Container", clip: part, children: [{ children: [{ _tag: "Circle", props: { fill: "blue" } }] }] }] }
+  ])
+})).pipe(Effect.provide(Pixi.layer))))

@@ -327,11 +327,15 @@ export type Drawing = { readonly by: By } & (
    * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
    */
   | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown; readonly pose: Run<unknown> }
-  /** A picture of its own. It fills the surface, or `box` of it. */
-  | { readonly _tag: "Layer"; readonly box?: Run<Box> }
+  /** A picture of its own, which fills the surface. */
+  | { readonly _tag: "Layer"; readonly box?: undefined }
+  /** One that fills only `box` of the surface. `clip` cuts shapes to that, with the renderer that the node asked for. */
+  | { readonly _tag: "Layer"; readonly box: Run<Box>; readonly clip: Clip }
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
 )
+/** Show only what lies in the box. */
+export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown
 /** The renderer that a node draws with, and the name that a program provides it under. */
 export interface By<R = any> {
   readonly name: string
