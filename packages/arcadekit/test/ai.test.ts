@@ -186,6 +186,10 @@ it.effect("nodes that share a tree each stand where they are, also after a check
   const other = yield* Story.simulate(WatchGame, { roster: [player] })
   assert.throws(() => other.restore(saved.replace('"active":"Look"', '"active":"Sleep"')), /Sleep/)
   assert.throws(() => other.restore(saved.replace('"active":"Look"', '"active":null')))
+  // A tree that stands at its root holds nothing, and one from before held how long its task had run.
+  assert.match(saved, /\{"active":"Look","since":\d+\}/)
+  assert.throws(() => other.restore(saved.replace(/\{"active":"Look","since":\d+\}/, '{"active":"Look","elapsed":2}')))
+  assert.throws(() => other.restore(saved.replace(/\{"active":"Look","since":\d+\}/, '{"active":null,"elapsed":0}')))
 }))
 
 it.effect("the tasks of a node run as that node, whoever starts its tree over", () => Effect.gen(function*() {
@@ -196,14 +200,73 @@ it.effect("the tasks of a node run as that node, whoever starts its tree over", 
   assert.deepEqual(story.read(watch => watch.guards)[0], { x: 5.5, active: "Walk" })
 }))
 
-it("a tree stands still while it is told to, and goes on from there", () => {
+/** A tree that thinks in one tick of `every`, in a world whose time goes as these percents say, tick by tick. */
+const thinker = (every: number, percents: readonly number[] = [], apart = false) => {
+  class Thinker extends Node.Service<Thinker>()("Thinker", {
+    make: Effect.gen(function*() {
+      const at = yield* Node.state<number | null>(null)
+      const tree = Behavior.make(Behavior.sequence(
+        Behavior.wait("Wait", ticks(60)), Behavior.action("Note", Effect.flatMap(Node.tick, tick => at.update(now => now ?? tick)))
+      ), { turn: Effect.map(Node.tick, tick => tick % every === 0) })
+      const mind = yield* (apart ? Node.unscaled(tree) : tree)
+      if (apart) yield* Node.timeScale(0)
+      return { at: at.get, elapsed: Effect.map(mind.elapsed, time => Math.round(time * 60 * 100) / 100) }
+    })
+  }) {}
+  class Lab extends Node.Service<Lab>()("Lab", {
+    make: Effect.gen(function*() {
+      const next = yield* Node.state(0)
+      yield* Node.process(next.update(n => n + 1))
+      return yield* Node.box("World", Node.timeScale(Effect.map(next.get, n => (percents[n] ?? 100) / 100)), Thinker.add("Thinker"))
+    })
+  }) {}
+  return { Lab, game: Node.simulation(Lab, { input: [Pad], players: 1 }) }
+}
+/** The tick at which what comes after a wait of 60 ticks runs, worked out with whole percents and nothing of the engine. */
+function waited(every: number, percents: readonly number[]) {
+  const pace = (tick: number) => percents[tick - 1] ?? 100, thinks = (tick: number) => tick % every === 0 && pace(tick) > 0
+  let tick = 1
+  // It begins in the first tick in which the tree thinks, and is over in the first such tick after its time.
+  while (!thinks(tick)) tick++
+  for (let left = 6000; left > 0 || !thinks(tick); tick++) left -= pace(tick)
+  return tick
+}
+
+it("a wait takes as long as it says, however often the tree thinks", () => {
+  const due = (every: number, percents: readonly number[] = []) => {
+    const { Lab, game } = thinker(every, percents)
+    return through(game, Lab, quiet(400), thinker => thinker.at).at(-1)
+  }
+  // It counted the times it was gone through before: 61, 122, 244 and 488 ticks.
+  assert.deepEqual([1, 2, 4, 8].map(every => due(every)), [61, 62, 64, 72])
+  for (const every of [1, 3, 7, 8, 60, 100]) assert.equal(due(every), waited(every, []), `every ${every}`)
+  // Its time is that of its node: slower, faster, standing still for a while, and all of them in turn.
+  const still = Array.from({ length: 50 }, (_, tick) => tick < 20 ? 100 : 0)
+  const mixed = Array.from({ length: 90 }, (_, tick) => [50, 200, 0, 100, 30, 170][Math.floor(tick / 15)]!)
+  for (const percents of [[50], Array.from({ length: 400 }, () => 50), Array.from({ length: 400 }, () => 200), still, mixed]) {
+    for (const every of [1, 4, 8]) assert.equal(due(every, percents), waited(every, percents), `every ${every} at ${percents.slice(0, 3)}`)
+  }
+  assert.equal(due(8, Array.from({ length: 400 }, () => 50)), 128)
+  assert.equal(due(8, Array.from({ length: 400 }, () => 200)), 40)
+
+  // What `elapsed` says goes on between two turns of the tree, and not while the time of the node stands still.
+  const { Lab, game } = thinker(8, Array.from({ length: 16 }, (_, tick) => tick < 12 ? 100 : 0))
+  assert.deepEqual(through(game, Lab, quiet(20), thinker => thinker.elapsed).slice(6),
+    [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 6, 7, 8, 9])
+  // A tree that is unscaled goes with the time around its node.
+  const free = thinker(1, [], true)
+  assert.equal(through(free.game, free.Lab, quiet(70), thinker => thinker.at).at(-1), 61)
+  everywhere(thinker(4, mixed).game, quiet(120))
+})
+
+it("a tree that is told not to think keeps its task, and the time of the task goes on", () => {
   class Sleeper extends Node.Service<Sleeper>()("Sleeper", {
     make: Effect.gen(function*() {
       const awake = yield* Node.state(true), lines = yield* Node.state<readonly string[]>([])
       const log = (line: string) => lines.update(all => [...all, line])
       const mind = yield* Behavior.make(Behavior.sequence(
         Behavior.action("Begin", log("begin")), Behavior.ensuring(Behavior.wait("Work", ticks(3)), log("over"))
-      ), { while: awake.get })
+      ), { turn: awake.get })
       yield* Node.connect(Input.pressed(Pad.Toggle), () => awake.update(on => !on))
       yield* Node.connect(Input.pressed(Pad.Restart), () => mind.restart)
       return { doing: mind.active, elapsed: Effect.map(mind.elapsed, time => Math.round(time * 60)), lines: lines.get }
@@ -212,10 +275,158 @@ it("a tree stands still while it is told to, and goes on from there", () => {
   const game = Node.simulation(Sleeper, { input: [Pad], players: 1 })
   const script = [...quiet(2), does(Pad.Toggle), ...quiet(5), does(Pad.Toggle), ...quiet(1), does(Pad.Toggle), does(Pad.Restart), ...quiet(2), does(Pad.Toggle)]
   const seen = through(game, Sleeper, script, sleeper => Effect.all(sleeper))
-  assert.deepEqual(seen.map(it => it.elapsed), [1, 2, 2, 2, 2, 2, 2, 2, 3, 0, 0, 0, 0, 0, 1])
-  assert.deepEqual(seen.at(-1)!.lines, ["begin", "over", "begin"])
+  // The work was over while it slept, and it learns that when it wakes up.
+  assert.deepEqual(seen.map(it => it.elapsed), [1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 0, 0, 0, 1])
+  assert.deepEqual(seen.slice(2, 8).map(it => it.doing), Array.from({ length: 6 }, () => "Work"))
+  assert.deepEqual(seen.at(-1)!.lines, ["begin", "over", "begin", "over", "begin"])
   everywhere(game, script)
 })
+
+it("what a task, a handler and a page read of the time of a task agree, also between two turns", () => {
+  class Worker extends Node.Service<Worker>()("Worker", {
+    make: Effect.gen(function*() {
+      const seen = yield* Node.state<readonly string[]>([])
+      const note = (line: string) => seen.update(all => [...all, line])
+      const mind: Behavior.Mind<"Work"> = yield* Behavior.make(Behavior.action("Work", elapsed => Effect.gen(function*() {
+        yield* note(`task ${Math.round(elapsed * 60)} ${Math.round((yield* mind.elapsed) * 60)}`)
+        return "Running" as const
+      })), { turn: Effect.map(Node.tick, tick => tick % 4 === 1) })
+      // A press comes before the tree has its turn, so for the handler the tick has not gone by yet.
+      yield* Node.connect(Input.pressed(Pad.Toggle), () => Effect.flatMap(mind.elapsed, time => note(`press ${Math.round(time * 60)}`)))
+      return { seen: seen.get, elapsed: Effect.map(mind.elapsed, time => Math.round(time * 60)) }
+    })
+  }) {}
+  const game = Node.simulation(Worker, { input: [Pad], players: 1 })
+  const script = [...quiet(2), does(Pad.Toggle), ...quiet(1), does(Pad.Toggle), ...quiet(4)]
+  const seen = through(game, Worker, script, worker => Effect.all(worker))
+  assert.deepEqual(seen.map(it => it.elapsed), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.deepEqual(seen.at(-1)!.seen, ["task 0 0", "press 2", "press 4", "task 4 4", "task 8 8"])
+  everywhere(game, script)
+})
+
+it("between two turns nothing runs, a restart cleans up at once, and an urgent tree thinks at once", () => {
+  class Brute extends Node.Service<Brute>()("Brute", {
+    make: Effect.gen(function*() {
+      const hurt = yield* Node.state(false), lines = yield* Node.state<readonly string[]>([])
+      const log = (line: string) => Effect.flatMap(Node.tick, tick => lines.update(all => [...all, `${tick} ${line}`]))
+      const mind = yield* Behavior.make(Behavior.priority(
+        Behavior.when(hurt.get, Behavior.action("Flee", Effect.andThen(log("flee"), hurt.set(false)))),
+        Behavior.ensuring(Behavior.action("Roam", Effect.as(log("roam"), "Running")), log("over"))
+      ), { turn: Effect.zipWith(Node.tick, hurt.get, (tick, hurt) => hurt || tick % 4 === 1) })
+      yield* Node.connect(Input.pressed(Pad.Toggle), () => hurt.set(true))
+      yield* Node.connect(Input.pressed(Pad.Restart), () => mind.restart)
+      return { doing: mind.active, lines: lines.get }
+    })
+  }) {}
+  const game = Node.simulation(Brute, { input: [Pad], players: 1 })
+  const script = [...quiet(5), does(Pad.Restart), ...quiet(4), does(Pad.Toggle), ...quiet(3)]
+  const seen = through(game, Brute, script, brute => Effect.all(brute))
+  assert.deepEqual(seen.at(-1)!.lines, ["1 roam", "5 roam", "6 over", "9 roam", "11 flee", "11 over", "13 roam"])
+  everywhere(game, script)
+})
+
+it("what an unscaled tree cleans up is in the time of the tree, also when a handler starts it over", () => {
+  class Free extends Node.Service<Free>()("Free", {
+    make: Effect.gen(function*() {
+      const lines = yield* Node.state<readonly string[]>([])
+      const note = (what: string) => Effect.flatMap(Node.delta, dt => lines.update(all => [...all, `${what} ${Math.round(dt * 600) / 10}`]))
+      yield* Node.timeScale(0)
+      const mind = yield* Node.unscaled(Behavior.make(Behavior.ensuring(Behavior.wait("Wait", ticks(2)), note("over"))))
+      // The handler itself belongs to the node, whose time stands still.
+      yield* Node.connect(Input.pressed(Pad.Restart), () => Effect.andThen(mind.restart, note("press")))
+      return lines.get
+    })
+  }) {}
+  class Slow extends Node.Service<Slow>()("Slow", {
+    make: Node.box("Half", Node.timeScale(0.5), Free.add("Free"))
+  }) {}
+  const game = Node.simulation(Slow, { input: [Pad], players: 1 })
+  const script = [...quiet(1), does(Pad.Restart), ...quiet(5)]
+  assert.deepEqual(through(game, Slow, script, lines => lines).at(-1), ["over 0.5", "press 0", "over 0.5"])
+  everywhere(game, script)
+})
+
+it("what a tree cleans up is in the time of its node, also when an unscaled timer starts it over", () => {
+  class Slow extends Node.Service<Slow>()("Slow", {
+    make: Effect.gen(function*() {
+      const seen = yield* Node.state<readonly number[]>([])
+      yield* Node.timeScale(0.5)
+      const mind = yield* Behavior.make(Behavior.ensuring(
+        Behavior.wait("Wait", ticks(9)), Effect.flatMap(Node.delta, dt => seen.update(all => [...all, Math.round(dt * 600) / 10]))
+      ))
+      yield* Node.unscaled(Node.after(ticks(3), mind.restart))
+      return seen.get
+    })
+  }) {}
+  const game = Node.simulation(Slow)
+  assert.deepEqual(through(game, Slow, quiet(4), seen => seen).at(-1), [0.5])
+  everywhere(game, quiet(4))
+})
+
+it("a tree that thinks less often begins anew with its mode, in the time of the mode", () => {
+  class Watchman extends Node.Service<Watchman>()("Watchman", {
+    make: Effect.gen(function*() {
+      const done = yield* Node.state<readonly number[]>([])
+      yield* Mode.make<{ Guard: void; Rest: void }>()("Duty", "Guard", duty => ({
+        Guard: Effect.gen(function*() {
+          yield* Node.timeScale(0.5)
+          yield* Behavior.make(Behavior.sequence(Behavior.wait("Patrol", ticks(2)), Behavior.action("Report", Effect.andThen(
+            Effect.flatMap(Node.tick, tick => done.update(all => [...all, tick])), duty.go("Rest")
+          ))), { turn: Effect.map(Node.tick, tick => tick % 2 === 1) })
+        }),
+        Rest: Node.after(ticks(2), duty.go("Guard"))
+      }))
+      return done.get
+    })
+  }) {}
+  const game = Node.simulation(Watchman)
+  // Two ticks take four at half speed: from 1 to 5. The mode comes back in tick 7, so the next watch is from 9 to 13.
+  assert.deepEqual(through(game, Watchman, quiet(14), done => done).at(-1), [5, 13])
+  everywhere(game, quiet(14))
+})
+
+it("a tree stands still with the time of its node, also alone in a child of its own, and goes on from there", () => {
+  class Brain extends Node.Service<Brain>()("Brain", {
+    make: Effect.gen(function*() {
+      const lines = yield* Node.state<readonly string[]>([])
+      const log = (line: string) => lines.update(all => [...all, line])
+      const mind = yield* Behavior.make(Behavior.sequence(
+        Behavior.action("Begin", log("begin")), Behavior.ensuring(Behavior.wait("Work", ticks(3)), log("over"))
+      ))
+      return { doing: mind.active, elapsed: Effect.map(mind.elapsed, time => Math.round(time * 60)), lines: lines.get, restart: mind.restart }
+    })
+  }) {}
+  class Sleeper extends Node.Service<Sleeper>()("Sleeper", {
+    make: Effect.gen(function*() {
+      const awake = yield* Node.state(true), beats = yield* Node.state(0)
+      const brain = yield* Node.box("Mind", Node.timeScale(Effect.map(awake.get, on => on ? 1 : 0)), Brain.add("Brain"))
+      yield* Node.connect(Input.pressed(Pad.Toggle), () => awake.update(on => !on))
+      yield* Node.connect(Input.pressed(Pad.Restart), () => brain.restart)
+      // The rest of the sleeper goes on.
+      yield* Node.process(beats.update(n => n + 1))
+      return { doing: brain.doing, elapsed: brain.elapsed, lines: brain.lines, beats: beats.get }
+    })
+  }) {}
+  const game = Node.simulation(Sleeper, { input: [Pad], players: 1 })
+  const script = [...quiet(2), does(Pad.Toggle), ...quiet(5), does(Pad.Toggle), ...quiet(1), does(Pad.Toggle), does(Pad.Restart), ...quiet(2), does(Pad.Toggle), ...quiet(1)]
+  const seen = through(game, Sleeper, script, sleeper => Effect.all(sleeper))
+  // A scale is asked at the start of a tick, so the tick of the press still goes as before.
+  assert.deepEqual(seen.map(it => it.elapsed), [1, 2, 3, 3, 3, 3, 3, 3, 3, 0, 1, 0, 0, 0, 0, 1])
+  assert.deepEqual(seen.at(-1)!.lines, ["begin", "over", "begin", "over", "begin"])
+  assert.equal(seen.at(-1)!.beats, script.length)
+  everywhere(game, script)
+})
+
+it.effect("a tree writes its cell when another task takes over, and not while one runs", () => Effect.gen(function*() {
+  const session = yield* Session.run(mindOf(() => Behavior.sequence(Behavior.wait("Idle", ticks(30)), Behavior.wait("Rest", ticks(30)))))
+  const agent = () => session.state.game.image.root
+  yield* session.tick()
+  const before = agent()
+  for (let i = 0; i < 29; i++) yield* session.tick()
+  assert.equal(agent(), before)
+  yield* session.tick()
+  assert.notEqual(agent(), before)
+}))
 
 it("a tree in a mode begins anew with it, and a task may leave the mode", () => {
   class Sentry extends Node.Service<Sentry>()("Sentry", {
@@ -252,6 +463,11 @@ it.effect("a tool shows the running task under the name that the node offers it 
   yield* session.tick()
   const [agent] = Inspect.nodes(session.state.game)
   assert.deepEqual(agent!.state.at(-1), { name: "active", value: { active: "Idle", elapsed: 1 } })
+  // It goes on without a write, and a commit from before still says what it was then.
+  const first = session.state.game
+  yield* session.tick()
+  const elapsed = (game: typeof first) => Inspect.nodes(game)[0]!.state.at(-1)!.value
+  assert.deepEqual([elapsed(session.state.game), elapsed(first)], [{ active: "Idle", elapsed: 2 }, { active: "Idle", elapsed: 1 }])
 }))
 
 it.effect("trees that cannot work are refused", () => Effect.gen(function*() {
@@ -293,6 +509,23 @@ it.effect("retargeting mid-gather cancels that wait and carrying keeps its load 
   assert.equal(bee().honey, 1)
   assert.equal(bee().nectar, null)
   assert.equal(story.read(meadow => meadow.flower), 2)
+}))
+
+it.effect("a pause of the meadow stops the wait of the bee, and each Advance lets one tick through", () => Effect.gen(function*() {
+  const story = yield* Story.simulate(MeadowGame, { roster: [keeper] })
+  const now = () => story.read(meadow => Effect.all({ time: meadow.time, elapsed: Effect.map(meadow.bee, bee => Math.round(bee.elapsed * 60)) }))
+  story.tick(95)
+  story.raise(keeper, Controls.Pause)
+  story.tick()
+  const held = now()
+  story.tick(10)
+  assert.deepEqual(now(), held)
+  for (let press = 0; press < 2; press++) {
+    story.raise(keeper, Controls.Advance)
+    story.tick()
+  }
+  story.tick(5)
+  assert.deepEqual(now(), { time: held.time + 2, elapsed: held.elapsed + 2 })
 }))
 
 it.effect("late rain rolls a predicted harvest back and matches an in-order game", () =>

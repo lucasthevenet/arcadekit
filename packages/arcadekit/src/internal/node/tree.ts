@@ -248,6 +248,8 @@ export class Live {
   readonly codecs: (Codec | undefined)[] = []
   /** What reads each cell of `Node.state`. A tool finds the name of a cell by it, in what the node offers. */
   readonly reads: unknown[] = []
+  /** What a tool shows of a cell that holds a moment on a clock, which says little by itself. */
+  readonly shows: (((value: any) => unknown) | undefined)[] = []
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined

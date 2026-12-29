@@ -1,6 +1,6 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
- * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and hit stops, which stand on it, and of what goes after a target.
+ * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities, behavior trees and hit stops, which stand on it, and of what goes after a target.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -15,6 +15,7 @@ const rapier = "./packages/rapier/src/internal/bodies.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
+const behavior = "ai/Behavior.ts"
 const branches = "internal/node/branches.ts"
 const asked = "internal/node/controls.ts"
 const program = "internal/kernel/program.ts"
@@ -527,6 +528,20 @@ const rules: readonly Sabotage[] = [
   { rule: "a knock is released as whoever struck", breaks: "releases as the node that was hit", file: "combat/HitStop.ts",
     edits: [["knock => released.emit(knock)", "knock => release!(knock) as Effect.Effect<unknown>"]] },
 
+  // Behavior trees
+  { rule: "a mind counts its turns and not time", breaks: "a wait takes as long as it says", file: behavior,
+    edits: [["name === now?.active ? now : { active: name, since: began }", "{ active: name, since: name === now?.active ? exact(began - age(now) - time.pace) : began }"]] },
+  { rule: "a mind has the time of the match", breaks: "a wait takes as long as it says", file: behavior,
+    edits: [["exact(time.now - (", "exact(node.tree.tick - ("]] },
+  { rule: "a tick counts for a mind before its turn", breaks: "what a task, a handler and a page read", file: behavior,
+    edits: [["done !== node.tree.beat ? time.pace : 0", "done !== node.tree.beat ? 0 : 0"]] },
+  { rule: "a mind writes its cell while a task runs", breaks: "a tree writes its cell when another task takes over", file: behavior,
+    edits: [["name === now?.active ? now :", "name === now?.active ? { ...now } :"]] },
+  { rule: "an unscaled mind cleans up in the time of its node", breaks: "what an unscaled tree cleans up", file: behavior,
+    edits: [["inTime(node, node.apart, Effect.flatMap", "inTime(node, false, Effect.flatMap"]] },
+  { rule: "a tool sees where the clock stood for a mind", breaks: "a tool shows the running task", file: behavior,
+    edits: [["elapsed: age(now) })", "elapsed: now?.since ?? 0 })"]] },
+
   // How fast time goes
   { rule: "a time scale does not reach the nodes below", breaks: "is followed to the tick by everything", file: time,
     edits: [["node.scaled ? node : keeperAround(node)", "node.scaled ? node : undefined"]] },
@@ -557,7 +572,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a time scale above 1 goes on past a pause", breaks: "does everything that is due in a fast tick", file: playback,
     edits: [["      if (paused !== undefined && at > paused) return\n", ""]] },
   { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",
-    edits: [["(value as Clock).pace : value", "{ ...value as Clock } : value"]] },
+    edits: [["node.shows[at]?.(value) ?? value", "value"]] },
   { rule: "what says a time scale may change the game", breaks: "says what is wrong with a time scale", file: tree,
     edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales"]] },
 
@@ -655,7 +670,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

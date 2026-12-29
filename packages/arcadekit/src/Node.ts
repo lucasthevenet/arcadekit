@@ -381,6 +381,7 @@ export const timeScale = <R = never>(
   const around = timeAround(node), time = timeOf(node)
   node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
   node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
+  node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
   // A tool names a cell by what the node offers of it.
   return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
 }) as never

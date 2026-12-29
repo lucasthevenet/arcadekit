@@ -31,8 +31,8 @@ Behavior.action("Walk", Effect.fail("no"))
 Behavior.when(Effect.succeed(1), Behavior.wait("Wait", "1 second"))
 // @ts-expect-error a tree has tasks
 Behavior.sequence()
-// @ts-expect-error the tree goes on while something is so, and not for a time
-Behavior.make(Behavior.wait("Wait", "1 second"), { while: 1 })
+// @ts-expect-error a tree has a turn or not, and not a number of ticks
+Behavior.make(Behavior.wait("Wait", "1 second"), { turn: 8 })
 
 class Robot extends Node.Service<Robot>()("Robot", {
   make: Effect.gen(function*() {
