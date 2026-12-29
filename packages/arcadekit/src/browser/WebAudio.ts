@@ -183,7 +183,10 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
       source.start(at, offset)
       source.onended = disconnect
       return {
-        gain, look, rate: (rate, at) => void source.playbackRate.setValueAtTime(rate, at),
+        gain, look,
+        // The browser takes a new rate at the start of a block. A time that is rounded to just after it means the next one,
+        // and then the clip is off for good. Half a sample earlier is always in time, and still after the block before.
+        rate: (rate, at) => void source.playbackRate.setValueAtTime(rate, at - 0.5 / context.sampleRate),
         stop: seconds => {
           // While the clock stands still a fade would wait, and be heard when it goes on.
           if (!running()) {
