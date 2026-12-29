@@ -64,7 +64,7 @@ They look the same with `Canvas.layer`, `Pixi.layer`, `Vgpu.layer` and `Gpu.laye
 
 ## Particles in space
 
-`Draw3D.Particles` does the same with Three.js. Each particle is a square that faces the camera, with its `size` in units of the world. `direction` and `gravity` are vectors, `spread` is the angle of a cone, and `map` is a texture. Fog covers them like everything else, and dims those with `blend: "add"`.
+`Draw3D.Particles` does the same with Three.js. Each particle is a square that faces the camera, with its `size` in units of the world. `direction` and `gravity` are vectors, `spread` is the angle of a cone, and `map` is a picture, such as `yield* Node.load(Three.texture("/smoke.png"))`. Fog covers them like everything else, and dims those with `blend: "add"`.
 
 ```ts
 import { Node3D } from "arcadekit"

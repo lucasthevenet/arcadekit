@@ -108,7 +108,10 @@ export class Model extends Node.Service<Model>()("Model", {
 export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
   /** Mean births per tick. Bind it to let smoke come only while something burns. It is 0 unless this says otherwise. */
   readonly rate?: Renderer.Bound<number>
-  /** What each of them shows, in place of a plain square. Without a value it is still loading, and none is drawn. */
+  /**
+   * What each of them shows, in place of a plain square, such as what `Node.load(Three.texture("/smoke.png"))` gives.
+   * Without a value it is still loading, and none is drawn.
+   */
   readonly map?: Renderer.Bound<T.Texture | undefined>
   /** `"add"` makes what is behind them brighter, for sparks and flames. */
   readonly blend?: Renderer.Bound<"normal" | "add">

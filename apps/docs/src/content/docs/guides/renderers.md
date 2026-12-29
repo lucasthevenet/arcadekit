@@ -167,7 +167,7 @@ class Waves extends Node.Service<Waves>()("Waves", {
 `Pixi.paint`, `Three.paint` and `Vgpu.paint` do the same with the shapes of their library, and only the layer of that library can draw them.
 
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` inside containers. Load a bitmap with `const car = yield* Node.load(Asset.texture("/car.png"))`, and ask `yield* car` for it in the paint. The asset store owns the bitmap. A `fill` is a number or a CSS colour, and text takes a CSS `font`. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
-- `Three` draws with one perspective or orthographic camera, defaulting to a perspective camera at `[0, 0, 5]`. What needs another camera goes into [a layer](#put-a-hud-or-a-weapon-over-a-3d-world). For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `Draw3D.Mesh` or `Draw3D.Instances` and dispose them after their last use.
+- `Three` draws with one perspective or orthographic camera, defaulting to a perspective camera at `[0, 0, 5]`. What needs another camera goes into [a layer](#put-a-hud-or-a-weapon-over-a-3d-world). For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. They can [show a picture](#put-a-picture-on-a-shape). Add ambient, directional or point lights as needed. Supply your own geometry and material to `Draw3D.Mesh` or `Draw3D.Instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Give what `Node.load` makes of it to `Draw3D.Model`, which can also [play its clips](#animate-a-model). Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
 - [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame per canvas. It batches adjacent rectangles, circles and sprites sharing an image. A `fill` is a number or a CSS colour. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader, `h.draw(key, options, bindings, call)` for a custom vgpu draw, or `h.frame(key, run)` to [run passes of your own](#run-compute-and-offscreen-passes-in-vgpu) before the canvas is drawn. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
 - For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index. For sparks and smoke, [`Draw2D.Particles` and `Draw3D.Particles`](/guides/particles/) are nodes that do this with every renderer.
@@ -231,6 +231,56 @@ Each layer is a render pass of its own, so keep to a few. Buttons and text for a
 Three.js and Canvas have a canvas each here, one over the other in one element of the page. Each opens at the first drawing that needs it. `Pixi.layer` can draw the plane too, as long as it has no `background`. With `Gpu.layer` alone both are on [one canvas](/guides/gpu/#put-a-score-over-the-world). Two renderers for the same space, such as Pixi and Canvas for the plane, stop the page with an error.
 
 A surface shows a picture at once, also one with a model that is still loading. Say what to wait for with `until`, such as `Browser.surface(Page, { size: "fill", until: page => page.ready })`. It is asked until it says yes once, and the renderers open meanwhile.
+
+## Put a picture on a shape
+
+A box, sphere or plane shows a picture that you give it as `map`. `Three.texture` loads one with the asset store, for all shapes that use it:
+
+```ts
+import { Node3D } from "arcadekit"
+
+const paving = Three.texture("/paving.png")
+const rubber = Three.texture("/rubber.png")
+const fence = Three.texture("/fence.png", { pixels: true })
+const flat = [-Math.PI / 2, 0, 0] as const
+
+class Belt extends Node.Service<Belt>()("Belt", {
+  make: Effect.gen(function*() {
+    yield* Node3D.place({ x: 0, y: 0.5, z: 0 })
+    const moved = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => moved.update(at => at + 1.5 * dt)))
+    return { moved: moved.get }
+  })
+}) {}
+class BeltView extends Node.Service<BeltView>()("BeltView", {
+  make: Effect.fn(function*(belt: Node.Observed<typeof Belt>) {
+    yield* Draw3D.Plane.add("Top", {
+      map: yield* Node.load(rubber), tile: 1, scale: [6, 1, 1], rotation: flat, lit: true,
+      scroll: Effect.map(Node.between(belt.moved), x => [x, 0])
+    })
+  })
+}) {}
+class Yard extends Node.Service<Yard>()("Yard", {
+  make: Effect.gen(function*() {
+    const map = yield* Node.load(paving)
+    yield* Draw3D.Plane.add("Floor", { map, tile: 2, scale: 40, rotation: flat, lit: true })
+    yield* Draw3D.Box.add("Step", { map, tile: 2, position: [0, 0.25, -4], scale: [8, 0.5, 3], lit: true })
+    yield* Draw3D.Plane.add("Fence", { map: yield* Node.load(fence), tile: 1, position: [0, 0.5, -8], scale: [12, 1, 1], lit: true })
+    yield* Node.follow(Belt, BeltView)
+  })
+}) {}
+```
+
+- **`tile`** is how large one picture is, in the units of `scale`. So the floor and every side of the step have the same stones. A number is the width and keeps the proportions, and `[width, height]` sets both. Without it, one picture is stretched over each face.
+- **`scroll`** is how far the picture has moved, to the right and up, in the same units. It is a distance and not a speed, so the game counts it, and the belt stops when the match does. What lies on the belt moves by the same number. Let the number grow and do not wrap it. Each face of a box has its own right, so give the top of a belt a plane.
+- **`alpha`** says what clear parts do. They are cut out, so leaves and fences hide each other in any order. `alpha: "blend"` mixes half-clear parts with what is behind them, for a film on a window.
+- **`pixels: true`** keeps pixel art hard. Say it once, with the picture.
+- **While it loads**, a shape is not drawn. If it cannot be loaded, the page stops with the reason, unless the reference has a `fallback`.
+- **A plane has one side.** To see a fence from behind too, add a second one that is turned by `Math.PI`.
+
+The rim of a leaf can look dark if the clear pixels of the file are black. Export it so that they keep the color next to them.
+
+`Asset.texture` loads pictures for `Draw2D` and does not fit here. A texture that you make yourself does, such as a `CanvasTexture` of three.js. It keeps your settings, and you dispose of it. Set its `wrapS` and `wrapT` to `RepeatWrapping` for `tile` and `scroll`.
 
 ## Animate a model
 
