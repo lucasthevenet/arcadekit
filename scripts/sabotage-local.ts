@@ -713,7 +713,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a sound that lost its voice takes it back from its equals", breaks: "go to the newest of equals", file: sound,
     edits: [["    this.waits = true\n", ""]] },
   { rule: "a sound that has a new rate is where the old one had taken it", breaks: "says when it came to its end", file: "internal/audio/cursor.ts",
-    edits: [["this.put(this.at(time), time)", "this.put(this.position, time)"]] },
+    edits: [["at = this.at(time)", "at = this.pieces.at(-1)!.at"]] },
+  { rule: "a clip forgets where it was before its last change", breaks: "knows where it was before the last start", file: "internal/audio/cursor.ts",
+    edits: [["it.from <= time - memory", "it.from <= time - 0 * memory"]] },
   { rule: "a new rate begins a block late now and then", breaks: "a sound is where its rates have taken it", file: web, page: true,
     edits: [["at - 0.5 / context.sampleRate", "at"]] },
   { rule: "the newest sound gives way", breaks: "go to the newest of equals", file: desk,
@@ -905,6 +907,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "packages/arcadekit/test/page-attention.test.ts",
   "packages/arcadekit/test/audio-cue.test.ts",
+  "packages/arcadekit/test/audio-cursor.test.ts",
   "packages/arcadekit/test/audio-mix.test.ts",
   "packages/arcadekit/test/audio-rollback.test.ts",
   "packages/arcadekit/test/audio-sound.test.ts",
