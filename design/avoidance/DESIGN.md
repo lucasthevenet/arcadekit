@@ -146,7 +146,7 @@ Nothing. A game that declares no unit runs as before. A game that adds units cha
 - **Nodes only.** Entities of a `World` cannot be units yet. `avoid.ts` knows nothing of nodes, so that can come later.
 - **Bodies push each other too.** Give a body a little less radius than its unit.
 - **Ask in the unit's own process.** `Node.delta` answers for the node that runs. A parent that moves a child with another time scale moves it too far.
-- **About 500 units.** They take 9 ms of a tick, and 1000 take 22 ms. A tick at 60 has 16.7 ms.
+- **About 500 units.** They take 9 ms of a tick, and 1000 take 22 to 36 ms. A tick at 60 has 16.7 ms.
 
 ## Not taken
 
@@ -214,10 +214,10 @@ Milliseconds of processor time for one tick of a whole session, with one unit fo
 
 | Units | With avoidance | The same game without |
 | --- | --- | --- |
-| 100 | 1.5 (1.4 to 2.0) | 0.2 |
-| 300 | 5.7 (5.0 to 6.1) | 0.7 |
-| 500 | 9.4 (9.0 to 9.8) | 1.0 |
-| 1000 | 22.1 (21.4 to 22.5) | 2.1 |
+| 100 | 1.6 (1.6 to 2.3) | 0.3 |
+| 300 | 5.0 (5.0 to 5.3) | 0.8 |
+| 500 | 8.9 (8.5 to 9.4) | 1.2 |
+| 1000 | 27.5 (21.7 to 36.3) | 3.0 |
 
 Not checked: a proof that every jam ends, and a game with players.
 
