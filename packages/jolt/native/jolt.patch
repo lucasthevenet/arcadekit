@@ -259,3 +259,33 @@
  			const CCDBody &				mCCDBody;
  			const Body &				mBody1;
  			Vec3						mBody1Extent;
+@@ -2104,6 +2115,10 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				}
+ 				else
+ 					ccd_body.mContactPointOn2 = manifold.mBaseOffset + cast_shape_result.mContactPointOn2;
++
++				// The contact point was moved along with body 2, and body 2 is not there. Take the arm from before that, and take it now:
++				// an earlier hit in this step may move body 2 before this one is resolved.
++				ccd_body.mR2 = Vec3(ccd_body.mContactPointOn2 - body2.GetCenterOfMassPosition()) - ccd_body.mFraction * sCalculateBodyMotion(body2, ioContext->mStepDeltaTime);
+ 			}
+ 		}
+ 	}
+@@ -2282,7 +2297,7 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
+ 					if (body2.IsRigidBody())
+ 					{
+ 						// Calculate contact point velocity for body 2
+-						Vec3 r2 = Vec3(ccd_body->mContactPointOn2 - body2.GetCenterOfMassPosition());
++						Vec3 r2 = ccd_body->mR2;
+ 						Vec3 v2 = body2.GetPointVelocityCOM(r2);
+ 
+ 						// Calculate relative contact velocity
+--- a/Jolt/Physics/PhysicsUpdateContext.h
++++ b/Jolt/Physics/PhysicsUpdateContext.h
+@@ -104,6 +104,7 @@ public:
+ 			Vec3			mDeltaPosition;											///< Desired rotation step
+ 			Vec3			mContactNormal;											///< World space normal of closest hit (only valid if mFractionPlusSlop < 1)
+ 			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
++			Vec3			mR2;													///< Arm of body 2 at the hit: from its center of mass to the contact point (only valid if mFractionPlusSlop < 1)
+ 			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
+ 			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
+ 			SubShapeID		mSubShapeID2;											///< Sub shape of body 2 that was hit (only valid if mFractionPlusSlop < 1)

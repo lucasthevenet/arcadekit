@@ -12,8 +12,11 @@ import { type Room, World } from "./world.js"
 type Link = Physics3D.Link
 type Snapshot = Physics3D.Snapshot
 
-/** Part of every checkpoint: the release of Jolt, and the layout of the bytes and the ids of this package. */
-const version = "jolt3d/5.6.0/1"
+/**
+ * Part of every checkpoint: the release of Jolt, and a number to raise when `native/` or this package changes how bodies move,
+ * the layout of the bytes or the ids. Pages with another one would go apart, so they refuse each other's checkpoints.
+ */
+const version = "jolt3d/5.6.0/2"
 /** Live worlds one solver keeps. Beyond it, the least recently used one takes on the state that is needed. */
 const capacity = 16
 

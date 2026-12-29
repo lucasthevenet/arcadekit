@@ -15,6 +15,7 @@ if [ ! -d "$source" ]; then
   mkdir "$source.part"
   tar xzf "$cache/jolt.tgz" --strip-components=1 -C "$source.part"
   # In its continuous collision, a triangle has a front only, a body whose center of mass is off its middle misses hits, what is hit depends on the age of the tree of the bodies,
+  # a body that moves itself is hit off its place, so it spins and loses energy,
   # a cone has no size, and a small hull loses its small faces. A joint goes past its limit before the limit holds, a hinge turns bodies around their centers,
   # and one that is bent past 90 degrees pushes with the impulse of another axis.
   patch -d "$source.part" -p1 < "$here/jolt.patch"
