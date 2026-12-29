@@ -45,6 +45,10 @@ const fits = "uses the time that fits what the velocity does"
 const anyNumber = "takes extreme numbers, and never ends at NaN"
 const refuses = "they refuse what is no number and what is negative"
 const nothingChanges = "gives back the same object when nothing changes"
+const looksAlong = "keeps the direction however near it is to straight up, down, ahead or back"
+const ownUp = "is level to the world when it looks along its own up"
+const nearPole = "loses no digits however near to straight up or down it looks"
+const shortestTurn = "is the angle of the shortest turn, down to the smallest"
 const neverLonger = "clampLength is never too long, not even by a last bit"
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
 const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
@@ -204,8 +208,8 @@ const rules: readonly Sabotage[] = [
     ["      owner.freed && !aside || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
     ["  if (node.freed) return Effect.void\n  const { tree } = node, { running: before", "  const { tree } = node, { running: before"]
   ] },
-  { rule: "a node that ended is still found", breaks: ends, file: "Node.ts",
-    edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
+  { rule: "a node that ended is still found", breaks: ends, file: tree,
+    edits: [["    return !node.freed || this.earlier && this.ended.has(node.id)\n", "    return !node.freed || node.freed\n"]] },
 
   // Timers
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
@@ -456,8 +460,8 @@ const rules: readonly Sabotage[] = [
     edits: [["tree.hears(node, player, action) ? beat.level(player, action) : 0", "beat.level(player, action)"]] },
   { rule: "a commit does not notice that a world has changed", breaks: "is corrected when a late frame contradicts",
     file: world,
-    edits: [["      touch(node)\n      node.cells[0] = within(tx => tx.execute",
-      "      node.cells[0] = within(tx => tx.execute"]] },
+    edits: [["      touch(node)\n      write(node, 0, within(tx => tx.execute",
+      "      write(node, 0, within(tx => tx.execute"]] },
   { rule: "a commit keeps the open world instead of the finished one", breaks: "is saved, restored and replayed with the game",
     file: world, edits: [["        return tx.finish()\n", "        tx.finish()\n        return tx.reader\n"]] },
   { rule: "a node hears nothing of what its systems send", breaks: "runs its systems once per tick", file: world,
@@ -564,8 +568,8 @@ const rules: readonly Sabotage[] = [
     edits: [["inTime(node, apart, effect)", "inTime(node, false && apart, effect)"]] },
   { rule: "what a timeline does goes by the time of whoever plays it", breaks: "tells what a timeline does the seconds", file: time,
     edits: [["if ((before === node) === apart) return run", "if (before === node || !apart) return run"]] },
-  { rule: "a page draws an animation on its way while its time stands still", breaks: "draws what stands still where it is", file: "animation/Animation.ts",
-    edits: [["tree.earlier && time.pace > 0 ? before", "tree.earlier ? before"]] },
+  { rule: "a page draws an animation on its way while its time stands still", breaks: "draws what stands still where it is", file: tree,
+    edits: [["before?.tick === tick && !(agreed", "before && tick >= 0 && !(agreed"]] },
   { rule: "a time scale above 1 goes on past a pause", breaks: "does everything that is due in a fast tick", file: playback,
     edits: [["      if (paused !== undefined && at > paused) return\n", ""]] },
   { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",
@@ -690,6 +694,31 @@ const rules: readonly Sabotage[] = [
     edits: [["const way = angleDelta(value, target)\n", "const way = target - value\n"]] },
   { rule: "a far target is too far to step to", breaks: "goes just as far as asked, and stops on the target", file: scalar,
     edits: [["const way = finite(target) - finite(value)", "const way = finite(finite(target) - finite(value))"]] },
+  // What aims, turns and reads a rotation
+  { rule: "opposite directions have a turn without digits", breaks: "takes one direction to the other by the shortest turn", file: quat,
+    edits: [["w = Vec3.lengthSquared(between) / 2", "w = 1 + Vec3.dot(a, b)"]] },
+  { rule: "half a turn goes around any axis", breaks: "turns half a circle around what is nearest to up", file: quat,
+    edits: [["side === Vec3.zero ? Vec3.unitZ : side)", "Vec3.length(side) > 9 ? side : Vec3.unitZ)"]] },
+  { rule: "a rotation does not lean until its top is up", breaks: "looks along the direction with its top up", file: quat, edits: [["if (side < 1e-6) continue", "if (side < 9) continue"]] },
+  { rule: "what looks up leans by what is left of rounding", breaks: ownUp, file: quat, edits: [["if (side < 1e-6) continue", "if (side < 0) continue"]] },
+  { rule: "what looks along its own up leans to any side", breaks: ownUp, file: quat, edits: [["tops = [Vec3.normalize(up), Vec3.unitY]", "tops = [Vec3.normalize(up)]"]] },
+  { rule: "a slow turn is a tick late", breaks: "is not a tick late in the smallest steps", file: quat, edits: [[" || follow.close(far - by, 0)", ""]] },
+  { rule: "a rotation leans the wrong way when it is upside down", breaks: looksAlong, file: quat,
+    edits: [["y < 0 ? make(0, 0, side - y, -x)", "y < 0 ? make(0, 0, side - y, x)"]] },
+  { rule: "a direction of 0 looks ahead", breaks: "has none for a direction of 0", file: quat,
+    edits: [["if (Vec3.normalize(direction) === Vec3.zero) return Option.none()", "if (Vec3.normalize(direction) === Vec3.zero) return Option.some(identity)"]] },
+  { rule: "a small angle between rotations is lost", breaks: shortestTurn, file: quat,
+    edits: [["4 * atan2(Math.min(less, more), Math.max(less, more))", "4 * atan2(Math.sqrt(Math.max(0, 4 - Math.max(less, more) ** 2)), Math.max(less, more))"]] },
+  { rule: "the angle between rotations is that of the long way", breaks: shortestTurn, file: quat,
+    edits: [["4 * atan2(Math.min(less, more), Math.max(less, more))", "4 * atan2(less, more)"]] },
+  { rule: "a rotation turns past its target", breaks: "turns just as far as asked around one axis, and stops on the target", file: quat,
+    edits: [["part = drive.part(far, by)", "part = drive.part(by, by) * by / far"], [" || follow.close(far - by, 0)", ""]] },
+  { rule: "a rotation that is there is a new object", breaks: "gives back the same object when it is there, or takes no step", file: quat,
+    edits: [["return space.same(next, value) ? value : next", "return next"]] },
+  { rule: "yaw and roll share what is left of rounding straight up", breaks: "gives the whole turn to yaw", file: quat,
+    edits: [["const [yaw, roll] = offUp < pole ? [2 * halfDifference, 0] : offDown < pole ? [2 * halfSum, 0] : ", "const [yaw, roll] = pole < 0 ? [0, 0] : "]] },
+  { rule: "near to straight up there is no roll", breaks: nearPole, file: quat, edits: [["pole = 1e-12", "pole = 1e-6"]] },
+  { rule: "an angle is more than half a turn", breaks: "is in range, frozen and without a negative zero", file: quat, edits: [["yaw: Scalar.angleDelta(0, yaw)", "yaw"]] },
   // What slides over the floor
   { rule: "a flat floor is a slope to slip down", breaks: "goes as far as it is told in the plane", file: character, edits: [["const lean = 1e-5", "const lean = 0"]] },
   { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far in space", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
@@ -706,7 +735,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/quat.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

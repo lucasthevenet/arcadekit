@@ -31,6 +31,51 @@ test("vector operations accept structural data and support both Effect calling s
   assert.throws(() => Vec2.scale(Vec2.one, NaN), RangeError)
 })
 
+test("projections, slides and bounces agree with Three.js for a normal of any length", () => {
+  for (let i = 0; i < 256; i++) {
+    const v = new Three.Vector3(i / 7, 40 - i, 3), n = new Three.Vector3(1, i / 9 - 5, i / 50)
+    close(Vec3.toTuple(Vec3.project(v, n)), v.clone().projectOnVector(n).toArray())
+    close(Vec3.toTuple(Vec3.projectOnPlane(v, n)), v.clone().projectOnPlane(n).toArray())
+    close(Vec3.toTuple(Vec3.reflect(v, n)), v.clone().reflect(n.clone().normalize()).toArray())
+    close([Vec3.angleBetween(v, n)], [v.angleTo(n)])
+    const flat = { ...v, z: 0 }, side = { ...n, z: 0 }
+    for (const name of ["project", "projectOnPlane", "reflect"] as const) {
+      close([...Vec2.toTuple(Vec2[name](v, n)), 0], Vec3.toTuple(Vec3[name](flat, side)))
+    }
+    close([Vec2.angleBetween(v, n)], [Vec3.angleBetween(flat, side)])
+  }
+  assert.deepEqual(pipe(Vec2.make(3, -4), Vec2.reflect(Vec2.unitY)), { x: 3, y: 4 })
+  // Two lengths that Rapier gave, the other side of the surface, and both ends of the finite number range.
+  for (const length of [1 + 1.35e-7, 0.0909, -1, Number.MIN_VALUE, Number.MAX_VALUE]) {
+    const normal = Vec3.make(0, length, 0)
+    assert.deepEqual(Vec3.reflect(Vec3.make(3, -4, 5), normal), { x: 3, y: 4, z: 5 })
+    assert.deepEqual(Vec3.projectOnPlane(Vec3.make(3, -4, 5), normal), { x: 3, y: 0, z: 5 })
+  }
+  assert.deepEqual(Vec2.reflect(Vec2.make(0, -Number.MAX_VALUE), Vec2.unitY), { x: 0, y: Number.MAX_VALUE })
+  assert.throws(() => Vec2.reflect(Vec2.one, { x: NaN, y: 0 }), RangeError)
+  assert.throws(() => Vec3.angleBetween(Vec3.zero, { x: Infinity, y: 0, z: 0 }), RangeError)
+})
+
+test("a zero normal leaves a velocity as it is and is not a floor", () => {
+  const v = Vec2.make(3, -4), w = Vec3.make(3, -4, 5)
+  assert.deepEqual([Vec2.project(v, Vec2.zero), Vec3.project(w, Vec3.zero)], [Vec2.zero, Vec3.zero])
+  assert.deepEqual([Vec2.projectOnPlane(v, Vec2.zero), Vec3.projectOnPlane(w, Vec3.zero)], [v, w])
+  assert.deepEqual([Vec2.reflect(v, Vec2.zero), Vec3.reflect(w, Vec3.zero)], [v, w])
+  assert.equal(Vec2.angleBetween(Vec2.zero, Vec2.unitY), Math.PI / 2)
+  assert.equal(Vec3.angleBetween(Vec3.unitY, Vec3.zero), Math.PI / 2)
+})
+
+test("the angle between a normal and up is the slope, whichever way is up", () => {
+  for (const up of [Vec2.unitY, Vec2.make(0, -1)]) for (const slope of [0, 30, 90, 135, 180]) for (const side of [-1, 1]) {
+    close([Scalar.degrees(Vec2.angleBetween(Vec2.rotate(up, Scalar.radians(side * slope)), up))], [slope])
+  }
+  assert.equal(Vec3.angleBetween(Vec3.unitY, Vec3.unitY), 0)
+  assert.equal(Vec3.angleBetween(Vec3.unitX, Vec3.unitY), Math.PI / 2)
+  assert.equal(Vec3.angleBetween(Vec3.make(0, -1, 0), Vec3.unitY), Math.PI)
+  // An arc cosine finds 0 here.
+  close([Vec3.angleBetween(Vec3.make(1e-9, 1, 0), Vec3.unitY) * 1e9], [1])
+})
+
 test("normalization retains direction at both ends of the finite number range", () => {
   for (const n of [Number.MIN_VALUE, Number.MAX_VALUE]) {
     close(Vec2.toTuple(Vec2.normalize(Vec2.make(n, n))), [Math.SQRT1_2, Math.SQRT1_2])
@@ -67,12 +112,12 @@ test("quaternions compose in matrix order, interpolate the short arc and reject 
 
 test("column-major transform composition, points, rotations and inverses agree with Three.js", () => {
   for (let i = 0; i < 256; i++) {
-    const angles = Vec3.make(i / 17, i / 111, -i / 23)
+    const angles = { pitch: i / 17, yaw: i / 111, roll: -i / 23 }
     const q = Quat.fromEuler(angles)
     const position = Vec3.make(10 - i, i * 0.5, 9)
     const scale = Vec3.make(i % 2 ? 2 : -2, 0.3 + i / 10, 1)
     const matrix = Mat4.compose(position, q, scale)
-    const rotation = new Three.Quaternion().setFromEuler(new Three.Euler(...Vec3.toTuple(angles)))
+    const rotation = new Three.Quaternion().setFromEuler(new Three.Euler(angles.pitch, angles.yaw, angles.roll, "YXZ"))
     const other = new Three.Matrix4().compose(
       new Three.Vector3(...Vec3.toTuple(position)), rotation, new Three.Vector3(...Vec3.toTuple(scale))
     )
@@ -108,7 +153,7 @@ test("closed bounds account for shear, reflection and degenerate boxes", () => {
   assert.ok(Bounds2.contains(area, Vec2.make(2, 3)))
   assert.throws(() => Bounds2.make(Vec2.one, Vec2.zero), RangeError)
   const box = Bounds3.make(Vec3.make(-2, 1, 1), Vec3.make(1, 5, 2))
-  const matrix = Mat4.multiply(Mat4.scaling(Vec3.make(-3, 2, 0.5)), Mat4.rotation(Quat.fromEuler(Vec3.one)))
+  const matrix = Mat4.multiply(Mat4.scaling(Vec3.make(-3, 2, 0.5)), Mat4.rotation(Quat.fromEuler({ yaw: 1, pitch: 1, roll: 1 })))
   const transformed = Bounds3.transform(box, matrix)
   const expected = new Three.Box3(
     new Three.Vector3(-2, 1, 1), new Three.Vector3(1, 5, 2)

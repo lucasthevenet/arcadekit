@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Message from "../../Message.js"
 import { type Signal, signalOf } from "../../internal/node/cell.js"
 import {
-  adopt, Channel, type Kind, Making, mark, pathOf, reach, recall, rest, touch, type Current
+  adopt, Channel, type Kind, Making, mark, pathOf, reach, recall, rest, touch, type Current, valueOf, write
 } from "../../internal/node/tree.js"
 import { worldKey } from "../../internal/node/look.js"
 import { deltaOf, paced } from "../../internal/node/time.js"
@@ -92,21 +92,21 @@ export function hold<V, W>(
         send: tell
       }
       touch(node)
-      node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
+      write(node, 0, within(tx => tx.execute(frame), world.begin(node.cells[0])))
     })))
 
     return {
       view: Effect.sync(() => {
         reach(node)
         recall(node, 0)
-        return now ? now.reader : node.cells[0] as V
+        return now ? now.reader : valueOf(node, 0) as V
       }),
       change: change => Effect.sync(() => {
         touch(node)
+        if (now) edit(now, change)
+        else write(node, 0, within(tx => edit(tx, change), world.begin(node.cells[0])))
         // A change is only a part of the world, so what was guessed about the rest of it still is.
         if (tree.guess) mark(node, 0)
-        if (now) edit(now, change)
-        else node.cells[0] = within(tx => edit(tx, change), world.begin(node.cells[0]))
       }),
       heard(message) {
         if (!world.sends(message)) throw new TypeError(`No system of ${pathOf(node)} sends ${message.tag}`)
