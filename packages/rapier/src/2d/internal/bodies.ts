@@ -4,15 +4,35 @@ import { Vec2 } from "arcadekit/math"
 import { type Body, Groups, type Joint, type Physics2D, type Shape } from "arcadekit/physics/2d"
 import { pace as setPace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
+import { convex, massOf, triangles } from "./outline.js"
 
 export type Binding = Link<Body.Definition>
 
-export function geometry(shape: Shape.Shape): R.Shape {
+/**
+ * The edges inside a cut polygon are hidden, so that nothing catches on them. Not in a body that moves by itself: Rapier
+ * then takes the floor for one of those edges, and throws the body into the air.
+ */
+export function geometry(shape: Shape.Shape, moves = false): R.Shape {
   switch (shape.kind) {
     case "circle": return new R.Ball(shape.radius)
     case "box": return new R.Cuboid(shape.width / 2, shape.height / 2)
     case "capsule": return new R.Capsule(shape.length / 2, shape.radius)
+    case "polygon": {
+      if (convex(shape.points)) return new R.ConvexPolygon(Float32Array.from(shape.points.flatMap(p => [p.x, p.y])), false)
+      const parts = triangles(shape.points).map(([a, b, c]) => new R.Triangle(a, b, c))
+      return new R.Compound(parts, parts.map(() => Vec2.zero), parts.map(() => 0), moves ? undefined : R.CompoundFlags.FIX_INTERNAL_EDGES)
+    }
   }
+}
+
+/** See `Native.mixed`. */
+export const mixed = ({ config: { shape } }: Binding) => shape.kind === "polygon" && !convex(shape.points)
+
+function colliderOf({ kind, shape, density = 1 }: Body.Definition) {
+  if (kind !== "dynamic" || shape.kind !== "polygon" || convex(shape.points)) return new R.ColliderDesc(geometry(shape)).setDensity(density)
+  // Rapier 0.21 takes the inertia of a triangle about its corner, and then a cut body is slow to turn.
+  const { area, centre, inertia } = massOf(shape.points)
+  return new R.ColliderDesc(geometry(shape, true)).setMassProperties(area * density, centre, inertia * density)
 }
 
 function create(world: R.World, { entity, body: config, pose, velocity }: Physics2D.Row): Binding {
@@ -25,8 +45,7 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   if (config.kind !== "fixed") desc.setLinvel(velocity.x, velocity.y).setAngvel(velocity.angular)
   if (config.lockRotation) desc.lockRotations()
   const rb = world.createRigidBody(desc)
-  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape))
-    .setDensity(config.density ?? 1).setSensor(config.sensor ?? false)
+  const collider = world.createCollider(colliderOf(config).setSensor(config.sensor ?? false)
     .setRestitution(config.restitution ?? 0).setFriction(config.friction ?? 0.5)
     .setCollisionGroups(config.groups ?? Groups.all)
     .setActiveCollisionTypes(R.ActiveCollisionTypes.ALL)

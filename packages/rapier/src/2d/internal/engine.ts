@@ -1,7 +1,7 @@
 import R from "@dimforge/rapier2d-compat"
 import type { Physics2D } from "arcadekit/physics/2d"
 import { initialize, open } from "../../internal/runtime.js"
-import { publish, synchronize } from "./bodies.js"
+import { mixed, publish, synchronize } from "./bodies.js"
 import { queries } from "./queries.js"
 
 const ready = initialize(R)
@@ -14,6 +14,6 @@ export async function start(): Promise<{ readonly solver: Physics2D.Solver; read
     load: bytes => R.World.restoreSnapshot(bytes),
     queue: () => new R.EventQueue(true),
     step: (world, queue) => world.step(queue),
-    synchronize, mixed: () => false, publish, queries
+    synchronize, mixed, publish, queries
   })
 }

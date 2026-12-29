@@ -16,6 +16,9 @@ const time = "internal/node/time.ts"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
 const character = "./packages/rapier/src/internal/character.ts"
 const solver = "./packages/rapier/src/internal/runtime.ts"
+const outline = "physics/internal/outline.ts"
+const cut = "./packages/rapier/src/2d/internal/outline.ts"
+const solids = "./packages/rapier/src/2d/internal/bodies.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -757,6 +760,26 @@ const rules: readonly Sabotage[] = [
     edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] },
   { rule: "a world of compounds stays live between ticks", breaks: "a match of compounds that rolls back", file: solver,
     edits: [["if (links.some(native.mixed)) world.free()\n          else keep", "keep"]] },
+  // Polygons
+  { rule: "an outline may cross itself", breaks: "refuses an outline that crosses itself", file: outline,
+    edits: [["if (meet(a, b, p[j]!, p[(j + 1) % n]!))", "if (n > 9 && meet(a, b, p[j]!, p[(j + 1) % n]!))"]] },
+  { rule: "an outline may touch itself", breaks: "refuses an outline that touches itself with a point", file: outline,
+    edits: [["Math.sign(turn(a, b, c)) !== Math.sign(turn(a, b, d))", "turn(a, b, c) * turn(a, b, d) < 0"]] },
+  { rule: "the last side of an outline is not looked at", breaks: "refuses an outline that crosses itself on the last side", file: outline, edits: [["j < n - (i ? 0 : 1)", "j < n - 1"]] },
+  { rule: "an outline is checked in 64 bits", breaks: "refuses an outline that has a point twice in 32 bits", file: outline, edits: [["x: Math.fround(x), y: Math.fround(y)", "x, y"]] },
+  { rule: "an outline may go back on itself", breaks: "refuses an outline that goes back on itself", file: outline, edits: [["(c.y - b.y) < 0", "(c.y - b.y) < -1e9"]] },
+  { rule: "a polygon becomes its hull", breaks: "is empty in its notch", file: cut, edits: [["|| way && Math.sign(t) !== way) return false", "|| way && Math.sign(t) !== way && way > 9) return false"]] },
+  { rule: "a convex polygon loses its slight corners", breaks: "weighs its area", file: cut, edits: [["const slight = 0.0012", "const slight = 0"]] },
+  { rule: "a polygon is cut in one winding only", breaks: "weighs its area", file: cut, edits: [["if (area < 0) ring.reverse()", "if (area < -1e9) ring.reverse()"]] },
+  { rule: "a triangle covers a corner of the outline", breaks: "weighs its area", file: cut, edits: [["t > 0 && !ring.some(k => k !== before", "t > 0 && !ring.some(k => k < 0 && k !== before"]] },
+  { rule: "a body catches on the edges in a polygon", breaks: "has no seams for a body that slides over it", file: solids, edits: [["R.CompoundFlags.FIX_INTERNAL_EDGES", "0 as never"]] },
+  { rule: "a body that moves hides the edges in it", breaks: "slides on a floor without a jump", file: solids, edits: [["geometry(shape, true)", "geometry(shape, false)"]] },
+  { rule: "a cut polygon turns as Rapier says", breaks: "turns around the middle of its mass", file: solids, edits: [[".setMassProperties(area * density, centre, inertia * density)", ".setDensity(density + 0 * (area + centre.x + inertia))"]] },
+  { rule: "a small convex polygon loses its short sides", breaks: "weighs its area", file: cut, edits: [["const short = 1e-6", "const short = 0"]] },
+  { rule: "a world with a cut ground stays live between ticks", breaks: "with boxes on hills", file: solids,
+    edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind === \"dynamic\" &&"]] },
+  { rule: "a world with cut bodies stays live between ticks", breaks: "with stars on a box", file: solids,
+    edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind !== \"dynamic\" &&"]] },
   // What a unit has room for on its path
   { rule: "a unit may clip a wall a little", breaks: passes, file: body, edits: [["square(radius * slack), margin", "square(radius * 0.95), margin"]] },
   { rule: "a unit that touches a wall is stopped by the last bit", breaks: slides, file: body, edits: [["square(radius * slack), margin", "square(radius * (2 - slack)), margin"]] },
@@ -785,6 +808,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

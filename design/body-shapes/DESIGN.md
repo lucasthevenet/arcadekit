@@ -1,6 +1,6 @@
 # Body shapes: polygons, hulls and meshes
 
-Status: **step 1 is built.** The rest is a design. A prototype of steps 1 to 5 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
+Status: **steps 1 to 3 are built**, with their words and guards. The rest is a design. A prototype of steps 1 to 5 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
 
 A number in this document was measured on the prototype or on Rapier 0.21, unless it says "estimate".
 
@@ -132,7 +132,7 @@ The checks are in the schemas. They run in the constructor, in `Body.*`, and whe
 | --- | --- |
 | An outline that crosses itself | `The outline of the polygon crosses or touches itself, from point 0 to 1 and from point 2 to 3` |
 | An outline that is closed by hand | `Points 3 and 0 of the polygon are the same. Leave one out` |
-| Fewer than 3 or more than 1,024 points in a polygon | `A polygon has at most 1,024 points, and this one has 1,500. Cut it into several bodies` |
+| Fewer than 3 or more than 1,024 points in a polygon | `A polygon has at most 1,024 points, and this one has 1500. Cut it into several bodies` |
 | Fewer than 4 or more than 256 points in a hull | `A hull has at most 256 points, and this one has 300. Take them from a simpler model` |
 | A hull thinner than 1/25 of its length | `A hull is at least 1/25 as thick as it is long, and this one is thinner. For a plate or a beam use Shape.box` |
 | An index without a vertex | `Triangle 0 of the mesh names vertex 3, and there are 3` |
@@ -184,13 +184,16 @@ Any large game meets this limit, with or without a mesh, so it should be an item
 
 | Shape | In Rapier | Why |
 | --- | --- | --- |
-| Convex polygon, each corner turns 2° or more | `ConvexPolygon` | Half the time of triangles in a pile |
-| Any other polygon | `Compound` of `Triangle`, with `FIX_INTERNAL_EDGES` | Exact, and without seams |
+| Convex polygon, each corner turns 2° or more, each side 1 mm or more | `ConvexPolygon` | Half the time of triangles in a pile |
+| Any other polygon, fixed or kinematic | `Compound` of `Triangle`, with `FIX_INTERNAL_EDGES` | Exact, and without seams |
+| Any other polygon, dynamic | The same without the flag, and with its own mass | See below |
 | Hull | `ConvexPolyhedron` | |
 | Mesh | `TriMesh` with `FIX_INTERNAL_EDGES_TWO_SIDED` | Without seams, and solid from below |
 | Compound, also of hulls | As today, without a flag | The flag makes round bodies sink. See below |
 
 - **The rule of 2°.** Rapier drops a corner that turns by less than about 1.5°. It throws for a regular shape of 240 corners. Triangles are exact, so those outlines are cut.
+- **A dynamic polygon that was cut gets no flag.** With it, Rapier throws the body up to 0.8 m into the air when it slides on a plain floor. Without it, the thin tips of stars in a pile sink into each other by 0.05 m and not 0.014 (median of 60 piles). A review of step 3 found this, after the prototype had missed it.
+- **Its mass comes from the outline.** Rapier 0.21 takes the inertia of a `Triangle` about a corner. An L then has 5.83 and not 1.83.
 - **The cut** is ear clipping in about 25 lines. It uses only `+ - *` and compares, so every engine cuts alike. In 30,000 random outlines none threw, and the mass was the area to within 8e-7.
 - **Seams.** A body that slides over an inner edge can catch on it. The flags prevent that for cut polygons and meshes:
 
@@ -209,7 +212,7 @@ Any large game meets this limit, with or without a mesh, so it should be an item
 | Deepest | 0.08 m | 0.42 m |
 | Longest time deeper than 5 cm | 2 ticks | 14 ticks |
 
-Dumbbells that rolled down stairs came to rest up to 0.19 m deep with the flag, and 0.002 m without it. In the same test, a mesh and a cut polygon with their flags are as good as one solid box. So the ground of a game is one large box or a mesh, and the guide says so.
+Dumbbells that rolled down stairs came to rest up to 0.19 m deep with the flag, and 0.002 m without it. In the same test, a mesh and a cut polygon with their flags are as good as one solid box, as the ground. So the ground of a game is one large box or a mesh, and the guide says so.
 
 ## The `Solver` contract and old checkpoints
 
@@ -234,8 +237,8 @@ Two readers are not in this item:
 | | Where | Done when |
 | --- | --- | --- |
 | 1. The bug. **Built** | `rapier/src/internal/runtime.ts`, both `internal/engine.ts`, the docs of `Solver` | A match of dumbbells that rolls back has the checkpoints of one that never did |
-| 2. Polygon as data | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
-| 3. Polygon in Rapier | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
+| 2. Polygon as data. **Built** | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
+| 3. Polygon in Rapier. **Built** | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
 | 4. Hull | `physics/3d/Shape.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound |
 | 5. Mesh | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
 | 6. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |

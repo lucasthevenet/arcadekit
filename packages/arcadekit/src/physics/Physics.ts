@@ -126,6 +126,8 @@ export interface Solver<Settings, B, Rows, V, P, S> {
    *
    * The bytes of a step depend only on `previous`, the rows and `dt`, and never on whether the world was live or
    * restored. The pages of a match compare them.
+   *
+   * Throw a `TypeError` for a shape that the solver does not have.
    */
   readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number) => Snapshot<B>
   /** Check that the bytes and the links fit together, and answer queries about them. Throws when they do not. */
