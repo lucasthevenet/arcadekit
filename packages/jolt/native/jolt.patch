@@ -1,0 +1,82 @@
+--- a/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
++++ b/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
+@@ -60,7 +60,12 @@ public:
+ 	virtual AABox			GetLocalBounds() const override;
+ 
+ 	// See Shape::GetInnerRadius
+-	virtual float			GetInnerRadius() const override											{ return min(mTopRadius, mBottomRadius); }
++	virtual float			GetInnerRadius() const override
++	{
++		// The distance from the center of mass to the caps and to the side, as the smallest radius of a cone is zero
++		float slope = (mBottomRadius - mTopRadius) / (mTop - mBottom);
++		return min(min(mTop, -mBottom), (mTopRadius + mTop * slope) / sqrt(1.0f + Square(slope)));
++	}
+ 
+ 	// See Shape::GetMassProperties
+ 	virtual MassProperties	GetMassProperties() const override;
+--- a/Jolt/Physics/PhysicsSystem.cpp
++++ b/Jolt/Physics/PhysicsSystem.cpp
+@@ -1792,7 +1792,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 	// Settings
+ 	ShapeCastSettings settings;
+ 	settings.mUseShrunkenShapeAndConvexRadius = true;
+-	settings.mBackFaceModeTriangles = EBackFaceMode::IgnoreBackFaces;
++	settings.mBackFaceModeTriangles = EBackFaceMode::CollideWithBackFaces;
+ 	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
+ 	settings.mReturnDeepestPoint = true;
+ 	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
+@@ -1854,7 +1854,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
+ 					{
+ 						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
+-						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop)
++						// The order of the bodies here depends on the history of the broad phase, so the lower ID wins a tie
++						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop
++							|| (fraction_plus_slop == mCCDBody.mFractionPlusSlop && !mCCDBody.mBodyID2.IsInvalid() && inResult.mBodyID2 < mCCDBody.mBodyID2))
+ 						{
+ 							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
+ 
+@@ -1982,6 +1984,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				if (mBody1.GetID() == inResult.mBodyID)
+ 					return;
+ 
++				// The boxes in the broad phase only grow until a tree is rebuilt, so test the real one
++				AABox current = mBodyManager.GetBody(inResult.mBodyID).GetWorldSpaceBounds();
++				current.mMin -= mBody1Extent;
++				current.mMax += mBody1Extent;
++				if (RayAABox(mShapeCast.mShapeWorldBounds.GetCenter(), RayInvDirection(mShapeCast.mDirection), current.mMin, current.mMax) > 1.0f)
++					return;
++
+ 				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
+ 				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
+ 				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
+@@ -2008,11 +2017,11 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				bounds.mMin -= mBody1Extent;
+ 				bounds.mMax += mBody1Extent;
+ 				float hit_fraction = RayAABox(Vec3(mShapeCast.mCenterOfMassStart.GetTranslation()), RayInvDirection(direction), bounds.mMin, bounds.mMax);
+-				if (hit_fraction > GetPositiveEarlyOutFraction()) // If early out fraction <= 0, we have the possibility of finding a deeper hit so we need to clamp the early out fraction
++				if (hit_fraction > max(FLT_MIN, mClosest)) // If early out fraction <= 0, we have the possibility of finding a deeper hit so we need to clamp the early out fraction
+ 					return;
+ 
+ 				// Reset collector (this is a new body pair)
+-				mCollector.ResetEarlyOutFraction(GetEarlyOutFraction());
++				mCollector.ResetEarlyOutFraction(mClosest);
+ 				mCollector.mValidateBodyPair = true;
+ 				mCollector.mRejectAll = false;
+ 
+@@ -2026,11 +2035,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
+ 				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
+ 
+-				// Update early out fraction based on narrow phase collector
++				// Update early out fraction based on narrow phase collector. The broad phase doesn't know how the other bodies move,
++				// so it can't use it: a body that comes closer would be found or not depending on the order.
+ 				if (!mCollector.mRejectAll)
+-					UpdateEarlyOutFraction(mCollector.GetEarlyOutFraction());
++					mClosest = mCollector.GetEarlyOutFraction();
+ 			}
+ 
++			float						mClosest = CollisionCollectorTraitsCastShape::InitialEarlyOutFraction;
+ 			const CCDBody &				mCCDBody;
+ 			const Body &				mBody1;
+ 			Vec3						mBody1Extent;
