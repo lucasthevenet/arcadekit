@@ -28,6 +28,7 @@ import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
+import type { Cursors } from "../page/cursors.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
@@ -630,6 +631,8 @@ export interface Page {
   readonly holding: Holding
   /** Where they point. */
   readonly pointing: Pointing
+  /** The cursors of its menus. */
+  readonly cursors: Cursors
   /** Whether they are there. */
   readonly attention: Attention
   /** Open a session that lives as long as the node. */

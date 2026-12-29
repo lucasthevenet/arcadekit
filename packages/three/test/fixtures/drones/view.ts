@@ -74,7 +74,7 @@ export class SwarmView extends Node.Service<SwarmView>()("SwarmView", {
   make: Effect.fnUntraced(function*(_: Node.Observed<typeof Swarm>) {
     const { tile, ground } = yield* Art
     yield* Draw3D.AmbientLight.add("Sky", { color: 0xbfd7ea, intensity: 1.2 })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [4, 9, 3], intensity: 2.5, castShadow: true })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [4, 9, 3], intensity: 2.5, shadow: { reach: 12 } })
     // Hundreds of equal tiles are one thing to draw, and not a node each.
     yield* Three.paint(h => h.instances("tiles", tile, ground, side * side, (matrix, i) =>
       matrix.makeTranslation(i % side - side / 2, -0.05, Math.floor(i / side) - side / 2), { receiveShadow: true }))
@@ -109,4 +109,4 @@ export class Page extends Node.Service<Page>()("Page", {
   })
 }) {}
 export const PageView = Browser.surface(Page, { size: [640, 360] })
-export const layer = Layer.merge(Art.layer, Three.configure({ background: 0x9ad1d4, shadows: true, antialias: true }).layer)
+export const layer = Layer.merge(Art.layer, Three.configure({ background: 0x9ad1d4, antialias: true }).layer)

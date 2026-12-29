@@ -118,7 +118,7 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 `arcadekit/ui` has [controls](https://arcadekit.dev/guides/controls/): labels, bars, buttons, sliders and the containers that lay them out, drawn with any 2D renderer and used with a pointer, a gamepad or a screen reader.
 
-`arcadekit/accessibility` includes DOM preferences, focus navigation, translated messages, timed captions and optional haptics.
+`arcadekit/accessibility` includes DOM preferences, translated messages, timed captions and optional haptics.
 
 A plugin is a module that exports a node. What it needs of the game around it is a `Node.Contract`, so a missing one is a type error.
 

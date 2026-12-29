@@ -74,7 +74,7 @@ export class PlaygroundPage extends Node.Service<PlaygroundPage>()("PlaygroundPa
     const match = yield* Session.add("Match", PlaygroundGame)
     yield* Three.paint(h => [
       h.ambientLight("sky", { intensity: 1.4 }),
-      h.directionalLight("sun", { position: [12, 24, 14], intensity: 2.4, castShadow: true, shadowSize: 2048 })
+      h.directionalLight("sun", { from: [12, 24, 14], intensity: 2.4, shadow: { reach: 30 } })
     ])
     yield* Node.follow(Thing, ThingView, { in: match })
     yield* Node.follow(Hero, HeroView, { in: match })
@@ -83,16 +83,7 @@ export class PlaygroundPage extends Node.Service<PlaygroundPage>()("PlaygroundPa
 }) {}
 
 const view = Browser.surface(PlaygroundPage, { size: "fill" })
-const renderer = Three.configure({
-  background: 0xa9d3ea, antialias: true, shadows: true,
-  beforeRender(stage) {
-    const { shadow } = stage.getObjectByName("sun") as T.DirectionalLight
-    if (shadow.normalBias) return
-    shadow.normalBias = 0.05
-    Object.assign(shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 90 })
-    shadow.camera.updateProjectionMatrix()
-  }
-}).layer
+const renderer = Three.configure({ background: 0xa9d3ea, antialias: true }).layer
 
 /** What fell through the ground, which is nowhere below -2 m, and not over the edge of the world. */
 const Count = Browser.node(Playground, (h, { things }) => Effect.gen(function*() {

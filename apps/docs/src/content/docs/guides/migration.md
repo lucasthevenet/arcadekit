@@ -662,6 +662,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Input.layerBindings({ key })` | `Input.layerStore({ key })`. It reads what a player has saved |
 | `actions` of `Input.sampler` and `TestDevices.seats` | `controls: [PadKeys]` |
 | `UI.Keys` in `input` | `UI.DefaultKeys` in `Input.layer` |
+| `Focus.group(root, { columns })` of `arcadekit/accessibility`, with `move` and `gamepad` | [`UI.cursor(rows)`](/guides/ui/#build-a-menu) in a node of the page, and `h.item` in its view |
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |

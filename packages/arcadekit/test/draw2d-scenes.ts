@@ -19,6 +19,55 @@ export function tiles() {
   return canvas
 }
 
+/** A slime, half clear below, between two others that fill their cells. A shader that looks beyond its cell finds them. */
+export function slimes() {
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d")!
+  canvas.width = 48
+  canvas.height = 16
+  ctx.fillStyle = "#ff0000"
+  ctx.fillRect(0, 0, 16, 16)
+  ctx.fillStyle = "#0000ff"
+  ctx.fillRect(32, 0, 16, 16)
+  ctx.fillStyle = "#20c040"
+  ctx.fillRect(18, 2, 12, 6)
+  ctx.fillStyle = "rgba(32, 192, 64, 0.5)"
+  ctx.fillRect(18, 8, 12, 6)
+  return canvas
+}
+/**
+ * The shaders that the docs show. They are defined by who draws with them, because a page with one has a WebGL context
+ * more. The same text is one shader, however often it is defined.
+ */
+export const shaders = () => ({
+  White: Draw2D.shader({
+    name: "White", uniforms: { amount: "float" },
+    fragment: `vec4 shade(vec2 at) {
+      vec4 c = picture(at);
+      return vec4(mix(c.rgb, vec3(c.a), amount), c.a);
+    }`
+  }),
+  Outline: Draw2D.shader({
+    name: "Outline", uniforms: { color: "vec3" }, reach: 1,
+    fragment: `vec4 shade(vec2 at) {
+      float near = max(
+        max(picture(at + vec2(1, 0)).a, picture(at - vec2(1, 0)).a),
+        max(picture(at + vec2(0, 1)).a, picture(at - vec2(0, 1)).a));
+      vec4 c = picture(at);
+      return c + vec4(color, 1) * near * (1. - c.a);
+    }`
+  }),
+  Dissolve: Draw2D.shader({
+    name: "Dissolve", uniforms: { gone: "float", ember: "vec3" },
+    fragment: `float noise(vec2 cell) { return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453); }
+    vec4 shade(vec2 at) {
+      // From 0 to 1, for each block of 2 by 2 pixels.
+      float left = noise(floor(at / 2.)) - gone * 1.1;
+      vec4 c = picture(at);
+      return left < 0. ? vec4(0) : left < .1 && gone > 0. ? vec4(ember * c.a, c.a) : c;
+    }`
+  })
+})
+
 /** One white pixel with nothing around it, which shows dark edges when it is not mixed well. */
 function spot() {
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d")!
@@ -226,6 +275,31 @@ export const scenes = {
     }
     yield* Draw2D.AnimatedSprite.add("Hidden", { image, pose: Lamp.pose(fading), x: 0, y: 0, width: 200, height: 160, visible: false })
     yield* Draw2D.AnimatedSprite.add("Loading", { image: undefined, pose: Lamp.pose(fading), x: 0, y: 0, width: 200, height: 160 })
+  }),
+  "pictures that a shader makes": Effect.gen(function*() {
+    const { White, Outline, Dissolve } = shaders(), image = slimes(), at = { image, region: [16, 0, 16, 16], width: 48, height: 48 } as const
+    yield* Draw2D.Rect.add("Wall", { x: 0, y: 50, width: 200, height: 110, fill: "#406080" })
+    yield* Draw2D.Sprite.add("Flash", { ...at, x: 0, y: 0, shader: White({ amount: 1 }) })
+    yield* Draw2D.Sprite.add("Half", { ...at, x: 50, y: 0, shader: White({ amount: 0.5 }) })
+    yield* Draw2D.Sprite.add("Outline", { ...at, x: 100, y: 0, shader: Outline({ color: [1, 1, 0] }) })
+    yield* Draw2D.Sprite.add("Dissolve", { ...at, x: 150, y: 0, shader: Dissolve({ gone: 0.4, ember: [1, 0.5, 0.1] }) })
+    yield* Draw2D.Sprite.add("Faint", { ...at, x: 0, y: 54, opacity: 0.5, shader: Outline({ color: [1, 1, 1] }) })
+    yield* Draw2D.Image.add("Whole", { image, x: 54, y: 58, width: 96, height: 32, shader: Outline({ color: [1, 1, 1] }) })
+    yield* Draw2D.Sprite.add("Plain", { ...at, x: 150, y: 54 })
+    class Turned extends Node.Service<Turned>()("Turned", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node2D.place({ x: 30, y: 130, angle: 0.4 })
+        yield* Draw2D.item({ scale: { x: -1, y: 1 } })
+        yield* Draw2D.Sprite.add("Sprite", { ...at, x: -20, y: -20, width: 40, height: 40, shader: Dissolve({ gone: 0.3, ember: [1, 1, 1] }) })
+      })
+    }) {}
+    yield* Turned.add("Turned")
+    const Slime = Animation.sprites({
+      sheet: Animation.sheet({ width: 16, height: 16, columns: 3, rows: 1 }), initial: "Sit",
+      clips: { Sit: { frames: [1] }, Jump: { frames: [2], blend: 4 } }
+    })
+    const pose = Slime.pose(Slime.step(Slime.step(Slime.play(Slime.initial, "Jump")).state).state)
+    yield* Draw2D.AnimatedSprite.add("Fading", { image, pose, x: 70, y: 106, width: 48, height: 48, shader: Outline({ color: [1, 1, 0] }) })
   }),
   "a turned node under a camera, and a layer that the camera leaves alone": Effect.gen(function*() {
     class Ship extends Node.Service<Ship>()("Ship", {

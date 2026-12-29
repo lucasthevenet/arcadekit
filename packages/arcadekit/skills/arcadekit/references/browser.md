@@ -115,6 +115,7 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
 | `Draw2D.item({ scale, pivot })` | Draw this node with all below it larger, squashed as `{ x: 1.3, y: 0.7 }` or mirrored as `{ x: -1, y: 1 }`, about `pivot`. The game and its bodies never have a scale. Bind a flip without `Node.between`. A control takes `scale` as a prop. |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
+| `Draw2D.Sprite.add("Body", { ..., shader })` | A white flash, an outline or a dissolve. Define `const White = Draw2D.shader({ name: "White", uniforms: { amount: "float" }, fragment })` outside of the nodes, and bind `shader` to `White({ amount })`, or to `undefined` while there is nothing to see. `fragment` is GLSL with `vec4 shade(vec2 at)`, which has `picture(at)`, `size` and the uniforms. Colors are multiplied by their alpha, so white is `vec3(c.a)`. An outline needs `reach`. It works with every renderer. Read [Write a shader for a sprite](https://arcadekit.dev/guides/sprites/#write-a-shader-for-a-sprite). |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
 | `Browser.screen` | The `size` of the surface now, and the `cost` and `gpuCost` of an earlier draw in milliseconds. Feed `quality.sample(Math.max(cost, gpuCost ?? 0))` to `Quality.adaptive` in `Node.frame`. |
 | `Browser.visible`, `Browser.focused` | Whether the player sees the page, and whether it has the focus. Only for a node of the page. To pause, use [`Browser.away`](./page.md). |
@@ -167,9 +168,12 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
 | A list | `UI.Scroll.add("List", { label }, UI.Column.add("Rows", {}, Node.each("Row", Row, items, item => item.id)))`. `Row` gets a `Node.Reading` of its item as props. For some hundreds of rows. |
 | Gamepad and keys in a menu | `Input.layer(UI.DefaultKeys)` for the page, and `Seat.anyone.capture("all")` in the menu. The focus stays in it. |
+| A menu in HTML | `const menu = yield* UI.cursor(["play", ["reset", "done"]])` in `make`, and `h.button.attrs(h.item(menu, "play"))` in the view. See below. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
 | Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
 | Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value`, and its `tap` presses it |
+
+For a menu in HTML never keep an index in a state or connect arrows yourself. `UI.cursor(rows, { start })` is one cursor for keys, a gamepad, a mouse, touch, Tab and a screen reader. An item by itself is a row, and a list is a row of several. Give `UI.DefaultKeys` to `Input.layer`. Hear `menu.chosen` with `{ id, by }`, `menu.moved` with the id, and `menu.turned` with `{ id, way }` for Left and Right on a row of one. Do not put `.on("click", …)` on an item, because a key does not click. Every id needs an element with `h.item(menu, id)`, and `{ click: "go" }` there keeps a mouse that passes a long list from moving the cursor. Style `[data-cursor]`. The node has one cursor and holds back all of `UI.Keys`, so connect `Seat.anyone.pressed(UI.Keys.Cancel)` in that same node. Test it with `story.press(0, UI.Keys.Down)` and `story.look(Title, title => title.menu.at)`. Read [Build a menu](https://arcadekit.dev/guides/ui/#build-a-menu).
 
 ## Bind devices to player intent
 
@@ -206,7 +210,8 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Play the clips of a sprite sheet with `Animation.add("Body", Bird)` from `arcadekit/animation`, where `Bird` comes from `Animation.sprites`. Put it in the game when the rules listen to `body.markers` or `body.ended`, or on the page when it is only seen. Draw `body.pose` with `Draw2D.AnimatedSprite`. Do not count frames yourself. Read [Clips and animation](https://arcadekit.dev/guides/animation/).
 - Use `Tween.make` and `Timeline.make` from `arcadekit/timeline` in a node for values that move over time. They are smooth between ticks without `Node.between`. Use `arcadekit/particles` for bounded effects with their own randomness.
 - To animate a glTF model in Three, play an `Animation.model` in the game and pass `clips: Node.between(hiker.legs, Animation.mix)` to `Draw3D.Model`. A list of your own works too, each clip with a `time` that comes from the state of the game. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
-- Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
+- To turn a head to a target, hold something or pose a whole character from code, give `Draw3D.Model` the `joints` of `Three.joints(model, clips)` in place of `model` and `clips`. Read a joint with `at`, move some with `put` and `turn`, and fade with `Three.mixJoints`. Do not turn bones in `beforeRender`. Read [Pose the joints of a model](https://arcadekit.dev/guides/renderers/#pose-the-joints-of-a-model).
+- Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports preferences, localized messages and captions. Provide feedback beyond color and sound.
 
 Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).
 
