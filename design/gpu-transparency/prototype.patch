@@ -1,0 +1,1354 @@
+diff --git a/.changeset/sorted-between-things.md b/.changeset/sorted-between-things.md
+new file mode 100644
+index 0000000..f2212c3
+--- /dev/null
++++ b/.changeset/sorted-between-things.md
+@@ -0,0 +1,7 @@
++---
++"@arcadekit/gpu": minor
++---
++
++An eye paints everything that lets light through far to near, also between things. Smoke between two panes of glass looks right from both sides, and a pane covers the spark behind it. Before, one thing came after the other as `sees` lists them.
++
++`"add"` and `"multiply"` take part too when the page gives their rows. What has no `at` stays where `sees` has it: a thing without `each`, a list without `at`, and rows of `Gpu.rows`. Everything listed before it is painted before it. To keep things in an order of your own, such as marks on the ground, put them into lists of their own: `sees: { camera: [[tracks], [stains], smoke, panes] }`.
+diff --git a/apps/docs/src/content/docs/guides/gpu.md b/apps/docs/src/content/docs/guides/gpu.md
+index 84eb3db..f28368a 100644
+--- a/apps/docs/src/content/docs/guides/gpu.md
++++ b/apps/docs/src/content/docs/guides/gpu.md
+@@ -281,7 +281,13 @@ const houses = Gpu.thing({
+ 
+ `Gpu.image()` in `given` takes a texture, or pixels that the game has made. Load a file with `Node.load(Asset.texture("/crate.png"))`, and give another image until it is there. In a list it needs a `size`, and each row has its own: `skin: Gpu.image({ size: [256, 256] })` is read as `${each.skin}(${mesh.uv})`. Rows that give the same one share it. An image of the game is another one when its array is, so make a new array to change it. Pass `pixels: true` for pixel art, `tiles: true` to repeat an image, and `numbers: true` for heights and normals.
+ 
+-`blend: "over"` lets through what is behind, and `color` then returns a `vec4f` whose last number is how much it covers. Rows are painted far to near. `"add"` shines and `"multiply"` darkens. `holes` cuts a leaf out of a square, in its shadow too.
++`blend: "over"` lets through what is behind, and `color` then returns a `vec4f` whose last number is how much it covers. `"add"` shines and `"multiply"` darkens. `holes` cuts a leaf out of a square, in its shadow too.
++
++An eye paints all rows that let light through far to near, whatever thing they belong to. So smoke between two panes looks right from both sides, and a pane covers the spark behind it. What counts is the `at` of a row and not where its corners are. Cut something large, such as a lake, into tiles with a row for each, and smoke can stand before and behind it.
++
++A thing without `each`, a list without `at` and rows that a shader makes have no place that the renderer knows. They are painted where `sees` has them, after all that is listed before them and before all that is listed after them. So put a lake of one piece first and a haze last.
++
++A list inside of `sees` asks for the same. With `camera: [[tracks], [stains], smoke, panes]` tracks and stains keep their order on the ground, and smoke and panes are sorted between each other. Do this for every wide mark on the ground. It is sorted by its middle otherwise, and covers the smoke above its far half. Give each mark its own list, because things that share one are sorted between each other.
+ 
+ `paint` makes an image out of others. This one puts a sky behind the world:
+ 
+@@ -389,7 +395,7 @@ const meadow = Gpu.thing({
+ - Shapes of `Draw2D` that stand in the world, such as a name over a head. They lie over the whole picture.
+ - Split screen in one picture and levels of detail.
+ - Loading and playing animated characters. A `corner` can read bones out of a table, and the game has to work them out.
+-- Sorting see-through things of different kinds between each other. They are painted in the order of `sees`.
+-- `"over"` for rows that a shader makes, because only the graphics card knows which is in front. `"add"` and `"multiply"` need no order.
++- Sorting rows that a shader makes, because only the graphics card knows which is in front. They can have `"add"` and `"multiply"`, and stand where `sees` has them.
++- See-through things that cut through each other. Each row is painted whole, before or after another.
+ - A `make` that reads an image of the same picture. All rows are made before anything is painted.
+ - Browsers without WebGPU or without its feature `indirect-first-instance`.
+diff --git a/packages/gpu/src/Gpu.ts b/packages/gpu/src/Gpu.ts
+index 458c306..613de63 100644
+--- a/packages/gpu/src/Gpu.ts
++++ b/packages/gpu/src/Gpu.ts
+@@ -129,7 +129,7 @@ type Body = (use: never) => Wgsl
+ 
+ /**
+  * What the rows of a list look like. The renderer puts the mesh where `at`, `turn` and `size` say, leaves out what an eye
+- * does not see, and paints everything of one thing at once.
++ * does not see, and paints as much of one thing at once as it can.
+  */
+ export function thing<
+   L extends List | Rows | undefined = undefined, const S extends Shapes<L> = Mesh, const C extends Group = {},
+diff --git a/packages/gpu/src/declare.ts b/packages/gpu/src/declare.ts
+index 8636504..d69a2e8 100644
+--- a/packages/gpu/src/declare.ts
++++ b/packages/gpu/src/declare.ts
+@@ -105,9 +105,10 @@ export interface GivenNode {
+   /** The lists, tables, images, meshes and eyes that were declared with it, each with its name. */
+   readonly names: ReadonlyMap<unknown, string>
+ }
++export type Sees = readonly (ThingNode | readonly ThingNode[])[]
+ export interface PictureNode {
+   readonly given: GivenNode
+-  readonly sees: Readonly<Record<string, readonly ThingNode[]>>
++  readonly sees: Readonly<Record<string, Sees>>
+   readonly show: SourceNode
+ }
+ 
+diff --git a/packages/gpu/src/device.ts b/packages/gpu/src/device.ts
+index 4d5a631..2db17c0 100644
+--- a/packages/gpu/src/device.ts
++++ b/packages/gpu/src/device.ts
+@@ -117,7 +117,7 @@ export async function getReady(card: Card, plan: Plan) {
+   const jobs = plan.steps.flatMap(step => {
+     switch (step.kind) {
+       case "eye":
+-        return step.draws.map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
++        return step.layers.flatMap(layer => layer.draws).map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
+       case "paint":
+         return [paint(card, step.draw).then(made => [step.draw, made] as const)]
+       case "blur":
+diff --git a/packages/gpu/src/frame.ts b/packages/gpu/src/frame.ts
+index ed33456..5990d21 100644
+--- a/packages/gpu/src/frame.ts
++++ b/packages/gpu/src/frame.ts
+@@ -10,9 +10,10 @@ import { Blur } from "./glow.js"
+ import { cellOf, present, type Values } from "./kinds.js"
+ import { MadeRows, Maker } from "./made.js"
+ import { flat, type Paper, Poster, Room, type Store, type Target, target, usage } from "./memory.js"
+-import type { Plan, Step } from "./plan.js"
++import type { Plan, Step, ThingDrawing } from "./plan.js"
+ import { Rows, type RowSet } from "./rows.js"
+-import { Copies, Group, type Link, newest, Sight } from "./sets.js"
++import { Copies, Counted, Group, type Link, newest, type Painting, Sight } from "./sets.js"
++import { Sorted } from "./sorted.js"
+ import { Table } from "./tables.js"
+ import type { Binds, Place } from "./wgsl.js"
+ 
+@@ -121,24 +122,24 @@ interface Stage {
+   readonly size: Size
+   /** Find out whether it has to be painted, and get all ready for that. */
+   readonly prepare: (now: number, screen: Size) => void
+-  readonly culls: readonly Sight[]
++  readonly culls: readonly Counted[]
+   readonly paint: () => void
+   readonly rest?: () => void
+   readonly destroy: () => void
+ }
+ 
+ /** A part of what an eye sees, with an image of its own. */
+-interface Part { target: Target | undefined; members: readonly Sight[]; paint: boolean }
++interface Part { target: Target | undefined; members: readonly Painting[]; paint: boolean }
+ 
+ class Seen implements Stage {
+   changed = -1
+-  culls: readonly Sight[] = []
++  culls: readonly Counted[] = []
+   /** A map has one part for what stands still and one for what moves. Everything else has one. */
+   readonly parts: readonly Part[]
+ 
+   constructor(
+     private readonly store: Store, private readonly eye: EyeNode, private readonly look: View,
+-    private readonly sights: readonly Sight[], private readonly paper: Paper
++    private readonly paintings: readonly Painting[], private readonly paper: Paper
+   ) {
+     this.parts = Array.from({ length: paper.colors ? 1 : 2 }, () => ({ target: undefined, members: [], paint: false }))
+   }
+@@ -146,15 +147,15 @@ class Seen implements Stage {
+   get size() { return this.look.size }
+ 
+   prepare(now: number) {
+-    const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
++    const { look, paintings, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
+     this.culls = []
+     const moved = Math.max(look.shifts ? look.shifted : look.changed, paper.motion ? look.either : 0) > before
+-    const changes = sights.map(sight => sight.changed)
++    const changes = paintings.map(one => one.changed)
+     if (!moved && !changes.some(change => change > before)) return
+     this.changed = now
+     this.culls = this.parts.flatMap((part, i) => {
+       // What has not changed since the first picture stands still from the start.
+-      const members = map ? sights.filter((_, k) => (changes[k]! <= 1 || now - changes[k]! >= patience) === (i === 0)) : sights
++      const members = map ? paintings.filter((_, k) => (changes[k]! <= 1 || now - changes[k]! >= patience) === (i === 0)) : paintings
+       // Nobody reads more than one pixel of a map that nothing is in.
+       const room: Size = map && !members.length ? [1, 1] : size
+       part.paint = !part.target || !same(part.target.size, room) || members.length > 0 && moved ||
+@@ -166,7 +167,7 @@ class Seen implements Stage {
+         part.target = undefined
+         part.target = target(store, `What ${JSON.stringify(eye.name)} sees`, room, paper)
+       }
+-      return members.filter(sight => sight.prepare(look))
++      return members.flatMap(one => one.prepare(look))
+     })
+   }
+   paint() {
+@@ -175,17 +176,16 @@ class Seen implements Stage {
+       part.paint = false
+       const { passes } = part.target!
+       for (const [i, descriptor] of passes.entries()) {
+-        const members = passes.length > 1 ? part.members.filter(({ copies: { thing } }) => !thing.blend === !i) : part.members
+-        const pass = this.store.encoder.beginRenderPass(descriptor), bundles = members.flatMap(sight => sight.drawn())
+-        if (bundles.length) pass.executeBundles(bundles)
++        const pass = this.store.encoder.beginRenderPass(descriptor)
++        for (const one of part.members) if (passes.length === 1 || one.solid === !i) one.paint(pass)
+         pass.end()
+       }
+     }
+   }
+-  rest() { for (const sight of this.sights) sight.rest() }
++  rest() { for (const one of this.paintings) one.rest() }
+   destroy() {
+     for (const { target } of this.parts) target?.destroy()
+-    for (const sight of this.sights) sight.destroy()
++    for (const one of this.paintings) one.destroy()
+   }
+ }
+ 
+@@ -298,14 +298,15 @@ export class Frame {
+     for (const step of steps) {
+       switch (step.kind) {
+         case "eye": {
+-          const { eye, paper, draws } = step
+-          const sights = draws.map(draw => new Sight(
+-            store, card.cull, eye, paper, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
+-            this.links
+-          ))
++          const { eye, paper, layers } = step
++          const sightOf = (draw: ThingDrawing) => new Sight(
++            store, eye, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds, this.links
++          )
++          const paintings = layers.flatMap(({ sorted, draws }): Painting | readonly Painting[] =>
++            sorted ? new Sorted(draws.map(sightOf)) : draws.map(draw => new Counted(store, card.cull, paper, sightOf(draw))))
+           const view = this.views.get(eye)!
+           view.shifts = paper.colors && isShifting(eye)
+-          this.stages.set(eye, new Seen(store, eye, view, sights, paper))
++          this.stages.set(eye, new Seen(store, eye, view, paintings, paper))
+           break
+         }
+         case "paint":
+diff --git a/packages/gpu/src/plan.ts b/packages/gpu/src/plan.ts
+index d3bab2a..bec4f7e 100644
+--- a/packages/gpu/src/plan.ts
++++ b/packages/gpu/src/plan.ts
+@@ -1,7 +1,7 @@
+ import type { Wgsl } from "./types.js"
+ import {
+   behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, lookIn, type MadeNode, motionIn, numberIn,
+-  type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, shiftIn, type SourceNode, type ThingNode
++  type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, type Sees, shiftIn, type SourceNode, type ThingNode
+ } from "./declare.js"
+ import { cellOf, isWhole, kinds, layoutOf } from "./kinds.js"
+ import type { Paper } from "./memory.js"
+@@ -23,9 +23,15 @@ export interface Making {
+   readonly shader: Shader
+   readonly binds: Binds
+ }
++/**
++ * Things that an eye paints in one go. With `sorted`, their rows are painted far to near, whatever thing they belong to, and
++ * otherwise one thing after the other.
++ */
++export interface Layer { readonly sorted: boolean; readonly draws: readonly ThingDrawing[] }
+ /** What has to be painted for a picture. */
+ export type Step =
+-  | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly draws: readonly ThingDrawing[] }
++  /** The first layer has all that lets nothing through. */
++  | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly layers: readonly Layer[] }
+   /** `before` says whether it reads what it was in the last picture. */
+   | { readonly kind: "paint"; readonly paint: PaintNode; readonly draw: Drawing; readonly before: boolean }
+   | { readonly kind: "blur"; readonly blur: BlurNode }
+@@ -220,11 +226,31 @@ fn make_() -> bool { ${made} }
+ }
+ 
+ const reads = ({ binds }: Drawing, what: Place["of"]) => Array.from(binds.all.values()).some(({ place }) => place.of === what)
+-const drawings = (step: Step) => step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : []
++const drawings = (step: Step): readonly Drawing[] => step.kind === "eye" ? step.layers.flatMap(layer => layer.draws) : step.kind === "paint" ? [step.draw] : []
+ const places = (step: Step): readonly Place[] =>
+   step.kind === "blur" ? [{ of: "source", source: step.blur.of }]
+     : drawings(step).flatMap(({ binds }) => Array.from(binds.all.values(), bind => bind.place))
+ 
++/**
++ * What lets light through, in layers that are painted one after the other. Only the rows of a list that have a place can be
++ * sorted. Whatever stands nowhere is a layer of its own, so it stays between what is listed before it and after it.
++ */
++function layersOf(sees: Sees): ThingNode[][] {
++  const layers: ThingNode[][] = [[]]
++  for (const one of sees) {
++    if ("length" in one) {
++      const inner = layersOf(one)
++      if (inner.length) layers.push(...inner, [])
++    } else if (one.blend) {
++      if (one.each?.kind === "list" && cellOf(one.each.layout, "at")) layers.at(-1)!.push(one)
++      else layers.push([one], [])
++    }
++  }
++  return layers.filter(layer => layer.length)
++}
++/** Light that is only added comes out the same in any order, and so does shade. The card can then find out alone what is seen. */
++const needsOrder = (layer: readonly ThingNode[]) => layer.some(({ blend }) => blend === "over" || blend !== layer[0]!.blend)
++
+ /** Write every shader of a picture and find the order in which its images are painted. */
+ export function planOf({ given, sees, show }: PictureNode): Plan {
+   const steps = new Map<SourceNode, Step>()
+@@ -236,18 +262,19 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
+     JSON.stringify(source.kind === "eye" ? source.name : source.kind === "paint" ? source.options.name : "glow")
+ 
+   function writeEye(eye: EyeNode, map: boolean, motion: boolean): Step {
+-    const things = sees[eye.name] ?? []
++    const seen = sees[eye.name] ?? [], things = seen.flat()
+     for (const { shape } of things) {
+       if (shape.from === "given" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
+     }
+-    const solid = things.filter(thing => !thing.blend)
+-    const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {
++    const drawOf = (thing: ThingNode) => {
+       const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
+       return drawThing(thing, eye, !map, motion, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
+-    })
+-    const behind = draws.some(draw => reads(draw, "behind"))
++    }
++    const layers = [things.filter(thing => !thing.blend), ...map ? [] : layersOf(seen)]
++      .map((layer, i): Layer => ({ sorted: i > 0 && needsOrder(layer), draws: layer.map(drawOf) }))
++    const behind = layers.some(({ draws }) => draws.some(draw => reads(draw, "behind")))
+     const depth = map || deep.has(eye) ? "kept" : "thrown"
+-    return { kind: "eye", eye, draws, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
++    return { kind: "eye", eye, layers, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
+   }
+   function write(source: SourceNode, map: boolean): Step {
+     switch (source.kind) {
+diff --git a/packages/gpu/src/sets.ts b/packages/gpu/src/sets.ts
+index 6103b90..ea59d39 100644
+--- a/packages/gpu/src/sets.ts
++++ b/packages/gpu/src/sets.ts
+@@ -74,6 +74,9 @@ export class Copies {
+     return this.rows
+   }
+ 
++  /** What a row looks like, if there is anything to see. */
++  mesh(row: number) { return this.mine[this.thing.shape.from === "row" ? row : 0] }
++
+   /** `data` is the mesh that all copies have. */
+   update(data: MeshData | null | undefined, now: number) {
+     const { rows, thing: { shape } } = this
+@@ -186,33 +189,19 @@ export async function cullOn(device: GPUDevice): Promise<Made<GPUComputePipeline
+ /** What a shader has become on a device. */
+ export interface Made<Pipeline = GPURenderPipeline> { readonly layout: GPUBindGroupLayout; readonly pipeline: Pipeline }
+ 
+-/** One thing in one eye. */
++/** One thing as one eye sees it: its copies, the shaders that paint them, and all that these read. */
+ export class Sight {
++  /** The rows that are painted, in this order. */
+   readonly seen: Room
+-  private readonly orders: Room
+-  private readonly task: GPUBuffer | undefined
+-  private readonly culled: Group
+   private readonly group: Group
+   private readonly read: readonly Link[]
+-  /** Far to near, for `"over"`. */
+-  private sorted: number[] = []
+-  private readonly bundles = new Map<Block, Recent<{
+-    readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
+-  }>>()
+ 
+   /** `links` gives what its shaders read, where each drawing has its own list of the rows that it draws. */
+   constructor(
+-    private readonly store: Store, cull: Made<GPUComputePipeline>, eye: EyeNode, private readonly paper: Paper,
+-    private readonly made: Made, readonly copies: Copies, binds: Binds,
++    store: Store, eye: EyeNode, readonly made: Made, readonly copies: Copies, binds: Binds,
+     links: (binds: Binds, own: Link["resource"]) => readonly Link[]
+   ) {
+-    const { rows, thing } = copies
+     this.seen = new Room(store, "What an eye sees", usage.rows)
+-    this.orders = new Room(store, "Orders to draw", usage.orders)
+-    if (rows && thing.blend !== "over") this.task = store.device.createBuffer({ label: "cull", size: 128, usage: usage.settings })
+-    this.culled = new Group(store, cull.layout, [
+-      () => this.task!, () => rows!.buffer, () => copies.of.buffer, () => this.orders.buffer, () => this.seen.buffer
+-    ].map(resource => ({ resource })))
+     const read = links(binds, () => this.seen.buffer), places = Array.from(binds.all.values(), bind => bind.place)
+     this.group = new Group(store, made.layout, read)
+     // Its own eye moves everything in it, so that says nothing about this thing.
+@@ -220,22 +209,59 @@ export class Sight {
+   }
+ 
+   /** When something that decides how it looks has last changed. */
+-  get changed() { return Math.max(this.copies.changed, this.copies.rows?.changed ?? 0, newest(this.read)) }
++  get changed() { return Math.max(this.placed, newest(this.read)) }
++  /** When a row has last changed, or the mesh of one. */
++  get placed() { return Math.max(this.copies.changed, this.copies.rows?.changed ?? 0) }
++  get bound() { return this.group.get() }
++}
++
++/** A part of what an eye sees that is painted in one go. */
++export interface Painting {
++  /** Whether it lets nothing through. */
++  readonly solid: boolean
++  readonly changed: number
++  /** Send what the card needs to paint this, and give what the card has to count first. */
++  readonly prepare: (view: View) => readonly Counted[]
++  readonly paint: (pass: GPURenderPassEncoder) => void
++  /** After each picture. */
++  readonly rest: () => void
++  readonly destroy: () => void
++}
++
++/** A thing whose rows are painted in any order. The card finds out which ones an eye sees. */
++export class Counted implements Painting {
++  private readonly orders: Room
++  private readonly task: GPUBuffer | undefined
++  private readonly culled: Group
++  private readonly bundles = new Map<Block, Recent<{
++    readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
++  }>>()
++
++  constructor(private readonly store: Store, cull: Made<GPUComputePipeline>, private readonly paper: Paper, private readonly sight: Sight) {
++    const { copies, seen } = sight, { rows } = copies
++    this.orders = new Room(store, "Orders to draw", usage.orders)
++    if (rows) this.task = store.device.createBuffer({ label: "cull", size: 128, usage: usage.settings })
++    this.culled = new Group(store, cull.layout, [
++      () => this.task!, () => rows!.buffer, () => copies.of.buffer, () => this.orders.buffer, () => seen.buffer
++    ].map(resource => ({ resource })))
++  }
++
++  get solid() { return !this.sight.copies.thing.blend }
++  get changed() { return this.sight.changed }
+ 
+-  /** Send what the card needs to paint this. True if it has to count first what the eye sees. */
+   prepare(view: View) {
+-    const { copies: { orders, rows, thing, blocks }, store: { device } } = this
++    const { sight: { seen, copies: { orders, rows, thing, blocks } }, store: { device } } = this
+     const count = blocks.size ? rows ? rows.count : 1 : 0
+     this.orders.fit(orders.byteLength)
+-    this.seen.fit(count * 4)
++    seen.fit(count * 4)
+     if (!this.task) {
+       const own = orders.slice()
+-      own[1] = rows ? this.sort(view, count) : count
++      own[1] = count
+       this.orders.write(own)
+-      return false
++      return []
+     }
+     this.orders.write(orders)
+-    if (!count) return false
++    if (!count) return []
+     const each = thing.each!, { layout } = each, at = cellOf(layout, "at"), size = cellOf(layout, "size")
+     const task = new Uint32Array(32), floats = new Float32Array(task.buffer)
+     floats.set(view.planes)
+@@ -243,42 +269,20 @@ export class Sight {
+     floats[30] = thing.moves === "anywhere" ? 1e30 : thing.moves
+     task[31] = each.kind === "rows" ? each.there.at : none
+     device.queue.writeBuffer(this.task, 0, task)
+-    return true
++    return [this]
+   }
+ 
+   dispatch(pass: GPUComputePassEncoder) {
+     pass.setBindGroup(0, this.culled.get())
+-    dispatch(pass, this.copies.rows!.count)
+-  }
+-
+-  /** List the rows that the eye sees, far to near. They are mostly in order already, which is what the sort is fast for. */
+-  private sort({ numbers: clip, planes }: View, count: number) {
+-    const { list: { floats }, thing, orders } = this.copies, { layout } = thing.each!
+-    const wide = layout.stride / 4, at = cellOf(layout, "at")?.at, size = cellOf(layout, "size")
+-    const reach = new Float32Array(orders.buffer)[5]!, moves = thing.moves === "anywhere" ? Infinity : thing.moves
+-    const depth = new Float32Array(count), hidden = new Uint8Array(count)
+-    for (let row = 0; row < count && at !== undefined; row++) {
+-      const own = row * wide, x = floats[own + at]!, y = floats[own + at + 1]!, z = floats[own + at + 2]!
+-      let most = size ? 0 : 1
+-      for (let i = 0; size && i < size.size; i++) most = Math.max(most, Math.abs(floats[own + size.at + i]!))
+-      depth[row] = clip[2]! * x + clip[6]! * y + clip[10]! * z
+-      for (let i = 0; i < 24; i += 4) {
+-        if (planes[i]! * x + planes[i + 1]! * y + planes[i + 2]! * z + planes[i + 3]! < -(reach + moves) * most) hidden[row] = 1
+-      }
+-    }
+-    const sorted = this.sorted.length > count ? this.sorted.filter(row => row < count) : this.sorted
+-    for (let row = sorted.length; row < count; row++) sorted.push(row)
+-    this.sorted = sorted.sort((a, b) => depth[b]! - depth[a]!)
+-    const seen = Uint32Array.from(sorted.filter(row => !hidden[row]))
+-    this.seen.write(seen)
+-    return seen.length
++    dispatch(pass, this.sight.copies.rows!.count)
+   }
+ 
++  paint(pass: GPURenderPassEncoder) { pass.executeBundles(this.drawn()) }
+   /** The commands that draw it. They stay the same until a buffer or an image in them is another one. */
+-  drawn(): readonly GPURenderBundle[] {
+-    const { copies: { blocks, rows, orders: { length }, meshes, thing }, store: { device }, bundles } = this
++  private drawn(): readonly GPURenderBundle[] {
++    const { sight, sight: { made, copies: { blocks, rows, orders: { length }, meshes, thing } }, store: { device }, bundles } = this
+     if (rows?.count === 0 || !blocks.size) return []
+-    const group = this.group.get(), orders = this.orders.buffer
++    const group = sight.bound, orders = this.orders.buffer
+     for (const block of bundles.keys()) if (!blocks.has(block)) bundles.delete(block)
+     return Array.from(blocks, block => {
+       let recent = bundles.get(block)
+@@ -290,7 +294,7 @@ export class Sight {
+         label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth },
+         ...thing.blend && { depthReadOnly: true }
+       })
+-      pass.setPipeline(this.made.pipeline)
++      pass.setPipeline(made.pipeline)
+       pass.setBindGroup(0, group)
+       pass.setVertexBuffer(0, block.vertex)
+       pass.setIndexBuffer(block.index, "uint32")
+@@ -301,11 +305,11 @@ export class Sight {
+   }
+ 
+   rest() {
+-    this.seen.rest()
++    this.sight.seen.rest()
+     this.orders.rest()
+   }
+   destroy() {
+-    this.seen.destroy()
++    this.sight.seen.destroy()
+     this.orders.destroy()
+     this.task?.destroy()
+   }
+diff --git a/packages/gpu/src/sorted.ts b/packages/gpu/src/sorted.ts
+new file mode 100644
+index 0000000..3896093
+--- /dev/null
++++ b/packages/gpu/src/sorted.ts
+@@ -0,0 +1,138 @@
++import type { Blend } from "./types.js"
++import type { View } from "./eyes.js"
++import { cellOf } from "./kinds.js"
++import type { Mesh } from "./meshes.js"
++import type { Painting, Sight } from "./sets.js"
++
++/** Rows of one thing with one mesh that nothing has to be painted between. They lie one after the other in its `seen`. */
++interface Run { readonly part: Part; readonly mesh: Mesh; readonly start: number; count: number }
++interface Part {
++  readonly sight: Sight
++  /** Its rows that the eye sees, far to near. */
++  rows: Uint32Array
++  count: number
++  /** Where its last run is. */
++  last: number
++}
++
++/** A number has room for this many places behind the 32 bits of a depth. With more rows the depths get coarser. */
++const places = 2 ** 21
++const depth = new Float32Array(1), bits = new Uint32Array(depth.buffer)
++/** A whole number below 2 ** 32 that is smaller the farther away something is. The bits of a float are in order already. */
++function nearness(far: number) {
++  // Two zeros are equally far away, and only one of them has a sign.
++  depth[0] = far + 0
++  const word = bits[0]!
++  return word >>> 31 ? word : 0x7fffffff - word
++}
++
++/** Whether something is wholly on the wrong side of what an eye can see. */
++function isOut(planes: Float32Array, x: number, y: number, z: number, reach: number) {
++  for (let i = 0; i < 24; i += 4) {
++    if (planes[i]! * x + planes[i + 1]! * y + planes[i + 2]! * z + planes[i + 3]! < -reach) return true
++  }
++  return false
++}
++
++/**
++ * Things whose rows are painted far to near, whatever thing they belong to. Rows at the same depth come in the order of the
++ * things in `sees`, and then in that of the list, so nothing that it knows of the last picture decides how this one looks.
++ */
++export class Sorted implements Painting {
++  readonly solid = false
++  private readonly parts: readonly Part[]
++  private runs: Run[] = []
++  /** The picture in which something last changed that this order comes from. */
++  private made = -1
++
++  constructor(private readonly sights: readonly Sight[]) {
++    this.parts = sights.map(sight => ({ sight, rows: new Uint32Array(0), count: 0, last: -1 }))
++  }
++  get changed() { return Math.max(...this.sights.map(sight => sight.changed)) }
++
++  prepare({ numbers: clip, planes, changed }: View) {
++    const newest = Math.max(changed, ...this.sights.map(sight => sight.placed))
++    // Another light, or edges that shift, leave the order as it is.
++    if (newest <= this.made) return []
++    this.made = newest
++    const { parts } = this, most = parts.reduce((sum, { sight: { copies: { rows } } }) => sum + (rows ? rows.count : 1), 0)
++    const size = Math.max(places, most), coarse = places / size
++    const keys = new Float64Array(most), partOf = new Uint32Array(most), rowOf = new Uint32Array(most)
++    let count = 0
++    for (const [i, part] of parts.entries()) {
++      const { copies } = part.sight, { rows, thing } = copies, many = rows ? rows.count : 1
++      const layout = thing.each?.layout, at = layout && cellOf(layout, "at")?.at, scale = layout && cellOf(layout, "size")
++      const wide = layout ? layout.stride / 4 : 0, moves = thing.moves === "anywhere" ? Infinity : thing.moves
++      const floats = rows && copies.list.floats
++      part.rows = new Uint32Array(many)
++      part.count = 0
++      part.last = -1
++      for (let row = 0; row < many; row++) {
++        const mesh = copies.mesh(row)
++        if (!mesh) continue
++        let far = 0
++        if (floats && at !== undefined) {
++          const own = row * wide, x = floats[own + at]!, y = floats[own + at + 1]!, z = floats[own + at + 2]!
++          let large = scale ? 0 : 1
++          for (let k = 0; scale && k < scale.size; k++) large = Math.max(large, Math.abs(floats[own + scale.at + k]!))
++          if (isOut(planes, x, y, z, (mesh.reach + moves) * large)) continue
++          far = clip[2]! * x + clip[6]! * y + clip[10]! * z
++        }
++        keys[count] = Math.floor(nearness(far) * coarse) * size + count
++        partOf[count] = i
++        rowOf[count++] = row
++      }
++    }
++    // Plain numbers sort faster than rows that are compared, and as fast after the camera has jumped.
++    this.divide(keys.subarray(0, count).sort(), size, partOf, rowOf)
++    for (const { sight: { seen }, rows, count } of parts) {
++      seen.fit(rows.byteLength)
++      seen.write(rows, 0, count)
++    }
++    return []
++  }
++
++  /** Hand each row to its thing, and begin a run wherever another thing has to come in between. */
++  private divide(keys: Float64Array, size: number, partOf: Uint32Array, rowOf: Uint32Array) {
++    const { parts } = this, runs: Run[] = []
++    let blend: Blend | undefined, first = 0
++    for (const key of keys) {
++      const place = key % size, part = parts[partOf[place]!]!, row = rowOf[place]!, { copies } = part.sight, mesh = copies.mesh(row)!
++      if (copies.thing.blend !== blend) first = runs.length
++      blend = copies.thing.blend
++      // Light that is only added can go along with what was added before, back to where something else was painted.
++      const run = part.last >= (blend === "over" ? Math.max(first, runs.length - 1) : first) ? runs[part.last] : undefined
++      if (run?.mesh === mesh) run.count++
++      else {
++        part.last = runs.length
++        runs.push({ part, mesh, start: part.count, count: 1 })
++      }
++      part.rows[part.count++] = row
++    }
++    this.runs = runs
++  }
++
++  paint(pass: GPURenderPassEncoder) {
++    const groups = new Map(this.parts.filter(part => part.count).map(part => [part, part.sight.bound]))
++    let before: Run | undefined
++    for (const run of this.runs) {
++      const { part, mesh, start, count } = run
++      if (part !== before?.part) {
++        pass.setPipeline(part.sight.made.pipeline)
++        pass.setBindGroup(0, groups.get(part)!)
++      }
++      if (mesh.block !== before?.mesh.block) {
++        pass.setVertexBuffer(0, mesh.block.vertex)
++        pass.setIndexBuffer(mesh.block.index, "uint32")
++      }
++      pass.drawIndexed(mesh.indices, count, mesh.index, mesh.corner, start)
++      before = run
++    }
++  }
++
++  rest() {
++    // Another buffer has nothing in it.
++    for (const { seen } of this.sights) if (seen.rest()) this.made = -1
++  }
++  destroy() { for (const { seen } of this.sights) seen.destroy() }
++}
+diff --git a/packages/gpu/src/types.ts b/packages/gpu/src/types.ts
+index d512038..e3d4629 100644
+--- a/packages/gpu/src/types.ts
++++ b/packages/gpu/src/types.ts
+@@ -290,8 +290,10 @@ export type ThingOptions<L, S, C, B> = {
+   readonly shape: S
+   readonly carry?: C
+   /**
+-   * Lets what is behind it through. The rows of one thing with `"over"` are painted far to near, and one thing after the
+-   * other as `sees` lists them. It throws no shadow. `"over"` needs one mesh for all rows, and rows that the page gives.
++   * Lets what is behind it through, and throws no shadow. An eye paints the rows of all such things far to near, whatever
++   * thing they belong to, by the `at` of each row. What has no `at` for that is painted where `sees` has it: a thing without
++   * `each`, a list without `at`, and rows that a shader makes. `"over"` needs one mesh for all rows, and rows that the page
++   * gives.
+    */
+   readonly blend?: B
+   /** For what is thin, like a leaf. Its `normal` faces the eye. Otherwise the backs of triangles are left out. */
+@@ -339,8 +341,16 @@ export interface RowsOptions<F extends Fields & Group> {
+ 
+ export interface PictureOptions<D extends Declared> {
+   readonly given: Given<D>
+-  /** Which things each eye sees. */
+-  readonly sees: { readonly [K in keyof D as D[K] extends EyeField ? K : never]: readonly Thing[] }
++  /**
++   * Which things each eye sees. The order counts only for things with `blend`, and there only where depth does not decide: at
++   * the same depth, and for what stands nowhere, see `blend`. All that is listed before such a thing is painted before it, and
++   * all that is listed after it is painted later.
++   *
++   * Things in a list of their own are painted in one go like that, wherever they stand. So in `[[tracks], [stains], smoke,
++   * panes]` the tracks come first and the stains next, and the smoke and the panes are sorted between each other. Things that
++   * share an inner list are sorted between each other too, so give each its own to keep their order.
++   */
++  readonly sees: { readonly [K in keyof D as D[K] extends EyeField ? K : never]: readonly (Thing | readonly Thing[])[] }
+   readonly show: Image
+ }
+ export interface Picture<G = Given> extends Is<"picture"> { readonly given: G }
+diff --git a/packages/gpu/test/browser/gpu-images.test.ts b/packages/gpu/test/browser/gpu-images.test.ts
+index 4c0f31f..a154527 100644
+--- a/packages/gpu/test/browser/gpu-images.test.ts
++++ b/packages/gpu/test/browser/gpu-images.test.ts
+@@ -166,10 +166,10 @@ it.live("Gpu paints what lets light through far to near, from both sides, and it
+   const sheets = yield* play(picture(sheet)), one = { panes: [panes[0]], ...none }
+   near(middle(yield* sheets.ready({ camera: front, ...one })), [half, half, 255])
+   near(middle(sheets.show({ camera: back, ...one })), [half, half, 0])
+-  // Neither does one of them hide what a later one paints behind it.
++  // Light in front of a pane shines over it, although the eye sees the lights first.
+   const later = Gpu.thing({ each: shop.boxes, shape: Gpu.square(), blend: "over", color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
+   const first = yield* play(picture(flare, later))
+-  near(middle(yield* first.ready({ camera: front, panes: [panes[1]], boxes: [{ at: [0, 0, 0], color: green }], light: 0.5 })), [0, half, quarter])
++  near(middle(yield* first.ready({ camera: front, panes: [panes[1]], boxes: [{ at: [0, 0, 0], color: green }], light: 0.5 })), [0, half, half])
+   // Light adds to what is behind it and shade takes some away, and neither covers it.
+   const lamps = yield* play(picture(box, flare, shade)), boxes = [{ at: [0, 0, -1], color: 0x808080 }] as const
+   const flat = { camera: front, panes: [panes[0]], boxes }, gray = 0.2158605
+diff --git a/packages/gpu/test/browser/gpu-mixed-around.test.ts b/packages/gpu/test/browser/gpu-mixed-around.test.ts
+new file mode 100644
+index 0000000..5baa5fc
+--- /dev/null
++++ b/packages/gpu/test/browser/gpu-mixed-around.test.ts
+@@ -0,0 +1,177 @@
++/** I18 of #973: what lets light through, from a camera that goes around it. */
++import { expect, it } from "@effect/vitest"
++import { Effect } from "effect"
++import { Gpu } from "@arcadekit/gpu"
++import { services } from "../../../arcadekit/test/surfaces.ts"
++import { blue, census, green, play, red, type Shot, shown } from "./gpu-pictures.ts"
++
++const half = { shape: Gpu.square(), sides: "both", blend: "over" } as const
++const middle = (shot: Shot) => shot.at(0.5, 0.5)
++const near = (a: readonly number[], b: readonly number[]) => expect(a.map((n, i) => Math.abs(n - b[i]!) < 3 || [a, b])).toEqual([true, true, true])
++
++type Seen = readonly (Gpu.Thing | readonly Gpu.Thing[])[]
++type Blend = "over" | "add" | "multiply"
++type Sheet = { readonly z: number; readonly blend: Blend; readonly color: number; readonly cover?: number }
++/** What the middle shows when these sheets are painted over `ground` in this order. Colors are pure, so they are light as they stand. */
++function painted(sheets: readonly Sheet[], ground: readonly number[] = [0, 0, 0]) {
++  let light = [...ground]
++  for (const { blend, color, cover = 0.5 } of sheets) {
++    const own = [16, 8, 0].map(shift => (color >> shift & 255) / 255)
++    light = light.map((n, i) =>
++      blend === "over" ? n * (1 - cover) + own[i]! * cover : blend === "add" ? n + own[i]! * cover : n * (1 - cover + own[i]! * cover))
++  }
++  return light.map(shown)
++}
++/** As an eye on the z axis has to see them. */
++const farToNear = (sheets: readonly Sheet[], eye: number) => sheets.toSorted((a, b) => Math.abs(b.z - eye) - Math.abs(a.z - eye))
++const rowsOf = (sheets: readonly Sheet[], blend: Blend, kind = 0) =>
++  sheets.filter(sheet => sheet.blend === blend && (blend !== "over" || Math.abs(Math.round(sheet.z * 10)) % 2 === kind))
++    .map((sheet, i) => ({ id: i, at: [0, 0, sheet.z] as const, color: sheet.color }))
++/** Around the origin, `angle` away from the front. */
++const around = (angle: number, projection: Gpu.Camera["projection"] = { kind: "perspective", fov: 0.5 }, up = 0): Gpu.Camera => ({
++  eye: [10 * Math.sin(angle), up, 10 * Math.cos(angle)], target: [0, 0, 0], near: 1, far: 100, projection
++})
++const flat = { kind: "orthographic", height: 4 } as const
++const white = 0xffffff
++
++const yardOf = (edges: "smooth" | "hard" | "shifting") => {
++  const yard = Gpu.given({
++    camera: Gpu.eye({ edges }), glass: Gpu.list({ at: "vec3f", color: "color" }), smoke: Gpu.list({ at: "vec3f", color: "color" }),
++    sparks: Gpu.list({ at: "vec3f", color: "color" }), shade: Gpu.list({ at: "vec3f", color: "color" })
++  })
++  const sheet = (each: typeof yard.glass, blend: Blend, more: object = {}) =>
++    Gpu.thing({ ...half, each, blend, color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)`, ...more })
++  const things = {
++    glass: sheet(yard.glass, "over"), smoke: sheet(yard.smoke, "over"), sparks: sheet(yard.sparks, "add"), shade: sheet(yard.shade, "multiply")
++  }
++  const see = (...seen: Seen) => Gpu.picture({ given: yard, sees: { camera: seen }, show: yard.camera })
++  /** Glass has the sheets at even tenths and smoke those at odd ones. */
++  const data = (sheets: readonly Sheet[]) => ({
++    glass: rowsOf(sheets, "over", 0), smoke: rowsOf(sheets, "over", 1), sparks: rowsOf(sheets, "add"), shade: rowsOf(sheets, "multiply")
++  })
++  return { yard, sheet, things, see, data }
++}
++/** Two of glass, two of smoke, a spark and a shade, each between two others. */
++const woven: readonly Sheet[] = [
++  { z: -0.8, blend: "over", color: red }, { z: -0.5, blend: "over", color: green }, { z: -0.2, blend: "multiply", color: red },
++  { z: 0, blend: "add", color: blue }, { z: 0.3, blend: "over", color: white }, { z: 0.6, blend: "over", color: blue }
++]
++
++it.live.each(["smooth", "hard", "shifting"] as const)("four things woven through each other, from a camera that goes around them, with %s edges", edges => Effect.gen(function*() {
++  const { things: { glass, smoke, sparks, shade }, see, data } = yardOf(edges)
++  for (const seen of [[glass, smoke, sparks, shade], [shade, sparks, smoke, glass]]) {
++    const game = yield* play(see(...seen))
++    yield* game.ready({ camera: null, ...data(woven) })
++    for (const lens of [flat, { kind: "perspective", fov: 0.5 }] as const) {
++      for (const angle of [0, 0.3, -0.3, Math.PI, Math.PI - 0.3, Math.PI + 0.3, 0.2]) {
++        const shot = game.show({ camera: around(angle, lens, 1), ...data(woven) })
++        near(middle(shot), painted(farToNear(woven, Math.cos(angle) > 0 ? 10 : -10)))
++      }
++    }
++    // One leaves, one goes to the other end, and a list is gone.
++    const fewer = [...woven.slice(0, 2), ...woven.slice(3)], moved = [{ ...woven[0]!, z: 1 }, ...woven.slice(1)]
++    near(middle(game.show({ camera: around(0), ...data(fewer) })), painted(farToNear(fewer, 10)))
++    near(middle(game.show({ camera: around(0), ...data(moved) })), painted(farToNear(moved, 10)))
++    const bare = woven.filter(sheet => sheet.blend !== "over" || Math.abs(Math.round(sheet.z * 10)) % 2 === 0)
++    near(middle(game.show({ camera: around(0), ...data(woven), smoke: null })), painted(farToNear(bare, 10)))
++    near(middle(game.show({ camera: around(Math.PI), ...data(woven) })), painted(farToNear(woven, -10)))
++    expect(game.errors).toEqual([])
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("what is equally far is painted as sees lists it, in every picture", () => Effect.gen(function*() {
++  const { things: { glass, smoke, sparks }, see, data } = yardOf("smooth")
++  const same: readonly Sheet[] = [{ z: 0, blend: "over", color: red }, { z: 0.1, blend: "over", color: green }]
++  const rows = { ...data(same), smoke: [{ id: 0, at: [0, 0, 0], color: green }], sparks: [{ id: 0, at: [0, 0, 0], color: blue }] } as const
++  for (const [seen, order] of [
++    [[glass, smoke, sparks], [{ blend: "over", color: red }, { blend: "over", color: green }, { blend: "add", color: blue }]],
++    [[sparks, smoke, glass], [{ blend: "add", color: blue }, { blend: "over", color: green }, { blend: "over", color: red }]]
++  ] as const) {
++    const game = yield* play(see(...seen)), right = painted(order.map(sheet => ({ ...sheet, z: 0 })))
++    yield* game.ready({ camera: null, ...rows })
++    // From the front, from behind and on the way around, where other numbers stand in the lens each time.
++    for (let step = 0; step < 24; step++) {
++      const angle = step * 0.11 + (step > 11 ? Math.PI : 0)
++      near(middle(game.show({ camera: around(angle % 0.4 - 0.2 + (step > 11 ? Math.PI : 0), step % 2 ? flat : undefined), ...rows })), right)
++    }
++    // Two rows of one list have one order too, the same in every picture.
++    const twice = { ...rows, smoke: null, sparks: null, glass: [{ id: "a", at: [0, 0, 0], color: red }, { id: "b", at: [0, 0, 0], color: blue }] } as const
++    const shots = [0, Math.PI, 0.2, Math.PI + 0.2, 0.1, 0].map(angle => middle(game.show({ camera: around(angle), ...twice })))
++    for (const shot of shots) near(shot, shots[0]!)
++    expect([[shown(0.5), 0, shown(0.25)], [shown(0.25), 0, shown(0.5)]].some(one => one.every((n, i) => Math.abs(n - shots[0]![i]!) < 3))).toBe(true)
++    expect(game.errors).toEqual([])
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("what stands nowhere is painted where sees lists it, and so is what says so", () => Effect.gen(function*() {
++  const { yard, sheet, things: { glass, smoke }, see, data } = yardOf("smooth")
++  // A lake has no rows, a ring has rows and asks for its place, and embers are rows that only the card knows.
++  const lake = Gpu.thing({ ...half, blend: "over", color: () => Gpu.wgsl`vec4f(0., 0., 1., .5)` })
++  const ring = sheet(yard.sparks, "over")
++  const embers = Gpu.rows({ name: "embers", many: 1, fields: { at: "vec3f" }, make: ({ row }) => Gpu.wgsl`${row.at} = vec3f(0., 0., 2.); return true;` })
++  const ember = Gpu.thing({ ...half, each: embers, blend: "add", color: () => Gpu.wgsl`vec4f(0., 1., 0., .5)` })
++  const red1: Sheet = { z: 0.4, blend: "over", color: red }, green1: Sheet = { z: -0.5, blend: "over", color: green }
++  const blue0: Sheet = { z: 0, blend: "over", color: blue }, white2: Sheet = { z: -2, blend: "over", color: white }
++  const rows = { ...data([red1, green1]), sparks: [{ id: 0, at: [0, 0, -2], color: white }] } as const
++  const check = (seen: Seen, order: (eye: number) => readonly Sheet[]) => Effect.gen(function*() {
++    const game = yield* play(see(...seen))
++    yield* game.ready({ camera: null, ...rows })
++    for (const angle of [0, Math.PI, 0.15]) near(middle(game.show({ camera: around(angle), ...rows })), painted(order(Math.cos(angle) > 0 ? 10 : -10)))
++    expect(game.errors).toEqual([])
++  })
++  // The lake cuts the list in two: smoke is painted before it and glass after it, wherever they stand.
++  yield* check([smoke, lake, glass], () => [green1, blue0, red1])
++  yield* check([glass, lake, smoke], () => [red1, blue0, green1])
++  // Listed first or last, it leaves the others in one order.
++  yield* check([lake, glass, smoke], eye => [blue0, ...farToNear([red1, green1], eye)])
++  yield* check([glass, smoke, lake], eye => [...farToNear([red1, green1], eye), blue0])
++  // The ring is the farthest from the front, and still the last or the first.
++  yield* check([glass, smoke, [ring]], eye => [...farToNear([red1, green1], eye), white2])
++  yield* check([[ring], glass, smoke], eye => [white2, ...farToNear([red1, green1], eye)])
++  // An ember before the glass is covered by it, although it is nearer.
++  yield* check([ember, glass, smoke], eye => [{ z: 2, blend: "add", color: green }, ...farToNear([red1, green1], eye)])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("glass covers a spark behind it and not one before it, also with behind and moved", () => Effect.gen(function*() {
++  const yard = Gpu.given({
++    camera: Gpu.eye(), walls: Gpu.list({ at: "vec3f" }), glass: Gpu.list({ at: "vec3f", color: "color" }),
++    sparks: Gpu.list({ at: "vec3f", color: "color" })
++  })
++  const wall = Gpu.thing({ each: yard.walls, shape: Gpu.box([4, 4, 1]), color: () => Gpu.wgsl`vec3f(.5, 0., 0.)` })
++  // The glass fades where it meets something, so it is painted in a pass of its own that reads how far away the rest is.
++  const glass = Gpu.thing({ ...half, each: yard.glass, blend: "over", color: ({ each, behind }) => Gpu.wgsl`vec4f(${each.color}, .5 * saturate(${behind}))` })
++  const sparks = Gpu.thing({ ...half, each: yard.sparks, blend: "add", color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++  // It asks how far things have moved, so every thing paints a second image.
++  const show = Gpu.paint({ name: "seen", color: ({ uv }) => Gpu.wgsl`vec4f(${yard.camera}(${uv}).rgb + 0. * ${yard.camera.moved}(${uv}).x, 1.)` })
++  const pane: Sheet = { z: 0, blend: "over", color: green }, far: Sheet = { z: -1, blend: "add", color: blue }, close: Sheet = { z: 1, blend: "add", color: blue }
++  for (const seen of [[wall, glass, sparks], [sparks, wall, glass]]) {
++    const game = yield* play(Gpu.picture({ given: yard, sees: { camera: seen }, show }))
++    const rows = (...sheets: readonly Sheet[]) => ({
++      walls: [{ at: [0, 0, -4] }], glass: rowsOf(sheets, "over"), sparks: rowsOf(sheets, "add")
++    } as const)
++    yield* game.ready({ camera: null, ...rows(pane, far) })
++    const ground = [0.5, 0, 0]
++    near(middle(game.show({ camera: around(0), ...rows(pane, far) })), painted([far, pane], ground))
++    near(middle(game.show({ camera: around(0), ...rows(pane, close) })), painted([pane, close], ground))
++    near(middle(game.show({ camera: around(0.2, flat), ...rows(pane, far, close) })), painted([far, pane, close], ground))
++    expect(game.errors).toEqual([])
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("an order of several things makes nothing new while the camera moves, and paints nothing when all stands still", () => Effect.gen(function*() {
++  const { things: { glass, smoke, sparks }, see, data } = yardOf("smooth")
++  const all = census(), mixed = yield* play(see(glass, smoke, sparks)), alone = yield* play(see(sparks)), rows = data(woven)
++  yield* mixed.ready({ camera: around(0), ...rows })
++  yield* alone.ready({ camera: around(0), ...rows })
++  for (const angle of [0.1, 0.2]) for (const game of [mixed, alone]) game.show({ camera: around(angle), ...rows })
++  all.since()
++  for (const game of [mixed, alone]) game.show({ camera: around(0.2), ...rows })
++  expect(all.since()).toMatchObject({ submits: 0, uploaded: 0, passes: 0 })
++  // Rows in an order are listed by the processor, so the card is not asked what the eye sees.
++  mixed.show({ camera: around(0.3), ...rows })
++  expect(all.since()).toMatchObject({ submits: 1, dispatches: 0, bundles: 0, groups: 0, made: 0, late: 0 })
++  // What only shines, with no "over" beside it, is left to the card as before.
++  alone.show({ camera: around(0.3), ...rows })
++  expect(all.since()).toMatchObject({ submits: 1, dispatches: 1, bundles: 0, groups: 0, made: 0, late: 0 })
++  expect([...mixed.errors, ...alone.errors]).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
+diff --git a/packages/gpu/test/browser/gpu-mixed-many.test.ts b/packages/gpu/test/browser/gpu-mixed-many.test.ts
+new file mode 100644
+index 0000000..8a25021
+--- /dev/null
++++ b/packages/gpu/test/browser/gpu-mixed-many.test.ts
+@@ -0,0 +1,205 @@
++/** I18 of #973: many see-through rows at random, and when the order is made. */
++import { expect, it, vi } from "@effect/vitest"
++import { Effect } from "effect"
++import { Gpu } from "@arcadekit/gpu"
++import { services } from "../../../arcadekit/test/surfaces.ts"
++import { drift, four, near as close, plain, straight, tells, told, wide } from "./gpu-numbers.ts"
++import { blue, census, facing, green, play, red, type Shot, shown, white } from "./gpu-pictures.ts"
++
++const shop = Gpu.given({
++  camera: Gpu.eye(), panes: Gpu.list({ at: "vec3f", color: "color" }), puffs: Gpu.list({ at: "vec3f", color: "color" })
++})
++const half = { shape: Gpu.square(), sides: "both", blend: "over" } as const
++const pane = Gpu.thing({ ...half, each: shop.panes, color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const puff = Gpu.thing({ ...half, each: shop.puffs, color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const picture = (...things: readonly Gpu.Thing[]) => Gpu.picture({ given: shop, sees: { camera: things }, show: shop.camera })
++const middle = (shot: Shot) => shot.at(0.5, 0.5)
++const near = (a: readonly number[], b: readonly number[]) => expect(a.map((n, i) => Math.abs(n - b[i]!) < 3 || [a, b])).toEqual([true, true, true])
++const [first, second, third] = [shown(0.5), shown(0.25), shown(0.125)]
++
++/** The same numbers in every run. */
++function lots(seed: number) {
++  let state = seed
++  return (from: number, to: number) => {
++    state = Math.imul(state ^ state >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0
++    return from + (to - from) * ((state ^ state >>> 13) >>> 0) / 2 ** 32
++  }
++}
++type Light = readonly number[]
++/** What each kind does to the light behind it. */
++const does = {
++  over: (back: Light, c: Light, a: number) => back.map((n, i) => c[i]! * a + n * (1 - a)),
++  add: (back: Light, c: Light, a: number) => back.map((n, i) => n + c[i]! * a),
++  multiply: (back: Light, c: Light, a: number) => back.map((n, i) => n * (1 + (c[i]! - 1) * a))
++}
++const kinds = ["over", "add", "multiply", "over"] as const
++
++it.live("paints four lists of all three kinds as one far to near does, from wherever the camera looks", () => Effect.gen(function*() {
++  const fields = { at: "vec3f", size: "f32", tint: "vec3f", cover: "f32" } as const
++  const mix = Gpu.given({ camera: Gpu.eye(), a: Gpu.list(fields), b: Gpu.list(fields), c: Gpu.list(fields), d: Gpu.list(fields) })
++  const thing = (each: typeof mix.a, blend: keyof typeof does) => Gpu.thing({
++    each, shape: Gpu.square(), sides: "both", blend, color: ({ each }) => Gpu.wgsl`vec4f(${each.tint}, ${each.cover})`
++  })
++  const things = [mix.a, mix.b, mix.c, mix.d].map((each, i) => thing(each, kinds[i]!))
++  const wall = Gpu.thing({ shape: Gpu.box([100, 100, 0.1]), color: () => Gpu.wgsl`vec3f(.5)` })
++  const game = yield* play(Gpu.picture({ given: mix, sees: { camera: [...things, wall] }, show: mix.camera }))
++  const any = lots(7), three = (from: number, to: number) => [any(from, to), any(from, to), any(from, to)] as const
++  type One = { id: number; at: readonly [number, number, number]; size: number; tint: readonly [number, number, number]; cover: number }
++  let lists: One[][] = kinds.map(() => []), id = 0, checked = 0, layers = 0
++  yield* game.ready({ camera: null, a: null, b: null, c: null, d: null })
++  for (let round = 0; round < 40; round++) {
++    // Rows move, come and go from one picture to the next, and the camera jumps.
++    lists = lists.map(list => [
++      ...list.filter(() => any(0, 1) < 0.8).map(one => any(0, 1) < 0.5 ? one : { ...one, at: three(-2, 2) }),
++      ...Array.from({ length: Math.floor(any(1, 5)) }, () => ({ id: id++, at: three(-2, 2), size: any(2, 6), tint: three(0, 1), cover: any(0.2, 0.9) }))
++    ])
++    const eye = [any(-1, 1), any(-1, 1), any(0, 1) < 0.5 ? 9 : -9] as const, ahead = -Math.sign(eye[2]), flat = any(0, 1) < 0.3
++    const camera: Gpu.Camera = {
++      eye, target: [eye[0], eye[1], eye[2] + ahead], near: 0.5, far: 50,
++      projection: flat ? { kind: "orthographic", height: 5 } : { kind: "perspective", fov: 0.6 }
++    }
++    const [a, b, c, d] = lists as [One[], One[], One[], One[]], shot = game.show({ camera, a, b, c, d })
++    for (let i = 0; i < 30; i++) {
++      const u = (Math.floor(any(4, 92)) + 0.5) / 96, v = (Math.floor(any(4, 60)) + 0.5) / 64
++      let edge = false
++      const hits = lists.flatMap((list, k) => list.flatMap(one => {
++        const away = (one.at[2] - eye[2]) * ahead, high = flat ? 2.5 : Math.tan(0.3) * away
++        const x = eye[0] - ahead * (2 * u - 1) * high * 1.5 - one.at[0], y = eye[1] + (1 - 2 * v) * high - one.at[1]
++        const off = Math.max(Math.abs(x), Math.abs(y)) - one.size / 2
++        edge ||= Math.abs(off) < 0.1
++        return off < 0 ? [{ ...one, k, away }] : []
++      })).filter(hit => ahead < 0 ? hit.at[2] > 0.05 : hit.at[2] < -0.05)
++      if (edge) continue
++      const light = hits.sort((a, b) => b.away - a.away).reduce<Light>((back, hit) => does[kinds[hit.k]!](back, hit.tint, hit.cover), [0.5, 0.5, 0.5])
++      near(shot.at(u, v), light.map(shown))
++      checked++
++      layers += hits.length
++    }
++  }
++  expect(game.errors).toEqual([])
++  expect(checked).toBeGreaterThan(100)
++  expect(layers / checked).toBeGreaterThan(2)
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("covers a spark with the glass before it, and paints what stands nowhere where `sees` lists it", () => Effect.gen(function*() {
++  const sheet = Gpu.square()
++  const hall = Gpu.given({
++    camera: Gpu.eye(), panes: Gpu.list({ at: "vec3f" }), sparks: Gpu.list({ at: "vec3f", form: Gpu.mesh({ position: "vec3f" }) })
++  })
++  const color = (rgb: string) => () => Gpu.wgsl`vec4f(${Gpu.constant(rgb === "red" ? [1, 0, 0] : rgb === "green" ? [0, 1, 0] : [0, 0, 1])}, .5)`
++  const glass = Gpu.thing({ each: hall.panes, shape: sheet, sides: "both", blend: "over", color: color("red") })
++  const spark = Gpu.thing({ each: hall.sparks, shape: "form", sides: "both", blend: "add", color: color("green") })
++  const wash = { shape: sheet, sides: "both", color: color("blue") } as const
++  const lake = Gpu.thing({ ...wash, blend: "over" })
++  const made = Gpu.rows({ name: "made", many: 1, fields: { at: "vec3f" }, make: ({ row }) => Gpu.wgsl`${row.at} = vec3f(0., 0., -3.); return true;` })
++  const card = Gpu.thing({ ...wash, each: made, blend: "add" })
++  const see = (...things: readonly (Gpu.Thing | readonly Gpu.Thing[])[]) => play(Gpu.picture({ given: hall, sees: { camera: things }, show: hall.camera }))
++  // Sparks with meshes of their own, one of which has none.
++  const mesh = (size: number): Gpu.MeshData<{ position: "vec3f" }> =>
++    ({ position: Float32Array.of(-size, -size, 0, size, -size, 0, size, size, 0, -size, size, 0), indices: Uint16Array.of(0, 1, 2, 0, 2, 3) })
++  const forms = [mesh(1), mesh(2)] as const, camera = facing(4), panes = [{ at: [0, 0, 0] }] as const
++  const sparks = (z: number) => [{ at: [0, 0, z], form: forms[0] }, { at: [0, 0, z], form: null }, { at: [0, 0, z - 0.1], form: forms[1] }] as const
++  const first = yield* see(glass, spark)
++  yield* first.ready({ camera: null, panes, sparks: null })
++  const behind = first.show({ camera, panes, sparks: sparks(-1) })
++  near(middle(behind), [half1, half1, 0])
++  // Beside the glass and the small one, there is only the large one.
++  near(behind.at(0.75, 0.5), [0, half1, 0])
++  near(middle(first.show({ camera, panes, sparks: sparks(1) })), [half1, 255, 0])
++  // One is behind it and one before it.
++  near(middle(first.show({ camera, panes, sparks: sparks(0.05) })), [half1, shown(0.75), 0])
++
++  // A lake has no place, and neither has what only the card knows. Before and behind it in the list is before and behind it here.
++  const data = { camera, panes, sparks: sparks(-1) }
++  for (const last of [lake, card]) {
++    const covers = last === lake
++    const over = yield* see(glass, last), under = yield* see(last, glass)
++    near(middle(yield* over.ready(data)), covers ? [shown(0.25), 0, half1] : [half1, 0, half1])
++    near(middle(yield* under.ready(data)), [half1, 0, shown(0.25)])
++  }
++  // A game can say the same of what does stand somewhere.
++  const always = Gpu.thing({ each: hall.sparks, shape: "form", sides: "both", blend: "add", color: color("green") })
++  const cockpit = yield* see(glass, [always])
++  near(middle(yield* cockpit.ready(data)), [half1, 255, 0])
++}).pipe(Effect.scoped, Effect.provide(services)))
++const half1 = shown(0.5)
++
++it.live("puts what `sees` lists later in front where both are equally far away, whatever was there before", () => Effect.gen(function*() {
++  const game = yield* play(picture(pane, puff)), other = yield* play(picture(puff, pane)), at = [0, 0, 0] as const
++  const data = { panes: [{ id: 1, at, color: red }], puffs: [{ id: 1, at, color: green }] } as const
++  yield* game.ready({ camera: null, ...data })
++  yield* other.ready({ camera: null, ...data })
++  // The camera and the rows go somewhere else in between, and come back to the same picture.
++  for (const z of [10, -10, 10, 20, -10, 10]) {
++    near(middle(game.show({ camera: facing(4, z), ...data })), [second, first, 0])
++    near(middle(other.show({ camera: facing(4, z), ...data })), [first, second, 0])
++    near(middle(game.show({ camera: facing(4, z), ...data, puffs: [{ id: 1, at: [0, 0, -z / 10], color: green }] })), [first, second, 0])
++    // Neither does it matter on which side of the middle they are, where a distance of 0 has a sign.
++    for (const x of [-0.1, 0.1]) for (const y of [-0.1, 0.1]) {
++      const apart = { panes: [{ id: 1, at: [x, y, 0], color: red }], puffs: [{ id: 1, at: [-x, -y, 0], color: green }] } as const
++      near(middle(game.show({ camera: facing(4, z), ...apart })), [second, first, 0])
++    }
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("draws rows with nothing between them at once, sorts only when something has moved, and keeps no commands", () => Effect.gen(function*() {
++  const yard = Gpu.given({
++    camera: Gpu.eye({ edges: "shifting" }), light: "f32", panes: Gpu.list({ at: "vec3f", color: "color" }), puffs: Gpu.list({ at: "vec3f", color: "color" })
++  })
++  const thing = (each: typeof yard.panes) => Gpu.thing({ ...half, each, color: ({ each }) => Gpu.wgsl`vec4f(${each.color} * ${yard.light}, .5)` })
++  const game = yield* play(Gpu.picture({ given: yard, sees: { camera: [thing(yard.panes), thing(yard.puffs)] }, show: yard.camera }))
++  const line = (count: number, z: number) => Array.from({ length: count }, (_, id) => ({ id, at: [0, 0, z + id * 1e-3] as const, color: white }))
++  const camera = facing(4), many = { camera, light: 1, panes: line(300, 0), puffs: line(300, -1) }
++  yield* game.ready(many)
++  const all = census(), draw = vi.spyOn(GPURenderPassEncoder.prototype, "drawIndexed"), sort = vi.spyOn(Float64Array.prototype, "sort")
++  // What is out of sight is not drawn.
++  game.draw({ ...many, puffs: [...line(300, -1.5), { id: "far", at: [100, 0, 0], color: white }] })
++  expect(draw.mock.calls.map(([, rows]) => rows)).toEqual([300, 300])
++  expect(sort).toHaveBeenCalledTimes(1)
++  // Edges that shift are painted in every picture, and so is another light. The order is still what it was.
++  for (let i = 0; i < 5; i++) game.draw({ ...many, puffs: many.puffs, light: i })
++  expect(sort).toHaveBeenCalledTimes(2)
++  expect(all.since()).toMatchObject({ groups: 0, bundles: 0, made: 0, dispatches: 0, submits: 6 })
++  // Rows of which one is between each two of the others.
++  draw.mockClear()
++  game.draw({ ...many, puffs: line(300, 5e-4) })
++  expect(draw).toHaveBeenCalledTimes(600)
++  // The room for many goes back after a while. What is left is still there then, although nothing has sorted it again.
++  const few = {
++    camera, light: 1, panes: [{ id: "a", at: [0, 0, 0], color: red }, { id: "b", at: [0, 0, -1], color: blue }], puffs: [{ id: "a", at: [0, 0, 1], color: green }]
++  } as const
++  sort.mockClear()
++  for (let i = 0; i < 70; i++) near(middle(game.show(few)), [second, first, third])
++  expect(sort.mock.calls.length).toBeLessThanOrEqual(2)
++  expect(all.since().made).toBeGreaterThan(0)
++  expect(game.errors).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("sorts between things in a second pass too, and knows the motion of the nearest", () => Effect.gen(function*() {
++  const yard = Gpu.given({ camera: Gpu.eye({ size: [96, 64] }), panes: Gpu.list({ at: "vec3f" }), puffs: Gpu.list({ at: "vec3f" }) })
++  const wall = Gpu.thing({ shape: Gpu.box([20, 20, 1]), color: () => Gpu.wgsl`vec3f(1.)` })
++  const sheet = { shape: Gpu.square(), sides: "both", blend: "over" } as const
++  const pane = Gpu.thing({ ...sheet, each: yard.panes, color: () => Gpu.wgsl`vec4f(0., 0., 0., 1.)` })
++  // The front of the wall is at .5, so this covers half where it is 4 before that.
++  const puff = Gpu.thing({ ...sheet, each: yard.puffs, color: ({ behind }) => Gpu.wgsl`vec4f(1., 0., 0., saturate(${behind} / 8.))` })
++  for (const things of [[pane, puff], [puff, pane]]) {
++    const game = yield* play(Gpu.picture({ given: yard, sees: { camera: [wall, ...things] }, show: told(drift(yard.camera), 64, yard.camera) }), { size: four })
++    const camera = plain(), at = (shot: Shot) => tells(shot, 64)(0.5 + 0.5 / wide, 0.5)
++    yield* game.ready({ camera, panes: [{ at: [0, 0, 1] }], puffs: [{ at: [0, 0, 4.5] }] })
++    // The puff is before the pane, covers half of it and has gone 4 pixels to the right.
++    close(at(game.show({ camera, panes: [{ at: [0, 0, 1] }], puffs: [{ at: [0.5, 0, 4.5] }] })), [2, 0, 1, 0.5], 0.02)
++    // Then the pane goes before it, and 2 up.
++    game.show({ camera, panes: [{ at: [0, 0, 5] }], puffs: [{ at: [0.5, 0, 4.5] }] })
++    close(at(game.show({ camera, panes: [{ at: [0, 0.25, 5] }], puffs: [{ at: [0, 0, 4.5] }] })), [0, -2, 1, 0], 0.02)
++    expect(game.errors).toEqual([])
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("sorts by how far ahead things are, so turning a camera keeps the glass behind the smoke that is before it", () => Effect.gen(function*() {
++  const game = yield* play(picture(puff, pane))
++  const data = { panes: [{ id: 1, at: [0, 0, -5], color: red }], puffs: [{ id: 1, at: [0, 0, -4.9], color: green }] } as const
++  yield* game.ready({ camera: null, ...data })
++  const from = straight([0, 0, -3], { kind: "perspective", fov: 0.5 })
++  near(middle(game.show({ camera: from, ...data })), [second, first, 0])
++  near(middle(game.show({ camera: { ...from, eye: [0.2, 0.1, -3], target: [0, 0, -5] }, ...data })), [second, first, 0])
++}).pipe(Effect.scoped, Effect.provide(services)))
+diff --git a/packages/gpu/test/browser/gpu-mixed-marks.test.ts b/packages/gpu/test/browser/gpu-mixed-marks.test.ts
+new file mode 100644
+index 0000000..d87c5ce
+--- /dev/null
++++ b/packages/gpu/test/browser/gpu-mixed-marks.test.ts
+@@ -0,0 +1,29 @@
++/** A wide mark on the ground is sorted by its middle. A list of its own puts it below what stands on its far half. */
++import { expect, it } from "@effect/vitest"
++import { Effect } from "effect"
++import { Gpu } from "@arcadekit/gpu"
++import { services } from "../../../arcadekit/test/surfaces.ts"
++import { green, play, red, type Shot, shown } from "./gpu-pictures.ts"
++
++const yard = Gpu.given({
++  camera: Gpu.eye(), marks: Gpu.list({ at: "vec3f", size: "f32", color: "color" }), puffs: Gpu.list({ at: "vec3f", color: "color" })
++})
++const half = { sides: "both", blend: "over" } as const
++// The ground is where z is 0.
++const mark = Gpu.thing({ ...half, each: yard.marks, shape: Gpu.square(), color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const puff = Gpu.thing({ ...half, each: yard.puffs, shape: Gpu.square(), color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const seen = (sees: readonly (Gpu.Thing | readonly Gpu.Thing[])[]) => Gpu.picture({ given: yard, sees: { camera: sees }, show: yard.camera })
++const near = (shot: Shot, right: readonly number[]) =>
++  expect(shot.at(0.5, 0.5).map((n, i) => Math.abs(n - right[i]!) < 3 || [n, right])).toEqual([true, true, true])
++
++it.live("smoke above the far half of a wide mark covers it when the mark has a list of its own", () => Effect.gen(function*() {
++  const data = { marks: [{ id: 1, at: [0, 0, 0], size: 14, color: red }], puffs: [{ id: 1, at: [0, 4, 0.3], color: green }] } as const
++  const camera: Gpu.Camera = { eye: [0, -8, 5], target: [0, 4, 0.3], near: 0.5, far: 60, projection: { kind: "perspective", fov: 0.9 } }
++  const own = yield* play(seen([[mark], puff])), shared = yield* play(seen([mark, puff]))
++  yield* own.ready({ camera: null, ...data })
++  yield* shared.ready({ camera: null, ...data })
++  near(own.show({ camera, ...data }), [shown(0.25), shown(0.5), 0])
++  // The price of sorting by the middle, which the guide names.
++  near(shared.show({ camera, ...data }), [shown(0.5), shown(0.25), 0])
++  expect([...own.errors, ...shared.errors]).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
+diff --git a/packages/gpu/test/browser/gpu-mixed.test.ts b/packages/gpu/test/browser/gpu-mixed.test.ts
+new file mode 100644
+index 0000000..82c7bdc
+--- /dev/null
++++ b/packages/gpu/test/browser/gpu-mixed.test.ts
+@@ -0,0 +1,214 @@
++/** I18 of #973: what lets light through is painted far to near, also between things. Fails on main. */
++import { expect, it, vi } from "@effect/vitest"
++import { Effect } from "effect"
++import { Gpu } from "@arcadekit/gpu"
++import { services } from "../../../arcadekit/test/surfaces.ts"
++import { drift, four, near as close, plain, tells, told } from "./gpu-numbers.ts"
++import { blue, census, facing, green, play, red, type Shot, shown, white } from "./gpu-pictures.ts"
++
++const shop = Gpu.given({
++  camera: Gpu.eye(), panes: Gpu.list({ at: "vec3f", color: "color" }), puffs: Gpu.list({ at: "vec3f", color: "color" })
++})
++const half = { shape: Gpu.square(), sides: "both", blend: "over" } as const
++const pane = Gpu.thing({ ...half, each: shop.panes, color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const puff = Gpu.thing({ ...half, each: shop.puffs, color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
++const picture = (...things: readonly Gpu.Thing[]) => Gpu.picture({ given: shop, sees: { camera: things }, show: shop.camera })
++const middle = (shot: Shot) => shot.at(0.5, 0.5)
++const near = (a: readonly number[], b: readonly number[]) => expect(a.map((n, i) => Math.abs(n - b[i]!) < 3 || [a, b])).toEqual([true, true, true])
++const [first, second, third] = [shown(0.5), shown(0.25), shown(0.125)]
++
++for (const [name, things] of [["panes, puffs", [pane, puff]], ["puffs, panes", [puff, pane]]] as const) {
++  it.live(`two lists that stand between each other, with sees: ${name}`, () => Effect.gen(function*() {
++    const game = yield* play(picture(...things))
++    // Red and blue are panes, and the green puff is between them.
++    const data = { panes: [{ id: 1, at: [0, 0, -1], color: red }, { id: 2, at: [0, 0, 1], color: blue }], puffs: [{ id: 1, at: [0, 0, 0], color: green }] } as const
++    yield* game.ready({ camera: null, ...data })
++    near(middle(game.show({ camera: facing(4), ...data })), [third, second, first])
++    near(middle(game.show({ camera: facing(4, -10), ...data })), [first, second, third])
++    expect(game.errors).toEqual([])
++  }).pipe(Effect.scoped, Effect.provide(services)))
++}
++
++// ---- Light and shade
++
++/** Everything that stands in a hall. Each thing is a square of 1 by 1 that the eye sees in the middle. */
++const hall = Gpu.given({
++  camera: Gpu.eye(), tone: "f32", panes: Gpu.list({ at: "vec3f", color: "color" }), puffs: Gpu.list({ at: "vec3f", color: "color" }),
++  sparks: Gpu.list({ at: "vec3f", color: "color" }), shades: Gpu.list({ at: "vec3f", color: "color" }), walls: Gpu.list({ at: "vec3f", color: "color" })
++})
++type Hall = Gpu.Data<typeof hall>
++const square = { shape: Gpu.square(), sides: "both" } as const
++const cover = ({ each }: { readonly each: { readonly color: Gpu.Value<"color"> } }) => Gpu.wgsl`vec4f(${each.color}, .5)`
++const things = {
++  panes: Gpu.thing({ ...square, each: hall.panes, blend: "over", color: cover }),
++  puffs: Gpu.thing({ ...square, each: hall.puffs, shape: Gpu.square(2), blend: "over", color: cover }),
++  sparks: Gpu.thing({ ...square, each: hall.sparks, blend: "add", color: cover }),
++  shades: Gpu.thing({ ...square, each: hall.shades, blend: "multiply", color: cover }),
++  walls: Gpu.thing({ ...square, each: hall.walls, color: ({ each }) => Gpu.wgsl`${each.color}` })
++}
++const see = (...sees: readonly (Gpu.Thing | readonly Gpu.Thing[])[]) => play(Gpu.picture({ given: hall, sees: { camera: sees }, show: hall.camera }))
++const none = { camera: facing(4), tone: 1, panes: null, puffs: null, sparks: null, shades: null, walls: null } satisfies Hall
++const one = (color: number, z = 0) => [{ id: 1, at: [0, 0, z], color }] as const
++const back = facing(4, -10)
++
++it.live("a spark behind glass is covered by it, and shade behind a spark leaves it alone", () => Effect.gen(function*() {
++  const game = yield* see(things.sparks, things.panes), data = { ...none, panes: one(green), sparks: one(red, 1) }
++  yield* game.ready({ ...data, camera: null })
++  near(middle(game.show(data)), [first, first, 0])
++  near(middle(game.show({ ...data, camera: back })), [second, first, 0])
++  // Shade takes half of the red and all of the blue.
++  const other = yield* see(things.shades, things.sparks), dark = { ...none, shades: one(white - 0xffff), sparks: one(red | blue, 1) }
++  yield* other.ready({ ...dark, camera: null })
++  near(middle(other.show(dark)), [first, 0, first])
++  near(middle(other.show({ ...dark, shades: one(red), camera: back })), [first, 0, second])
++  expect([...game.errors, ...other.errors]).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("at the same depth the order of `sees` decides, from every side and in every picture", () => Effect.gen(function*() {
++  const game = yield* see(things.panes, things.puffs), data = { ...none, panes: one(red), puffs: one(blue) }
++  yield* game.ready({ ...data, camera: null })
++  for (const camera of [facing(4), back, facing(4), facing(5), back]) near(middle(game.show({ ...data, camera })), [second, 0, first])
++  // Two of them beside each other, both as far away as the origin.
++  for (const camera of [facing(4), back]) {
++    for (const [x, y] of [[0.1, -0.1], [-0.1, 0.1]] as const) {
++      near(middle(game.show({ ...data, camera, panes: [{ id: 1, at: [x, x, 0], color: red }], puffs: [{ id: 1, at: [y, y, 0], color: blue }] })), [second, 0, first])
++    }
++  }
++  // Where it went in between leaves nothing behind.
++  near(middle(game.show({ ...data, puffs: one(blue, -1) })), [first, 0, second])
++  near(middle(game.show(data)), [second, 0, first])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("what stands nowhere is painted where `sees` has it, and parts what is before it from what is after", () => Effect.gen(function*() {
++  const all = { ...none, panes: one(red, -1), puffs: one(blue, 1) }
++  const lake = Gpu.thing({ ...square, blend: "over", color: () => Gpu.wgsl`vec4f(0., ${hall.tone}, 0., .5)` })
++  const made = Gpu.rows({ name: "made", many: 1, fields: { at: "vec3f" }, make: () => Gpu.wgsl`return true;` })
++  const glow = Gpu.thing({ ...square, each: made, blend: "add", color: () => Gpu.wgsl`vec4f(0., ${hall.tone}, 0., .5)` })
++  for (const [sees, right] of [
++    [[lake, things.puffs, things.panes], [second, third, first]],
++    [[things.puffs, things.panes, lake], [third, first, second]],
++    [[things.puffs, lake, things.panes], [first, second, third]],
++    [[things.puffs, glow, things.panes], [first, second, second]],
++    // The same, asked for in a list.
++    [[things.puffs, things.panes], [second, 0, first]],
++    [[things.puffs, [things.panes]], [first, 0, second]],
++    [[[things.panes, things.puffs], lake], [third, first, second]]
++  ] as const) {
++    const game = yield* see(...sees)
++    yield* game.ready({ ...all, camera: null })
++    near(middle(game.show(all)), right)
++    expect(game.errors).toEqual([])
++  }
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++// ---- Many of them
++
++/** Numbers that look random and are the same in each run. */
++function dice(seed: number) {
++  let n = seed
++  return () => {
++    n = Math.imul(n ^ n >>> 15, n | 1)
++    n ^= n + Math.imul(n ^ n >>> 7, n | 61)
++    return ((n ^ n >>> 14) >>> 0) / 2 ** 32
++  }
++}
++type Light = readonly [number, number, number]
++/** What one thing after the other makes of the light behind it. */
++const blends: { readonly [K in keyof typeof things]: (light: Light, color: Light) => Light } = {
++  panes: (light, color) => [0, 1, 2].map(i => light[i]! * 0.5 + color[i]! * 0.5) as unknown as Light,
++  puffs: (light, color) => blends.panes(light, color),
++  sparks: (light, color) => [0, 1, 2].map(i => light[i]! + color[i]! * 0.5) as unknown as Light,
++  shades: (light, color) => [0, 1, 2].map(i => light[i]! * (0.5 + color[i]! * 0.5)) as unknown as Light,
++  walls: (_, color) => color
++}
++const colors = [red, green, blue, 0xffff00, 0x00ffff, 0xff00ff]
++const lightOf = (color: number) => [color >> 16 & 1, color >> 8 & 1, color & 1] as const
++const names = Object.keys(things) as (keyof typeof things)[]
++
++it.live("many rows of five things come out as if each was painted alone, far to near, from anywhere", () => Effect.gen(function*() {
++  const random = dice(7), pick = (most: number) => Math.floor(random() * most)
++  const game = yield* see(...names.toReversed().map(name => things[name]))
++  yield* game.ready(none)
++  for (let round = 0; round < 40; round++) {
++    // They stand on a line that the eye looks along, or past some of them. Rows come and go in each round.
++    const rows = Array.from({ length: 5 + pick(40) }, (_, i) => {
++      const name = names[pick(round % 4 ? 4 : 5)]!, z = random() * 8 - 4
++      return { name, id: i % 2 ? i : `${name}${round}${i}`, at: [0, 0, z] as const, color: colors[pick(6)]! }
++    })
++    const listed = Object.fromEntries(names.map(name => [name, rows.filter(row => row.name === name)]))
++    const eye = [0, 0, (3 + random() * 9) * (round % 2 ? 1 : -1)] as const
++    const camera: Gpu.Camera = {
++      eye, target: [0, 0, eye[2] - Math.sign(eye[2])], near: 0.5, far: 40,
++      projection: round % 3 ? { kind: "perspective", fov: 0.9 } : { kind: "orthographic", height: 3 }
++    }
++    const away = (row: typeof rows[number]) => (eye[2] - row.at[2]) * Math.sign(eye[2])
++    const seen = rows.filter(row => away(row) > 0.5).sort((a, b) => away(b) - away(a))
++    const light = seen.reduce<Light>((light, row) => blends[row.name](light, lightOf(row.color)), [0, 0, 0])
++    near(middle(game.show({ ...none, ...listed, camera })), light.map(shown))
++  }
++  expect(game.errors).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++it.live("only what needs an order is sorted by the page, and lights between two panes go in one draw for each thing", () => Effect.gen(function*() {
++  const random = dice(3), crowd = (count: number, from: number, to: number) => Array.from({ length: count }, (_, id) =>
++    ({ id, at: [random() - 0.5, 0, from + (to - from) * random()] as const, color: colors[id % 6]! }))
++  const all = census(), draws = vi.spyOn(GPURenderPassEncoder.prototype, "drawIndexed")
++  const lights = yield* see(things.sparks, things.walls), many = { ...none, sparks: crowd(300, -3, 3) }
++  yield* lights.ready(many)
++  all.since()
++  lights.draw({ ...many, camera: facing(5) })
++  // The card finds out alone which sparks and which walls are seen.
++  expect(all.since()).toMatchObject({ dispatches: 1, bundles: 0, groups: 0, submits: 1 })
++  lights.draw({ ...many, camera: facing(5) })
++  expect(all.since()).toMatchObject({ passes: 0, submits: 0 })
++  expect(draws).not.toHaveBeenCalled()
++
++  const other = Gpu.thing({ ...square, each: hall.shades, blend: "add", color: cover })
++  const game = yield* see(things.sparks, other, things.panes)
++  const mixed = { ...many, shades: crowd(300, -3, 3), panes: [...one(red, 1), { id: 2, at: [0, 0, -1], color: blue }] } as const
++  yield* game.ready(mixed)
++  all.since()
++  draws.mockClear()
++  game.draw({ ...mixed, camera: facing(5) })
++  expect(all.since()).toMatchObject({ dispatches: 0, bundles: 0, groups: 0, made: 0, submits: 1 })
++  // Both lights before, between and behind the panes, and each pane.
++  expect(draws).toHaveBeenCalledTimes(3 * 2 + 2)
++  game.draw({ ...mixed, camera: facing(5) })
++  expect(all.since()).toMatchObject({ passes: 0, submits: 0 })
++  expect([...lights.errors, ...game.errors]).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
++
++// ---- With all that an eye knows
++
++const corners = { position: "vec3f" } as const
++const sheets = [1, 2].map(size => ({
++  position: Float32Array.of(-size, -size, 0, size, -size, 0, size, size, 0, -size, size, 0), indices: Uint32Array.of(0, 1, 2, 0, 2, 3)
++}))
++const sheet = (size: number) => sheets[size - 1]!
++
++it.live("rows with meshes of their own, soft edges and the motion of what covers the rest", () => Effect.gen(function*() {
++  const room = Gpu.given({
++    camera: Gpu.eye({ edges: "hard", size: [96, 64] }), walls: Gpu.list({ at: "vec3f" }),
++    shapes: Gpu.list({ at: "vec3f", mesh: Gpu.mesh(corners) }), puffs: Gpu.list({ at: "vec3f", cover: "f32" }), panes: Gpu.list({ at: "vec3f", cover: "f32" })
++  })
++  const wall = Gpu.thing({ each: room.walls, shape: Gpu.square(), color: () => Gpu.wgsl`vec3f(0.)` })
++  const flare = Gpu.thing({ each: room.shapes, shape: "mesh", blend: "add", color: () => Gpu.wgsl`vec4f(1., 0., 0., .5)` })
++  // It is as thick as the way to what is behind it, half for each unit.
++  const puff = Gpu.thing({ each: room.puffs, shape: Gpu.box([8, 8, 0]), blend: "over", color: ({ each, behind }) => Gpu.wgsl`vec4f(vec3f(0.), ${each.cover} * saturate(${behind} / 2.))` })
++  const pane = Gpu.thing({ each: room.panes, shape: Gpu.box([8, 8, 0]), blend: "over", color: ({ each }) => Gpu.wgsl`vec4f(vec3f(0.), ${each.cover})` })
++  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [pane, puff, flare, wall] }, show: told(drift(room.camera), 64) }), { size: four })
++  const data = (x: number, y: number): Gpu.Data<typeof room> => ({
++    camera: plain(), walls: [{ at: [0, 0, 0] }], panes: [{ id: 1, at: [x, 0, 1], cover: 1 }], puffs: [{ id: 1, at: [y, 0, 2], cover: 0.5 }],
++    shapes: [{ id: 1, at: [-3, 0, 0.5], mesh: sheet(1) }, { id: 2, at: [-3, 0, 1.5], mesh: sheet(2) }, { id: 3, at: [-3, 0, 3], mesh: sheet(1) }]
++  })
++  yield* game.ready(data(0, 0))
++  game.show(data(0, 0))
++  // The pane hides the light behind it, and the puff takes half of the one in front of the pane.
++  const says = tells(game.show(data(0.5, 0)), 64)
++  close(says(0.25, 0.5), [2, 0, 1, 0.5 * 0.5 + 0.5], 0.02)
++  // Over the wall it is as thick as half of the way to it.
++  close(says(0.5, 0.5), [2, 0, 1, 0], 0.02)
++  // The puff is in front, so half of the motion is its own.
++  close(tells(game.show(data(0.5, 1)), 64)(0.75, 0.5), [4, 0, 1, 0], 0.02)
++  expect(game.errors).toEqual([])
++}).pipe(Effect.scoped, Effect.provide(services)))
+diff --git a/packages/gpu/test/gpu.contract.ts b/packages/gpu/test/gpu.contract.ts
+index f300d20..4277e8d 100644
+--- a/packages/gpu/test/gpu.contract.ts
++++ b/packages/gpu/test/gpu.contract.ts
+@@ -165,6 +165,9 @@ Gpu.thing({
+ })
+ // @ts-expect-error every eye is told what it sees
+ Gpu.picture({ given: world, sees: { camera: [cubes] }, show: world.camera })
++Gpu.picture({ given: world, sees: { camera: [cubes, [smoke, ground], statue], sun: [] }, show: world.camera })
++// @ts-expect-error a list in a list is one step in the order, and has none of its own
++Gpu.picture({ given: world, sees: { camera: [[[smoke]]], sun: [] }, show: world.camera })
+ // @ts-expect-error a list is no image
+ Gpu.picture({ given: world, sees: { camera: [], sun: [] }, show: world.cubes })
+ 
+diff --git a/packages/gpu/test/gpu.test.ts b/packages/gpu/test/gpu.test.ts
+index 7716936..d14e3e1 100644
+--- a/packages/gpu/test/gpu.test.ts
++++ b/packages/gpu/test/gpu.test.ts
+@@ -49,7 +49,7 @@ it("packs what the page gives, however it is written", () => {
+ 
+ /** Every shader of a picture, by what it draws. */
+ const shaders = (picture: Gpu.Picture<never>) => planOf(cast<PictureNode>(picture)).steps.flatMap((step): readonly Drawing[] =>
+-  step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : [])
++  step.kind === "eye" ? step.layers.flatMap(layer => layer.draws) : step.kind === "paint" ? [step.draw] : [])
+ const picture = (it: unknown) => cast<Gpu.Picture<never>>(it)
+ 
+ it("gives everything a name that WGSL takes and that nothing else has", () => {
