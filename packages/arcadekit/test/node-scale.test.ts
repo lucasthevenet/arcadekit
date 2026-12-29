@@ -248,4 +248,20 @@ describe("a control", () => {
     const { seen } = (yield* story.ui(view).all).find(({ name }) => name === "Two")!
     expect(seen).toMatchObject({ y: 80, height: 20 })
   })))
+
+  it("begins at the right when it is mirrored or turned round, also when that is not all", () => run(Effect.gen(function*() {
+    const heard: number[] = [], start = { x: "start", y: "start" } as const
+    const mirrored = Draw2D.item({ scale: { x: -1, y: 1 }, pivot: { x: 80, y: 0 } })
+    for (const stands of [
+      Effect.void, mirrored, Effect.andThen(Node2D.place({ x: 0, y: 0, angle: 0.05 }), mirrored), Node2D.place({ x: 160, y: 40, angle: Math.PI })
+    ]) {
+      // Only the left part of the surface shows it, so a press on the middle of what is seen is near one end.
+      const { story, view } = yield* showing(box("Part", Draw2D.viewport({ x: 0, y: 0, width: 20, height: 40 }),
+        box("Stands", stands, UI.Slider.add("Loud", {
+          label: "Loud", align: start, minWidth: 160, maxWidth: 160, value: { get: Effect.succeed(0.5), set: to => Effect.sync(() => void heard.push(to)) }
+        }))))
+      yield* (yield* story.ui(view).find("slider", "Loud")).tap
+    }
+    expect(heard).toEqual([expect.closeTo(1 / 142), expect.closeTo(141 / 142), expect.closeTo(1, 1), expect.closeTo(141 / 142)])
+  })))
 })

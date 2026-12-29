@@ -134,6 +134,8 @@ export interface Settled extends About {
   readonly scrolled: Scrolled | undefined
   /** How large it is drawn on each axis, by the camera of its picture and by what scales it. */
   readonly zoom: Both<number>
+  /** Whether it is seen the other way round on an axis of the surface, so that it begins at the right or at the bottom. */
+  readonly flips: Both<boolean>
   /** How large it is without that. */
   readonly size: Dimensions
   /** How much of it is seen through, for what the browser draws. */
@@ -401,7 +403,10 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
     const zoom = m ? { x: near * Math.hypot(m[0], m[1]), y: near * Math.hypot(m[3], m[4]) } : { x: near, y: near }
     // One that is turned takes the room of the box around it, as it is seen.
     const inner = { width: zoom.x > 0 ? rect.width / zoom.x : size.width, height: zoom.y > 0 ? rect.height / zoom.y : size.height }
+    const [first, , right, below] = corners, flips = { x: !flat && right!.x < first!.x, y: !flat && below!.y < first!.y }
     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
-    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom, size: inner, opacity, ...about, rect, seen }
+    return {
+      node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom, flips, size: inner, opacity, ...about, rect, seen
+    }
   }))
 }
