@@ -1,11 +1,12 @@
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Snapshot } from "arcadekit/replay"
-import { count, DominoRunGame, Tabletop } from "../packages/rapier/test/fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "../packages/jolt/test/fixtures/dominoes/dominoes.ts"
 
 export * as saves from "../packages/arcadekit/test/save.browser.ts"
 export { record } from "../packages/arcadekit/test/replay.browser.ts"
+export { crowd } from "../packages/arcadekit/test/avoidance.browser.ts"
 export { found as noise } from "../packages/arcadekit/test/noise.browser.ts"
 
 // The same simulation runs unbundled on Node and in the optimized browser build.
@@ -22,4 +23,4 @@ export const tabletop = () => Effect.runPromise(Effect.gen(function*() {
   const { fallen } = session.confirmed.game.read(game => game.run)
   if (fallen !== count) throw new Error(`Only ${fallen} of ${count} dominoes fell`)
   return { fallen, hashes }
-}).pipe(Effect.provide(Rapier3D.layer)))
+}).pipe(Effect.provide(Jolt3D.layer)))

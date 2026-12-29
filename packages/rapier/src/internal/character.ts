@@ -39,11 +39,11 @@ function slope(n: number) {
   return n
 }
 
-interface Vector { readonly x: number; readonly y: number; readonly z?: number }
-const zero: Vector = { x: 0, y: 0, z: 0 }
+interface Vector { readonly x: number; readonly y: number }
+const zero: Vector = { x: 0, y: 0 }
 /** `a + b * k`. */
-const plus = (a: Vector, b: Vector, k: number) => ({ x: a.x + b.x * k, y: a.y + b.y * k, z: (a.z ?? 0) + (b.z ?? 0) * k })
-const dot = (a: Vector, b: Vector) => a.x * b.x + a.y * b.y + (a.z ?? 0) * (b.z ?? 0)
+const plus = (a: Vector, b: Vector, k: number) => ({ x: a.x + b.x * k, y: a.y + b.y * k })
+const dot = (a: Vector, b: Vector) => a.x * b.x + a.y * b.y
 /** The way of a vector, and its length. Every engine rounds a square root alike, which `Math.hypot` does not promise. */
 function split(v: Vector) {
   const length = Math.sqrt(dot(v, v))
@@ -60,7 +60,7 @@ const lean = 1e-5
 /** How far a character may rise and still count as one that walks on a flat floor. At each hit, Rapier adds 1e-4. */
 const flat = 2.5e-4
 
-export function character<V extends Vector, C extends Collider<V>, W, B extends Binding<{ kind: string; shape: { kind: string }; groups?: number }>>(
+export function character<V extends Vector, C extends Collider<V>, W, B extends Binding<{ kind: string; groups?: number }>>(
   read: () => { world: W; colliders: ReadonlyMap<number, B> },
   vector: (v: V) => V, unit: (v: V, distance: number) => V, excludeSensors: number,
   use: (world: W, handle: number, offset: number, run: (controller: Controller<V, C>, collider: C) => Physics.CharacterMotion<V>) => Physics.CharacterMotion<V>
@@ -72,15 +72,12 @@ export function character<V extends Vector, C extends Collider<V>, W, B extends 
     const body = byIndex.get(entity.index)
     if (!body || compare(body.entity, entity)) return Option.none()
     if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
-    if (body.config.shape.kind === "mesh") {
-      throw new TypeError("A mesh is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls")
-    }
     const { offset = 0.01, up, slide = true, snap, maxSlope, minSlide, step, groups = body.config.groups, exclude } = options
     if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) {
       throw new RangeError("Invalid character groups")
     }
     return Option.some(use(world, body.collider, positive(offset), (controller, self) => {
-      const above: Vector = up ? unit(up, 1) : { x: 0, y: 1, z: 0 }
+      const above: Vector = up ? unit(up, 1) : { x: 0, y: 1 }
       const rise = dot(desired, above), [way, far] = split(plus(desired, above, -rise))
       controller.setApplyImpulsesToDynamicBodies(false)
       controller.setUp(vector(above as V))
@@ -120,7 +117,7 @@ export function character<V extends Vector, C extends Collider<V>, W, B extends 
       if (dot(again.movement, way) > dot(best.movement, way) + far * 0.001 && dot(plus(again.movement, best.movement, -1), above) <= flat &&
         clear(again.movement)) best = again
 
-      // In space a cast sometimes finds a flat floor tilted, or a wall where two floors meet. So when a character is still
+      // A cast sometimes finds a flat floor tilted, or a wall where two floors meet. So when a character is still
       // short and did not fall, look along the floor, with a tenth of the gap and a little further than it goes. When it
       // gets all the way, on the same height and still standing, there was nothing to stop it. One that sank into its gap
       // sees the next floor even so, and may rise a little.

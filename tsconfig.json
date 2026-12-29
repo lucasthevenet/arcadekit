@@ -19,6 +19,7 @@
     { "path": "packages/arcadekit" },
     { "path": "packages/devtools" },
     { "path": "packages/gpu" },
+    { "path": "packages/jolt" },
     { "path": "packages/pixi" },
     { "path": "packages/rapier" },
     { "path": "packages/three" },

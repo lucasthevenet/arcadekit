@@ -1,15 +1,16 @@
 # @arcadekit/rapier
 
-Run the physics of an Arcadekit game with Rapier. Nodes become bodies with `Body2D` or `Body3D` from the core. This package is the Effect layer that solves it, in a browser, a test or a server.
+Run the 2D physics of an Arcadekit game with Rapier. Nodes become bodies with `Body2D` from the core. This package is the Effect layer that solves it, in a browser, a test or a server.
 
-## Choose a solver
+## Install it
 
-Use matching versions of `arcadekit` and `@arcadekit/rapier` with `effect@^4.2.1`. For a PR snapshot, install both packages from the same commit. A 2D game only needs the 2D peer. Install both peers if you use both dimensions.
+Use matching versions of `arcadekit` and `@arcadekit/rapier` with `effect@^4.2.1`. For a PR snapshot, install both packages from the same commit. The solver is a peer.
 
-| Layer | Import from | Required peer |
-| --- | --- | --- |
-| `Rapier2D.layer` | `@arcadekit/rapier/2d` | `@dimforge/rapier2d-compat@0.21.0` |
-| `Rapier3D.layer` | `@arcadekit/rapier/3d` | `@dimforge/rapier3d-compat@0.21.0` |
+```sh
+pnpm add @arcadekit/rapier @dimforge/rapier2d-compat@0.21.0
+```
+
+For 3D, use [`@arcadekit/jolt`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/jolt).
 
 ## Provide the layer
 
@@ -42,14 +43,12 @@ For a crowd of bodies in an ECS world, pass `Physics2D.define` to `World.define`
 
 The game does not import Rapier. A program that runs it without the layer does not compile.
 
-The layer takes no options. Gravity, substeps and `lengthUnit` belong to the game. One layer serves every game of the program, and each keeps its own settings.
+The layer takes no options. Gravity and substeps belong to the game. One layer serves every game of the program, and each keeps its own settings.
 
 The solver loads when the program starts. Its WASM memory is freed when the program ends. If the solver cannot load, the layer fails with `InitializationError`.
-
-`Rapier3D.layer` does the same for `Body3D`. A program with both dimensions provides both layers.
 
 ## Restore saves and recordings
 
 A checkpoint carries the version of the solver that wrote it. A session or a replay refuses a checkpoint from another solver version, or from a game with other physics settings.
 
-See the [2D physics guide](https://arcadekit.dev/guides/physics2d/) and [3D physics guide](https://arcadekit.dev/guides/physics3d/) for complete games.
+See the [2D physics guide](https://arcadekit.dev/guides/physics2d/) for a complete game.

@@ -12,11 +12,11 @@ const cell = (value: number) => Math.floor(value + 0.5)
 const costAt = (rows: Rows, { x, y }: Point) => rows[cell(y)]?.[cell(x)] ?? 0
 
 /** The squared distance from a point to the square of a cell. */
-const gap = (p: Point, x: number, y: number) =>
+export const gap = (p: Point, x: number, y: number) =>
   square(Math.max(Math.abs(p.x - x) - 0.5, 0)) + square(Math.max(Math.abs(p.y - y) - 0.5, 0))
 
 /** Whether a disc on its way from a to b overlaps the square of a cell, or its center touches it. `reach` is its squared radius. */
-function hits(a: Point, b: Point, x: number, y: number, reach: number) {
+export function hits(a: Point, b: Point, x: number, y: number, reach: number) {
   if (gap(a, x, y) < reach || gap(b, x, y) < reach) return true
   const dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
   if (Math.abs(dx * (y - a.y) - dy * (x - a.x)) * slack <= (Math.abs(dx) + Math.abs(dy)) / 2 &&
@@ -151,4 +151,49 @@ export function straighten(rows: Rows, from: Point, cells: readonly Point[], rad
   const ahead = pull(0, goal), back = pull(goal, 0), direct = line(0, goal)
   const best = less(back.cost, ahead.cost) ? { path: back.path.reverse() as Path, cost: back.cost } : ahead
   return less(best.cost, direct) ? best : { path: [from, points[goal]!], cost: direct }
+}
+
+/** A corner that is farther away than this is good enough to go for. A path of cells has a corner in each of them. */
+const Far = 12
+
+const along = (a: Point, b: Point, t: number): Point => t === 1 ? b : { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+
+/**
+ * Where on a path a disc should go to now, wherever it stands, and how long the way is from there on. Nothing if it can
+ * go to no part of the path in a straight line. It starts from the part that is nearest and in sight, so nobody has to
+ * remember how far it was. From there it goes for the next corner, for the one after that as soon as the line there has
+ * room and costs no more, and otherwise for the last point before the corner that it sees. Without a map it goes to each
+ * corner.
+ */
+export function rejoin(rows: Rows | undefined, path: readonly Point[], at: Point, radius: number): { to: Point; left: number } | undefined {
+  const sees = (to: Point) => !rows || fits(rows, at, to, radius)
+  const last = path.length - 1
+  const parts = path.map((b, i) => {
+    const a = path[Math.max(0, i - 1)]!, dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
+    const p = along(a, b, length > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / length)) : 1)
+    return { p, corner: i, far: Vec2.distance(at, p) }
+  })
+  // Of two at one distance it is the later one, which is the way on from a corner.
+  const joins = parts.sort((a, b) => a.far - b.far || b.corner - a.corner).find(({ p }) => sees(p))
+  if (!joins) return undefined
+  let { p: to, corner } = joins
+  if (sees(path[corner]!)) {
+    // Without a map nobody knows what is beside the path, so it goes to each corner. It can end up a hair away from one.
+    const passes = (now: Point, next: Point) => rows
+      ? Vec2.distance(at, now) < Far && sees(next) && ground(rows, at, next) * slack <= ground(rows, at, now) + ground(rows, now, next)
+      : Vec2.distance(at, now) <= radius / 1000
+    while (corner < last && passes(path[corner]!, path[corner + 1]!)) corner++
+    to = path[corner]!
+  } else {
+    let from = 0, until = 1
+    for (let k = 0; k < 6; k++) {
+      const middle = (from + until) / 2
+      if (sees(along(to, path[corner]!, middle))) from = middle
+      else until = middle
+    }
+    to = along(to, path[corner]!, from)
+  }
+  let left = Vec2.distance(at, to) + Vec2.distance(to, path[corner]!)
+  for (let i = corner; i < last; i++) left += Vec2.distance(path[i]!, path[i + 1]!)
+  return { to, left }
 }

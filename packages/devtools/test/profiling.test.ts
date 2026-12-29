@@ -6,7 +6,7 @@ import { Node, Session } from "arcadekit"
 import { Collisions, Profiler } from "@arcadekit/devtools"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
 import { CouriersGame, Dispatch } from "../../arcadekit/test/fixtures/couriers/couriers.ts"
@@ -49,7 +49,7 @@ class Row extends Node.Service<Row>()("Row", {
   make: () => Effect.forEach(Array.from({ length: 60 }, (_, i) => i), i => Tile.add(`Tile ${i}`, { x: i * .4 }), { discard: true })
 }) {}
 
-it.live("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
+it.live("Jolt exposes line pairs from a live board without retaining a native world in the report", () =>
   Effect.gen(function*() {
     const session = yield* Session.run(Node.simulation(Row))
     const profile = yield* Profiler.attach(session)
@@ -61,7 +61,7 @@ it.live("Rapier 3D exposes line pairs from a live board without retaining a nati
     assert.equal(last.memory.bodies, 60)
     assert.ok(last.nodes[0]!.timings.some(row => row.name === "Physics3D" && row.phase === "after"))
     assert.doesNotMatch(JSON.stringify(last), /vertices|world|links/)
-  }).pipe(Effect.provide(Rapier3D.layer)), 10_000)
+  }).pipe(Effect.provide(Jolt3D.layer)), 10_000)
 
 it.live("transport wrappers count successful UTF-8 packets and pressure without exposing payloads", () =>
   Effect.gen(function*() {

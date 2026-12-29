@@ -1,14 +1,12 @@
 ---
 title: "3D physics and collisions"
-topics: [physics/3d, rapier/3d, physics]
+topics: [physics/3d, jolt/3d, physics]
 ---
 
-Define bodies and shapes with `arcadekit/physics/3d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
-
-Add the 3D solver to your project.
+Define bodies and shapes with `arcadekit/physics/3d`. To simulate them with [Jolt](https://github.com/jrouwe/JoltPhysics), install the matching version of [`@arcadekit/jolt`](../../../../../../packages/jolt/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
 
 ```sh
-pnpm add @dimforge/rapier3d-compat@0.21.0
+pnpm add @arcadekit/jolt
 ```
 
 `Body3D.make` turns the node that is being made into a body. Use `Story.simulate` to run the game without a renderer. Drop a crate onto a floor and cast a ray to check what it hits.
@@ -19,7 +17,7 @@ import { Node } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
-import { Rapier3D } from "@arcadekit/rapier/3d"
+import { Jolt3D } from "@arcadekit/jolt/3d"
 
 class Floor extends Node.Service<Floor>()("Floor", {
   make: Effect.gen(function*() {
@@ -56,14 +54,14 @@ const run = Effect.gen(function*() {
   if (Option.isSome(hit)) console.log(hit.value.node.node === crate.node) // true
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer)))
+await Effect.runPromise(run.pipe(Effect.provide(Jolt3D.layer)))
 ```
 
-A body names no solver, so you can declare the nodes and the views at the top of a module. Provide `Rapier3D.layer` once, where the program runs. If you forget it, the program does not compile. Keep it provided for the entire session, including restores and queries on earlier ticks.
+A body names no solver, so you can declare the nodes and the views at the top of a module. Provide `Jolt3D.layer` once, where the program runs. If you forget it, the program does not compile. Keep it provided for the entire session, including restores and queries on earlier ticks.
 
 A body in 3D has the same members as one [in 2D](/guides/physics2d/#move-a-body), and areas, contacts, groups and snapshots follow the same rules. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
 
-Set `lengthUnit` in `Body3D.setup` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. For 5 cm tiles, set `lengthUnit: 0.05` to keep the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
+Set `lengthUnit` in `Body3D.setup` to the typical size of a dynamic body in metres (default `1`). Jolt uses it to scale how far it looks ahead for contacts, how deep bodies may overlap, and how slow a body has to be to sleep or to stop bouncing. For 5 cm tiles, set `lengthUnit: 0.05`, so that it looks less far ahead than the gap between neighbours. Gravity and the simulation clock stay the same.
 
 ## Poses and motion
 
@@ -83,7 +81,7 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. A part is a primitive or a hull. A round body that rolls over the seam between two parts can catch on it, so make the ground of one large box or of a mesh. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. A part is a primitive or a hull. Bodies roll and slide over the seams between parts, and over those between the boxes of a floor. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
 
 ### Draw a solid of your own
 
@@ -98,7 +96,7 @@ const wedge = Body.fixed({ shape: Shape.hull([
 
 A hull has no dents, so a hole or a notch between the points is filled. For an axe or a chair, join hulls with `Shape.compound`. Points inside the solid change nothing, but they are saved with the body.
 
-A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long. For a thinner plate use `Shape.box`. Very thin hulls in a heap overlap by some centimetres and take long to rest. A ray can miss a hull that is smaller than about 6 cm, so use a primitive for something that small. Few points are better: each one adds to every checkpoint, and a model with thousands of vertices needs a simpler one for its body.
+A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long. For a thinner plate use `Shape.box`. Thin plates in a heap can overlap by 2 or 3 centimetres. Few points are better: each one adds to every checkpoint, and a model with thousands of vertices needs a simpler one for its body.
 
 ### Use the triangles of a level
 
@@ -117,34 +115,36 @@ These are the arrays of a glTF file and of a Three.js geometry, so pass `geometr
 
 A mesh has no inside, so only a fixed or a kinematic body takes one. The types refuse it for a dynamic body, a sensor, an area, a part of a compound and a query. `slide` walks over a mesh, but it does not move a body that is one. A question such as `overlap` finds a mesh only where its surface is.
 
-Every tick saves the whole mesh, so its triangles cost time and bytes. This is a game with 50 crates on a server CPU:
+Every checkpoint holds the whole mesh, so its triangles cost time and bytes. This is a game with 50 crates on a server CPU:
 
 | Triangles | A tick on a fixed mesh | On a kinematic one | A checkpoint |
 | --- | --- | --- | --- |
-| 2,048 | 0.8 ms | 1.7 ms | 0.8 MB |
-| 10,082 | 1.7 ms | 3.7 ms | 2.7 MB |
-| 49,928 | 6.7 ms | 13.6 ms | 12.2 MB |
+| None | 0.3 ms | | 0.04 MB |
+| 2,048 | 0.5 ms | 0.6 ms | 0.17 MB |
+| 10,082 | 0.7 ms | 0.8 ms | 0.57 MB |
+| 49,928 | 0.8 ms | 0.8 ms | 2.5 MB |
 
-- Stay below 10,000 triangles. Make a simpler mesh for the body than the one you draw.
-- A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. The game of the table reaches it at about 2,800 triangles, and a game with little but the mesh at about 3,800. Over WebRTC the limit is 256 KiB, which a mesh of about 800 triangles fills alone.
-- Do not let a kinematic mesh overlap another mesh. Two of 5,000 triangles in the same place make a checkpoint of tens of megabytes.
-- Let `slide` move a capsule or a sphere on a mesh. A box or a cylinder can stick on a slope.
+- Make a simpler mesh for the body than the one you draw.
+- A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. A triangle takes about 49 bytes, so a mesh of about 20,000 reaches it. Over WebRTC the limit is 256 KiB, which a mesh of about 5,000 triangles fills alone.
 
-**Some bodies fall through a mesh.** It has no thickness, and Rapier can lose the contact of a flat side that lies on it:
-
-| Body dropped on hills | Fell through |
-| --- | --- |
-| Sphere, box, capsule, a cylinder of 0.5 m, a rock, a hull with at most 6 corners on each flat side | None |
-| Hull with 8 corners on a flat side | 1 in 50 |
-| Hull with 12 or more corners on a flat side | 1 in 5 |
-| Cylinder thinner than 0.1 m, such as a coin | 1 in 50 |
-
-So use `Shape.cylinder` for a barrel, at least 0.12 m high, or give a hull fewer corners. On the ground of a large box, none of them falls.
+A mesh has no thickness, so a very thin body can fall through it. Of 413 coins of 2 cm that were dropped on hills, 4 fell through. No coin of 5 cm did, and nothing about half a metre high of any other shape. On the ground of a large box, none of them falls. Two meshes that touch do not report a contact.
 
 ## Hundreds of bodies
 
 For a crowd of equal bodies, such as a field of dominoes, put them in an [ECS world](/guides/ecs/). Describe the physics with `Physics3D.define({ lengthUnit, substeps })`, pass it to `World.define`, and add the world to a node, as [in 2D](/guides/physics2d/#hundreds-of-bodies). The node hears contacts with `heard(Physics3D.Contact)`.
 
 In a world, the packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. Use `Body.motion(linear, angular)` to set all six columns of `Body.Velocity` or `Body.Impulse`. In a writing query, assign individual columns directly, for example `velocity.z = -2` or `impulse.angularY += 0.5`.
+
+## Move from Rapier
+
+3D physics ran on Rapier before. A game keeps its bodies, shapes, joints, queries and settings, and changes where the program provides the layer.
+
+1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @dimforge/rapier3d-compat`. Remove `@arcadekit/rapier` too if the game has no 2D physics.
+2. Replace `Rapier3D` from `@arcadekit/rapier/3d` with `Jolt3D` from `@arcadekit/jolt/3d`.
+3. Play the game. Bodies fall, slide and stack a little differently, so a jump or a tower that was tuned to the centimetre can need new numbers. Small bodies that hit each other fast, such as dominoes, need more `substeps` to fall as fast.
+
+Saves, checkpoints and replays from before do not load, and `Session.run` fails with `InvalidCheckpoint`. A checkpoint holds the game and also the private memory of the solver, such as the forces in each contact. That memory is what lets every page of a match go on with the same bytes, and only the solver and version that wrote it can read it.
+
+## Test and measure
 
 Run `pnpm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `pnpm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.

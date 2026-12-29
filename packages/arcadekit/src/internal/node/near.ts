@@ -8,7 +8,7 @@ import * as Option from "effect/Option"
 import { magnitude } from "../../math/internal.js"
 import { type Box, bvh, type Leaf, type Point, type Search } from "../../spatial/search.js"
 import { type Ref, refOf } from "./cell.js"
-import { poseOf } from "./place.js"
+import { poseOf, stood } from "./place.js"
 import { inside } from "./routing.js"
 import { actor, Current, type Live, Making, pathOf, rest, type Saved, type Space, type Tree } from "./tree.js"
 
@@ -51,14 +51,6 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
   /** The members of the last commit that somebody asked about, by class. The root of a commit is the same object as long as it is that commit. */
   const known = new WeakMap<Tree, { readonly root: Saved; readonly crowds: ReadonlyMap<string, Crowd<P>> }>()
 
-  /** Where a node stood at the last commit. Nothing, if neither it nor a node above has a place of this dimension. */
-  function stood(node: Live): P | undefined {
-    const { place, parent } = node, own = place?.space === space ? node.last!.cells[place.cell!] as P : undefined
-    if (own !== undefined && place!.free) return own
-    const above = parent && stood(parent)
-    return own === undefined ? above : space.compose(above ?? space.identity, own)
-  }
-
   function crowdsOf(tree: Tree): ReadonlyMap<string, Crowd<P>> {
     const root = tree.root.last
     if (!root) return new Map()
@@ -68,7 +60,7 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
     // Those that end in this tick are still here, and those that joined in it were not saved yet.
     const nodes = [...tree.byId.values()].filter(node => node.last && node.parts.has(name)).sort((a, b) => a.id - b.id)
     for (const node of nodes) {
-      const pose = stood(node), radius = node.parts.get(name) as number
+      const pose = stood(node, space), radius = node.parts.get(name) as number
       if (pose === undefined) {
         throw new TypeError(`${pathOf(node)} is a member of ${name} without a place. Give it Node${dimensions}D.place or a body`)
       }

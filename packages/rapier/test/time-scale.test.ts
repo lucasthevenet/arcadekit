@@ -3,10 +3,8 @@ import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { Node } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import * as Space from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
 
 class Ball extends Node.Service<Ball>()("Ball", {
   make: Effect.fnUntraced(function*({ x, damping = 0 }: { readonly x: number; readonly damping?: number }) {
@@ -14,18 +12,11 @@ class Ball extends Node.Service<Ball>()("Ball", {
     return { y: Effect.map(body.pose.get, pose => pose.y), at: body.pose.get, speed: body.velocity.get, push: body.push }
   })
 }) {}
-class Cube extends Node.Service<Cube>()("Cube", {
-  make: Effect.gen(function*() {
-    const body = yield* Space.Body3D.make(Space.Body.dynamic({ shape: Space.Shape.box(1, 1, 1), angularDamping: 1 }), { x: 0, y: 0, z: 0, vx: 2, vy: 5, angular: { x: 0, y: 1, z: 0 } })
-    return { at: body.pose.get, speed: body.velocity.get }
-  })
-}) {}
-
 it("falls the same way in a slow branch, over more ticks", () => Effect.runPromise(Effect.gen(function*() {
   class Sky extends Node.Service<Sky>()("Sky", {
     make: Effect.fnUntraced(function*({ scale }: { readonly scale: number }) {
-      const balls = yield* Node.box("World", Node.timeScale(Effect.map(Node.tick, tick => tick === 1 ? 1 : scale)), Effect.all({ free: Ball.add("Free", { x: 0 }), damped: Ball.add("Damped", { x: 50, damping: 0.8 }), cube: Cube.add("Cube") }))
-      return { free: balls.free.at, damped: balls.damped.at, cube: balls.cube.at, speed: balls.free.speed }
+      const balls = yield* Node.box("World", Node.timeScale(Effect.map(Node.tick, tick => tick === 1 ? 1 : scale)), Effect.all({ free: Ball.add("Free", { x: 0 }), damped: Ball.add("Damped", { x: 50, damping: 0.8 }) }))
+      return { free: balls.free.at, damped: balls.damped.at, speed: balls.free.speed }
     })
   }) {}
   const fall = (scale: number, ticks: number) => Effect.map(Story.simulate(Node.simulation(Sky), { props: { scale } }), story => {
@@ -34,13 +25,12 @@ it("falls the same way in a slow branch, over more ticks", () => Effect.runPromi
   })
   const one = yield* fall(1, 60), other = yield* fall(0.25, 240)
   // A quarter of a step makes the sum of a fall more precise, so they differ by that: g·t·dt/2 is 0.08 m here.
-  for (const name of ["free", "damped", "cube"] as const) {
+  for (const name of ["free", "damped"] as const) {
     expect(other[name].x).toBeCloseTo(one[name].x, 1)
     expect(Math.abs(other[name].y - one[name].y)).toBeLessThan(0.08)
   }
   expect(other.speed.y).toBeCloseTo(one.speed.y, 3)
-  expect(other.cube.rotation.y).toBeCloseTo(one.cube.rotation.y, 2)
-}).pipe(Effect.provide([Rapier2D.layer, Rapier3D.layer]))))
+}).pipe(Effect.provide(Rapier2D.layer))))
 
 it("holds a body that stands still, which stops others and keeps its own motion", () => Effect.runPromise(Effect.gen(function*() {
   class Ice extends Node.Service<Ice>()("Ice", {

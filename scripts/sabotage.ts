@@ -41,8 +41,8 @@ export interface Layer {
   readonly name: string
   readonly rules: readonly Sabotage[]
   readonly suites: readonly string[]
-  /** The packages to build for each rule, as a filter of pnpm. That is `arcadekit` alone without it. */
-  readonly builds?: string
+  /** The packages to build for each rule, as filters of pnpm. That is `arcadekit` alone without it. */
+  readonly builds?: readonly string[]
   readonly pages?: readonly string[]
 }
 
@@ -59,7 +59,7 @@ const once = (source: string, text: string) => source.split(text).length === 2
 
 export function sabotage(layer: Layer) {
   const build = () =>
-    spawnSync("pnpm", ["--filter", layer.builds ?? "arcadekit", "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
+    spawnSync("pnpm", [...(layer.builds ?? ["arcadekit"]).flatMap(name => ["--filter", name]), "run", "build"], { cwd: root, encoding: "utf8", timeout: 300_000 })
   const { values } = parseArgs({
     options: { only: { type: "string" }, from: { type: "string" }, check: { type: "boolean" } }
   })

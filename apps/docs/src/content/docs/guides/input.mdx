@@ -276,7 +276,7 @@ export const DrumGame = Node.simulation(Drummer, { input: [Drum], players: 1 })
 - **It is part of the input.** So it is the same in a recording and on every machine of an online match. A press that comes late to a room is so much longer ago.
 - **A gamepad** is read every 4 ms, so its presses are right to a few milliseconds. Those of a key or a pointer are right to a tenth of one.
 - **Online, a player can hold a press back** and send it late, as if they had made it in time. A slow link looks the same. If the first press wins, decide how late one may be, and ignore an `ago` above that.
-- **The sound that a player hears is late too**, by an amount that depends on their speakers. Let them set it, and take it off as well.
+- **The sound that a player hears is late too**, by an amount that depends on their speakers. If a song leads and not the match, [`song.position(ago)`](/guides/audio/#follow-a-song-or-a-voice) says what they heard at the press.
 
 A test says when with [`story.press(player, Drum.Hit, 0.004)`](/guides/testing/).
 

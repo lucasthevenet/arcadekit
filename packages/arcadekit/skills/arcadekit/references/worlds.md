@@ -15,7 +15,7 @@
 | Dimension | Import | Solver layer and its peer |
 | --- | --- | --- |
 | 2D | `Body`, `Body2D`, `Shape`, `Joint` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
-| 3D | `Body`, `Body3D`, `Shape`, `Joint` from `arcadekit/physics/3d` | `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
+| 3D | `Body`, `Body3D`, `Shape`, `Joint` from `arcadekit/physics/3d` | `Jolt3D.layer` from `@arcadekit/jolt/3d`, without a peer of its own |
 
 - `yield* Body2D.make(definition, { x, y })` in `make` turns this node into a body. It returns `pose`, a way to push or move it, and the signals `entered` and `exited`, which say what it touches.
 - `yield* Body2D.area({ shape }, at)` makes a trigger. It notices bodies, stops none and goes where its parent goes.
@@ -23,7 +23,7 @@
 - `Body2D.raycast`, `castShape`, `overlap` and `point` ask questions in a handler.
 - `Node.part(other, Health)` finds out what was hit.
 
-Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. The nodes name no solver. Provide `Rapier2D.layer` or `Rapier3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile.
+Install the adapter of your dimension at the core version. `@arcadekit/rapier` also needs its solver peer. Check the required version in the adapter manifest. The nodes name no solver. Provide `Rapier2D.layer` or `Jolt3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. In 2D, `Shape.polygon` takes an outline, which may have notches. In 3D, `Shape.hull` takes 4 to 256 points and fills the notches, and a compound joins hulls and primitives. `Shape.mesh({ vertices, triangles })` is a surface for a fixed or kinematic body only. Keep it below 10,000 triangles, because every checkpoint holds it. Push bodies in `Node.process`. The solver moves them after every node has run, and contacts are heard then. A checkpoint opens only with the same solver version and settings.
 
@@ -132,7 +132,7 @@ Read [ECS](https://arcadekit.dev/guides/ecs/).
 
 1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. List its tile layers in `tiles` of `Level.define`, and add its objects with `Level.add` in `make`. When the whole level cannot stay active, describe its sections with `const Land = Level.world("Land", Map, { mine: { bounds, map: Level.asset(...) } })`. Give the section node `Land.props`, add `Land.stream("Sections", Section, { around })` in `make`, list `Land.Wanted` in `emits` and `Land.Arrived` in `accepts`, and pass `Land.load(Game)` in `policies`. A section that comes back starts anew, so hand it what should last with `props`.
 2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` from `arcadekit/ecs` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
-3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. For a unit that walks freely on a grid, pass its radius in cells as the last argument, as in `Nav.start(map, position, cell, { radius: 0.4 })`. The path is then straight lines that it has room for, and it starts at any point. Without a radius the path lists every cell. Restart an affected search after a map edit. Use `Steering` for movement along a path.
+3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. For a unit that walks freely on a grid, pass its radius in cells as the last argument, as in `Nav.start(map, position, cell, { radius: 0.4 })`. The path is then straight lines that it has room for, and it starts at any point. Without a radius the path lists every cell. Restart an affected search after a map edit. Use `Steering` for movement along a path. When several nodes move at the same time, declare `const unit = yield* Avoidance.unit({ radius: 0.4 })` in `make` and call `unit.follow(path, { speed, map })` in the node's own process. Move the node by `velocity * delta`, and search again if `lost` is true. A player declares the unit and never calls it.
 4. Give an agent `Mode.make` for a few ways to act, and `Behavior.make` from `arcadekit/ai` to choose between many plans. The node goes through the tree on every tick by itself, or less often with `{ turn }`. A wait takes the time of the node either way, so pause a tree with `Node.timeScale`. Its tasks are Effects that use the state of the node and ask the nodes above. A behavior tree does not run in an ECS system.
 
 Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/), [Modes](https://arcadekit.dev/guides/modes/) and [Behavior trees](https://arcadekit.dev/guides/ai/).

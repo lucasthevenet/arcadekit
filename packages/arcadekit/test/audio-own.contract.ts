@@ -23,7 +23,10 @@ run(story.pipe(Effect.provide([Audio.silent(), Deck.live([]), Metronome.silent])
 run(story.pipe(Effect.provide(Layer.provideMerge(game, Audio.silent()))))
 
 export const own = Effect.gen(function*() {
-  const { context, input } = yield* WebAudio.Device
+  const { context, input, heard } = yield* WebAudio.Device
+  const late: number = context.currentTime - (yield* heard(0.004))
+  // @ts-expect-error The browser is asked each time, so it is an Effect and no number.
+  void (heard() - late)
   const out: AudioNode = yield* input(music), all = yield* input(Audio.master)
   new OscillatorNode(context).connect(out).connect(all)
   // @ts-expect-error A bus is a constant, so its name cannot be misspelt.

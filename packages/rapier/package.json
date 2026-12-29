@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/rapier",
   "version": "1.0.0-alpha.2",
-  "description": "Rapier physics layers for 2D and 3D Arcadekit games",
+  "description": "Rapier physics layer for 2D Arcadekit games",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -18,10 +18,6 @@
     "./2d": {
       "types": "./dist/2d/index.d.ts",
       "import": "./dist/2d/index.js"
-    },
-    "./3d": {
-      "types": "./dist/3d/index.d.ts",
-      "import": "./dist/3d/index.js"
     }
   },
   "scripts": {
@@ -30,21 +26,16 @@
   },
   "peerDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
-    "@dimforge/rapier3d-compat": "0.21.0",
     "arcadekit": "1.0.0-alpha.2",
     "effect": "^4.2.1"
   },
   "peerDependenciesMeta": {
     "@dimforge/rapier2d-compat": {
       "optional": true
-    },
-    "@dimforge/rapier3d-compat": {
-      "optional": true
     }
   },
   "devDependencies": {
     "@dimforge/rapier2d-compat": "0.21.0",
-    "@dimforge/rapier3d-compat": "0.21.0",
     "arcadekit": "workspace:*",
     "effect": "4.2.1"
   }
