@@ -1,19 +1,29 @@
-# Out of view: a node says how far it reaches, and rests while nobody sees it
+# Out of view: what nobody sees is left out by itself, and a game can let far nodes stand still
 
 Status: **proposed, with a prototype that works.** This is C19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is fe83f91. [The prototype](prototype.patch) is a patch with tests and a benchmark, for the plane and for three. Nothing in `packages/` changes yet.
 
 ## In short
 
-1. `Draw2D.reach(12)` and `Draw3D.reach(2)` say how far what a node and all below it draw reaches from it, at most. That is all a page has to write.
-2. While no camera shows any of that, its shapes are not asked for, and its animations and particles rest.
-3. When it comes back, it is where it would be if it had never rested. Only the random places of particles differ.
-4. The call gives back a reading, `inView`, for work of your own that only moves what is seen.
-5. Everything an author wrote goes on: `Node.process`, `Node.frame`, handlers, timers, tweens and sounds.
-6. Only a page has it. A game that asks what is in view does not compile, so no simulation can depend on a camera.
+There are three parts, as in Godot.
 
-Measured with 1,000 units of which 100 are in view, a tick takes 7.4 ms and not 18.1, and a frame 5.5 ms and not 16.0.
+| | What it leaves out | What you write | Godot |
+| --- | --- | --- | --- |
+| **By itself** | Shapes with a certain size, and animations that no picture asks for | Nothing | Culling of canvas items |
+| **`Draw2D.reach(12)`** | Particles, text, what you paint by hand, and everything else below the node | How far it draws | `visibility_rect` |
+| **`Spatial2D.awakeNear(Hero, 400)`** | The whole node in the game: its processes, timers and tweens | How near somebody has to be | `VisibleOnScreenEnabler2D` |
 
-**A cut to a crowd is dearer.** When a camera cuts to a crowd that was resting, all of it catches up in that frame. For 100 units that frame takes 2.4 ms and not 1.0. For 1,000 it takes 32 ms and not 15, but a page with that many in view is too slow for 60 frames a second today, too.
+1. The first two change only the picture. What comes back is where it would be if it had never rested.
+2. The third changes the game, so the game decides it, and not a camera. It is the same on every machine.
+
+Measured with 1,000 units of which 100 are in view, or near:
+
+| | Today, tick and frame | Then |
+| --- | --- | --- |
+| Sprites and bars, with nothing written | 8.4 and 9.6 ms | 4.2 and 4.0 ms |
+| The same with particles, and a reach | 17.8 and 15.8 ms | 7.0 and 4.8 ms |
+| A game of enemies, each with `awakeNear` | 3.1 to 4.9 ms a tick | 1.0 to 1.5 ms |
+
+**What it costs.** With all 1,000 in view a frame takes 9.6 ms and not 8.9. When a camera cuts to a crowd that was resting, that frame is dearer too. See [the numbers](#what-it-costs).
 
 ## The cause
 
@@ -28,6 +38,61 @@ The issue asks for "is it on screen". A game can answer that today with `camera.
 | Time stops, and the node is hidden | 18.9 ms | 18.7 ms |
 
 Asking one reading takes about 5 µs for each node in a tick and 10 µs in a frame, and the core still enters a node whose time stands still. So a bare reading would answer the question and miss the point of it. What was stopped also comes back in the past, and an emitter that is stopped never ends its `drain`.
+
+## What happens by itself
+
+A shape is left out when no camera shows it and its size is **certain**: the props that say where it is and how large are plain numbers. Its colour, picture, pose and opacity may be bound.
+
+```ts
+// Left out by itself. The pose changes, and the size does not.
+yield* Draw2D.AnimatedSprite.add("Body", { image, pose, x: -8, y: -8, width: 16, height: 16 })
+// Always asked for, because its width may change at any moment.
+yield* Draw2D.Rect.add("Health", { x: -8, y: -12, width: health, height: 2, fill: "lime" })
+```
+
+| Certain | Not certain, so asked for as today |
+| --- | --- |
+| `Circle`, `Rect`, `Image`, `Sprite`, `AnimatedSprite` | `Text`, `Particles`, everything in a `paint` |
+| `Box`, `Sphere`, `Plane` in three | `Mesh`, `Instances`, `Model`, and whatever has `castShadow` |
+
+It follows the scales around it, and is tested with the camera of its own picture. A renderer says it with `shape(draw, { size: { from, radius } })`.
+
+**An animation rests when the last picture did not ask for it.** It catches up as soon as anybody does, so this needs no size. One goes on when somebody listens to its markers, or when its `speed` is an Effect. Nobody can say later how fast that went. With a reach that one rests too, and comes back in another step of its walk.
+
+Godot keeps what a node drew last and has its size from that. Here a node is asked anew in each frame, and that is the cost to avoid, so the size has to be known before.
+
+## A node that stands still far away
+
+```ts
+class Slime extends Node.Service<Slime>()("Slime", {
+  make: Effect.gen(function*() {
+    const place = yield* Node2D.place({ x: 900, y: 0 })
+    yield* Spatial2D.awakeNear(Hero, 400)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x - 20 * dt }))))
+  })
+}) {}
+```
+
+While no `Spatial2D.member` of that class is within 400, time stands still for the node and all below it, as with `Node.timeScale(0)`. It goes on from where it was, and does not catch up. It still hears signals, presses and messages, so it can be hit. With several players it is awake near any of them. `Spatial3D` has the same.
+
+**Why not the camera, as in Godot.** Each player has another camera, and a server has none. If a camera woke the enemies, two machines would disagree about where they are. A replay would come out different for whoever looks elsewhere. The issue rules it out as well: it must not change the simulation. A distance between nodes of the game is the same everywhere and goes back in a rollback.
+
+So the distance has to be larger than what a player can see. Otherwise enemies stand still in the picture. Nothing warns of that.
+
+**This works today, but it saves nothing.** `Node.timeScale` with `Spatial2D.nearest` freezes in the same way. The core enters each node that stands still to find that out, and asks each its question as an Effect. The prototype looks before it enters, which helps every `Node.timeScale(0)`.
+
+| 1,000 enemies, 100 near, ms a tick, 28 samples | Light ones | With five times the work |
+| --- | --- | --- |
+| Nothing stands still, today | 3.1 (2.9 to 3.4) | 4.9 (4.5 to 6.0) |
+| Nothing stands still, prototype | 3.1 (2.8 to 3.8) | 4.9 (4.7 to 7.4) |
+| `timeScale` with `nearest`, today | 4.7 (4.3 to 5.6) | 4.3 (3.8 to 4.8) |
+| `awakeNear` on each enemy | 1.5 (1.3 to 1.9) | 1.0 (0.8 to 1.6) |
+| One question for each area of 50, today | 1.7 (1.6 to 2.0) | 1.9 (1.7 to 2.1) |
+| The same, prototype | 0.9 (0.8 to 1.3) | 1.1 (1.0 to 1.4) |
+
+The light ones ran first in each process, while its code was still cold, so the two columns do not compare with each other.
+
+For rooms and areas that should be gone and not only still, `Land.stream` already adds and frees sections.
 
 ## The shape
 
@@ -44,7 +109,14 @@ Asking one reading takes about 5 µs for each node in a tick and 10 µs in a fra
  */
 export const reach: (radius: number) => Effect.Effect<Node.Reading<boolean>, never, Node.Making | Node.OnPage | Renderer2D>
 
+// Spatial2D, and the same in Spatial3D
+/** Let this node and all below it go on only while a member of a class is near. It gives whether somebody is. */
+export const awakeNear: <Self, Shape>(type: Context.Service<Self, Shape>, within: number) =>
+  Effect.Effect<Node.Reading<boolean>, never, Node.Making>
+
 // Renderer.nodes, for who writes a renderer
+/** How far it reaches, and the props that say so. When none of those is bound its size is certain. */
+shape(draw, { size: { from: ["x", "y", "radius"], radius: ({ x, y, radius }) => Math.hypot(x, y) + radius } })
 /** It changes the picture from anywhere, as a light does, so it is drawn wherever its node is. */
 shape(draw, { everywhere: true })
 
@@ -66,7 +138,7 @@ A node is in view when its tick is not before that of the page. **This mark neve
 
 ## What a page writes
 
-A sheep that rests while nobody sees it. Only the first line is new:
+A sheep that rests while nobody sees it. Only the first line is new, and it is there for the dust:
 
 ```ts
 class SheepView extends Node.Service<SheepView>()("SheepView", {
@@ -94,9 +166,9 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 | | Out of view |
 | --- | --- |
-| Shapes and all their props | Not asked for |
+| Shapes and all their props | Not asked for, where the size is certain or a reach says it |
 | `Animation.add` | Rests, unless somebody listens to its markers or to `ended` |
-| Particles | Rest once none can be in the picture, unless a burst or a `drain` waits |
+| Particles | With a reach they rest once none can be in the picture, unless a burst or a `drain` waits |
 | `Node.process`, `Node.frame`, tweens, timelines, timers, signals, sounds | Go on |
 | Cameras, a `layer` or a `viewport` below | Go on. Those pictures have their own view |
 | Lights and fog in three | Go on, because they reach the picture from anywhere |
@@ -110,7 +182,7 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 | Case | What happens |
 | --- | --- |
-| Nobody says a reach | As today |
+| Nobody says a reach | What is certain is left out, and the rest is as today |
 | Several around each other | Each cuts what is below it |
 | The first frame, a teleport, a cut | Right in that frame |
 | Between two ticks | Tested where it is drawn, not where it is at the tick |
@@ -131,9 +203,11 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 | File | Change |
 | --- | --- |
+| `node/near.ts`, `node/clocks.ts` (new), `Spatial2D.ts`, `Spatial3D.ts` | `awakeNear`, and one function that gives a node its own time |
+| `node/time.ts` | A process says that its time stands still, before its node is entered |
 | `node/sight.ts` (new) | Whether a node was in the last picture, and the time of something that rests |
 | `node/tree.ts` | A drawing `Reach`, the marks, a count of what goes on below a node, and which processes may rest |
-| `page/scene.ts` | Tests a node before anything in it is asked. Below one that is out of view it only goes where the count says so |
+| `page/scene.ts` | Tests a node before anything in it is asked. Below one that is out of view it only goes where the count says so. Leaves out a shape whose size is certain |
 | `page/cameras.ts`, `camera2d.ts`, `camera3d.ts` | `sees`. A frame asks each camera once |
 | `page/particles.ts`, `particles/pool.ts` | Catching up, and where all particles are |
 | `animation/Animation.ts` | On a page it rests and catches up. In a game it never rests |
@@ -144,7 +218,9 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 ## Limits
 
 - **A cut to a crowd is dearer than today.** See the numbers below. The first such cut of a page is the slowest, because its code is cold.
-- **A page with all of its nodes in view** pays for the test and gains nothing. With 1,000 units its frame took 17.9 ms and not 16.2.
+- **A page with all of its nodes in view** pays for the test and gains nothing, also when it never says a reach.
+- **A test that looks for a shape off the surface does not find it any more.** Two tests of arcadekit did. `story.paint(view, { size: [0, 0] })` still gives all of them when there is no camera.
+- **An enemy that stands still in the picture** is what a too small distance for `awakeNear` looks like. A page that zooms out, or a spectator who looks elsewhere, sees that too.
 - **Nothing says that a reach is missing or too small.** One that is too small shows as a jump at the edge. An overlay in the devtools that draws the circles would help, and is not designed here.
 - **A long thin thing** has a large circle, so it is asked for more often than it is seen. A box can be added to the call later without a break.
 - **A shadow** reaches as far as it falls. A thing whose reach leaves that out loses its shadow at the edge.
@@ -158,21 +234,28 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 All in Node, without a renderer. 1,000 units with an animated sprite, a bar and an emitter each. Medians in ms, with the range over the runs. The builds took turns.
 
-| 100 of 1,000 in view, 9 runs | Tick | Frame |
+| 100 of 1,000 in view, 7 runs | Tick | Frame |
 | --- | --- | --- |
-| Today | 18.1 (17.3 to 19.0) | 16.0 (15.5 to 16.6) |
-| With a reach | 7.4 (6.6 to 8.2) | 5.5 (5.1 to 6.1) |
+| Sprite and bar, today | 8.4 (8.1 to 8.8) | 9.6 (8.7 to 9.9) |
+| Sprite and bar, by itself | 4.2 (4.0 to 4.4) | 4.0 (3.7 to 4.2) |
+| With an emitter, today | 17.8 (16.9 to 18.6) | 15.8 (14.5 to 16.0) |
+| With an emitter, by itself | 13.7 (12.6 to 15.1) | 10.8 (8.9 to 11.4) |
+| With an emitter and a reach | 7.0 (6.1 to 7.4) | 4.8 (4.5 to 5.5) |
 
-With a view that draws nothing a tick takes 2.6 ms. That and a tenth of the rest would be about 4 ms, so 7.4 is more than it should need. Why is not known.
+With a view that draws nothing a tick takes 2.6 ms. That and a tenth of the rest would be about 4 ms, so 7.0 is more than it should need. Why is not known.
 
-**Without a reach** a tick got 3.6% faster and a frame 1.2% slower, by the median of 9 pairs of runs. Together they are level.
+**All 1,000 in view**, sprite and bar, 7 runs: a tick took 7.8 ms (7.2 to 8.9) and not 8.1 (7.8 to 8.8), and a frame 9.6 ms (9.0 to 10.0) and not 8.9 (8.5 to 9.8). A page whose game has no views takes as long as before.
 
-| The frame of a cut, all units come back, 5 runs | Today | With a reach | Before it was made cheaper |
+| The frame of a cut, all units come back | Today | By itself | With a reach |
 | --- | --- | --- | --- |
-| 100 units, first cut | 1.0 (0.9 to 1.0) | 8.2 (5.1 to 8.6) | 7.0 (4.5 to 8.7) |
-| 100 units, later cuts | 1.0 (0.9 to 1.6) | 2.4 (2.3 to 3.9) | 3.3 (3.1 to 4.7) |
-| 1,000 units, first cut | 15.3 (14.4 to 16.4) | 39.0 (34.1 to 44.8) | 47.3 (43.0 to 51.3) |
-| 1,000 units, later cuts | 14.9 (14.1 to 17.0) | 31.6 (30.0 to 32.9) | 41.3 (38.5 to 43.3) |
+| 1,000 with sprite and bar, first cut, 7 runs | 7.4 (6.9 to 9.5) | 16.1 (14.3 to 18.4) | |
+| 1,000 with sprite and bar, later cuts, 7 runs | 7.8 (6.7 to 8.5) | 12.5 (11.3 to 13.8) | |
+| 1,000 with an emitter, first cut, 3 runs | 13.9 (13.5 to 15.3) | 23.9 (23.5 to 26.1) | 39.9 (35.9 to 40.1) |
+| 1,000 with an emitter, later cuts, 3 runs | 15.3 (12.8 to 15.4) | 20.5 (18.8 to 21.7) | 30.9 (30.2 to 30.9) |
+| 100 with an emitter, first cut, 3 runs | 1.9 (0.9 to 2.3) | 1.9 (1.8 to 2.2) | 7.3 (5.5 to 8.5) |
+| 100 with an emitter, later cuts, 3 runs | 1.0 (0.9 to 1.0) | 1.4 (1.4 to 1.4) | 2.3 (2.2 to 2.4) |
+
+The runs with an emitter are from just before the test itself was made cheaper.
 
 **Why a cut costs what it does.** The first prototype played up to 40 ticks of every emitter again, and started an effect for every animation. Now the way of a particle is worked out from a formula, only those that still live are moved, and a clip goes on by a plain function. What is left is mostly real work: about 20,000 births and 1,000 clips in one frame, and the memory for them. The first cut with 100 units did not get faster.
 
@@ -186,7 +269,8 @@ To run it again, apply the patch, then `pnpm run build:core` and `node bench/off
 | **Let `Node.process` rest too** | Built. Pop-ups that counted down in one and then freed themselves piled up to 100 and not 29 |
 | **Let `Node.frame` rest too** | Built. A camera that is eased in there froze for good once its runner left the picture |
 | **A box**: `Draw2D.item({ bounds })` or `Draw2D.bounds(box)` | Both were built. A box has to turn with the node and differs between the plane and space |
-| **Work out the size from the shapes** | It has to ask for them, which is most of the cost |
+| **Work out the size from what a node drew** | It has to ask for that, which is most of the cost. What is certain before is used |
+| **A camera that wakes nodes of the game**, as in Godot | Two machines would disagree. See above |
 | **Let each renderer leave things out** | By then the node was asked and the animation has stepped |
 | **`Browser.inView`**, beside `Browser.visible` | Built, and dropped. It compiled in a game and only threw when it ran |
 | **A reach that is bound** | Built, and dropped. It is asked in each frame for each node |
@@ -208,16 +292,19 @@ On the combined prototype, not only on its parts:
 
 - **The same picture.** Two pages with the same seed run for 500 frames, with and without a reach, with a camera that jumps, mirrored scales, slowed time and bursts. What lies on the surface is equal to a millionth of a pixel, the step sounds are as many, and less than half is drawn.
 - **Corrections.** In a room with late packets and more than 5 rollbacks, the view of a car that rests has the same pose and as many particles as one that never does.
-- **The 19 cases of the judge.** All are as they should be, now with the lights.
-- **Tests.** All 1,741 unit tests pass, 15 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
+- **The 19 cases of the judge.** All are as they should be, now with the lights. One changed on purpose: a shape off the picture that says nothing is now left out.
+- **By itself.** The same 500 frames with plain numbers and nothing said show the same picture as with bound ones, where nothing is left out.
+- **Standing still.** A game with `awakeNear` ends with the same bytes after a rollback to every tick and a checkpoint at every tick. It is awake near either of two players.
+- **Tests.** All 1,748 unit tests pass, 22 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
 - **Particles in one pass.** For 144 mixes of drag, rate, capacity and time, each particle is where it is when each tick is played, to 8 decimals, and goes on in the same way. For a full emitter after a long rest only their number is compared.
-- **Broken on purpose.** Six faults were put in, such as catching up one tick short, lights that rest and a wrong pull of gravity. Tests catch each.
+- **Broken on purpose.** Nine faults were put in, such as catching up one tick short, lights that rest and a size that ignores its scale. Tests catch each. A tenth, an animation that rests although it is seen, changes no picture and only moves work into the frame, so no test fails.
 
 Not checked: a real game played by a person, a frame rate in a browser, phones, Firefox and Safari, shadows, a crossfade while a node leaves, and the e2e tests. Pixi, vgpu and gpu pass their own tests, and none of those has a reach in it.
 
 ## Open
 
 1. **The rest of the peak.** Going lower means to bring back less than there was, such as a part of the smoke, or to spread it over some frames. Both can be seen, so neither is proposed.
-2. **The name.** [#1039](https://github.com/lucasthevenet/arcadekit/pull/1039) proposes `reach` for how far a light goes. Both are a distance from a node, but one is a prop of a light and this is a call. If that reads badly, `extent` is free.
-3. **The spot light of #1039** needs `everywhere` as the other lights have, whichever lands first.
+2. **The name.** Since [#1039](https://github.com/lucasthevenet/arcadekit/pull/1039) a light has a `reach` too, for how far it shines. Both are a distance from a node, but one is a prop of a light and this is a call. If that reads badly, `extent` is free.
+3. **The patch is for fe83f91.** On 8c46873 it conflicts in `three/Draw3D.ts`. The spot light that came with #1039 needs `everywhere` as the other lights have.
 4. **Tweens and timelines** could rest in the same way. Signals hang on their ends, so they go on for now.
+5. **A distance that fits the screen.** `awakeNear` takes a number, and nothing compares it with what a camera shows. The devtools could draw both.
