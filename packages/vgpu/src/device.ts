@@ -7,7 +7,7 @@ import type { Settings } from "./Vgpu.js"
 import { type FrameContext, type Node, origin, type Placed, within } from "./nodes.js"
 import { type Clip, type Leaf, quads } from "./quads.js"
 import { isResource, type Holder, type Store, type Use } from "./resources.js"
-import type { Shared, sharing } from "./shared.js"
+import { alive, type Shared, type sharing } from "./shared.js"
 import { stopwatch } from "./stopwatch.js"
 
 /** What the host asks for: a logical size, and the pixel ratio of the display once a surface fills its element. */
@@ -160,8 +160,9 @@ function surface(
   const own = {
     lost,
     present(nodes: readonly Node[], extent: Extent) {
-      // A lost device takes its surfaces with it. It draws again once the next device is here.
-      if (target.disposed) return
+      // A lost device takes its surfaces with it, a moment after it stops taking work. It draws again once the next
+      // device is here.
+      if (target.disposed || !alive(gpu)) return
       const { size } = extent
       const next = ratioOf(gpu, extent, settings)
       if (ratio !== next || made !== size) {
