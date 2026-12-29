@@ -1,7 +1,6 @@
 /** What a development tool sees of a tree. */
 import * as Context from "effect/Context"
 import type { Geometry, Plan } from "../world.js"
-import type { Clock } from "./time.js"
 import { Here, type Live, Me, type Owner, type Tree } from "./tree.js"
 
 export interface Metrics {
@@ -87,7 +86,7 @@ function cellsOf(node: Live): readonly Cell[] {
   const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
   return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
     name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
-    value: at === clock ? (value as Clock).pace : value
+    value: node.shows[at]?.(value) ?? value
   }])
 }
 

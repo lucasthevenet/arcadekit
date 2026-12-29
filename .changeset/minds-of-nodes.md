@@ -17,4 +17,4 @@ class Guard extends Node.Service<Guard>()("Guard", {
 }) {}
 ```
 
-The node goes through its tree on every tick by itself, and `{ while: awake.get }` lets it stand still. `Behavior.ensuring` runs an Effect when a task is over, also when it was interrupted. Times are durations in place of ticks. `Behavior.tree` and `invert` are gone, and behavior trees no longer run in the systems of an ECS world. [The upgrade guide](https://arcadekit.dev/guides/migration/#behavior-trees) lists each old name beside its replacement.
+The node goes through its tree on every tick by itself. A tree has the time of its node: `Behavior.wait`, the seconds of an action and `mind.elapsed` read its clock, so a `Node.timeScale` of 0 makes the tree stand still. `{ turn }` says in which ticks it thinks, and its waits still take as long as they say. `Behavior.ensuring` runs an Effect when a task is over, also when it was interrupted. Times are durations in place of ticks. `Behavior.tree` and `invert` are gone, and behavior trees no longer run in the systems of an ECS world. [The upgrade guide](https://arcadekit.dev/guides/migration/#behavior-trees) lists each old name beside its replacement.

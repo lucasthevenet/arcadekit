@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import * as Scalar from "../../math/Scalar.js"
 import { jsonOf } from "../json.js"
 import { cellOf } from "./cell.js"
-import { exact, Ticks, ticksIn, timeIn } from "./time.js"
+import { exact, inTime, Ticks, ticksIn, timeIn } from "./time.js"
 import { type Beat, type Live, recall, type Run, type Tree, within } from "./tree.js"
 
 /** One part of a timeline, as it was written. */
@@ -118,7 +118,7 @@ export interface Spec {
 
 /** Let the node that is being made play a timeline. `finished` runs each time it comes to its end. */
 export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly playback: Playback; readonly started: Run } {
-  const { tree } = node, clock = timeIn(node), { from = {}, play, autoplay = false, loop = false } = spec
+  const { tree, apart } = node, clock = timeIn(node), { from = {}, play, autoplay = false, loop = false } = spec
   const { tracks, calls, spans, length, last } = compile(tree, from, play)
   if (loop && !(length > 0 && length < Infinity)) throw new TypeError("A timeline that starts over needs an end, after a while")
   const cell = cellOf<Cursor>(node, { at: 0, since: autoplay ? clock.now : null, over: false }, jsonOf(Cursor))
@@ -173,7 +173,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     for (const { at, effect } of due) {
       if (paused !== undefined && at > paused) return
       running = { cursor: now, at }
-      yield* Effect.ensuring(within(node, () => effect), Effect.sync(() => { running = undefined }))
+      yield* Effect.ensuring(within(node, () => inTime(node, apart, effect)), Effect.sync(() => { running = undefined }))
       const next = cursor(), waits = next.since === null && !next.over && next.at === round(at)
       if (node.freed || next !== now && !waits) return
       if (next !== now) paused = at

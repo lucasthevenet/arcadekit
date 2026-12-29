@@ -599,6 +599,8 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `b.invert(task)` | `Effect.map` in the test or the action |
 | `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | Nothing. The node does it |
 | `state.active`, `state.elapsed` | `mind.active`, `mind.elapsed` |
+| No call of `Bee.step`, to pause a tree | [`Node.timeScale`](/guides/time-scale/) of 0 on the node. A tree has the time of its node |
+| A call of `Bee.step` on some ticks only, to let it think less often | `Behavior.make(tree, { turn })`. A wait still takes as long as it says |
 | `interrupted` of a step | `Behavior.ensuring(task, effect)` |
 | `Component.value("Brain", Bee.schema)` in an ECS world | A node for each agent, or a system that decides for all rows |
 

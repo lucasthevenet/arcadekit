@@ -83,16 +83,16 @@ export const timeAround = (node: Live) => node.timeAround ??= new Time(node, tru
 /** The time of what a node declares right now, which is that around it in `Node.unscaled`. */
 export const timeIn = (node: Live) => node.apart ? timeAround(node) : timeOf(node)
 
-/** Let `Node.delta` answer in something for the time of what declares it, which is that around the node in `Node.unscaled`. */
-export function timed(node: Live, run: Run): Run {
-  const { tree } = node
-  if (!node.apart) return run
-  return Effect.suspend(() => {
-    const before = tree.apart
-    tree.apart = node
-    return Effect.ensuring(run, Effect.sync(() => { tree.apart = before }))
-  })
-}
+/** Let `Node.delta` answer in something for the time of the node, or for that around it, whoever runs it. */
+export const inTime = (node: Live, apart: boolean, run: Run): Run => Effect.suspend(() => {
+  const { tree } = node, before = tree.apart
+  if ((before === node) === apart) return run
+  tree.apart = apart ? node : undefined
+  return Effect.ensuring(run, Effect.sync(() => { tree.apart = before }))
+})
+
+/** Let `Node.delta` answer in what a tick runs for the time of what declares it, which is that around the node in `Node.unscaled`. */
+export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, true, run) : run
 
 /** Run something in each tick in which time goes on for what declares it. */
 export function paced(node: Live, run: Run): Run {
