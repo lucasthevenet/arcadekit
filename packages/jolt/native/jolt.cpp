@@ -759,23 +759,32 @@ API void filter(uint32 sensors, uint32 grouped, uint32 groups, int n) {
 	for (int i = 0; i < n; i++) ask.exclude.push_back(r.u());
 }
 
-struct Sweep { bool hit = false; float along = 0, depth = 0, room = 0; Vec3 normal = Vec3::sZero(), point = Vec3::sZero(); BodyID body; SubShapeID part; };
+struct Sweep { bool hit = false; float along = 0, depth = 0, room = 0; Vec3 normal = Vec3::sZero(), point = Vec3::sZero(); BodyID body; };
 /// A cast that keeps a gap sees this many gaps further, so that it sees what it nears at a small angle.
 static constexpr float cAhead = 20;
 /// The first hit, or with a gap the one that leaves the least room. Bodies come in the order of a tree that a restored world
 /// builds in another way, so the smaller id wins a tie.
 struct Nearest final : CastShapeCollector {
+	World *w;
 	Sweep best;
 	float length, gap;
 	Vec3 way;
+	RVec3 base;
 	bool leaving;
-	void AddHit(const ShapeCastResult &r) override {
+	/// The cast is exact to about four digits. Where it met a face, the normal of the face is exact.
+	Vec3 exact(const ShapeCastResult &r) const {
 		Vec3 normal = -r.mPenetrationAxis.NormalizedOr(way);
+		Vec3 face = w->body(r.mBodyID2.GetIndexAndSequenceNumber()).GetWorldSpaceSurfaceNormal(r.mSubShapeID2, base + r.mContactPointOn2);
+		if (face.Dot(normal) < 0) face = -face;
+		return face.Dot(normal) > 0.9995f ? face : normal;
+	}
+	void AddHit(const ShapeCastResult &r) override {
+		Vec3 normal = exact(r);
 		float toward = -normal.Dot(way);
 		if (leaving && toward <= 1e-5f) return;
 		float along = r.mFraction * length, depth = r.mFraction > 0 ? 0 : r.mPenetrationDepth, room = along - gap / max(toward, 1 / cAhead);
 		if (best.hit && (room > best.room || (room == best.room && (depth < best.depth || (depth == best.depth && !(r.mBodyID2 < best.body)))))) return;
-		best = { true, along, depth, room, normal, r.mContactPointOn2, r.mBodyID2, r.mSubShapeID2 };
+		best = { true, along, depth, room, normal, r.mContactPointOn2, r.mBodyID2 };
 		UpdateEarlyOutFraction(min(GetEarlyOutFraction(), max((room + gap * cAhead) / length * (1 + 2 * FLT_EPSILON), FLT_MIN)));
 	}
 };
@@ -794,16 +803,13 @@ static Sweep sweep(World *w, const Shape *shape, Mat44Arg middle, Vec3Arg way, f
 	nearest.leaving = leaving;
 	nearest.gap = gap;
 	RVec3 base = middle.GetTranslation();
+	nearest.w = w;
+	nearest.base = base;
 	w->system.GetNarrowPhaseQueryNoLock().CastShape(RShapeCast(shape, Vec3::sOne(), middle, way * length), s, base, nearest, {}, {}, ask);
 	Sweep &hit = nearest.best;
 	if (!hit.hit) return hit;
 	hit.point += base;
 	hit.room = max(0.0f, hit.room);
-	// The cast is exact to about four digits. Where it met a face, the normal of the face is exact.
-	const Body &body = w->body(hit.body.GetIndexAndSequenceNumber());
-	Vec3 face = body.GetWorldSpaceSurfaceNormal(hit.part, hit.point);
-	if (face.Dot(hit.normal) < 0) face = -face;
-	if (face.Dot(hit.normal) > 0.9995f) hit.normal = face;
 	return hit;
 }
 
