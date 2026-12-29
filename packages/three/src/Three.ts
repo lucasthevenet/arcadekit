@@ -1,20 +1,25 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as T from "three"
-import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { type Node as Nodes, Node3D } from "arcadekit"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type { Particles3D } from "arcadekit/particles"
 import type * as RenderGraph from "./RenderGraph.js"
 import { type BillboardProps, billboards } from "./billboards.js"
 import * as Passes from "./passes.js"
-import { poser, type Clip } from "./clips.js"
 import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
+import { instancedMesh, type Write } from "./instances.js"
+import { lightOf, type Light } from "./lights.js"
+import { shapeMaterial, type Material, type Shape } from "./materials.js"
+import { modelCopy, type ModelProps } from "./models.js"
 
 export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
+export type { Light } from "./lights.js"
+export type { Shape } from "./materials.js"
+export type { ModelProps } from "./models.js"
 
 export interface Settings extends WebGL.Options {
   /** Final color image for the surface, or for the camera bound to its source panel. */
@@ -53,13 +58,6 @@ export interface Camera extends Transform {
   readonly far?: number
 }
 
-export interface Light extends Transform {
-  readonly shadowBias?: number
-  readonly shadowSize?: number
-  readonly color?: number
-  readonly intensity?: number
-}
-
 /**
  * What is far away takes on this color: more and more from here on with a `density`, or evenly from `near` to `far`. The
  * background has no fog, so give it a color that goes with this one.
@@ -67,27 +65,6 @@ export interface Light extends Transform {
 export type Fog =
   | { readonly color: number; readonly density: number; readonly near?: never; readonly far?: never }
   | { readonly color: number; readonly near: number; readonly far: number; readonly density?: never }
-
-export interface Shape extends Transform {
-  readonly color?: number
-  readonly lit?: boolean
-  readonly roughness?: number
-  readonly metalness?: number
-  readonly emissive?: number
-  /**
-   * Below 1, what is behind the shape shows through. three.js draws such shapes in the order of their centers, so the
-   * colors of two that overlap may mix in the wrong order.
-   */
-  readonly opacity?: number
-  readonly wireframe?: boolean
-}
-
-export interface ModelProps extends Transform {
-  /** Animations that make up the pose. Without any the model has its own pose. */
-  readonly clips?: readonly Clip[]
-  /** Weights of morph targets by name. They win over a clip that moves the same target. */
-  readonly morphs?: Readonly<Record<string, number>>
-}
 
 /**
  * Select one distance band. Thresholds are inclusive and must start at zero. Pass an `overlap`, or a distance that moves
@@ -113,8 +90,6 @@ export function lod<A>(distance: number, bands: readonly (readonly [number, A])[
   return value
 }
 
-type Material = T.Material | T.Material[]
-type Write = (matrix: T.Matrix4, index: number) => void
 type Face = (out: Particles3D.Billboard, index: number) => void
 export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
@@ -227,21 +202,6 @@ function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Came
   if (!props.position) camera.position.z = 5
 }
 
-/** three.js gives each copied light a new target outside the copy. Aim it at the copy of its old target instead. */
-function aim(copy: T.Object3D, original: T.Object3D) {
-  const lights: (readonly [copy: T.DirectionalLight | T.SpotLight, target: T.Object3D])[] = []
-  const copies = new Map<T.Object3D, T.Object3D>()
-  const pair = (copy: T.Object3D, original: T.Object3D) => {
-    copies.set(original, copy)
-    if (copy instanceof T.DirectionalLight && original instanceof T.DirectionalLight ||
-      copy instanceof T.SpotLight && original instanceof T.SpotLight) lights.push([copy, original.target])
-    copy.children.forEach((child, i) => pair(child, original.children[i]!))
-  }
-  pair(copy, original)
-  // A target outside the model has no copy, so the light keeps the one it has.
-  for (const [light, target] of lights) light.target = copies.get(target) ?? light.target
-}
-
 type CameraObject = T.PerspectiveCamera | T.OrthographicCamera
 
 interface Viewport {
@@ -277,26 +237,12 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     case "Ambient":
     case "Directional":
     case "Point": {
-      const light = node._tag === "Ambient" ? new T.AmbientLight()
-        : node._tag === "Point" ? new T.PointLight() : new T.DirectionalLight()
-      object = light
+      const lamp = lightOf(node._tag)
+      object = lamp.light
       update = next => {
-        if (next._tag !== "Ambient" && next._tag !== "Directional" && next._tag !== "Point") return
-        light.color.setHex(next.props.color ?? 0xffffff)
-        light.intensity = next.props.intensity ?? 1
-        if (!(light instanceof T.AmbientLight)) {
-          const size = next.props.shadowSize ?? 512
-          if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("Invalid shadow resolution")
-          light.shadow.bias = next.props.shadowBias ?? 0
-          if (light.shadow.mapSize.x !== size) {
-            light.shadow.map?.dispose()
-            light.shadow.map = null
-            light.shadow.mapSize.set(size, size)
-          }
-        }
-        if (next._tag === "Directional" && !next.props.position) light.position.y = 1
+        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point") lamp.update(next.props)
       }
-      release = () => light.dispose()
+      release = lamp.dispose
       break
     }
     case "Fog": {
@@ -323,27 +269,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       const geometry = node._tag === "Box" ? new T.BoxGeometry()
         : node._tag === "Sphere" ? new T.SphereGeometry(0.5) : new T.PlaneGeometry()
       const lit = node.props.lit ?? false
-      const material = lit ? new T.MeshStandardMaterial() : new T.MeshBasicMaterial()
-      object = new T.Mesh(geometry, material)
+      const look = shapeMaterial(lit)
+      object = new T.Mesh(geometry, look.material)
       compatible = next => (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane")
         && (next.props.lit ?? false) === lit
       update = next => {
-        if (next._tag !== "Box" && next._tag !== "Sphere" && next._tag !== "Plane") return
-        material.color.setHex(next.props.color ?? 0xffffff)
-        material.opacity = next.props.opacity ?? 1
-        if (material.transparent !== (material.opacity < 1)) {
-          material.transparent = material.opacity < 1
-          material.depthWrite = !material.transparent
-          material.needsUpdate = true
-        }
-        if (material instanceof T.MeshStandardMaterial) {
-          material.roughness = next.props.roughness ?? 1
-          material.metalness = next.props.metalness ?? 0
-          material.emissive.setHex(next.props.emissive ?? 0)
-        }
-        material.wireframe = next.props.wireframe ?? false
+        if (next._tag === "Box" || next._tag === "Sphere" || next._tag === "Plane") look.update(next.props)
       }
-      release = () => { geometry.dispose(); material.dispose() }
+      release = () => { geometry.dispose(); look.material.dispose() }
       break
     }
     case "Mesh":
@@ -352,23 +285,12 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       break
     case "Instances": {
       const capacity = Math.max(1, node.count)
-      const mesh = new T.InstancedMesh(node.geometry, node.material, capacity)
-      const matrix = new T.Matrix4()
-      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-      mesh.frustumCulled = false
-      object = mesh
+      const crowd = instancedMesh(node.geometry, node.material, capacity)
+      object = crowd.mesh
       compatible = next => next._tag === "Instances" && next.geometry === node.geometry &&
         next.material === node.material && next.count <= capacity
-      update = next => {
-        if (next._tag !== "Instances") return
-        mesh.count = next.count
-        for (let i = 0; i < next.count; i++) {
-          next.write(matrix.identity(), i)
-          mesh.setMatrixAt(i, matrix)
-        }
-        mesh.instanceMatrix.needsUpdate = true
-      }
-      release = () => mesh.dispose()
+      update = next => { if (next._tag === "Instances") crowd.update(next.count, next.write) }
+      release = crowd.dispose
       break
     }
     case "Billboards": {
@@ -380,39 +302,12 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       break
     }
     case "Model": {
-      // Keep the imported root transform. Clones own poses, the asset owns shared geometry and materials.
-      const copy = clone(node.model.scene)
-      const pose = poser(node.model, copy)
-      object = new T.Group().add(copy)
+      const figure = modelCopy(node.model)
+      // Keep the imported root transform.
+      object = new T.Group().add(figure.copy)
       compatible = next => next._tag === "Model" && next.model === node.model
-      aim(copy, node.model.scene)
-      const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
-      copy.traverse(child => {
-        if (child instanceof T.Mesh) meshes.push({
-          mesh: child, cast: child.castShadow, receive: child.receiveShadow,
-          weights: child.morphTargetInfluences?.slice() ?? []
-        })
-      })
-      update = next => {
-        if (next._tag !== "Model") return
-        const { clips, morphs = {} } = next.props
-        for (const { mesh, cast, receive, weights } of meshes) {
-          mesh.castShadow = next.props.castShadow ?? cast
-          mesh.receiveShadow = next.props.receiveShadow ?? receive
-          weights.forEach((weight, i) => { mesh.morphTargetInfluences![i] = weight })
-        }
-        pose(clips)
-        for (const { mesh } of meshes) {
-          for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
-            const weight = morphs[name]
-            if (weight !== undefined) mesh.morphTargetInfluences![index] = weight
-          }
-        }
-      }
-      release = () => copy.traverse(child => {
-        if (child instanceof T.SkinnedMesh) child.skeleton.dispose()
-        if (child instanceof T.InstancedMesh || child instanceof T.Light) child.dispose()
-      })
+      update = next => { if (next._tag === "Model") figure.update(next.props) }
+      release = figure.dispose
       break
     }
     case "Layer":
