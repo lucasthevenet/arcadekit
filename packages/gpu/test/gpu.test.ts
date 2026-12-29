@@ -49,7 +49,7 @@ it("packs what the page gives, however it is written", () => {
 
 /** Every shader of a picture, by what it draws. */
 const shaders = (picture: Gpu.Picture<never>) => planOf(cast<PictureNode>(picture)).steps.flatMap((step): readonly Drawing[] =>
-  step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : [])
+  step.kind === "eye" ? step.layers.flatMap(layer => layer.draws) : step.kind === "paint" ? [step.draw] : [])
 const picture = (it: unknown) => cast<Gpu.Picture<never>>(it)
 
 it("gives everything a name that WGSL takes and that nothing else has", () => {

@@ -117,7 +117,7 @@ export async function getReady(card: Card, plan: Plan) {
   const jobs = plan.steps.flatMap(step => {
     switch (step.kind) {
       case "eye":
-        return step.draws.map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
+        return step.layers.flatMap(layer => layer.draws).map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
       case "paint":
         return [paint(card, step.draw).then(made => [step.draw, made] as const)]
       case "blur":

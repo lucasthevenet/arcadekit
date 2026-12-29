@@ -460,6 +460,11 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
   readonly controls: Controls
   /** One beat: sample the devices, run the page, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
+  /**
+   * The same beat, for a host with a clock: it was due at this time of `performance.now()`. So a press can say how
+   * long before that it went down. With `tick` it says 0.
+   */
+  readonly tickAt: (due: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
   readonly tap: (seat: number, source: ButtonSource | StickSource) => void
   /**
@@ -488,14 +493,14 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // Older than the page below, so it closes after every surface on it.
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
-    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
+    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised, win.event?.timeStamp))
     const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
     const doc = element.ownerDocument, win = doc.defaultView!
     if (input.odd) yield* Effect.logWarning(input.odd)
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
       ...options, presence: () => doc.hidden ? "hidden" : doc.hasFocus() ? "focused" : "visible",
-      seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
+      seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value, time) => seats.seats[Number(player)]!.hold(action, value, time),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -527,7 +532,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     }
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
-      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), hold: (mark, at) => page.holding.read(mark, at), clicked, clicks: seats.clicks,
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), hold: (mark, at, time) => page.holding.read(mark, at, time), clicked, clicks: seats.clicks,
       pressed: button => {
         const waiting = seats.listening(), name = pointerButtons[button]
         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
@@ -579,7 +584,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
           // The game had this click already.
           if (keys.taken() && seats.pointed().length > 0) return
           answered = true
-          page.raise(raised)
+          page.raise(raised, win.event?.timeStamp)
         }, head: false
       }
     ), Painting, surfaces.service)
@@ -598,14 +603,15 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       past = at
       root.setProps(shows(latest))
     }
-    const tick = Effect.gen(function*() {
+    const step = 1000 * (options.clock ?? sixty).dt
+    const beat = (end?: number) => Effect.gen(function*() {
       if (paused) {
         if (due === 0) return
         due--
       }
       const started = watchers.size === 0 ? undefined : performance.now()
       keys.settle()
-      yield* page.beat(seats.frames(devices.gamepads()))
+      yield* page.beat(seats.frames(devices.gamepads(), end === undefined ? undefined : time => (end - time) / step), end)
       if (started !== undefined) {
         const ms = performance.now() - started
         for (const one of watchers.values()) one.ticked?.(page.tick, ms)
@@ -614,6 +620,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       seats.refresh()
       present()
     })
+    const tick = beat()
     yield* Effect.orDie(tick)
     const clock: Clock = {
       hz: (options.clock ?? sixty).hz,
@@ -648,7 +655,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       read: page.read,
       clock,
       controls,
-      tick,
+      tick, tickAt: beat,
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
         const started = watchers.size === 0 ? undefined : performance.now()
@@ -704,7 +711,7 @@ export function drive<E, PR>(
 ): Effect.Effect<never, Asset.LoadError | Unavailable, Scope.Scope | PR> {
   return overheard(reported(Effect.gen(function*() {
     const win = element.ownerDocument.defaultView!
-    const clock = Tick.driver(options.clock ?? sixty)
+    const rate = options.clock ?? sixty, clock = Tick.driver(rate)
     // One that opens hidden has heard so in its first tick.
     let told = win.document.hidden
     const next = animationFrame(win, () => told)
@@ -721,7 +728,7 @@ export function drive<E, PR>(
       if (time === undefined) return
       told = false
       const timing = clock.advance(time)
-      for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
+      for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tickAt(timing.due + step * 1000 * rate.dt))
       const failed = handle.draw(timing, time)
       // A node that throws while it draws is a bug in the game, so it ends the run instead of failing every frame.
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.

@@ -6,7 +6,7 @@ import type { Controls } from "./input/controls.js"
 import type { FromPlayer, Sent } from "./Message.js"
 import { kept, picked } from "./internal/node/branches.js"
 import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
-import { captured, didAny, didOf, telling, valuesOf } from "./internal/node/controls.js"
+import { captured, didAny, didOf, pressed, pressedAny, telling, valuesOf } from "./internal/node/controls.js"
 import { Current, type Kind, Me as Owner, rest } from "./internal/node/tree.js"
 import type { Accepts, Class, Connects, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
 
@@ -240,7 +240,7 @@ export interface Said<By> extends Controls<InMatch, By> {
  */
 export const of = (player: Id): Said<void> => ({
   read: group => valuesOf(group, () => player) as never,
-  pressed: action => didOf(action.id, () => player) as never,
+  pressed: action => pressed(action, () => player) as never,
   told: message => didOf(message.tag, () => player) as never,
   capture: what => captured(what, () => player) as never
 })
@@ -254,7 +254,7 @@ export const of = (player: Id): Said<void> => ({
  */
 export const anyone: Said<Id> = {
   read: group => valuesOf(group, () => undefined) as never,
-  pressed: action => Effect.map(didAny(action.id), it => heardAs(it, ({ player }) => ({ by: player }))) as never,
+  pressed: action => pressedAny(action, player => player) as never,
   told: message => Effect.map(didAny(message.tag), it => heardAs(it, ({ player, data }) => ({ by: player, data }))) as never,
   capture: what => captured(what, () => undefined) as never
 }

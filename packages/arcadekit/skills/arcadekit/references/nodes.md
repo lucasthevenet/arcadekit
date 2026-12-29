@@ -183,7 +183,7 @@ export const RunGame = Node.simulation(Run, {
 | A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game, and `Node2D.toLocal(point)` is where a point is from there. |
 | Something for each player | `yield* Player.each("Cars", Car)`, then `all`, `of(id)` and `renew(id)`. `props` and `wire` go in its third argument. A node in there finds its player in `yield* Player.Me`. |
 | Held controls | `yield* Input.read(Group)` in the branch of a player, `Player.of(id).read(Group)` for one you name, `Player.anyone.read(Group)` for all |
-| A press | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by }`. |
+| A press | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by }`. Both bring `ago`, the seconds from the press to the end of this tick, for a game that judges when it was. |
 | A message of a player | `Node.connect(Node.told(Buy), ...)` in the branch of a player. `Player.anyone.told(Buy)` hears everybody and brings `{ by, data }`. List it in `accepts`. |
 | Hear who comes and goes | `Node.connect(Player.joined, ({ id, slot }) => ...)`, and `Player.left`. The branches of the player are there in both. |
 | Hold back controls | `Input.capture([Drive])` for the player of the branch, `Player.anyone.capture([Drive])` for all, for as long as the node lives. A node of the page uses `Seat.anyone.capture`. |

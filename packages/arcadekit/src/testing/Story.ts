@@ -10,11 +10,11 @@ import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
-import { buttonBit } from "../internal/input.js"
+import { buttonBit, down as pressing } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { levels } from "../internal/parts.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
-import { type Args, type Closed, compiledOf, type Game, type InScope, listed, type ServicesOf, type Shape } from "../internal/kernel/game.js"
+import { type Args, type Closed, compiledOf, type Game, type InScope, listed, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { filled } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
@@ -78,8 +78,8 @@ export interface Story<out S extends Shape = Shape> {
   readonly tick: (ticks?: number) => void
   /** Hold a control until it is set again. A button is pressed on the first tick and held after it. */
   readonly hold: <const A extends Action>(player: Player.Id, action: A, value: Value<A>) => void
-  /** Hold a button for one tick and release it for one. */
-  readonly press: (player: Player.Id, input: Pressable) => void
+  /** Hold a button for one tick and release it for one. `ago` is how many seconds before the end of the first one it went down. */
+  readonly press: (player: Player.Id, input: Pressable, ago?: number) => void
   /** Send a `Message.player` and run the tick that hears it. */
   tell(player: Player.Id, message: S["plays"] & Sent): void
   /** Press a button or send a message in the next tick, without running it, so that several players act at once. */
@@ -148,7 +148,7 @@ export function simulate<S extends Shape, R>(
 function telling(
   of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster, fill = 0 }: Settings & { readonly props?: unknown }
 ): Story {
-  const { accepts, players: places } = compiledOf(of), game = program(of, { services, props })
+  const { accepts, players: places } = compiledOf(of), game = program(of, { services, props }), dt = stepOf(of)
   let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")].slice(0, places)
   const away = new Set<string>()
   const players = () => filled(members.map(id => ({ id, here: !away.has(id) })), fill)
@@ -201,7 +201,7 @@ function telling(
         return
       }
       if (value === false) values.set(action.id, { held: false, pressed: false })
-      else values.set(action.id, { held: true, pressed: true })
+      else values.set(action.id, pressing(true))
     },
     raise(player, act) {
       if (said in act) listed(of, act)
@@ -211,10 +211,11 @@ function telling(
       this.raise(player, message)
       this.tick()
     },
-    press(player, input) {
-      this.hold(player, input, true)
+    press(player, input, ago = 0) {
+      const values = own(player)
+      values.set(input.id, pressing(true, ago / dt))
       this.tick()
-      this.hold(player, input, false)
+      values.set(input.id, { held: false, pressed: false })
       this.tick()
     },
     submit(message) {
@@ -253,8 +254,8 @@ export interface Local<out Root = unknown, E = never, R = never> {
    * that only a wheel drives is turned this far in every tick. It goes through the same routing as hardware.
    */
   readonly hold: <const A extends Action>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
-  /** Hold a button for one tick and release it for one. */
-  readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Hold a button for one tick and release it for one. `ago` is how many seconds before the end of the first one it went down. */
+  readonly press: (seat: number, input: Pressable, ago?: number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Send a `Message.player` for a seat and run the tick that hears it. */
   readonly tell: (seat: number, message: Sent) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /**
@@ -368,13 +369,13 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
   view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR>] : [options: Running<V, E, PR>]
 ): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
-    const options = (given[0] ?? {}) as PageOptions<E, PR> & { readonly props?: unknown }
+    const options = (given[0] ?? {}) as PageOptions<E, PR> & { readonly props?: unknown }, { dt = 1 / 60 } = options
     const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
     if (input.odd) yield* Effect.logWarning(input.odd)
     const saved = yield* (yield* BindingStore).load
     let presence: Presence = "focused"
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
-      ...options, presence: () => presence, seats: input.seats.length, record: options.record ?? true, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
+      ...options, presence: () => presence, seats: input.seats.length, record: options.record ?? true, hold: (player, action, value, time) => seats.seats[Number(player)]!.hold(action, value, time),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -462,11 +463,12 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
             return
           }
           const was = own(seat).get(action.id)
-          own(seat).set(action.id, { held: value, pressed: value && !(typeof was === "object" && was.held && !was.pressed) })
+          const pressed = value && !(typeof was === "object" && was.held && !was.pressed)
+          own(seat).set(action.id, pressed ? pressing(true) : { held: value, pressed })
         }),
-      press: (seat, input) =>
+      press: (seat, input, ago = 0) =>
         Effect.gen(function*() {
-          own(seat).set(input.id, { held: true, pressed: true })
+          own(seat).set(input.id, pressing(true, ago / dt))
           yield* step
           own(seat).delete(input.id)
           yield* step

@@ -23,7 +23,7 @@ import type * as Scope from "effect/Scope"
 import { type Entry, type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
-import { fit, isPress, isTold, turnedIn } from "../internal/input.js"
+import { delayed, fit, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Paused, State } from "../internal/kernel/records.js"
@@ -131,7 +131,7 @@ interface Voice {
   /** The recent ticks a frame arrived for, so that a repeated packet does nothing twice. */
   readonly ticks: Set<number>
   /** What this player did in ticks that were confirmed before the frame arrived, oldest first. */
-  readonly late: Frame[]
+  readonly late: { readonly tick: number; readonly did: Frame }[]
 }
 
 /** What one player of a link, or its spectator, is shown when the host projects. */
@@ -172,7 +172,7 @@ interface Attached {
 /** What a frame does once: its presses, their groups and its messages, without anything it holds. */
 function once({ actions, groups }: Frame): Frame | undefined {
   const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
-    isPress(value) && value.pressed ? [[action, { held: false, pressed: true }]] : isTold(value) ? [[action, value]] : [])
+    isPress(value) && value.pressed ? [[action, pressOf(false, value)]] : isTold(value) ? [[action, value]] : [])
   return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
 }
 
@@ -376,7 +376,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
 
     const hear = (peer: Attached, voice: Voice, tick: number, sent: Frame) => {
       // A peer spreads what its wheel turned over its frames, so whatever one frame claims beyond a full step is dropped.
-      const [frame] = fit(sent)
+      const [frame] = fit(honest(sent))
       const { confirmed } = session, { player: from } = voice
       voice.from = Math.min(voice.from ?? tick, tick)
       const again = voice.ticks.has(tick)
@@ -388,7 +388,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       // however often the link repeats the packet.
       if (tick === peer.heard) session.line.hold(from, frame)
       const did = once(frame)
-      if (did !== undefined && voice.late.length < window) voice.late.push(did)
+      if (did !== undefined && voice.late.length < window) voice.late.push({ tick, did })
       if (frame.turned === undefined) return
       // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
       // room for one late frame a tick, so only the axes that the game lists may add up like this.
@@ -534,10 +534,10 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             for (const tick of ticks) if (tick <= session.confirmed.tick - lateness) ticks.delete(tick)
             // One late frame a tick, so two taps that were both late stay two taps.
             if (added.has(player)) continue
-            const did = late.shift()
-            if (did === undefined) continue
+            const one = late.shift()
+            if (one === undefined) continue
             added.add(player)
-            session.line.add(next, player, did)
+            session.line.add(next, player, delayed(one.did, next - one.tick))
           }
           refill()
           // Whoever came or left since the last tick is in the match or out of it from this tick on.

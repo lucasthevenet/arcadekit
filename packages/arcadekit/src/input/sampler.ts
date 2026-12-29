@@ -1,5 +1,5 @@
 import { freeze } from "../internal/data.js"
-import { buttonBit, clamp, scalar } from "../internal/input.js"
+import { buttonBit, clamp, down as pressing, scalar } from "../internal/input.js"
 import { levels, type Part, partsOf } from "../internal/parts.js"
 import { magnitude } from "../math/internal.js"
 import {
@@ -20,13 +20,16 @@ export interface Hold<V = LevelOf<Action>> {
 
 /** A receiver that turns one seat's device observations into one raw frame per host tick. */
 export interface Sampler extends Receiver {
-  /** Everything observed since the previous call, as one frame. */
-  readonly sample: (pads?: Pads) => Frame
+  /**
+   * Everything observed since the previous call, as one frame. `ago` says how many ticks before the end of this one a time
+   * of the devices is.
+   */
+  readonly sample: (pads?: Pads, ago?: (time: number) => number) => Frame
   /**
    * Hold an action until `end`, whether or not a device drives it. A button is pressed by it unless something holds it
-   * already. An axis stands at `value`, from -1 to 1, and a vector at `{ x, y }`.
+   * already. An axis stands at `value`, from -1 to 1, and a vector at `{ x, y }`. `time` is when it began.
    */
-  readonly hold: <const A extends Action>(action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
+  readonly hold: <const A extends Action>(action: A, value?: LevelOf<A>, time?: number) => Hold<LevelOf<A>>
   /** Read other sources from now on. What is held stays held, and none of it counts as a new press. */
   readonly rebind: (bindings: readonly Binding[]) => void
 }
@@ -74,8 +77,8 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  *
  * A tap shorter than a tick is `{ held: false, pressed: true }`, several taps within one tick are one press, a button
  * let go and pressed again between two ticks is a second press although both ticks see it held,
- * and a `repeat` button is pressed again on its repeat ticks. Axes are quantized to their `steps`, the strongest
- * source wins an axis and any source holds a button. An axis that a wheel wins is also in `turned`, because only
+ * and a `repeat` button is pressed again on its repeat ticks. A press says when the first of those taps was. Axes are
+ * quantized to their `steps`, the strongest source wins an axis and any source holds a button. An axis that a wheel wins is also in `turned`, because only
  * sampling knows which source moved it. On the tick a physical button goes down, the actions it
  * drives for this seat form one press group, so that routing can tell one button from two. The two axes of a vector are
  * two entries. Its dead zone is round, and it counts for sticks and for what an element holds, so that a stick that rests
@@ -174,29 +177,34 @@ export function sampler(options: SamplerOptions): Sampler {
   /** Where a finger pressed that has lifted since the last tick. A tap too short to span a tick is still read there. */
   let released: At | undefined
   const edges = new Set<string>()
-  /** The actions that went from nothing holding them to something, even when the last tick still saw them held. */
-  const starts = new Set<string>()
+  /**
+   * The actions that went from nothing holding them to something, even when the last tick still saw them held, and when the
+   * first time was.
+   */
+  const starts = new Map<string, number | undefined>()
+  const start = (id: string, time: number | undefined) => { if (!starts.has(id)) starts.set(id, time) }
   const went: string[] = []
   const scroll = { x: 0, y: 0 }
   let pads: Pads = []
 
   /** A source goes down. Called before it counts as held, so an action that nothing else holds is pressed by it. */
-  function edge(source: string) {
+  function edge(source: string, time?: number) {
     for (const action of tracked) {
-      if (action.buttons.some(it => sourceKey(it) === source) && !holding(action)) starts.add(action.id)
+      if (action.buttons.some(it => sourceKey(it) === source) && !holding(action)) start(action.id, time)
     }
     if (edges.has(source)) return
     edges.add(source)
     went.push(source)
   }
 
-  function padButton(index: number) {
+  /** The first pad that has this button down. */
+  function padWith(index: number) {
     for (const [slot, state] of pads.entries()) {
       if (options.pad !== undefined && slot !== options.pad) continue
       if (!state || state.connected === false) continue
-      if (state.buttons[index]?.pressed) return true
+      if (state.buttons[index]?.pressed) return state
     }
-    return false
+    return undefined
   }
 
   function padValue(index: number) {
@@ -218,11 +226,11 @@ export function sampler(options: SamplerOptions): Sampler {
     for (const index of down) buttons = Math.max(buttons, index + 1)
     for (const index of stale) buttons = Math.max(buttons, index + 1)
     for (let index = 0; index < buttons; index++) {
-      const pressed = padButton(index)
+      const by = padWith(index), pressed = by !== undefined
       if (!pressed) stale.delete(index)
       if (pressed === down.has(index) || stale.has(index)) continue
       if (pressed) {
-        edge("Pad:" + index)
+        edge("Pad:" + index, by.timestamp)
         down.add(index)
       } else down.delete(index)
     }
@@ -271,9 +279,9 @@ export function sampler(options: SamplerOptions): Sampler {
   }
 
   /** One thing that holds an entry. */
-  function holdPart(action: Part, value: number): Hold<number> {
+  function holdPart(action: Part, value: number, time: number | undefined): Hold<number> {
     const own = tracked.find(({ id }) => id === action.id)!, hold: Holding = { id: action.id, value, fresh: true }
-    if (!own.axis && !holding(own)) starts.add(action.id)
+    if (!own.axis && !holding(own)) start(action.id, time)
     holds.add(hold)
     return {
       move(value) { hold.value = value },
@@ -284,10 +292,10 @@ export function sampler(options: SamplerOptions): Sampler {
   }
 
   return {
-    key(code, pressed) {
+    key(code, pressed, time) {
       if (held.has(code) === pressed) return
       if (pressed) {
-        edge("Key:" + code)
+        edge("Key:" + code, time)
         held.add(code)
       } else held.delete(code)
     },
@@ -304,7 +312,7 @@ export function sampler(options: SamplerOptions): Sampler {
       }
       for (const source of pointerSources) {
         const before = was !== undefined && matches(source, was)
-        if (!before && matches(source, now)) edge(sourceKey(source))
+        if (!before && matches(source, now)) edge(sourceKey(source), event.time)
       }
       if (buttons === 0) touching.delete(id)
       else touching.set(id, now)
@@ -314,13 +322,13 @@ export function sampler(options: SamplerOptions): Sampler {
       scroll.y += y
     },
     poll,
-    hold(action, value) {
+    hold(action, value, time) {
       const parts = partsOf(action)
       if (!tracked.some(({ id }) => id === parts[0]!.id)) {
         others.set(action.id, action)
         tracked = [...tracked, ...trackAll(action, () => [])]
       }
-      const all = levels(action, value ?? (parts.length > 1 ? { x: 0, y: 0 } : 1)).map(([part, value]) => holdPart(part, value))
+      const all = levels(action, value ?? (parts.length > 1 ? { x: 0, y: 0 } : 1)).map(([part, value]) => holdPart(part, value, time))
       return {
         move(value) { for (const [i, [, one]] of levels(action, value).entries()) all[i]!.move(one) },
         end() { for (const one of all) one.end() }
@@ -349,7 +357,7 @@ export function sampler(options: SamplerOptions): Sampler {
       pads = []
       for (const action of tracked) action.age = 0
     },
-    sample(list?: Pads) {
+    sample(list, ago) {
       if (list) poll(list)
       const actions: Record<string, Entry> = {}
       const turned: Record<string, number> = {}
@@ -387,7 +395,9 @@ export function sampler(options: SamplerOptions): Sampler {
         else if (isHeld && action.interval > 0 && action.age >= action.delay &&
           (action.age - action.delay) % action.interval === 0) pressed = true
         action.age = isHeld ? action.age + 1 : 0
-        if (isHeld || pressed) actions[action.id] = { held: isHeld, pressed }
+        const time = starts.get(action.id)
+        if (pressed) actions[action.id] = pressing(isHeld, time === undefined || !ago ? 0 : ago(time))
+        else if (isHeld) actions[action.id] = { held: isHeld, pressed }
       }
       const groups = went.map(source => driven.get(source) ?? []).filter(group => group.length > 1)
       released = undefined

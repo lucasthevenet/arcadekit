@@ -575,7 +575,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the click of a key that let go is another press", breaks: "a button that holds an action and hears a click", page: true,
     file: "browser/surface.ts", edits: [["      hold.element.click()\n      end(event.code)", "      end(event.code)\n      hold.element.click()"]] },
   { rule: "a click of a screen reader holds nothing", breaks: "Space and Enter hold a button that has the focus", page: true,
-    file: "browser/surface.ts", edits: [["if (on && begin(\"click\", on)) end(\"click\")", "if (on && detail > 0 && begin(\"click\", on)) end(\"click\")"]] },
+    file: "browser/surface.ts", edits: [["if (on && begin(\"click\", on, timeStamp)) end(\"click\")", "if (on && detail > 0 && begin(\"click\", on, timeStamp)) end(\"click\")"]] },
   { rule: "an element that holds takes the press of a button in it", breaks: "what is in an element that holds an action keeps its own click", page: true,
     file: "browser/surface.ts", edits: [["target.closest<HTMLElement>(`${natives}, [data-arcadekit-surface], [${holdMark}]`)", "target.closest<HTMLElement>(`[data-arcadekit-surface], [${holdMark}]`)"]] },
   { rule: "a button that goes away under a finger stays held", breaks: "a button that is gone lets go", page: true,

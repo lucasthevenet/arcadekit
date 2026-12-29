@@ -129,7 +129,7 @@ type Body = (use: never) => Wgsl
 
 /**
  * What the rows of a list look like. The renderer puts the mesh where `at`, `turn` and `size` say, leaves out what an eye
- * does not see, and paints everything of one thing at once.
+ * does not see, and paints as much of one thing at once as it can.
  */
 export function thing<
   L extends List | Rows | undefined = undefined, const S extends Shapes<L> = Mesh, const C extends Group = {},

@@ -10,9 +10,10 @@ import { Blur } from "./glow.js"
 import { cellOf, present, type Values } from "./kinds.js"
 import { MadeRows, Maker } from "./made.js"
 import { flat, type Paper, Poster, Room, type Store, type Target, target, usage } from "./memory.js"
-import type { Plan, Step } from "./plan.js"
+import type { Plan, Step, ThingDrawing } from "./plan.js"
 import { Rows, type RowSet } from "./rows.js"
-import { Copies, Group, type Link, newest, Sight } from "./sets.js"
+import { Copies, Counted, Group, type Link, newest, type Painting, Sight } from "./sets.js"
+import { Sorted } from "./sorted.js"
 import { Table } from "./tables.js"
 import type { Binds, Place } from "./wgsl.js"
 
@@ -121,24 +122,24 @@ interface Stage {
   readonly size: Size
   /** Find out whether it has to be painted, and get all ready for that. */
   readonly prepare: (now: number, screen: Size) => void
-  readonly culls: readonly Sight[]
+  readonly culls: readonly Counted[]
   readonly paint: () => void
   readonly rest?: () => void
   readonly destroy: () => void
 }
 
 /** A part of what an eye sees, with an image of its own. */
-interface Part { target: Target | undefined; members: readonly Sight[]; paint: boolean }
+interface Part { target: Target | undefined; members: readonly Painting[]; paint: boolean }
 
 class Seen implements Stage {
   changed = -1
-  culls: readonly Sight[] = []
+  culls: readonly Counted[] = []
   /** A map has one part for what stands still and one for what moves. Everything else has one. */
   readonly parts: readonly Part[]
 
   constructor(
     private readonly store: Store, private readonly eye: EyeNode, private readonly look: View,
-    private readonly sights: readonly Sight[], private readonly paper: Paper
+    private readonly paintings: readonly Painting[], private readonly paper: Paper
   ) {
     this.parts = Array.from({ length: paper.colors ? 1 : 2 }, () => ({ target: undefined, members: [], paint: false }))
   }
@@ -146,15 +147,15 @@ class Seen implements Stage {
   get size() { return this.look.size }
 
   prepare(now: number) {
-    const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
+    const { look, paintings, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
     this.culls = []
     const moved = Math.max(look.shifts ? look.shifted : look.changed, paper.motion ? look.either : 0) > before
-    const changes = sights.map(sight => sight.changed)
+    const changes = paintings.map(one => one.changed)
     if (!moved && !changes.some(change => change > before)) return
     this.changed = now
     this.culls = this.parts.flatMap((part, i) => {
       // What has not changed since the first picture stands still from the start.
-      const members = map ? sights.filter((_, k) => (changes[k]! <= 1 || now - changes[k]! >= patience) === (i === 0)) : sights
+      const members = map ? paintings.filter((_, k) => (changes[k]! <= 1 || now - changes[k]! >= patience) === (i === 0)) : paintings
       // Nobody reads more than one pixel of a map that nothing is in.
       const room: Size = map && !members.length ? [1, 1] : size
       part.paint = !part.target || !same(part.target.size, room) || members.length > 0 && moved ||
@@ -166,7 +167,7 @@ class Seen implements Stage {
         part.target = undefined
         part.target = target(store, `What ${JSON.stringify(eye.name)} sees`, room, paper)
       }
-      return members.filter(sight => sight.prepare(look))
+      return members.flatMap(one => one.prepare(look))
     })
   }
   paint() {
@@ -175,17 +176,16 @@ class Seen implements Stage {
       part.paint = false
       const { passes } = part.target!
       for (const [i, descriptor] of passes.entries()) {
-        const members = passes.length > 1 ? part.members.filter(({ copies: { thing } }) => !thing.blend === !i) : part.members
-        const pass = this.store.encoder.beginRenderPass(descriptor), bundles = members.flatMap(sight => sight.drawn())
-        if (bundles.length) pass.executeBundles(bundles)
+        const pass = this.store.encoder.beginRenderPass(descriptor)
+        for (const one of part.members) if (passes.length === 1 || one.solid === !i) one.paint(pass)
         pass.end()
       }
     }
   }
-  rest() { for (const sight of this.sights) sight.rest() }
+  rest() { for (const one of this.paintings) one.rest() }
   destroy() {
     for (const { target } of this.parts) target?.destroy()
-    for (const sight of this.sights) sight.destroy()
+    for (const one of this.paintings) one.destroy()
   }
 }
 
@@ -298,14 +298,15 @@ export class Frame {
     for (const step of steps) {
       switch (step.kind) {
         case "eye": {
-          const { eye, paper, draws } = step
-          const sights = draws.map(draw => new Sight(
-            store, card.cull, eye, paper, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
-            this.links
-          ))
+          const { eye, paper, layers } = step
+          const sightOf = (draw: ThingDrawing) => new Sight(
+            store, eye, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds, this.links
+          )
+          const paintings = layers.flatMap(({ sorted, draws }): Painting | readonly Painting[] =>
+            sorted ? new Sorted(draws.map(sightOf)) : draws.map(draw => new Counted(store, card.cull, paper, sightOf(draw))))
           const view = this.views.get(eye)!
           view.shifts = paper.colors && isShifting(eye)
-          this.stages.set(eye, new Seen(store, eye, view, sights, paper))
+          this.stages.set(eye, new Seen(store, eye, view, paintings, paper))
           break
         }
         case "paint":

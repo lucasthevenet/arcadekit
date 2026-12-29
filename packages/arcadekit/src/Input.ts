@@ -10,4 +10,4 @@ export { bind, type Bound, layer, layerSeats, type Sources, type Station } from 
 export * from "./input/map.js"
 export { type Bindings, bindings, BindingStore, layerStore, type Slot, sourceLabel } from "./input/rebinding.js"
 export * from "./input/sampler.js"
-export { capture, type Controls, drive, type Driven, press, pressed, read } from "./input/controls.js"
+export { capture, type Controls, drive, type Driven, type Moment, press, pressed, read } from "./input/controls.js"

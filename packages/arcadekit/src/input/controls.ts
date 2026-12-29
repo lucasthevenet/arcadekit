@@ -1,5 +1,5 @@
 import type * as Effect from "effect/Effect"
-import { acts, captured, didOf, driving, own, valuesOf } from "../internal/node/controls.js"
+import { acts, captured, driving, own, pressed as pressedBy, valuesOf } from "../internal/node/controls.js"
 import type { Heard } from "../internal/node/cell.js"
 import type { FromPlayer } from "../Message.js"
 import type { Current, Deferred, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
@@ -10,6 +10,16 @@ export type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer 
 /** A handler may choose between several actions, and then it asks for each one. */
 export type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
 
+/** When a button was pressed. For a click that is when the finger lifted. */
+export interface Moment {
+  /**
+   * How many seconds before the end of this tick that was, as {@link Node.delta} counts them in the node that hears it. It
+   * can be more than a tick. Below 0 it was after the end of this tick, because the display was behind. What no device
+   * pressed says 0.
+   */
+  readonly ago: number
+}
+
 /**
  * What a node can ask of the controls of somebody. `Input` itself has them for the owner of the branch, `Player.of` and
  * `Seat.of` for one that the node names, and `Player.anyone` and `Seat.anyone` for everybody.
@@ -19,7 +29,7 @@ export interface Controls<Need, By> {
   readonly read: <const G extends Group>(group: G) => Effect.Effect<Values<G>, never, Current | Need | InTick | ListensTo<G>>
   /** A button goes down. */
   readonly pressed: <Id extends string>(action: Action<Id, Button>) => Effect.Effect<
-    Heard<[By] extends [void] ? void : { readonly by: By }>, never,
+    Heard<[By] extends [void] ? Moment : Moment & { readonly by: By }>, never,
     Current | Need | EachListens<Id>
   >
   /**
@@ -91,7 +101,7 @@ export const read: Controls<Owned, void>["read"] = group => valuesOf(group, own)
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const pressed: Controls<Owned, void>["pressed"] = action => didOf(action.id, own) as never
+export const pressed: Controls<Owned, void>["pressed"] = action => pressedBy(action, own) as never
 
 /**
  * Hold input of the player or the seat whose branch this node is in back from every node that is neither this one nor below

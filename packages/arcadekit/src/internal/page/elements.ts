@@ -94,7 +94,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
 
   over.addEventListener("click", event => {
     const node = nodeAt(event.target)
-    if (node) hands.use(node)
+    if (node) hands.use(node, event.timeStamp)
   }, { signal })
   over.addEventListener("input", event => {
     const node = nodeAt(event.target)
@@ -107,7 +107,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
   over.addEventListener("keydown", event => {
     // Enter that ends what an input method composes is not meant for the field.
     if (event.key !== "Enter" || event.isComposing || event.repeat || !isField(elementOf(event.target))) return
-    hands.press(nodeAt(event.target)!)
+    hands.press(nodeAt(event.target)!, event.timeStamp)
   }, { signal })
   over.addEventListener("compositionstart", ({ target }) => { composing = target }, { signal })
   over.addEventListener("compositionend", () => { composing = null }, { signal })

@@ -317,6 +317,9 @@ export function vector(options: VectorOptions = {}): Vector {
 /**
  * Declare a button. `repeat` presses it again while it is held. What drives it is in `Input.bind`.
  *
+ * A press is heard in the next tick, up to a tick and a frame of the display after it. `Input.pressed` says how long ago it
+ * was, for a game that judges a press, such as a rhythm game.
+ *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
