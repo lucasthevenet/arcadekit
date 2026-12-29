@@ -192,3 +192,18 @@ export const begins = [
   // @ts-expect-error it says yes or no
   Browser.surface(Begins, { size: "fill", until: page => page.name })
 ]
+
+class Tuned extends Node.Service<Tuned>()("Tuned", {
+  make: Effect.succeed({
+    tuning: Effect.succeed<{ readonly speed: number; readonly boost?: number }>({ speed: 1 }),
+    order: Effect.succeed<{ readonly kind: "Idle"; readonly target: null } | { readonly kind: "Chase"; readonly target: number }>({ kind: "Idle", target: null }),
+    either: Effect.succeed<{ readonly a: number; readonly b?: never } | { readonly a?: never; readonly b: number }>({ a: 1 }),
+    hook: Effect.succeed<{ readonly run?: () => void }>({})
+  })
+}) {}
+declare const tuned: Node.Observed<typeof Tuned>
+void tuned.tuning
+void tuned.order
+void tuned.either
+// @ts-expect-error a function in an optional key could change the game too
+void tuned.hook

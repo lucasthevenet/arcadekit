@@ -728,7 +728,7 @@ export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undef
 type HasNodes<A> = A extends string | number | boolean | bigint ? never // A branded one is an object to the types.
   : A extends Option.Option<infer B> ? HasNodes<B>
   : A extends readonly (infer B)[] ? HasNodes<B>
-  : A extends object ? { readonly [K in keyof A]: A[K] extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
+  : A extends object ? { readonly [K in keyof A]-?: [NonNullable<A[K]>] extends [never] ? never : NonNullable<A[K]> extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
   : never
 type Sight<V> = V extends Heard<infer A> ? Shown<A>
   : V extends Effect.Effect<infer A, infer E, any> ? [void] extends [A] ? never : [HasNodes<A>] extends [never] ? Effect.Effect<A, E> : never
