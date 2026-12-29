@@ -29,8 +29,8 @@ const matrixOf = (pose: unknown) => {
   return Mat3.compose(Vec2.make(x, y), angle)
 }
 function framed<P>(matrix: Mat3.Mat3, turn: number): Spot<P> {
-  // An axis without any length points where it did before.
-  const angle = matrix[0] === 0 && matrix[1] === 0 ? turn : Math.atan2(matrix[1], matrix[0])
+  // An axis without any length points where it did before. The rounding of a turn can leave a trace of one.
+  const angle = Math.hypot(matrix[0], matrix[1]) < 1e-12 ? turn : Math.atan2(matrix[1], matrix[0])
   return { here: { x: matrix[6], y: matrix[7], angle } satisfies Node2D.Pose as P, frame: { matrix, turn } }
 }
 /** Where something is that is seen from a spot. */
@@ -38,6 +38,14 @@ export function through<P>(space: Space<P>, { here, frame }: Spot<P>, own: P): S
   if (!frame) return { here: space.compose(here, own), frame }
   const { angle } = own as Node2D.Pose
   return framed(Mat3.multiply(frame.matrix, matrixOf(own)), frame.turn + (areaOf(frame.matrix) < 0 ? -angle : angle))
+}
+const turned = <P>(pose: P, by: number): P => ({ ...pose, angle: (pose as Node2D.Pose).angle + by })
+/**
+ * Where something leaves a spot from, and turned so that what goes `toward` an angle there goes the way that this is drawn.
+ * One turn cannot say that for every angle, because a mirror takes right to left and up to up.
+ */
+export function leaving<P>(space: Space<P>, spot: Spot<P>, own: P, toward: number): P {
+  return spot.frame ? turned(through(space, spot, turned(own, toward)).here, -toward) : space.compose(spot.here, own)
 }
 /** A matrix in the plane that goes on from a pose. */
 export const bend = (matrix: Mat3.Mat3, moved: unknown, scale: Mat3.Mat3 | undefined): Mat3.Mat3 => {

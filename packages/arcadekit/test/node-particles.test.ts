@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Draw2D, type Renderer } from "arcadekit/browser"
-import { Quat, Vec3 } from "arcadekit/math"
+import { Quat, type Vec2, Vec3 } from "arcadekit/math"
 import type { Particles, Particles3D } from "arcadekit/particles"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
@@ -113,6 +113,38 @@ describe("particles of a node", () => {
       expect(seen(0)).toEqual(near([30, 0], [30, 3]))
       expect(seen()).toEqual(near([30, 4], [26, 3]))
     }))
+  })
+
+  it("leave a scaled node the way that it is drawn, and keep their size and speed", async () => {
+    const flown = async (scale: Vec2.Vec2, direction: number, angle = 0) => {
+      class Hero extends Node.Service<Hero>()("Hero", {
+        make: Effect.fnUntraced(function*() {
+          yield* Node2D.place({ x: 100, y: 100 })
+          yield* Draw2D.item({ scale })
+          const look = { ...still, speed: [30, 30], spread: 0, direction } as const, first = Effect.map(Node.tick, tick => tick === 1 ? 1 : 0)
+          const sparks = yield* Draw2D.Particles.add("Sparks", look)
+          yield* sparks.burst(1, { x: 10, y: 0, angle })
+          yield* Draw2D.Particles.add("Flow", { ...look, rate: first })
+        })
+      }) {}
+      let found: readonly Spot[] = []
+      await inPage(Hero, (story, seen) => Effect.gen(function*() {
+        yield* story.tick(3)
+        found = seen()
+      }))
+      return found.map(({ x, y, size }) => [x, y, size].map(Math.round))
+    }
+    const up = -Math.PI / 2, right = 0
+    expect(await flown({ x: 1, y: 1 }, up)).toEqual([[110, 40, 2], [100, 40, 2]])
+    // What goes up still does when left and right change places.
+    expect(await flown({ x: -2, y: 1 }, up)).toEqual([[80, 40, 2], [100, 40, 2]])
+    expect(await flown({ x: -2, y: 1 }, right)).toEqual([[20, 100, 2], [40, 100, 2]])
+    expect(await flown({ x: 1, y: -1 }, up)).toEqual([[110, 160, 2], [100, 160, 2]])
+    // The turn of a burst comes before the mirror.
+    expect(await flown({ x: -1, y: 1 }, up, Math.PI / 2)).toEqual([[30, 100, 2], [100, 40, 2]])
+    // One whose way has no length any more goes on as it would without the scale.
+    expect(await flown({ x: 0, y: 0 }, right)).toEqual([[160, 100, 2], [160, 100, 2]])
+    expect(await flown({ x: 1, y: 0 }, up)).toEqual([[110, 40, 2], [100, 40, 2]])
   })
 
   it("flow at a rate that is asked for on each tick, and can be hidden while they go on", () => {
