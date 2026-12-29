@@ -1,0 +1,1229 @@
+diff --git a/design/heightfield/behave.ts b/design/heightfield/behave.ts
+new file mode 100644
+index 0000000..7c00e96
+--- /dev/null
++++ b/design/heightfield/behave.ts
+@@ -0,0 +1,78 @@
++// What bodies do on a heightfield, and on a mesh of the same triangles. `node design/heightfield/behave.ts falls`
++import { Option } from "effect"
++import { Vec3 } from "arcadekit/math"
++import { Body, Shape } from "arcadekit/physics/3d"
++import { random, rowsOf, Scene, settings } from "../../packages/jolt/test/scene.ts"
++import { dt, field, hill, sides, type Snapshot, type Solver, stats, time, withSolver } from "./shared.ts"
++
++const [probe = "falls"] = process.argv.slice(2)
++const alone = 0x0002_0001, land = 0x0001_0002
++const drum = (corners: number, radius: number, half: number) => Shape.hull([-half, half].flatMap(y =>
++  Array.from({ length: corners }, (_, i) => ({ x: radius * Math.cos(i * 2 * Math.PI / corners), y, z: radius * Math.sin(i * 2 * Math.PI / corners) }))))
++const things = {
++  sphere: Shape.sphere(0.4), box: Shape.box(0.6, 0.5, 0.7), capsule: Shape.capsule(0.5, 0.3), cylinder: Shape.cylinder(0.5, 0.4),
++  cone: Shape.cone(0.6, 0.4), "hull of 12": drum(12, 0.4, 0.25), "pebble of 5 cm": Shape.sphere(0.05), "plank of 5 cm": Shape.box(2, 0.05, 0.3), "coin of 5 cm": Shape.cylinder(0.05, 0.3), "coin of 2 cm": Shape.cylinder(0.02, 0.3)
++}
++const steep = (x: number, z: number) => 0.5 * Math.sin(x * 0.8) + 0.4 * Math.cos(z * 0.9)
++
++/** How many of 413 bodies end below the ground. */
++function lost(solver: Solver, shape: Shape.Solid, ground: Shape.Heightfield, as: (ground: Shape.Heightfield) => Shape.Surface, speed: number) {
++  const r = random(1), scene = new Scene(), world = settings(), half = ground.columns * ground.cell / 4
++  scene.spawn(Body.fixed({ shape: as(ground), groups: land }), Vec3.zero)
++  for (let i = 0; i < 413; i++) {
++    const x = r.between(-half, half), z = r.between(-half, half), { height } = Option.getOrThrow(Shape.groundAt(ground, { x, z }))
++    scene.spawn(Body.dynamic({ shape, groups: alone }), { x, y: height + 2, z, rotation: r.turn(), vy: -speed })
++  }
++  let snapshot: Snapshot | undefined
++  for (let i = 0; i < 240; i++) snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++  return scene.rows.slice(1).filter(({ pose }) => {
++    const at = Option.getOrUndefined(Shape.groundAt(ground, pose))
++    return at && pose.y < at.height - 0.15
++  }).length
++}
++
++const probes: Record<string, (solver: Solver) => unknown> = {
++  falls: solver => Object.fromEntries(([["cells of 2 m", field(20, 2, steep)], ["cells of 0.5 m", field(80, 0.5, steep)]] as const).flatMap(([name, ground]) =>
++    sides.map(([side, as]) => [`${name}, ${side}`, Object.fromEntries(Object.entries(things).map(([thing, shape]) => [thing, lost(solver, shape, ground, as, 0)]))]))),
++  fast: solver => Object.fromEntries([20, 50, 100].flatMap(speed => sides.map(([side, as]) => {
++    const ground = field(80, 1, hill)
++    return [`${speed} m/s, ${side}`, Object.fromEntries(Object.entries(things).map(([thing, shape]) => [thing, lost(solver, shape, ground, as, speed)]))]
++  }))),
++  /** Slides without friction at 8 m/s over 12 m of flat ground and of a slope. */
++  seams: solver => Object.fromEntries([0.25, 1].flatMap(cell => sides.map(([side, as]) => {
++    const ground = as(field(Math.round(40 / cell), cell, () => 0))
++    return [`cells of ${cell} m, ${side}`, Object.fromEntries((["sphere", "box", "capsule", "cylinder", "hull of 12"] as const).map(thing => {
++      const world = settings(), scene = new Scene(), half = thing === "sphere" ? 0.4 : thing === "capsule" ? 0.55 : 0.25
++      scene.spawn(Body.fixed({ shape: ground, friction: 0 }), Vec3.zero)
++      const body = scene.spawn(Body.dynamic({ shape: things[thing], friction: 0 }), { x: -10.3, y: half, z: 0.17, vx: 8, vz: 1.3 })
++      let snapshot: Snapshot | undefined, slowest = 9, top = 0
++      for (let i = 0; i < 120; i++) {
++        snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++        slowest = Math.min(slowest, body.velocity.x)
++        top = Math.max(top, body.pose.y - half)
++      }
++      return [thing, `${slowest.toFixed(2)}, ${(top * 1000).toFixed(1)} mm`]
++    }))]
++  }))),
++  /** Milliseconds of a tick with its save, all bodies awake. The sides take turns. */
++  cost(solver) {
++    const cases = [["500 boxes", 500, 64], ["500 boxes", 500, 256], ["50 boxes", 50, 256], ["500 capsules", 500, 256]] as const
++    return Object.fromEntries(cases.flatMap(([name, count, n]) => {
++      const runs = sides.map(([side, as]) => {
++        const r = random(3), scene = new Scene(), world = settings(), ground = field(n)
++        scene.spawn(Body.fixed({ shape: as(ground) }), Vec3.zero)
++        for (let i = 0; i < count; i++) {
++          const x = i % 20 * 1.1 - 11, z = Math.floor(i / 20) * 1.1 - 12
++          scene.spawn(Body.dynamic({ shape: name.endsWith("capsules") ? things.capsule : things.box, canSleep: false }), { x, y: Option.getOrThrow(Shape.groundAt(ground, { x, z })).height + 1, z, rotation: r.turn() })
++        }
++        return { side, scene, world, snapshot: undefined as Snapshot | undefined, ms: [] as number[] }
++      })
++      for (let i = 0; i < 300; i++) for (const run of runs) {
++        const took = time(() => { run.snapshot = solver.step(run.world, run.snapshot, rowsOf(run.scene.rows), dt) })
++        if (i >= 100) run.ms.push(took)
++      }
++      return runs.map(({ side, ms }) => [`${name} on ${n} by ${n}, ${side}`, { ms: stats(ms) }])
++    }))
++  }
++}
++await withSolver(solver => console.table(probes[probe]!(solver)))
+diff --git a/design/heightfield/browser.mjs b/design/heightfield/browser.mjs
+new file mode 100644
+index 0000000..42f9b43
+--- /dev/null
++++ b/design/heightfield/browser.mjs
+@@ -0,0 +1,23 @@
++// Compares matches between Chromium and Node, and takes the picture. `node design/heightfield/browser.mjs`
++import assert from "node:assert/strict"
++import { build } from "esbuild"
++import { chromium } from "playwright"
++import { chromiumPath } from "../../packages/arcadekit/test/chromium.ts"
++import { matches } from "./matches.ts"
++
++const bundle = async (file, globalName) => (await build({ entryPoints: [`design/heightfield/${file}.ts`], bundle: true, write: false, globalName })).outputFiles[0].text
++const browser = await chromium.launch({ executablePath: chromiumPath, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] })
++try {
++  const page = await browser.newPage({ viewport: { width: 1000, height: 560 }, deviceScaleFactor: 2 }), errors = []
++  page.on("pageerror", error => errors.push(error.message))
++  page.on("console", message => { if (message.type() === "error") errors.push(message.text()) })
++  await page.addScriptTag({ content: await bundle("matches", "heights") })
++  const here = await matches()
++  assert.deepEqual(await page.evaluate(() => heights.matches()), here)
++  console.log(`${here.length} matches of Chromium ${browser.version()} have the grounds, bytes and answers of Node`)
++  await page.setContent(`<style>body{margin:0}main,[data-arcadekit-surface]{position:fixed;inset:0;width:100%;height:100%;display:block}</style><div id="game"></div>`)
++  await page.addScriptTag({ content: await bundle("look-view", "look") })
++  await page.waitForTimeout(12_000)
++  await page.screenshot({ path: process.argv[2] ?? "design/heightfield/look.png" })
++  assert.deepEqual(errors, [])
++} finally { await browser.close() }
+diff --git a/design/heightfield/build.ts b/design/heightfield/build.ts
+new file mode 100644
+index 0000000..6eb9cc5
+--- /dev/null
++++ b/design/heightfield/build.ts
+@@ -0,0 +1,19 @@
++// Time to make a ground, in Jolt and in JavaScript.
++import { Shape } from "arcadekit/physics/3d"
++import { native as load } from "../../packages/jolt/dist/3d/internal/native.js"
++import { build } from "../../packages/jolt/dist/3d/internal/shapes.js"
++import { field, sides, stats, time } from "./shared.ts"
++
++const native = await load(), table: Record<string, unknown> = {}
++for (const n of [64, 128, 256, 512]) {
++  const ground = field(n), shapes = sides.map(([side, as]) => ({ side, shape: as(ground), took: [] as number[] }))
++  for (let i = 0; i < (n > 256 ? 5 : 15); i++) for (const { shape, took } of shapes) took.push(time(() => native.unshape(build(native, shape))))
++  const make = Array.from({ length: 7 }, () => time(() => { field(n, 1, (x, z) => x * 0.01 + z * 0.02) }))
++  const first = Array.from({ length: 7 }, () => time(() => { Shape.groundAt({ ...ground }, { x: 0, z: 0 }) }))
++  const read = Array.from({ length: 7 }, () => time(() => { Shape.read(ground) }))
++  table[`${n} by ${n}`] = {
++    ...Object.fromEntries(shapes.map(({ side, took }) => [`Jolt builds the ${side}, ms`, stats(took)])),
++    "Shape.heightfield": stats(make), "first groundAt after a load": stats(first), "Shape.read": stats(read)
++  }
++}
++console.table(table)
+diff --git a/design/heightfield/carry.ts b/design/heightfield/carry.ts
+new file mode 100644
+index 0000000..1277f80
+--- /dev/null
++++ b/design/heightfield/carry.ts
+@@ -0,0 +1,92 @@
++// What a ground costs in a checkpoint, and which size a player can still join with. Real rooms in one process.
++import { gzipSync } from "node:zlib"
++import { Effect, Exit } from "effect"
++import { Node, Session } from "arcadekit"
++import { Vec3 } from "arcadekit/math"
++import { Snapshot } from "arcadekit/replay"
++import { Body, Body3D, Shape } from "arcadekit/physics/3d"
++import { Transport } from "arcadekit/transport"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++import { joinHost, many, openHost } from "../../packages/arcadekit/test/hosting.ts"
++import { asMesh, field, stats, time } from "./shared.ts"
++
++class Crate extends Node.Service<Crate>()("Crate", {
++  make: Effect.fnUntraced(function*({ index }: { readonly index: number }) {
++    yield* Body3D.make(Body.dynamic({ shape: Shape.box(1, 1, 1) }), { x: index * 2, y: 14, z: 0 })
++  })
++}) {}
++const land = (ground: Body.Definition) => {
++  class Land extends Node.Service<Land>()("Land", { make: Effect.asVoid(Body3D.make(ground, Vec3.zero)) }) {}
++  return Node.simulation(Node.Service<{ readonly Hike: true }>()("Hike", {
++    make: () => Effect.gen(function*() {
++      yield* Land.add("Land")
++      for (let index = 0; index < 10; index++) yield* Crate.add(`Crate${index}`, { index })
++    })
++  }))
++}
++const run = <A, E>(effect: Effect.Effect<A, E, any>) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A, E>)
++
++const flat = Body.fixed({ shape: Shape.box(64, 1, 64) })
++const table: Record<string, unknown> = {}
++for (const [name, shape] of [["a box", flat.shape], ...[64, 128, 256, 440].flatMap(n => { const f = field(n); return [[`heightfield ${n} by ${n}`, f], ...(n < 200 ? [[`the same as a mesh`.padEnd(20 + n / 64), asMesh(f)]] : [])] })] as [string, Shape.Shape][]) {
++  table[name] = await run(Effect.gen(function*() {
++    const game = land(Body.fixed({ shape } as Body.Options)), session = yield* Session.run(game)
++    for (let i = 0; i < 5; i++) yield* session.tick()
++    const writes: number[] = [], prints: number[] = [], loads: number[] = [], ticks: number[] = []
++    let text = ""
++    for (let i = 0; i < 15; i++) {
++      yield* session.tick()
++      writes.push(time(() => { text = session.checkpoint() }))
++      // A match does this once in 60 confirmed ticks, in `internal/kernel/timeline.ts`.
++      prints.push(time(() => { Snapshot.hash(session.checkpoint()) }))
++    }
++    for (let i = 0; i < 100; i++) {
++      const at = performance.now()
++      yield* session.tick()
++      ticks.push(performance.now() - at)
++    }
++    for (let i = 0; i < 5; i++) {
++      const at = performance.now()
++      yield* Session.run(game, { resume: text })
++      loads.push(performance.now() - at)
++    }
++    return { KiB: +(text.length / 1024).toFixed(1), "gzip KiB": +(gzipSync(text).length / 1024).toFixed(1), "write ms": stats(writes), "fingerprint ms": stats(prints), "start from it ms": stats(loads), "tick ms": stats(ticks) }
++  }))
++}
++console.table(table)
++
++/** Whether a page that joins over a link with this limit gets into the match. */
++const joins = (shape: Shape.Shape, maxPacketBytes: number) => run(Effect.gen(function*() {
++  const game = land(Body.fixed({ shape } as Body.Options)), host = yield* openHost(many(game, { room: "hills" }))
++  for (let i = 0; i < 3; i++) yield* host.advance()
++  const [ours, theirs] = yield* Transport.pair({ maxPacketBytes })
++  yield* host.serve("0", theirs)
++  const exit = yield* Effect.exit(joinHost(game, ours, { match: "hills" }))
++  return Exit.isSuccess(exit)
++}))
++for (const [name, limit] of [["1 MiB", 1_048_576], ["256 KiB", 262_144]] as const) {
++  for (const [kind, make] of [["heightfield", (n: number) => field(n)], ["mesh", (n: number) => asMesh(field(n))]] as const) {
++    let good = 4, bad = 1024
++    while (bad - good > 1) {
++      const n = good + bad >> 1
++      if (await joins(make(n), limit)) good = n
++      else bad = n
++    }
++    console.log(`${name}: a ${kind} of ${good} by ${good} cells joins, and ${bad} by ${bad} does not`)
++  }
++}
++
++console.log("\nOther ways to write the heights of 256 by 256 cells, in characters")
++const varints = (ground: Shape.Heightfield) => {
++  const n = ground.columns + 1, h = Array.from(Shape.heights(ground), v => Math.round(v / ground.step)), at = (x: number, z: number) => x < 0 || z < 0 ? 0 : h[z * n + x]!
++  let bytes = 0
++  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
++    const left = at(x, z) - at(x - 1, z) - at(x, z - 1) + at(x - 1, z - 1), zigzag = left < 0 ? -2 * left - 1 : 2 * left
++    bytes += zigzag < 128 ? 1 : zigzag < 16384 ? 2 : 3
++  }
++  return Math.ceil(bytes / 3) * 4
++}
++const smooth = field(256), rough = field(256, 1, (x, z) => (Math.imul(x * 73 ^ z * 91, 0x9e3779b1) >>> 0) / 2 ** 32 * 10)
++for (const [name, ground] of [["hills", smooth], ["noise of 10 m", rough]] as const) {
++  console.log(name, { "32 bits": Math.ceil(257 * 257 * 4 / 3) * 4, "16 bits": ground.heights.length, "differences": varints(ground) })
++}
+diff --git a/design/heightfield/draw.ts b/design/heightfield/draw.ts
+new file mode 100644
+index 0000000..95d6d21
+--- /dev/null
++++ b/design/heightfield/draw.ts
+@@ -0,0 +1,19 @@
++// The triangles of `Shape.read` are those of a flat `PlaneGeometry` with the same heights, index by index.
++import { createRequire } from "node:module"
++import { strict as assert } from "node:assert"
++import { Shape } from "arcadekit/physics/3d"
++import { field, stats, time } from "./shared.ts"
++
++const T = createRequire(new URL("../../packages/three/package.json", import.meta.url))("three") as typeof import("three")
++const ground = field(256, 0.5, undefined, 200), { cell, columns, rows } = ground, { vertices, triangles } = Shape.read(ground)
++const plane = new T.PlaneGeometry(columns * cell, rows * cell, columns, rows).rotateX(-Math.PI / 2), at = plane.getAttribute("position"), heights = Shape.heights(ground)
++for (let i = 0; i < at.count; i++) at.setY(i, heights[i]!)
++assert.deepEqual([...plane.index!.array], [...triangles])
++let far = 0
++for (let i = 0; i < vertices.length; i++) far = Math.max(far, Math.abs(vertices[i]! - at.array[i]!))
++console.log("the same index, and corners at most", far, "m apart")
++const ms = Array.from({ length: 9 }, () => time(() => {
++  const { vertices, triangles } = Shape.read(ground), geometry = new T.BufferGeometry()
++  geometry.setAttribute("position", new T.BufferAttribute(vertices, 3)).setIndex(new T.BufferAttribute(triangles, 1)).computeVertexNormals()
++}))
++console.log("ms to make a geometry with normals of", triangles.length / 3, "triangles", stats(ms))
+diff --git a/design/heightfield/exact.ts b/design/heightfield/exact.ts
+new file mode 100644
+index 0000000..17fa628
+--- /dev/null
++++ b/design/heightfield/exact.ts
+@@ -0,0 +1,34 @@
++// How far the surface of the solver is from `Shape.groundAt`, by 20,000 rays.
++import { Option } from "effect"
++import { Vec3 } from "arcadekit/math"
++import { Body, Shape } from "arcadekit/physics/3d"
++import { random, rowsOf, Scene, settings } from "../../packages/jolt/test/scene.ts"
++import { dt, field, sides, stats, time, withSolver } from "./shared.ts"
++
++await withSolver(solver => {
++  const table: Record<string, unknown> = {}
++  for (const [name, ground] of [["256 by 256 of 1 m", field(256)], ["1000 by 1000 of 0.3 m", field(1000, 0.3)], ["100 by 30 of 0.5 m with holes", field(100, 0.5, (x, z) => Math.abs(x) < 3 && Math.abs(z) < 2 ? null : x * 0.2 + (z * 7 % 3), 30)]] as const) {
++    for (const [side, as] of sides) {
++      const r = random(3), world = settings(), scene = new Scene()
++      scene.spawn(Body.fixed({ shape: as(ground) }), Vec3.zero)
++      const frame = solver.restore(world, solver.step(world, undefined, rowsOf(scene.rows), dt))
++      let worst = 0, turned = 0, other = 0
++      const all: number[] = [], w = ground.columns * ground.cell / 2, d = ground.rows * ground.cell / 2
++      for (let i = 0; i < 20000; i++) {
++        const x = Math.fround(r.between(-w, w)), z = Math.fround(r.between(-d, d))
++        const hit = Option.getOrUndefined(frame.raycast({ x, y: 50, z }, { x: 0, y: -1, z: 0 }, 100)), at = Option.getOrUndefined(Shape.groundAt(ground, { x, z }))
++        if (!hit !== !at) { other++; continue }
++        if (!hit || !at) continue
++        const off = Math.abs(hit.point.y - at.height)
++        all.push(off)
++        worst = Math.max(worst, off)
++        turned = Math.max(turned, Vec3.distance(hit.normal, at.normal))
++      }
++      all.sort((a, b) => a - b)
++      const from = Array.from({ length: 2000 }, () => ({ x: r.between(-w, w), y: 30, z: r.between(-d, d) })), ms: number[] = []
++      for (let i = 0; i < 9; i++) ms.push(time(() => { for (const at of from) frame.raycast(at, { x: 0.3, y: -1, z: 0.2 }, 100) }) / 2)
++      table[`${name}, ${side}`] = { "worst mm": +(worst * 1000).toFixed(3), "median mm": +(all[all.length >> 1]! * 1000).toFixed(4), "worst normal": +turned.toFixed(5), "hit or miss differs": other, "µs a ray": stats(ms) }
++    }
++  }
++  console.table(table)
++})
+diff --git a/design/heightfield/example.ts b/design/heightfield/example.ts
+new file mode 100644
+index 0000000..d8f8509
+--- /dev/null
++++ b/design/heightfield/example.ts
+@@ -0,0 +1,43 @@
++// The game of the design. `play.ts` plays it without a page, and `look-view.ts` draws its land.
++import { Effect, Option } from "effect"
++import { Node } from "arcadekit"
++import { Noise, Vec3 } from "arcadekit/math"
++import { Body, Body3D, Shape } from "arcadekit/physics/3d"
++
++const pattern: Noise.Pattern = { size: 60, octaves: 4 }
++export const hills = Shape.heightfield({
++  cell: 1, columns: 200, rows: 120, height: (x, z) => 6 * Noise.simplex(7, pattern, x, z)
++})
++
++export class Land extends Node.Service<Land>()("Land", {
++  make: Effect.gen(function*() {
++    const body = yield* Body3D.make(Body.fixed({ shape: hills, friction: 0.8 }), Vec3.zero)
++    const ground = Effect.map(body.definition.get, ({ shape }) => shape.kind === "heightfield" ? shape : hills)
++    return {
++      ground,
++      dig: (at: Vec3.Vec3, radius: number) => Effect.flatMap(ground, now => body.definition.set(Body.fixed({
++        friction: 0.8,
++        shape: Shape.sculpt(now, (height, x, z) => {
++          const deep = radius - Math.sqrt((x - at.x) ** 2 + (z - at.z) ** 2)
++          return height === null || deep <= 0 ? height : height - deep
++        })
++      })))
++    }
++  })
++}) {}
++
++export class Crate extends Node.Service<Crate>()("Crate", {
++  make: Effect.fnUntraced(function*({ x, z }: { readonly x: number; readonly z: number }) {
++    const { height } = Option.getOrThrow(Shape.groundAt(hills, { x, z }))
++    const body = yield* Body3D.make(Body.dynamic({ shape: Shape.box(1, 1, 1) }), { x, y: height + 1, z })
++    return body.pose.get
++  })
++}) {}
++
++export class Hike extends Node.Service<Hike>()("Hike", {
++  make: Effect.gen(function*() {
++    const land = yield* Land.add("Land"), crate = yield* Crate.add("Crate", { x: 12, z: -30 })
++    yield* Node.after("3 seconds", Effect.flatMap(crate, at => land.dig(at, 4)))
++    return { crate, ground: land.ground }
++  })
++}) {}
+diff --git a/design/heightfield/limits.ts b/design/heightfield/limits.ts
+new file mode 100644
+index 0000000..f01a8b4
+--- /dev/null
++++ b/design/heightfield/limits.ts
+@@ -0,0 +1,128 @@
++// What a game author has to know: borders, digging, walking, large bodies. `node design/heightfield/limits.ts borders`
++import { Option } from "effect"
++import { Vec3 } from "arcadekit/math"
++import { Body, Shape } from "arcadekit/physics/3d"
++import { random, rowsOf, Scene, settings } from "../../packages/jolt/test/scene.ts"
++import { asMesh, dt, field, hill, sides, type Snapshot, type Solver, stats, time, withSolver } from "./shared.ts"
++
++const [probe = "borders"] = process.argv.slice(2)
++const things = { sphere: [Shape.sphere(0.4), 0.4], box: [Shape.box(0.6, 0.5, 0.7), 0.25], capsule: [Shape.capsule(0.5, 0.3), 0.55], cylinder: [Shape.cylinder(0.5, 0.4), 0.25] } as const
++const heightAt = (ground: Shape.Heightfield, x: number, z: number) => Option.getOrThrow(Shape.groundAt(ground, { x, z })).height
++
++const probes: Record<string, (solver: Solver) => unknown> = {
++  /** 40 bodies of each kind slide without friction over x = 0 at 8 m/s, where two grounds meet. Flat, and on a slope of 1 in 5. */
++  borders: solver => Object.fromEntries([0, 0.2].flatMap(slope => {
++    const up = (x: number) => x * slope, tilt = Math.atan(slope), along = { x: Math.cos(tilt), y: Math.sin(tilt) }
++    const pair = (as: (ground: Shape.Heightfield) => Shape.Surface) => [-10, 10].map(x => [as(field(20, 1, at => up(at + x))), x] as const)
++    const grounds: [string, (readonly [Shape.Shape, number, number?])[]][] = [
++      ["one heightfield", [[field(40, 1, up), 0]]], ["two heightfields", pair(ground => ground)], ["two meshes", pair(asMesh)],
++      ...slope ? [] : [["two boxes", [[Shape.box(20, 2, 20), -10, -1], [Shape.box(20, 2, 20), 10, -1]]] as [string, [Shape.Shape, number, number][]]]
++    ]
++    return grounds.map(([kind, parts]) => [`slope ${slope}, ${kind}`, Object.fromEntries(Object.entries(things).map(([name, [shape, half]]) => {
++      const hops: number[] = []
++      let change = 0
++      for (let run = 0; run < 40; run++) {
++        // Gravity is square to the slope, so nothing but a bump changes the speed along it.
++        const scene = new Scene(), world = settings({ gravity: { x: 9.81 * along.y, y: -9.81 * along.x, z: 0 } }), from = -5 + run * 0.013
++        for (const [ground, x, y = 0] of parts) scene.spawn(Body.fixed({ shape: ground, friction: 0 }), { x, y, z: 0 })
++        const body = scene.spawn(Body.dynamic({ shape, friction: 0 }), {
++          x: from - along.y * half, y: from * slope + along.x * half, z: 0.17 + run * 0.09,
++          rotation: { x: 0, y: 0, z: Math.sin(tilt / 2), w: Math.cos(tilt / 2) }, vx: 8 * along.x, vy: 8 * along.y
++        })
++        let snapshot: Snapshot | undefined, hop = 0
++        for (let i = 0; i < 75; i++) {
++          snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++          hop = Math.max(hop, body.pose.y * along.x - body.pose.x * along.y - half)
++          change = Math.max(change, Math.abs(body.velocity.x * along.x + body.velocity.y * along.y - 8))
++        }
++        hops.push(hop * 1000)
++      }
++      return [name, `${hops.filter(hop => hop > 5).length} of 40 hop, most ${Math.max(...hops).toFixed(1)} mm, speed off ${change.toFixed(2)}`]
++    }))])
++  })),
++  /** The time to dig a hole with the recipe of the design, and the tick that takes it. 50 boxes rest on the ground. */
++  dig: solver => Object.fromEntries([64, 128, 256].flatMap(n => sides.map(([side, as]) => {
++    const world = settings(), scene = new Scene(), r = random(2)
++    let ground = field(n)
++    const land = scene.spawn(Body.fixed({ shape: as(ground) }), Vec3.zero)
++    for (let i = 0; i < 50; i++) { const x = r.between(-20, 20), z = r.between(-20, 20); scene.spawn(Body.dynamic({ shape: things.box[0] }), { x, y: heightAt(ground, x, z) + 0.6, z }) }
++    let snapshot: Snapshot | undefined
++    for (let i = 0; i < 300; i++) snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++    const makes: number[] = [], ticks: number[] = [], plain: number[] = []
++    for (let i = 0; i < 12; i++) {
++      const cx = r.between(-20, 20), cz = r.between(-20, 20), before = ground
++      makes.push(time(() => {
++        ground = Shape.sculpt(before, (h, x, z) => h === null ? null : h - Math.max(0, 1 - ((x - cx) ** 2 + (z - cz) ** 2) / 9))
++        land.body = Body.fixed({ shape: as(ground) })
++      }))
++      ticks.push(time(() => { snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt) }))
++      plain.push(time(() => { snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt) }))
++    }
++    return [`${n} by ${n}, ${side}`, { "make ms": stats(makes), "tick that takes it ms": stats(ticks), "tick after ms": stats(plain) }]
++  }))),
++  /** The ground rises under a box of 1 m that rests on it. Where the box is 3 s later, from the new ground. */
++  raise: solver => Object.fromEntries(sides.map(([side, as]) => [side, Object.fromEntries([0.1, 0.3, 0.45, 0.55, 0.8, 1.2].map(by => {
++    const world = settings(), scene = new Scene(), land = scene.spawn(Body.fixed({ shape: as(field(20, 1, () => 0)) }), Vec3.zero)
++    const box = scene.spawn(Body.dynamic({ shape: Shape.box(1, 1, 1) }), { x: 0.2, y: 0.5, z: 0.3 })
++    let snapshot: Snapshot | undefined, top = 0
++    for (let i = 0; i < 60; i++) snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++    land.body = Body.fixed({ shape: as(field(20, 1, () => by)) })
++    for (let i = 0; i < 180; i++) { snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt); top = Math.max(top, box.pose.y) }
++    return [`by ${by} m`, `${(box.pose.y - by - 0.5).toFixed(2)}, top ${(top - by - 0.5).toFixed(2)}`]
++  }))])),
++  /** Characters that walk for 4 s over hills at 3 m/s, in any direction. How many go less than 75% of the way, and the time of a move. */
++  walk: solver => Object.fromEntries(sides.flatMap(([side, as]) => (["capsule", "box", "cylinder"] as const).map(name => {
++    const ground = field(120, 1, (x, z) => 0.35 * hill(x, z)), world = settings(), scene = new Scene(), r = random(5), [shape, half] = things[name]
++    scene.spawn(Body.fixed({ shape: as(ground) }), Vec3.zero)
++    const walkers = Array.from({ length: 100 }, () => {
++      const x = r.between(-40, 40), z = r.between(-40, 40), turn = r.between(0, 6.28)
++      return { from: { x, z }, vx: 3 * Math.cos(turn), vz: 3 * Math.sin(turn), row: scene.spawn(Body.kinematic({ shape, groups: 0x0002_0001 }), { x, y: heightAt(ground, x, z) + half + 0.3, z }) }
++    })
++    let snapshot = solver.step(world, undefined, rowsOf(scene.rows), dt), low = 9, high = 0, air = 0
++    const ms: number[] = []
++    for (let i = 0; i < 270; i++) {
++      const frame = solver.restore(world, snapshot)
++      ms.push(time(() => {
++        for (const { row, vx, vz } of walkers) {
++          const { movement: m, grounded } = Option.getOrThrow(frame.moveCharacter(row.entity, { x: i < 30 ? 0 : vx * dt, y: -4 * dt, z: i < 30 ? 0 : vz * dt }, { snap: 0.2, step: { height: 0.3, width: 0.1 } }))
++          Object.assign(row.velocity, { x: Math.fround(m.x / dt), y: Math.fround(m.y / dt), z: Math.fround(m.z / dt) })
++          if (i > 30 && !grounded) air++
++        }
++      }) * 10)
++      snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++      if (i > 30) for (const { row: { pose } } of walkers) {
++        const above = pose.y - half - heightAt(ground, pose.x, pose.z)
++        low = Math.min(low, above)
++        high = Math.max(high, above)
++      }
++    }
++    const short = walkers.filter(({ from, row: { pose } }) => Math.hypot(pose.x - from.x, pose.z - from.z) < 9).length
++    return [`${name}, ${side}`, { "short of 9 of 12 m": short, "ticks in the air %": +(air / 239).toFixed(2), "lowest above ground": +low.toFixed(3), "highest": +high.toFixed(3), "µs a move": stats(ms) }]
++  }))),
++  /** One box that slides on the ground, by its size in cells. */
++  large: solver => Object.fromEntries(([[0.6, 1], [5, 1], [10, 1], [20, 1], [20, 0.25]] as const).map(([size, cell]) => {
++    const runs = sides.map(([side, as]) => {
++      const world = settings(), scene = new Scene()
++      scene.spawn(Body.fixed({ shape: as(field(Math.round(60 / cell), cell, (x, z) => 0.05 * hill(x, z))) }), Vec3.zero)
++      scene.spawn(Body.dynamic({ shape: Shape.box(size, 1, size), canSleep: false }), { x: 0, y: 1.2, z: 0, vx: 1 })
++      return { side, world, scene, snapshot: undefined as Snapshot | undefined, ms: [] as number[] }
++    })
++    for (let i = 0; i < 200; i++) for (const run of runs) {
++      const took = time(() => { run.snapshot = solver.step(run.world, run.snapshot, rowsOf(run.scene.rows), dt) })
++      if (i > 60) run.ms.push(took)
++    }
++    return [`box of ${size} m on cells of ${cell} m`, Object.fromEntries(runs.map(({ side, ms, snapshot }) => [side, `${stats(ms)} ms, ${snapshot!.bytes.length} bytes`]))]
++  })),
++  /** How many of 413 thin things fall through hills of 1 m cells, by substeps and `lengthUnit`. */
++  thin: solver => Object.fromEntries(([[1, 1], [2, 1], [4, 1], [1, 0.1]] as const).map(([substeps, lengthUnit]) => {
++    return [`substeps ${substeps}, lengthUnit ${lengthUnit}`, Object.fromEntries(([["plank of 5 cm", Shape.box(2, 0.05, 0.3)], ["plank of 10 cm", Shape.box(2, 0.1, 0.3)], ["plank of 20 cm", Shape.box(2, 0.2, 0.3)], ["coin of 5 cm", Shape.cylinder(0.05, 0.3)], ["coin of 2 cm", Shape.cylinder(0.02, 0.3)]] as const).map(([name, shape]) => {
++      const r = random(1), scene = new Scene(), world = settings({ substeps, lengthUnit }), ground = field(80)
++      scene.spawn(Body.fixed({ shape: ground, groups: 0x0001_0002 }), Vec3.zero)
++      for (let i = 0; i < 413; i++) { const x = r.between(-20, 20), z = r.between(-20, 20); scene.spawn(Body.dynamic({ shape, groups: 0x0002_0001 }), { x, y: heightAt(ground, x, z) + 2, z, rotation: r.turn() }) }
++      let snapshot: Snapshot | undefined
++      for (let i = 0; i < 240; i++) snapshot = solver.step(world, snapshot, rowsOf(scene.rows), dt)
++      return [name, scene.rows.slice(1).filter(({ pose }) => Option.exists(Shape.groundAt(ground, pose), at => pose.y < at.height - 0.15)).length]
++    }))]
++  }))
++}
++await withSolver(solver => console.table(probes[probe]!(solver)))
+diff --git a/design/heightfield/look-view.ts b/design/heightfield/look-view.ts
+new file mode 100644
+index 0000000..ad00af7
+--- /dev/null
++++ b/design/heightfield/look-view.ts
+@@ -0,0 +1,71 @@
++// The page of the picture: the land of `example.ts` with crates, a crater and trees that `groundAt` placed.
++import { Effect, Option } from "effect"
++import * as T from "three"
++import { Draw3D, Three } from "@arcadekit/three"
++import { Node, Node3D, Session } from "arcadekit"
++import { Browser } from "arcadekit/browser"
++import { Quat, Vec3 } from "arcadekit/math"
++import { Shape } from "arcadekit/physics/3d"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++import { Crate, hills, Land } from "./example.ts"
++
++class Look extends Node.Service<Look>()("Look", {
++  make: Effect.gen(function*() {
++    const land = yield* Land.add("Land"), crates = yield* Node.group("Crates", Crate)
++    for (let i = 0; i < 48; i++) yield* crates.spawn({ x: i % 8 * 2.6 - 9, z: Math.floor(i / 8) * 2.6 - 7 })
++    yield* Node.after("2 seconds", land.dig({ x: 1, y: 0, z: 0 }, 5))
++  })
++}) {}
++
++const grass = new T.MeshStandardMaterial({ color: 0x5b8c3a, flatShading: true }), leaves = new T.MeshStandardMaterial({ color: 0x2f5d34, flatShading: true })
++const made = new WeakMap<Shape.Heightfield, T.BufferGeometry>()
++function geometryOf(ground: Shape.Heightfield) {
++  let geometry = made.get(ground)
++  if (!geometry) {
++    const { vertices, triangles } = Shape.read(ground)
++    made.set(ground, geometry = new T.BufferGeometry())
++    geometry.setAttribute("position", new T.BufferAttribute(vertices, 3)).setIndex(new T.BufferAttribute(triangles, 1))
++    geometry.computeVertexNormals()
++  }
++  return geometry
++}
++class LandView extends Node.Service<LandView>()("LandView", {
++  make: ({ ground }: Node.Observed<typeof Land>) =>
++    Draw3D.Mesh.add("Ground", { geometry: Effect.map(ground, geometryOf), material: grass, receiveShadow: true, castShadow: true })
++}) {}
++const box = new T.BoxGeometry(1, 1, 1), wood = new T.MeshStandardMaterial({ color: 0xd08a45 }), cone = new T.ConeGeometry(0.9, 3, 7).translate(0, 1.5, 0)
++class CrateView extends Node.Service<CrateView>()("CrateView", {
++  make: (_: Node.Observed<typeof Crate>) => Draw3D.Mesh.add("Box", { geometry: box, material: wood, castShadow: true, receiveShadow: true })
++}) {}
++class Tree extends Node.Service<Tree>()("Tree", {
++  make: Effect.fnUntraced(function*({ x, z }: { readonly x: number; readonly z: number }) {
++    const { height } = Option.getOrThrow(Shape.groundAt(hills, { x, z }))
++    yield* Node3D.place({ x, y: height, z })
++    yield* Draw3D.Mesh.add("Leaves", { geometry: cone, material: leaves, castShadow: true })
++  })
++}) {}
++class Eye extends Node.Service<Eye>()("Eye", {
++  make: Effect.gen(function*() {
++    yield* Node3D.place({ x: 0, y: 17, z: 25, rotation: Quat.fromAxisAngle(Vec3.unitX, -0.52) })
++    yield* Draw3D.Camera.add("Camera", { fov: 45, far: 200 })
++  })
++}) {}
++class Page extends Node.Service<Page>()("Page", {
++  make: Effect.gen(function*() {
++    const match = yield* Session.add("Match", Node.simulation(Look)), trees = yield* Node.group("Trees", Tree)
++    yield* Three.paint(h => [
++      h.ambientLight("sky", { intensity: 1.2 }), h.directionalLight("sun", { from: [-18, 22, 8], intensity: 2.8, shadow: { reach: 40 } })
++    ])
++    yield* Eye.add("Eye")
++    yield* Node.follow(Land, LandView, { in: match })
++    yield* Node.follow(Crate, CrateView, { in: match })
++    for (let i = 0; i < 60; i++) yield* trees.spawn({ x: (i * 37) % 71 - 35, z: -14 - (i * 23) % 34 })
++  })
++}) {}
++
++const view = Browser.surface(Page, { size: "fill" })
++const Screen = Browser.node(Page, h => h.main(h.viewport(view, { label: "Hills with crates in a crater, and trees" })))
++Effect.runFork(Effect.scoped(Browser.run(Screen, document.getElementById("game")!)).pipe(
++  Effect.provide(Three.configure({ background: 0xa9d3ea, antialias: true }).layer), Effect.provide(Jolt3D.layer),
++  Effect.catchCause(cause => Effect.sync(() => console.error(String(cause))))
++))
+diff --git a/design/heightfield/matches.ts b/design/heightfield/matches.ts
+new file mode 100644
+index 0000000..dc35750
+--- /dev/null
++++ b/design/heightfield/matches.ts
+@@ -0,0 +1,39 @@
++// Matches on a heightfield that has holes and is dug, as hashes. `browser.mjs` compares the ones of Chromium and of Node.
++import { Option } from "effect"
++import { Noise } from "arcadekit/math"
++import { Body, Shape } from "arcadekit/physics/3d"
++import { random, rowsOf, Scene, settings, solid } from "../../packages/jolt/test/scene.ts"
++import { dt, type Snapshot, withSolver } from "./shared.ts"
++
++function hasher() {
++  let h = 2166136261
++  const bytes = (of: Uint8Array) => { for (const b of of) h = Math.imul(h ^ b, 16777619) }
++  return { bytes, json: (of: unknown) => bytes(new TextEncoder().encode(JSON.stringify(of))), end: () => (h >>> 0).toString(16).padStart(8, "0") }
++}
++/** For each match a hash of its grounds, of the bytes of all ticks, and of what the queries and `groundAt` answer. */
++export const matches = () => withSolver(solver => Array.from({ length: 20 }, (_, i) => {
++  const r = random(i + 1), scene = new Scene(), world = settings({ substeps: i % 3 + 1 }), grounds = hasher(), bytes = hasher(), answers = hasher()
++  let ground = Shape.heightfield({
++    cell: 0.7, columns: 30, rows: 22, height: (x, z, column, row) => column === 9 && row === 12 ? null : 1.5 * Noise.simplex(i, { size: 8, octaves: 4 }, x, z)
++  })
++  const land = scene.spawn(i % 2 ? Body.fixed({ shape: ground }) : Body.kinematic({ shape: ground }), { x: 0, y: 0, z: 0, ...i % 2 ? {} : { angularY: 0.2 } })
++  for (let n = 0; n < 40; n++) scene.spawn(Body.dynamic({ shape: solid(r), friction: r.between(0, 1), density: r.between(0.2, 5) }), { ...r.vector(5), y: r.between(2, 6), rotation: r.turn() })
++  let live: Snapshot | undefined
++  for (let tick = 0; tick < 180; tick++) {
++    if (tick % 60 === 59) {
++      const at = r.vector(4)
++      ground = Shape.sculpt(ground, (h, x, z) => h === null ? null : h - Math.max(0, 1.5 - Math.sqrt((x - at.x) ** 2 + (z - at.z) ** 2)))
++      land.body = land.body.kind === "fixed" ? Body.fixed({ shape: ground }) : Body.kinematic({ shape: ground })
++      grounds.json(ground)
++    }
++    live = solver.step(world, live, rowsOf(scene.rows), dt)
++    bytes.bytes(live.bytes)
++    if (tick % 10) continue
++    const frame = solver.restore(world, live)
++    for (let n = 0; n < 10; n++) {
++      const from = { ...r.vector(6), y: 5 }
++      answers.json([frame.raycast(from, { x: 0.2, y: -1, z: 0.1 }, 20), frame.castShape(solid(r), from, { x: 0, y: -1, z: 0 }, 20), Option.getOrNull(Shape.groundAt(ground, from))])
++    }
++  }
++  return `${grounds.end()} ${bytes.end()} ${answers.end()}`
++}))
+diff --git a/design/heightfield/play.ts b/design/heightfield/play.ts
+new file mode 100644
+index 0000000..1c9b870
+--- /dev/null
++++ b/design/heightfield/play.ts
+@@ -0,0 +1,19 @@
++// Plays the game of the design without a page.
++import { Effect, Option } from "effect"
++import { Node } from "arcadekit"
++import { Shape } from "arcadekit/physics/3d"
++import { Story } from "arcadekit/testing"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++import { Hike } from "./example.ts"
++
++await Effect.runPromise(Effect.gen(function*() {
++  const story = yield* Story.simulate(Node.simulation(Hike))
++  const say = (when: string) => {
++    const { crate, ground } = story.read(({ crate, ground }) => Effect.all({ crate, ground }))
++    console.log(when, "crate at", crate.y.toFixed(2), "ground at", Option.getOrThrow(Shape.groundAt(ground, crate)).height.toFixed(2))
++  }
++  story.tick(170)
++  say("before")
++  story.tick(130)
++  say("after ")
++}).pipe(Effect.scoped, Effect.provide(Jolt3D.layer)))
+diff --git a/design/heightfield/said.ts b/design/heightfield/said.ts
+new file mode 100644
+index 0000000..9fed905
+--- /dev/null
++++ b/design/heightfield/said.ts
+@@ -0,0 +1,20 @@
++// Prints every sentence that refuses a heightfield.
++import { Body, Shape } from "arcadekit/physics/3d"
++import { field } from "./shared.ts"
++
++const hills = field(30, 1, undefined, 24)
++const tries: Record<string, () => unknown> = {
++  "not a number": () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: (_x, _z, c, r) => c === 2 && r === 1 ? NaN : 0 }),
++  "out of reach": () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => 1e6 }),
++  "too many, in data": () => Body.fixed({ shape: { ...hills, columns: 5000 } }),
++  "too many, in the constructor": () => Shape.heightfield({ cell: 1, columns: 5000, rows: 24, height: () => 0 }),
++  "no ground": () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => null }),
++  "a wrong index": () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => [0][1]! }),
++  "a changed text": () => Body.fixed({ shape: { ...hills, heights: hills.heights.slice(4) } }),
++  "dynamic": () => Body.dynamic({ shape: hills as never }),
++  "sensor": () => Body.fixed({ shape: hills, sensor: true } as never),
++  "in a compound": () => Shape.compound([{ shape: hills as never }] as never)
++}
++for (const [name, make] of Object.entries(tries)) {
++  try { make(); console.log(name, "-> ACCEPTED") } catch (error) { console.log(name, "->", String((error as Error).message).slice(0, 330).replaceAll("\n", " | ")) }
++}
+diff --git a/design/heightfield/shared.ts b/design/heightfield/shared.ts
+new file mode 100644
+index 0000000..b6d9e63
+--- /dev/null
++++ b/design/heightfield/shared.ts
+@@ -0,0 +1,27 @@
++// What the measurements share. Run each with `taskset -c 2 node design/heightfield/<name>.ts` after `pnpm run build:physics`.
++import { Effect } from "effect"
++import { Noise } from "arcadekit/math"
++import { Physics3D, Shape } from "arcadekit/physics/3d"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++
++export type Solver = Physics3D.Solver
++export type Snapshot = Physics3D.Snapshot
++export const dt = 1 / 60
++
++/** Hills of up to 10 m, with small ones on them. */
++export const hill = (x: number, z: number) => 10 * Noise.simplex(7, { size: 40, octaves: 4 }, x, z)
++export const field = (n: number, cell = 1, height: (x: number, z: number) => number | null = hill, m = n) =>
++  Shape.heightfield({ cell, columns: n, rows: m, height })
++/** The same triangles as `Shape.mesh`, which is what a game has to do today. */
++export const asMesh = (ground: Shape.Heightfield) => Shape.mesh(Shape.read(ground))
++
++/** The two sides of each comparison: the ground as it is, and the same triangles as a mesh. */
++export const sides = [["heightfield", (ground: Shape.Heightfield): Shape.Surface => ground], ["mesh", asMesh]] as const
++
++export const time = (use: () => void) => { const at = performance.now(); use(); return performance.now() - at }
++export function stats(of: readonly number[]) {
++  const sorted = [...of].sort((a, b) => a - b), at = (part: number) => +sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))]!.toPrecision(3)
++  return `${at(0.5)} (${at(0.1)} to ${at(0.9)})`
++}
++export const withSolver = <A>(use: (solver: Solver) => A) =>
++  Effect.runPromise(Effect.map(Physics3D.Engine, use).pipe(Effect.provide(Jolt3D.layer)))
+diff --git a/packages/arcadekit/src/physics/3d/Body.ts b/packages/arcadekit/src/physics/3d/Body.ts
+index 78d115c..d4f253a 100644
+--- a/packages/arcadekit/src/physics/3d/Body.ts
++++ b/packages/arcadekit/src/physics/3d/Body.ts
+@@ -24,9 +24,9 @@ export interface Surface extends Common {
+ }
+ export type Definition = Solid | Surface
+ export const schema: Schema.Codec<Definition> = fields.check(Schema.makeFilter(({ kind, shape, sensor }) => {
+-  if (shape.kind !== "mesh") return undefined
+-  if (kind === "dynamic") return "A mesh is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls"
+-  return sensor ? "A mesh is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls" : undefined
++  if (shape.kind !== "mesh" && shape.kind !== "heightfield") return undefined
++  if (kind === "dynamic") return `A ${shape.kind} is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls`
++  return sensor ? `A ${shape.kind} is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls` : undefined
+ })) as unknown as Schema.Codec<Definition>
+ export interface Options extends Omit<Solid, "kind"> {}
+ /** Every body with an inside stays one that a query, an area and a dynamic body take the shape of. */
+diff --git a/packages/arcadekit/src/physics/3d/Shape.ts b/packages/arcadekit/src/physics/3d/Shape.ts
+index 2101cd4..ffec962 100644
+--- a/packages/arcadekit/src/physics/3d/Shape.ts
++++ b/packages/arcadekit/src/physics/3d/Shape.ts
+@@ -1,8 +1,10 @@
++import * as Option from "effect/Option"
+ import * as Schema from "effect/Schema"
+ import { freeze } from "../../internal/data.js"
+ import * as Quat from "../../math/Quat.js"
+ import type * as Vec3 from "../../math/Vec3.js"
+ import { fault } from "../internal/hull.js"
++import * as Heights from "../internal/heightfield.js"
+ import { pack, unpack } from "../internal/mesh.js"
+ 
+ const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
+@@ -38,15 +40,31 @@ const meshSchema = Schema.Struct({ kind: Schema.Literal("mesh"), vertices: Schem
+ /** A surface without an inside. Its numbers are kept as text, and `read` returns them. */
+ export type Mesh = typeof meshSchema.Type
+ 
++const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
++const heightfieldSchema = Schema.Struct({
++  kind: Schema.Literal("heightfield"), cell: radius, columns: count, rows: count, step: radius, heights: Schema.String
++}).check(Schema.makeFilter(Heights.fault))
++/**
++ * Ground with hills: a surface without an inside. `heights` is the text of a 16-bit number for each corner, in steps of
++ * `step` metres, and `read` and `groundAt` return metres.
++ */
++export type Heightfield = typeof heightfieldSchema.Type
++/** The shapes without an inside. Only a fixed or a kinematic body takes one. */
++export type Surface = Mesh | Heightfield
++
+ /** Every shape with an inside. */
+ export const solid = Schema.Union([primitive, hullSchema, compoundSchema])
+ export type Solid = typeof solid.Type
+-export const schema = Schema.Union([primitive, hullSchema, compoundSchema, meshSchema])
++export const schema = Schema.Union([primitive, hullSchema, compoundSchema, meshSchema, heightfieldSchema])
+ export type Shape = typeof schema.Type
+ 
+ const check = Schema.decodeUnknownSync(primitive)
+ const checkHull = Schema.decodeUnknownSync(hullSchema)
+ const checkMesh = Schema.decodeUnknownSync(meshSchema)
++const checkGrid = Schema.decodeUnknownSync(Schema.Struct({
++  cell: radius, columns: count, rows: count
++}))
++const checkHeightfield = Schema.decodeUnknownSync(heightfieldSchema)
+ const checkParts = Schema.decodeUnknownSync(compoundSchema, { onExcessProperty: "error" })
+ 
+ export const sphere = (radius: number): Primitive => freeze(check({ kind: "sphere", radius }))
+@@ -107,14 +125,49 @@ export const mesh = ({ vertices, triangles }: {
+ }): Mesh => freeze(checkMesh({ kind: "mesh", ...pack(vertices, triangles) }))
+ 
+ /**
+- * The numbers of a mesh, for a solver or to draw it. The arrays are copies.
++ * Ground with hills, from a height for each corner of a grid. It is `columns` cells wide along X and `rows` along Z, and the
++ * place of the body is in its middle. `height` is asked once for each corner, by its place in metres and its number.
++ *
++ * @category Constructors
++ * @since 1.0.0-alpha.3
++ */
++export function heightfield({ height, ...grid }: {
++  /** Side of a cell, in metres. */
++  readonly cell: number
++  readonly columns: number
++  readonly rows: number
++  readonly height: Heights.Height
++}): Heightfield {
++  const { cell, columns, rows } = checkGrid(grid)
++  return freeze(checkHeightfield({ kind: "heightfield", ...Heights.pack(cell, columns, rows, height) }))
++}
++
++/**
++ * The same ground with other heights, for a crater or a road. `change` is asked for each corner, and one that it returns as
++ * it was stays as it was. Give the result to the `definition` of the body.
++ */
++export const sculpt = (
++  ground: Heightfield, change: (height: number | null, x: number, z: number, column: number, row: number) => number | null
++): Heightfield => freeze(checkHeightfield({ kind: "heightfield", ...Heights.sculpt(ground, change) }))
++
++/** The ground of a heightfield above or below a place, all in the space of the body. */
++export const groundAt = (ground: Heightfield, { x, z }: { readonly x: number; readonly z: number }): Option.Option<{
++  readonly height: number
++  readonly normal: Vec3.Vec3
++}> => Option.fromUndefinedOr(Heights.groundAt(ground, x, z))
++
++/**
++ * The triangles of a surface, for a solver or to draw it. The arrays are copies.
+  *
+  * @throws a `TypeError` for a mesh that `Shape.mesh` would refuse.
+  * @category Accessors
+  * @since 1.0.0-alpha.3
+  */
+-export function read(mesh: Mesh): { readonly vertices: Float32Array<ArrayBuffer>; readonly triangles: Uint32Array<ArrayBuffer> } {
+-  const found = unpack(mesh)
++export function read(surface: Surface): { readonly vertices: Float32Array<ArrayBuffer>; readonly triangles: Uint32Array<ArrayBuffer> } {
++  if (surface.kind === "heightfield") return Heights.read(surface)
++  const found = unpack(surface)
+   if (typeof found === "string") throw new TypeError(found)
+   return found
+ }
++/** The height of each corner in metres, one row along X after another, and NaN where there is no ground. For a solver, or a map. */
++export const heights: (ground: Heightfield) => Float32Array = Heights.heightsOf
+diff --git a/packages/arcadekit/src/physics/internal/heightfield.ts b/packages/arcadekit/src/physics/internal/heightfield.ts
+new file mode 100644
+index 0000000..d718b33
+--- /dev/null
++++ b/packages/arcadekit/src/physics/internal/heightfield.ts
+@@ -0,0 +1,143 @@
++import * as Base64 from "effect/encoding/Base64"
++import * as Result from "effect/Result"
++import type * as Vec3 from "../../math/Vec3.js"
++
++/** A grid of heights as text. Each height is a whole number of steps, in 16 bits, so that a checkpoint stays small. */
++export interface Packed {
++  readonly cell: number
++  readonly columns: number
++  readonly rows: number
++  readonly step: number
++  readonly heights: string
++}
++/** The height of a corner in metres, or null for a hole. */
++export type Height = (x: number, z: number, column: number, row: number) => number | null
++
++export const most = 1024
++const highest = 32767, hole = -32768
++
++/** The largest power of two that is no more than `n`. `Math.log2` may differ between engines, and this does not. */
++function below(n: number) {
++  let step = 1
++  while (step > n) step /= 2
++  while (step * 2 <= n) step *= 2
++  return step
++}
++/** A 1024th of a cell, or as much more as it takes to count to the highest place. A power of two, so nothing is rounded twice. */
++export function stepFor(cell: number, top: number) {
++  let step = below(cell) / 1024
++  while (Math.round(top / step) > highest) step *= 2
++  return step
++}
++
++/** Text of 16-bit numbers, the lower byte first. */
++function encode(numbers: Int16Array) {
++  const view = new DataView(new ArrayBuffer(numbers.length * 2))
++  for (let i = 0; i < numbers.length; i++) view.setInt16(i * 2, numbers[i]!, true)
++  return Base64.encode(new Uint8Array(view.buffer))
++}
++function decode(text: string, count: number) {
++  const bytes = Result.getOrUndefined(Base64.decode(text))
++  if (bytes?.byteLength !== count * 2) return undefined
++  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), numbers = new Int16Array(count)
++  for (let i = 0; i < count; i++) numbers[i] = view.getInt16(i * 2, true)
++  return numbers
++}
++
++const oversize = (columns: number, rows: number) => columns > most || rows > most
++  ? `A heightfield has at most ${most} cells along a side, and this one has ${columns} by ${rows}. Make the cells larger` : undefined
++
++export function pack(cell: number, columns: number, rows: number, height: Height): Packed {
++  const large = oversize(columns, rows)
++  if (large) throw new TypeError(large)
++  const given = new Float64Array((columns + 1) * (rows + 1)), limit = below(cell) * highest
++  let top = 0, i = 0
++  for (let row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++) {
++    const h = height((column - columns / 2) * cell, (row - rows / 2) * cell, column, row)
++    if (h !== null && !Number.isFinite(h)) {
++      throw new TypeError(`The height at column ${column}, row ${row} is ${h}. For a hole return null`)
++    }
++    if (h !== null && Math.abs(h) > limit) {
++      throw new TypeError(`The height at column ${column}, row ${row} is ${h}, and with cells of ${cell} m it is at most ${limit}. Make the cells larger`)
++    }
++    given[i++] = h ?? NaN
++    top = Math.max(top, Math.abs(h ?? 0))
++  }
++  const step = stepFor(cell, top)
++  return { cell, columns, rows, step, heights: encode(Int16Array.from(given, h => Number.isNaN(h) ? hole : Math.round(h / step))) }
++}
++
++/** What is wrong with a grid. */
++export function fault({ cell, columns, rows, step, heights }: Packed): string | undefined {
++  const large = oversize(columns, rows)
++  if (large) return large
++  if (below(step) !== step || step > cell) return `The step of a heightfield is a power of two and no more than a cell, and this one is ${step}. Make it with Shape.heightfield`
++  const count = (columns + 1) * (rows + 1), numbers = decode(heights, count)
++  if (!numbers) return `The heights are not the text of ${count} numbers. Make it with Shape.heightfield`
++  return trianglesIn(numbers, columns, rows).next().done ? "The heightfield has no ground, because each of its cells has a hole at a corner" : undefined
++}
++
++const samples = new WeakMap<Packed, Int16Array>()
++/** The numbers of a shape that was checked. */
++function numbersOf(field: Packed) {
++  let found = samples.get(field)
++  if (!found) {
++    const why = fault(field)
++    if (why) throw new TypeError(why)
++    samples.set(field, found = decode(field.heights, (field.columns + 1) * (field.rows + 1))!)
++  }
++  return found
++}
++/** The heights in metres, and NaN where there is no ground. */
++export const heightsOf = (field: Packed) => Float32Array.from(numbersOf(field), n => n === hole ? NaN : n * field.step)
++
++/** Three corners for each triangle, counterclockwise from above. Each cell is cut from (x, z + 1) to (x + 1, z). */
++function* trianglesIn(numbers: Int16Array, columns: number, rows: number): Generator<readonly [number, number, number], void> {
++  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
++    const a = row * (columns + 1) + column, b = a + columns + 1, c = b + 1, d = a + 1
++    if (numbers[b] === hole || numbers[d] === hole) continue
++    if (numbers[a] !== hole) yield [a, b, d]
++    if (numbers[c] !== hole) yield [b, c, d]
++  }
++}
++export function read(field: Packed) {
++  const { cell, columns, rows, step } = field, numbers = numbersOf(field), vertices = new Float32Array(numbers.length * 3)
++  for (let i = 0, row = 0; row <= rows; row++) for (let column = 0; column <= columns; column++, i++) {
++    vertices[i * 3] = (column - columns / 2) * cell
++    vertices[i * 3 + 1] = numbers[i] === hole ? 0 : numbers[i]! * step
++    vertices[i * 3 + 2] = (row - rows / 2) * cell
++  }
++  const triangles = new Uint32Array(columns * rows * 6)
++  let at = 0
++  for (const [a, b, c] of trianglesIn(numbers, columns, rows)) {
++    triangles[at++] = a
++    triangles[at++] = b
++    triangles[at++] = c
++  }
++  return { vertices, triangles: at === triangles.length ? triangles : triangles.slice(0, at) }
++}
++
++/** The height and the normal at a place, or nothing outside of the grid and in a hole. */
++export function groundAt(field: Packed, x: number, z: number): { readonly height: number; readonly normal: Vec3.Vec3 } | undefined {
++  const { cell, columns, rows, step } = field, u = x / cell + columns / 2, v = z / cell + rows / 2
++  if (!(u >= 0 && v >= 0 && u <= columns && v <= rows)) return undefined
++  const column = Math.min(Math.floor(u), columns - 1), row = Math.min(Math.floor(v), rows - 1), numbers = numbersOf(field)
++  const at = row * (columns + 1) + column, s = u - column, t = v - row
++  const b = numbers[at + columns + 1]!, d = numbers[at + 1]!, first = s + t <= 1
++  const other = first ? numbers[at]! : numbers[at + columns + 2]!
++  if (b === hole || d === hole || other === hole) return undefined
++  // How many steps it goes up along x and along z in one cell.
++  const alongX = first ? d - other : other - b, alongZ = first ? b - other : other - d
++  const height = first ? other + s * alongX + t * alongZ : other - (1 - s) * alongX - (1 - t) * alongZ
++  const nx = -alongX * step / cell, nz = -alongZ * step / cell, length = Math.sqrt(nx * nx + 1 + nz * nz)
++  return { height: height * step, normal: { x: nx / length + 0, y: 1 / length, z: nz / length + 0 } }
++}
++
++/** The same grid with other heights. A height that comes back as it was stays the same number of steps, or half as many of twice the size. */
++export function sculpt(field: Packed, change: (height: number | null, x: number, z: number, column: number, row: number) => number | null): Packed {
++  const { cell, columns, rows, step } = field, numbers = numbersOf(field)
++  return pack(cell, columns, rows, (x, z, column, row) => {
++    const n = numbers[row * (columns + 1) + column]!
++    return change(n === hole ? null : n * step, x, z, column, row)
++  })
++}
+diff --git a/packages/jolt/native/jolt.cpp b/packages/jolt/native/jolt.cpp
+index 47a9548..557bd7c 100644
+--- a/packages/jolt/native/jolt.cpp
++++ b/packages/jolt/native/jolt.cpp
+@@ -18,7 +18,9 @@
+ #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+ #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+ #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
++#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+ #include <Jolt/Physics/Collision/Shape/MeshShape.h>
++#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+ #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+ #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+ #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
+@@ -98,6 +100,36 @@ template <class S> static ShapeRefC solid(S &&settings) {
+ 	return made(settings);
+ }
+ 
++/// Ground from a grid of heights, one row along x after another. NaN is a hole. Jolt cuts its cells the other way than
++/// `Shape.read`, so the field is turned by 90 degrees: its own x runs along -z, and its z along x.
++static ShapeRefC terrain(Reader &r) {
++	uint32 columns = r.u(), rows = r.u();
++	float cell = r.f(), step = r.f();
++	const Word *heights = r.at;
++	uint32 n = columns + 1, m = rows + 1;
++	r.at += n * m;
++	const float middle = 32767;
++	HeightFieldShapeSettings s;
++	// Jolt takes only squares of two blocks or more. The rest is a hole.
++	s.mSampleCount = max(4u, max(n, m));
++	s.mBitsPerSample = 16;
++	s.mBlockSize = 2;
++	// Whole numbers, as they are in the shape, so Jolt rounds nothing when it makes them 16 bits.
++	s.mMinHeightValue = 0;
++	s.mMaxHeightValue = 2 * middle;
++	s.mScale = Vec3(cell, step, cell);
++	s.mOffset = Vec3(-0.5f * float(rows) * cell, -middle * step, -0.5f * float(columns) * cell);
++	s.mHeightSamples.resize(size_t(s.mSampleCount) * s.mSampleCount, HeightFieldShapeConstants::cNoCollisionValue);
++	for (uint32 x = 0; x < n; x++) for (uint32 z = 0; z < m; z++) {
++		float h = heights[z * n + x].f;
++		if (h == h) s.mHeightSamples[x * s.mSampleCount + (m - 1 - z)] = h / step + middle;
++	}
++	ShapeRefC field = made(s);
++	if (!field) return nullptr;
++	RotatedTranslatedShapeSettings turn(Vec3::sZero(), Quat(0, 0.70710678118654752f, 0, 0.70710678118654752f), field);
++	return made(turn);
++}
++
+ static ShapeRefC build(Reader &r) {
+ 	switch (r.u()) {
+ 	case 0: return solid(SphereShapeSettings(r.f()));
+@@ -122,6 +154,7 @@ static ShapeRefC build(Reader &r) {
+ 		MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+ 		return made(settings);
+ 	}
++	case 8: return terrain(r);
+ 	case 7: {
+ 		StaticCompoundShapeSettings settings;
+ 		for (uint32 n = r.u(); n > 0; n--) {
+diff --git a/packages/jolt/src/3d/internal/queries.ts b/packages/jolt/src/3d/internal/queries.ts
+index 5ee684b..d330e41 100644
+--- a/packages/jolt/src/3d/internal/queries.ts
++++ b/packages/jolt/src/3d/internal/queries.ts
+@@ -128,8 +128,8 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
+       const world = read(), body = find(world, entity)
+       if (!body) return Option.none()
+       if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
+-      if (body.config.shape.kind === "mesh") {
+-        throw new TypeError("A mesh is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls")
++      if (body.config.shape.kind === "mesh" || body.config.shape.kind === "heightfield") {
++        throw new TypeError(`A ${body.config.shape.kind} is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls`)
+       }
+       const {
+         offset = 0.01, up, slide = true, snap, maxSlope = Math.PI / 4, minSlide = Math.PI / 4, step,
+diff --git a/packages/jolt/src/3d/internal/shapes.ts b/packages/jolt/src/3d/internal/shapes.ts
+index 83ef43a..d4889b2 100644
+--- a/packages/jolt/src/3d/internal/shapes.ts
++++ b/packages/jolt/src/3d/internal/shapes.ts
+@@ -21,6 +21,8 @@ function write(words: Words, shape: Shape.Shape): void {
+       const { vertices, triangles } = Shape.read(shape)
+       return void words.u(6, vertices.length / 3, triangles.length / 3).all(vertices).all(triangles)
+     }
++    case "heightfield":
++      return void words.u(8, shape.columns, shape.rows).f(shape.cell, shape.step).all(Shape.heights(shape))
+     case "compound":
+       words.u(7, shape.parts.length)
+       for (const { shape: part, position = Vec3.zero, rotation = Quat.identity } of shape.parts) {
+diff --git a/packages/jolt/src/3d/internal/world.ts b/packages/jolt/src/3d/internal/world.ts
+index 0239300..578ebab 100644
+--- a/packages/jolt/src/3d/internal/world.ts
++++ b/packages/jolt/src/3d/internal/world.ts
+@@ -50,7 +50,7 @@ export class World {
+     )
+     native.send()
+     const flags = kinds[c.kind] | (c.sensor ? flag.sensor : 0) | (c.canSleep ?? true ? flag.canSleep : 0) |
+-      (c.lockRotation ? flag.lockRotation : 0) | (c.shape.kind === "mesh" ? flag.surface : 0)
++      (c.lockRotation ? flag.lockRotation : 0) | (c.shape.kind === "mesh" || c.shape.kind === "heightfield" ? flag.surface : 0)
+     if (!native.addBody(this.pointer, body, shape, flags, c.groups ?? Groups.all)) {
+       this.shapes.leave(c.shape)
+       throw new Error("Jolt has no room for a body")
+diff --git a/packages/jolt/test/fixtures/playground/playground-view.ts b/packages/jolt/test/fixtures/playground/playground-view.ts
+index c3fc4b8..c555ac2 100644
+--- a/packages/jolt/test/fixtures/playground/playground-view.ts
++++ b/packages/jolt/test/fixtures/playground/playground-view.ts
+@@ -24,7 +24,7 @@ function build(shape: Shape.Shape): T.BufferGeometry {
+     case "cylinder": return new T.CylinderGeometry(shape.radius, shape.radius, shape.height, 24)
+     case "cone": return new T.ConeGeometry(shape.radius, shape.height, 24)
+     case "hull": return new ConvexGeometry(shape.points.map(({ x, y, z }) => new T.Vector3(x, y, z)))
+-    case "mesh": {
++    case "mesh": case "heightfield": {
+       const { vertices, triangles } = Shape.read(shape), geometry = new T.BufferGeometry()
+       geometry.setAttribute("position", new T.BufferAttribute(vertices, 3))
+       geometry.setIndex(new T.BufferAttribute(triangles, 1))
+diff --git a/packages/jolt/test/heightfield.test.ts b/packages/jolt/test/heightfield.test.ts
+new file mode 100644
+index 0000000..f5b49da
+--- /dev/null
++++ b/packages/jolt/test/heightfield.test.ts
+@@ -0,0 +1,153 @@
++import { Cause, Effect, Exit, Option, Schema } from "effect"
++import { describe, expect, it } from "vitest"
++import { Node, Player, Session } from "arcadekit"
++import { Noise, Quat, Vec3 } from "arcadekit/math"
++import { Body, Body3D, Shape } from "arcadekit/physics/3d"
++import { Story } from "arcadekit/testing"
++import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
++import { block, earth, play, run, scene, weightless } from "./solids.ts"
++
++const height = (x: number, z: number) => 2 * Noise.simplex(7, { size: 12, octaves: 3 }, x, z)
++const hills = Shape.heightfield({ cell: 1, columns: 30, rows: 24, height })
++const on = (ground: Shape.Heightfield, x: number, z: number) => Option.getOrThrow(Shape.groundAt(ground, { x, z }))
++
++describe("as data", () => {
++  it("comes back from JSON, in a body too", () => {
++    const body = Body.fixed({ shape: hills })
++    expect(Schema.decodeUnknownSync(Body.schema)(JSON.parse(JSON.stringify(body)))).toEqual(body)
++  })
++  it("gives each corner the height it was given, to half a step", () => {
++    for (let x = -15; x <= 15; x++) for (let z = -12; z <= 12; z++) expect(Math.abs(on(hills, x, z).height - height(x, z))).toBeLessThanOrEqual(hills.step / 2)
++    expect(hills.step).toBe(1 / 1024)
++  })
++  it("stays exactly the same where it is not changed", () => {
++    const again = Shape.sculpt(hills, (h, x, z) => h! + (x === 3 && z === 2 ? 1 : 0))
++    expect(Shape.heights(again).filter((h, i) => h !== Shape.heights(hills)[i])).toHaveLength(1)
++  })
++  it("keeps its other heights to half a step when a mountain needs larger steps", () => {
++    const again = Shape.sculpt(hills, (h, x, z) => x === 3 && z === 2 ? 100 : h), before = Shape.heights(hills)
++    expect(again.step).toBe(1 / 256)
++    Shape.heights(again).forEach((h, i) => { if (h !== 100) expect(Math.abs(h - before[i]!)).toBeLessThanOrEqual(1 / 512) })
++    expect(Shape.heights(Shape.sculpt(Shape.sculpt(again, h => h), h => h))).toEqual(Shape.heights(again))
++  })
++  it("has the triangles of a PlaneGeometry that lies flat, and those agree with `groundAt`", () => {
++    const { vertices, triangles } = Shape.read(hills), at = (i: number) => ({ x: vertices[i * 3]!, y: vertices[i * 3 + 1]!, z: vertices[i * 3 + 2]! })
++    expect([...triangles.slice(0, 6)]).toEqual([0, 31, 1, 31, 32, 1])
++    for (let i = 0; i < triangles.length; i += 3) {
++      const [a, b, c] = [at(triangles[i]!), at(triangles[i + 1]!), at(triangles[i + 2]!)], middle = Vec3.scale(Vec3.add(Vec3.add(a, b), c), 1 / 3)
++      const { height, normal } = on(hills, middle.x, middle.z), flat = Vec3.normalize(Vec3.cross(Vec3.subtract(b, a), Vec3.subtract(c, a)))
++      expect(height).toBeCloseTo(middle.y, 6)
++      expect(Vec3.distance(normal, flat)).toBeLessThan(1e-5)
++    }
++  })
++  it.each<[string, () => unknown, string]>([
++    ["a height that is not finite", () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: (_x, _z, column, row) => column === 2 && row === 1 ? NaN : 0 }), "The height at column 2, row 1 is NaN"],
++    ["a number that a wrong index left out", () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => [][0]! }), "is undefined. For a hole return null"],
++    ["too many cells in the constructor", () => Shape.heightfield({ cell: 1, columns: 5000, rows: 24, height: () => 0 }), "has at most 1024 cells along a side, and this one has 5000 by 24"],
++    ["a height that is out of reach", () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => 1e6 }), "with cells of 1 m it is at most 32767"],
++    ["too many cells", () => Body.fixed({ shape: { ...hills, columns: 5000 } }), "has at most 1024 cells along a side, and this one has 5000 by 24"],
++    ["no ground at all", () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => null }), "has no ground"],
++    ["heights that were cut short", () => Body.fixed({ shape: { ...hills, heights: hills.heights.slice(8) } }), "are not the text of 775 numbers"],
++    ["a dynamic body", () => Body.dynamic({ shape: hills as never }), "A heightfield is a surface without an inside, so it has no mass"],
++    ["a sensor", () => Body.fixed({ shape: hills, sensor: true } as never), "A heightfield is a surface without an inside, so nothing can be in it"]
++  ])("refuses %s", (_, make, message) => { expect(make).toThrow(message) })
++})
++
++describe("as ground", () => {
++  it("is touched where `groundAt` says, also when the body is moved and turned", () => run(Effect.gen(function*() {
++    const at = { x: 4, y: 3, z: -7 }, rotation = Quat.fromAxisAngle(Vec3.normalize({ x: 1, y: 2, z: 0.5 }), 0.4)
++    const { frame } = yield* play(weightless, 1, Body.at(Body.fixed({ shape: hills }), { ...at, rotation }))
++    const down = Quat.rotate(rotation, { x: 0, y: -1, z: 0 })
++    for (let i = 0; i < 200; i++) {
++      const x = (i * 7.3137) % 29 - 14.5123, z = (i * 3.7711) % 23 - 11.5371, from = Vec3.add(at, Quat.rotate(rotation, { x, y: 10, z }))
++      const hit = Option.getOrThrow(frame.raycast(from, down, 30)), { height, normal } = on(hills, x, z)
++      expect(10 - hit.distance).toBeCloseTo(height, 3)
++      expect(Vec3.distance(hit.normal, Quat.rotate(rotation, normal))).toBeLessThan(1e-3)
++    }
++  })))
++  it("lets things fall into a hole, and holds them beside it", () => run(Effect.gen(function*() {
++    const pit = Shape.heightfield({ cell: 1, columns: 20, rows: 20, height: (x, z) => Math.abs(x) < 2 && Math.abs(z) < 2 ? null : 0 })
++    const { rows } = yield* play(earth, 120, Body.at(Body.fixed({ shape: pit }), Vec3.zero),
++      ...[0, 5].map(x => Body.at(Body.dynamic({ shape: Shape.box(0.6, 0.6, 0.6) }), { x, y: 1, z: 0 })))
++    expect(rows[1]!.pose.y).toBeLessThan(-5)
++    expect(rows[2]!.pose.y).toBeCloseTo(0.3, 1)
++    expect(Option.isNone(Shape.groundAt(pit, Vec3.zero)) && Option.isNone(Shape.groundAt(pit, { x: 11, z: 0 }))).toBe(true)
++  })))
++  it("carries what stands on it when it moves", () => run(Effect.gen(function*() {
++    const deck = Shape.heightfield({ cell: 1, columns: 8, rows: 8, height: () => 0 })
++    const { rows: [lift, box] } = yield* play(earth, 60, Body.at(Body.kinematic({ shape: deck }), { x: 0, y: 0, z: 0, vy: 1, vx: 1 }),
++      Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), { x: 0, y: 0.5, z: 0, vy: 1, vx: 1 }))
++    expect(lift!.pose.y).toBeCloseTo(1, 3)
++    expect(box!.pose.y).toBeCloseTo(1.5, 1)
++  })))
++})
++
++class Land extends Node.Service<Land>()("Land", {
++  make: Effect.fnUntraced(function*() {
++    const body = yield* Body3D.make(Body.fixed({ shape: hills }), Vec3.zero), ticks = yield* Node.state(0)
++    yield* Node.process(Effect.gen(function*() {
++      yield* ticks.update(n => n + 1)
++      if ((yield* ticks.get) !== 200) return
++      yield* body.definition.set(Body.fixed({ shape: Shape.sculpt(hills, (h, x, z) => h! - (Math.abs(x) < 3 && Math.abs(z) < 3 ? 2 : 0)) }))
++    }))
++  })
++}) {}
++class Crate extends Node.Service<Crate>()("Crate", {
++  make: Effect.gen(function*() { return (yield* Body3D.make(Body.dynamic({ shape: Shape.box(1, 1, 1) }), { x: 0, y: on(hills, 0, 0).height + 1, z: 0 })).pose.get })
++}) {}
++class Walker extends Node.Service<Walker>()("Walker", {
++  make: Effect.gen(function*() {
++    const body = yield* Body3D.make(Body.kinematic({ shape: Shape.capsule(1, 0.4) }), { x: -12, y: on(hills, -12, 5).height + 1.2, z: 5 })
++    yield* Node.process(body.slide({ x: 3, y: -5, z: 0 }, { snap: 0.2 }))
++    return body.pose.get
++  })
++}) {}
++const Hike = Node.simulation(Node.Service<{ readonly Hike: true }>()("Hike", {
++  make: () => Effect.gen(function*() {
++    yield* Land.add("Land")
++    return { crate: yield* Crate.add("Crate"), walker: yield* Walker.add("Walker") }
++  })
++}))
++
++it("wakes what sleeps on it when it is dug away, and is walked on", () => run(Effect.gen(function*() {
++  const story = yield* Story.simulate(Hike)
++  story.tick(199)
++  const { x, y, z } = story.read(({ walker }) => walker)
++  expect(x).toBeCloseTo(-12 + 3 * 199 / 60, 0)
++  expect(y - 0.9 - on(hills, x, z).height).toBeLessThan(0.15)
++  const before = story.read(({ crate }) => crate).y
++  story.tick(120)
++  expect(story.read(({ crate }) => crate).y).toBeLessThan(before - 1.5)
++}).pipe(Effect.scoped)))
++
++describe("a match that rolled back has the checkpoints of one that never did", () => {
++  const rock = Shape.hull(block(0.8, 0.8, 0.8))
++  it("with rocks on hills", () => run(rollsBackAlike(scene({ thing: rock, ground: Body.fixed({ shape: hills }) }))))
++  it("with rocks on hills that turn", () => run(rollsBackAlike(scene({ thing: rock, ground: Body.kinematic({ shape: hills }) }))))
++})
++class Field extends Node.Service<Field>()("Field", {
++  make: Effect.gen(function*() {
++    const body = yield* Body3D.make(Body.fixed({ shape: hills }), Vec3.zero)
++    yield* Node.connect(Player.anyone.pressed(Hands.Toss), () => Effect.gen(function*() {
++      const { shape } = yield* body.definition.get
++      if (shape.kind !== "heightfield") return
++      yield* body.definition.set(Body.fixed({ shape: Shape.sculpt(shape, (h, x, z) => h! - Math.max(0, 0.3 - (x * x + z * z) / 30)) }))
++    }))
++  })
++}) {}
++it("goes on the same way after a rollback over the ticks in which it is dug", () => run(rollsBackAlike(Node.simulation(Node.Service<{ readonly Mine: true }>()("Mine", {
++  make: () => Effect.gen(function*() {
++    yield* Field.add("Field")
++    yield* Crate.add("Crate")
++  })
++}), { input: [Hands] }))))
++it("does not slide", () => run(Effect.gen(function*() {
++  const Bad = Node.simulation(Node.Service<{ readonly Bad: true }>()("Bad", {
++    make: () => Effect.gen(function*() {
++      const body = yield* Body3D.make(Body.kinematic({ shape: hills }), Vec3.zero)
++      yield* Node.process(body.slide(Vec3.unitX))
++    })
++  }))
++  const session = yield* Session.run(Bad), exit = yield* Effect.exit(Effect.andThen(session.tick(), session.tick()))
++  expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("A heightfield is a surface without an inside, so it cannot slide")
++})))
