@@ -221,12 +221,12 @@ Also not taken:
 | Check | Result |
 | --- | --- |
 | All of `browser-gpu` and `browser-gpu-weak`, with 19 new tests | 97 of 97 pass on each. No old test had to change |
-| The same on the RTX 5090, without the test of the long mark, which came later | 189 of 192 pass, all new ones among them. The 3 that fail also fail without this change, see below |
-| `above.test.ts` of three.js on the RTX 5090 | 2 of 2 pass |
+| The same on the RTX 5090 | 191 of 194 pass, all new ones among them. The 3 that fail also fail without this change, see below |
+| All browser tests of `packages/three` on the RTX 5090 | 92 of 92 pass, 2 of them new |
 | All browser tests of `packages/three`, `packages/vgpu` and `packages/pixi` | 147 of 147 pass, 2 of them new |
 | All browser tests in `test/browser` | 783 tests. Two in core failed on timing while two other suites ran, and pass when they run alone |
 | Unit tests of gpu and three, types, docs build, `sabotage:check` | Pass |
-| Which version | The rows above are from what is built, except for the runs on the RTX 5090. Those, and the next two rows, are from prototypes with the same rules. The next two had `depthBias` |
+| Which version | The rows above are from what is built. The next two rows are from the prototype with `depthBias` |
 | The new tests on the code before | 9 of 18 fail in gpu. The others guard what a wrong turn could break: shadows, motion, sorting, the marker |
 | Twelve rules broken on purpose, see below | Each is caught by at least one new test |
 | Four more, on the new constant part | Three are caught: none of it, the wrong sign, and the slope part in the map of shadows. The constant part in that map is not. It is so small there that nothing changes |
