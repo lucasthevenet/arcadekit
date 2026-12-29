@@ -80,6 +80,52 @@ class Hero extends Node.Service<Hero>()("Hero", {
 
 `Input` gives the controls of the player [whose branch](/guides/nodes/#give-each-player-a-branch) the hero is in. A kinematic body feels no gravity, so the hero keeps its own speed of falling in `rise`. Options of `slide` include `offset`, `up`, `step`, `snap`, `slide`, slope limits, `groups` and a node to `exclude`.
 
+### Speed up, slide on ice and fall
+
+This hero speeds up and brakes with [`Scalar.accelerate`](/guides/math/#speed-up-and-slow-down). Each floor has a grip of its own, and in the air it steers with other times.
+
+```ts
+import { Option } from "effect"
+import { Scalar } from "arcadekit/math"
+
+const run: Scalar.Handling = { speed: 6, accelerate: 0.2, brake: 0.1, turn: 0.08 }
+const fall: Scalar.Handling = { ...run, accelerate: 0.4, brake: 2 }
+
+class Floor extends Node.Service<Floor>()("Floor", {
+  make: Effect.fn(function*({ x, width, grip }: { readonly x: number; readonly width: number; readonly grip: number }) {
+    yield* Body2D.make(Body.fixed({ shape: Shape.box(width, 1) }), { x, y: -0.5 })
+    return { grip }
+  })
+}) {}
+
+class Runner extends Node.Service<Runner>()("Runner", {
+  make: Effect.gen(function*() {
+    const body = yield* Body2D.make(outline, { x: 0, y: 1 })
+    const speed = yield* Node.state(0), rise = yield* Node.state(0)
+    // The grip of the floor, or null in the air.
+    const grip = yield* Node.state<number | null>(null)
+    yield* Node.process(Effect.gen(function*() {
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta, on = yield* grip.get
+      const x = Scalar.accelerate(yield* speed.get, Move, on === null ? fall : run, dt, on ?? 1)
+      const { velocity, grounded, collisions } = yield* body.slide({ x, y: (yield* rise.get) - 20 * dt }, { snap: 0.1 })
+
+      // It keeps its own speed, unless a wall took it.
+      const wall = collisions.some(hit => hit.normal.x * x < -0.7 * Math.abs(x))
+      yield* speed.set(wall ? velocity.x : x)
+      yield* rise.set(velocity.y)
+
+      // On some ticks no collision names the floor. Then the last grip still counts.
+      const under = collisions.find(hit => hit.normal.y > 0.7)
+      const floor = under && Option.getOrUndefined(yield* Node.part(under.node, Floor))
+      yield* grip.set(grounded ? floor?.grip ?? on ?? 1 : null)
+    }))
+    return { pose: body.pose.get }
+  })
+}) {}
+```
+
+The `friction` of a body is for what the solver moves. A hero that moves with `slide` does not feel it, so its floors need a grip.
+
 In an ECS world, a motion system calls `frame.moveCharacter(entity, displacement, options)` on the last physics frame. It returns an Effect `Option` with the safe movement, grounded flag and collisions. Missing or stale references return `None`. Divide the movement by `dt` to write the next velocity of the body.
 
 Run `pnpm run test:constraints` to resume a mid-swing Node checkpoint in Chromium. `pnpm run bench:constraints` runs the hiker for 600 ticks and verifies the restored solver.

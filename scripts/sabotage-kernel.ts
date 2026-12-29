@@ -1,6 +1,7 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
- * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities, behavior trees and hit stops, which stand on it, and of what goes after a target.
+ * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities, behavior trees and hit
+ * stops, which stand on it, of what goes after a target, and of what speeds up and brakes.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -23,6 +24,7 @@ const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 const follow = "math/follow.ts"
+const accelerate = "math/accelerate.ts"
 const scalar = "math/Scalar.ts"
 const quat = "math/Quat.ts"
 
@@ -35,6 +37,14 @@ const extreme = "ends at its target for extreme times, and never at NaN"
 const farSide = "take a target that came past the far side for one that was put there"
 const signs = "keep the sign of a rotation, and make a target as long as 1"
 const shortWay = "go the short way, and an angle is not wrapped"
+const wholeTicks = "takes as many ticks as a time says, not one more or less"
+const cutStep = "is the same in one step as in two, also when it is too fast"
+const noFaster = "is never faster than what it steers for, or than it was"
+const fits = "uses the time that fits what the velocity does"
+const anyNumber = "takes extreme numbers, and never ends at NaN"
+const refuses = "they refuse what is no number and what is negative"
+const nothingChanges = "gives back the same object when nothing changes"
+const neverLonger = "clampLength is never too long, not even by a last bit"
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
 const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
 const again = "makes a node again just as it was made first"
@@ -662,7 +672,37 @@ const rules: readonly Sabotage[] = [
   { rule: "a follower can be changed", breaks: "is frozen, and has no negative zero", file: follow,
     edits: [["Object.freeze({ value: at, velocity: next })", "({ value: at, velocity: next })"]] },
   { rule: "a camera in space forgets that its node turned", breaks: "a camera in space stays behind an even turn", file: "internal/page/camera3d.ts",
-    edits: [["lag, dt, was.rotation)", "lag, dt)"]] }
+    edits: [["lag, dt, was.rotation)", "lag, dt)"]] },
+  // What speeds up and brakes
+  { rule: "rounding makes it a tick late", breaks: wholeTicks, file: accelerate, edits: [["by * (1 + 1e-9)", "by"]] },
+  { rule: "a step may be short by a thousandth", breaks: cutStep, file: accelerate, edits: [["1 + 1e-9", "1 + 1e-3"]] },
+  { rule: "what is left of a step after a turn is lost", breaks: cutStep, file: accelerate, edits: [["left = Math.max(0, 1 + along / lose)", "left = 0"]] },
+  { rule: "what goes to the side is not cut where it turns", breaks: cutStep, file: accelerate,
+    edits: [["    if (side > 0) across = Math.max(side, across - lose * (1 - left))\n", ""]] },
+  { rule: "a zigzag is faster than full speed", breaks: noFaster, file: accelerate,
+    edits: [["return [Math.min(next, Math.max(along, Math.sqrt(Math.max(0, most - side)) * Math.sqrt(most + side))), side]", "return [next + most * 0, side]"]] },
+  { rule: "a turn may be as fast as the step began", breaks: cutStep, file: accelerate,
+    edits: [["magnitude(along + (at === 0 ? 0 : at * more), across - at * less)", "magnitude(along, across + at * 0)"]] },
+  { rule: "half a stick may turn faster than half the speed", breaks: noFaster, file: accelerate, edits: [["const most = Math.max(wanted,", "const most = Math.max(wanted * 1.1,"]] },
+  { rule: "a stick can be pressed further than it goes", breaks: noFaster, file: accelerate, edits: [["wanted = Math.min(1, length) * how.speed", "wanted = length * how.speed"]] },
+  { rule: "too fast slows down like a turn", breaks: fits, file: accelerate, edits: [["along - fall, side]", "along - lose, side]"]] },
+  { rule: "grip does nothing", breaks: fits, file: accelerate, edits: [["time = dt * grip", "time = dt"]] },
+  { rule: "a turn is never shorter than braking", breaks: "turns in the shorter of the other two times", file: accelerate,
+    edits: [["turn = Math.min(accelerate, brake)", "turn = brake"]] },
+  { rule: "a time that never ends is at once", breaks: anyNumber, file: accelerate, edits: [["whole === Infinity ? 0 : ", ""]] },
+  { rule: "a time of 0 can be no number", breaks: anyNumber, file: accelerate, edits: [["whole === 0 ? Infinity : ", ""]] },
+  { rule: "a velocity is not checked", breaks: refuses, file: accelerate, edits: [["speed = finite(magnitude(x, y, z))", "speed = magnitude(x, y, z)"]] },
+  { rule: "a negative step goes away from the target", breaks: refuses, file: accelerate,
+    edits: [["  if (!(by >= 0)) throw new RangeError(`${what} is 0 or more`)\n", "  if (what === \"\") throw new RangeError(what)\n"]] },
+  { rule: "at full speed the last bits still change", breaks: nothingChanges, file: accelerate,
+    edits: [["  if (next === wanted && side === 0) return [i * wanted, j * wanted, k * wanted]\n", ""]] },
+  { rule: "a velocity that did not change is a new object", breaks: nothingChanges, file: "math/Vec2.ts",
+    edits: [["!next || next[0] === velocity.x && next[1] === velocity.y ? velocity", "!next ? velocity"]] },
+  { rule: "a length can be a last bit too long", breaks: neverLonger, file: accelerate, edits: [["while (magnitude(x * k, y * k, z * k) > max)", "while (magnitude(x * k, y * k, z * k) > max * 2)"]] },
+  { rule: "an angle that moves evenly goes the long way", breaks: "turns the short way, and does not wrap", file: scalar,
+    edits: [["const way = angleDelta(value, target)\n", "const way = target - value\n"]] },
+  { rule: "a far target is too far to step to", breaks: "goes just as far as asked, and stops on the target", file: scalar,
+    edits: [["const way = finite(target) - finite(value)", "const way = finite(finite(target) - finite(value))"]] }
 ]
 
 sabotage({
@@ -670,7 +710,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
