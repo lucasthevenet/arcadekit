@@ -1,11 +1,11 @@
 # Units that steer around each other: declare a unit, ask it for a velocity, move the node
 
-Status: **a proposal with a prototype.** This is U8 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is fe83f91. [`prototype.patch`](prototype.patch) holds the code and the checks, and every number here comes from it. Delete the patch once this is built.
+Status: **built.** This is U8 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). [The guide](../../apps/docs/src/content/docs/guides/navigation.mdx) teaches it. `check.ts` tries to break it.
 
 ## In short
 
 1. `Avoidance.unit({ radius })` in `make` declares a unit. The other units see it from then on.
-2. `unit.steer(wanted)` gives the velocity that it should have in this tick. The game moves the node, as today.
+2. `unit.steer(wanted)` gives the velocity that it should have in this tick. The game moves the node, as before.
 3. `unit.follow(path, { speed, map })` does the same along a path of `Nav`. It stays out of the walls, and says when the unit has arrived or has to search again.
 4. A unit that never asks gives way to nobody, and the others go around it. That is a player, a cart or a guard who stands.
 5. A unit that has arrived and still asks makes way, and then comes back.
@@ -64,7 +64,7 @@ interface Limits { readonly speed?: number; readonly map?: Nav.Grid }
 interface Step { readonly velocity: Vec2; readonly arrived: boolean; readonly lost: boolean }
 ```
 
-No name of today changes. `follow` is a method and not an extension of `Steering.follow`, because it needs to know the others.
+No existing name changes. `follow` is a method and not an extension of `Steering.follow`, because it needs to know the others.
 
 ## The rules
 
@@ -74,10 +74,11 @@ No name of today changes. `follow` is a method and not an extension of `Steering
 | Velocity of others | The way of a node in the last tick, measured after the processes and the physics. A carried unit moves with what carries it |
 | A jump | A unit that moved farther than its own width, and farther than its answer said, was moved elsewhere. It counts as standing |
 | Who steers | A unit that got a velocity from `steer` or `follow` in the last tick. All others will not move aside |
-| Sharing | Two that steer do half of it each. A unit does all of it for one that does not steer |
-| Carried units | A unit does not mind what carries it, or what it carries |
+| Sharing | Two that steer do half of it each. A unit does all of it for one that does not steer. It starts sooner then, and steps back as fast as that one comes |
+| Joining | A unit gets no velocity in the tick in which it joins, because the others cannot see it yet |
+| Carried units | A unit does not mind what carries it, or what it carries. A body is carried by nobody, wherever its node is |
 | `groups` | Two units mind each other if each accepts the other, as for bodies. All mind all by default |
-| `speed` | The most that the answer can be. For `steer` it is the length of `wanted` by default |
+| `speed` | The most that the answer can be. For `steer` it is the length of `wanted` by default. At 0 the unit does not steer, so give a speed to one that wants to stand and make way |
 | `map` | One cell is one unit of length, as for `Nav`. All that is outside the map is a wall |
 | No overlap | Units that all steer and do not overlap will not overlap, and none enters a wall of its map. This holds if the game moves each of them by the answer |
 | Overlap at the start | They come apart, half each. Two on one spot get a direction from their ids |
@@ -85,7 +86,7 @@ No name of today changes. `follow` is a method and not an extension of `Steering
 | Who goes first in a jam | Who has not arrived yet, then who joined first. A stuck unit makes those right in front of it step aside, and they pass that on |
 | Where on the path | At the nearest part that the unit sees in a straight line. Nothing has to be saved for it |
 | `lost` | It sees no part of the path. The velocity is 0. Search again from its place |
-| `arrived` | This step takes it to the end. It is also true if others who came for the same end stand in front of it. It stays true while the unit makes way |
+| `arrived` | It has been at the end. It is also true if others who came for the same end stand in front of it. It stays true while the unit makes way, and is false again after a jump |
 | Time | A velocity is per second of the unit's own `Node.delta`. While its time stands still, it is in the way |
 | 3D | Units are circles on x and z. Two whose heights differ by more than both radii do not mind each other |
 | Wrong input | An empty path, a radius that is not above 0, or a speed that is negative or not finite is a `RangeError`. A unit without a place, declared twice, on a page, or asked in `make` is a `TypeError` |
@@ -94,8 +95,8 @@ No name of today changes. `follow` is a method and not an extension of `Steering
 
 | State | Owner | Saved |
 | --- | --- | --- |
-| Where the unit is | The game, in its place or body | As today |
-| The path | The game | As today |
+| Where the unit is | The game, in its place or body | As before |
+| The path | The game | As before |
 | Measured velocity, the last tick that it steered, its turn, the goal that it reached | One cell of the node | Yes, about 110 bytes for a unit that moves |
 | Radius and groups | The node, from `make` | No, `make` says it again |
 | The search tree of all units | A cache for each commit | No |
@@ -104,7 +105,7 @@ A turn is what a unit tried to do, and for whom. Without it, units that block ea
 
 ## How it works
 
-`avoid.ts` is the arithmetic, 335 lines. `Avoidance.ts` is the nodes, 291 lines. Each unit does this in each tick:
+`avoid.ts` is the arithmetic, 338 lines. `Avoidance.ts` is the nodes, 311 lines. Each unit does this in each tick:
 
 1. **Look around.** It takes the 12 nearest units that it could meet within 2 seconds, and all that it could touch in this tick. The search is the `bvh` that `Spatial2D` uses.
 2. **Make way.** If a unit that goes first is stuck right behind it, it wants to go aside instead.
@@ -115,7 +116,7 @@ Step 3 is a judgement and can be wrong. The rule "No overlap" stands on step 4 a
 
 All of this uses `+ - * /`, `Math.sqrt`, functions that pick or round, and `Scalar` for the fixed directions. That is the rule of the kernel for the same bits in every engine.
 
-Three files of today change inside. `body.ts` exports two helpers and gains `rejoin`, which finds the way back to a path. `near.ts` gives its function `stood` to `place.ts`, so that both can use it. The measuring uses `tree.late`, which only pages used so far.
+Three existing files change inside. `body.ts` exports two helpers and gains `rejoin`, which finds the way back to a path. `near.ts` gives its function `stood` to `place.ts`, so that both can use it. The measuring uses `tree.late`, which only pages used so far.
 
 ## What Godot does
 
@@ -137,7 +138,9 @@ Nothing. A game that declares no unit runs as before. A game that adds units cha
 - **Tight formations do not always fill.** Two blocks of 20 with places 1 apart swapped sides, and 32 of 40 got in. 25 units that changed places in such a block filled 17. With places 2 apart, all 40 got in.
 - **A door from both sides can keep one unit out.** With tight places behind the door, 7 of 8 got in at a speed of 5, and also at 20 ticks per second. All 8 did at a speed of 2 and 60 ticks.
 - **A crowd turns a lot at 20 ticks per second.** 30 units in a corridor of 3 cells made 139 turns of more than 90 degrees within a tick, and 2 at 60.
-- **A fast player runs into units that stand.** They step aside, but not in time. At a speed of 3 the player overlapped 16 of them by up to 5% of both radii, and 25 packed ones by up to 75%.
+- **A fast player runs into units that stand.** They step aside, but not in time. At a speed of 3 the player overlapped 16 of them by up to 2% of both radii, or 8% at 20 ticks per second. With 25 packed ones it was up to 75%.
+- **On something that moves, a unit drifts.** One that walks across the deck of a sailing ship next to another unit was carried along the deck instead. Its measured velocity has that of the ship in it. Alone, or with the ship at rest, it goes right. A fix has to save the velocity of the carrier.
+- **Many units on one spot are slow.** 100 that start on top of each other take 21 ms of a tick until they are apart, and 500 take 340 ms. Spread them out.
 - **A path that crosses itself is ambiguous.** A unit can go on along the wrong part. `Nav` never gives such a path. A patrol should follow one leg at a time.
 - **Grids only.** On a mesh `follow` works without a map, so a unit can be pushed over the edge. Use `body.slide` there.
 - **Nodes only.** Entities of a `World` cannot be units yet. `avoid.ts` knows nothing of nodes, so that can come later.
@@ -175,7 +178,7 @@ The judge and the designs are all models of one vendor, so they may share blind 
 
 ## What was checked
 
-`check.ts` plays 45 scenes through the public API and has geometry of its own. `games.ts` covers the rest. The radius is 0.4 and the speed is 2 if not said otherwise. "Slowest" is the time until the last unit first came to its goal, in parts of its straight way through all walls and units.
+`check.ts` plays 45 scenes through the public API and has geometry of its own. The unit tests cover the rules. The radius is 0.4 and the speed is 2 if not said otherwise. "Slowest" is the time until the last unit first came to its goal, in parts of its straight way through all walls and units.
 
 | Scene, at 60 ticks per second | At the goal | Slowest | Sharp turns |
 | --- | --- | --- | --- |
@@ -183,27 +186,27 @@ The judge and the designs are all models of one vendor, so they may share blind 
 | Ring of 60 that swaps sides | 60/60 | 2.03 | 1 |
 | Two streams of 30 against each other | 60/60 | 1.77 | 10 |
 | One of radius 2 through 60 small ones | 61/61 | 1.15 | 0 |
-| Player at speed 3 through 30 walkers | 31/31 | 1.09 | 2 |
+| Player at speed 3 through 30 walkers | 31/31 | 1.09 | 1 |
 | 200 at random in 40 by 40 | 200/200 | 1.93 | 19 |
-| Door of one cell, 20 units | 20/20 | 3.30 | 1 |
+| Door of one cell, 20 units | 20/20 | 3.33 | 3 |
 | The same door from both sides, 12 | 12/12 | 5.57 | 0 |
 | Corridor of 3 cells, 30 both ways | 30/30 | 3.04 | 2 |
 | Corridor of 1 cell, 4 both ways | 4/4 | 2.15 | 0 |
-| 80 units in rooms with doors | 80/80 | 1.99 | 3 |
+| 80 units in rooms with doors | 80/80 | 1.71 | 1 |
 | 30 of all sizes and speeds on a random map | 30/30 | 3.57 | 2 |
 | Corridor of 3 cells with tight places, 12 both ways | 10/12 | 3.85 | 8 |
 | Two blocks of 20 with tight places | 32/40 | 2.90 | 34 |
 
-- **Overlap and walls.** 0 in all 45 scenes, but for the two in which a player walks through a standing crowd. Units that start on top of each other have 2 seconds to come apart. It was also 0 in 44 more runs, with 4 other seeds, at 20 and 30 ticks per second, 2.5 times as fast, and 20 times as large.
-- **The check can fail.** Without avoidance it finds units on top of each other and a wall depth of 0.4, which is a whole radius.
-- **Restore.** A session loaded from a third of the way gave the same last 10 frames, in all of those runs. A door with 10 units gave the same checkpoint bytes from 50 of 400 ticks.
-- **Order.** 20 units that run in the reverse order gave the same bits for 900 ticks.
-- **Coming and going.** 31 units that appear in a crowd and end at their goals gave the same bytes from 36 of 900 ticks. Two overlapped only where one appeared on another.
-- **One goal for all.** 100 units came to rest around it.
-- **Time.** A ring of 12 at 0.25, 0.5 and 2 times the speed did not overlap. Neither did one with 4 slow units and 1 stopped.
-- **3D.** The ring of 8 gave the same bits as in 2D. A unit 3 above it went straight.
-- **Bodies.** A ring of 12 kinematic bodies with `slide` and one of 12 dynamic bodies did not overlap, and all arrived.
-- **Suite.** All 1726 unit tests of today pass with the prototype, and so do the types.
+- **Overlap and walls.** 0 in all 45 scenes, but for the two in which a player walks through a standing crowd. Units that start on top of each other have 2 seconds to come apart. The same held for all 45 scenes at 20 and at 30 ticks per second, 2.5 times as fast, and 20 times as large, and for the random ones with 4 more seeds.
+- **The check can fail.** Without avoidance it finds overlaps in 40 of the 45 scenes, and a wall depth of 0.4, which is a whole radius.
+- **A player who really crosses.** The first version of the scene let the player pass in front of the walkers. With a real crossing, 41 of 60 runs overlapped, by up to 0.9 of both radii. So units now start sooner for who does not steer, and it is 0 of 60.
+- **Restore.** A session loaded from a third of the way gave the same last 10 frames, in all of those runs. 3000 rollbacks after wrong predictions, with units that join, end and jump, each gave the bytes of a machine that loaded the save.
+- **Units that steer now and then.** In 39800 ticks of units that at times move by themselves, no two that steered came to overlap.
+- **Walls at high speed.** Units at up to 60 per second, with 10 to 144 ticks per second, entered no wall and passed through none.
+- **Every engine.** A crowd of 24 with a player gives the same checkpoints for 1500 ticks in Node and in Chromium. The compatibility job asks the same of Firefox and WebKit.
+- **A look at it.** Drawn from above, a ring, a door, a corridor and a crossing look sensible. Lanes form, and units take turns at the door.
+
+A second reader found three ways in which a rollback could differ, and more. All are fixed but two, and those are the limits about a ship and about many units on one spot.
 
 Making way has a price. In one run of 120 units, all had been at their goals after 1.6 times the straight way. One was then sent aside late, and came back at 7.9 times.
 
@@ -216,21 +219,13 @@ Milliseconds of processor time for one tick of a whole session, with one unit fo
 | 500 | 9.4 (9.0 to 9.8) | 1.0 |
 | 1000 | 22.1 (21.4 to 22.5) | 2.1 |
 
-Not checked: other engines than Node, a proof that every jam ends, and how it looks on a screen.
+Not checked: a proof that every jam ends, and a game with players.
 
 To run it again:
 
 ```bash
-git apply design/avoidance/prototype.patch
 pnpm run build:physics
-node --experimental-strip-types design/avoidance/check.ts   # a minute. Part of a name runs only those scenes
-node --experimental-strip-types design/avoidance/games.ts
+node --experimental-strip-types design/avoidance/check.ts   # about a minute. Part of a name runs only those scenes
+RATE=20 node --experimental-strip-types design/avoidance/check.ts   # also FAST, SCALE, SEED, and NONE=1 for no avoidance
 node --experimental-strip-types design/avoidance/bench.ts
 ```
-
-## To build it
-
-1. Move `stood` to `place.ts`. Nothing changes for a game.
-2. Add `avoid.ts` and `steer`, with unit tests for the rules above and a sabotage for each hard one: the line between two units, the walls, and the order.
-3. Add `rejoin` and `follow`.
-4. Add a section to the navigation guide, a game to `test/fixtures`, and a changeset. It is a minor.

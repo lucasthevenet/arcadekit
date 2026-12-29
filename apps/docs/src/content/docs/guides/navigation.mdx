@@ -126,14 +126,14 @@ class Guard extends Node.Service<Guard>()("Guard", {
 ```
 
 - **`follow(path, { speed, map })`** goes along a path from wherever the unit stands, so there is no index to save. `lost` is true when the unit sees no part of the path any more. Search again then. Leave `map` out on a mesh.
-- **`steer(wanted, { speed, map })`** takes a velocity and no path. Give it `Steering.seek` for a hunter, or `Steering.arrive` with a `speed` for one that slows down.
+- **`steer(wanted, { speed, map })`** takes a velocity and no path. Give it `Steering.seek` for a hunter, or `Steering.arrive` for one that slows down. With `arrive`, pass `speed` as well, or the unit no longer makes way once it stands.
 - **Physics.** Give the velocity to `body.slide`, or set it on a dynamic body. Let the radius of the body be a little smaller than that of its unit.
 - **A player** gives way to nobody. Declare the unit and never ask it. The others then go around the player, and do all of it.
 - **At the goal**, `arrived` is true. Go on asking, and the unit makes way for others and comes back. Stop asking, and it holds its place. That can close a door for good, because a path does not go around units.
 - **Teams.** Pass `groups` from `Groups.make`, as for bodies. Two units mind each other if each accepts the other.
 - **3D.** Give the node `Node3D.place`. The unit is a circle on the ground, and `y` of a velocity goes along z.
 
-Units that all ask do not overlap and do not enter a wall of the map, as long as the game moves each of them by its answer. The answers come from the last commit, so the order of the nodes does not change them, and a rollback gives the same ones. Leave room between the goals of a group. Places that touch do not always fill. In a session of its own in Node, 500 units took about 10 ms of each tick.
+Units that all ask do not overlap and do not enter a wall of the map, as long as the game moves each of them by its answer. The answers come from the last commit, so the order of the nodes does not change them, and a rollback gives the same ones. Leave room between the goals of a group. Places that touch do not always fill. Spread out those that spawn together, because many units on one spot are slow. In a session of its own in Node, 500 units took about 10 ms of each tick.
 
 ## Follow and save a search
 
