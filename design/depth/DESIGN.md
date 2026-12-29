@@ -1,6 +1,6 @@
 # Depth: far surfaces keep apart, and a mark says that it lies on top
 
-Status: **designed, with a prototype.** This is I19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). The prototype is `prototype.patch` next to this file and applies to d9a6290. "Before" below is fe83f91, and `@arcadekit/gpu` is the same in both. Numbers are measured on the prototype unless they are marked as cited or *inferred*. The card is SwiftShader, a card in software, unless a number names the RTX 5090. That one ran in Chrome 159 on Windows.
+Status: **built.** This is I19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and the guides teach it [for gpu](../../apps/docs/src/content/docs/guides/gpu.md) and [for three.js](../../apps/docs/src/content/docs/guides/renderers.md#lay-a-mark-on-the-ground). "Before" below is fe83f91. Numbers are measured unless they are marked as cited or *inferred*. The card is SwiftShader, a card in software, unless a number names the RTX 5090. That one ran in Chrome 159 on Windows.
 
 ## In short
 
@@ -134,7 +134,7 @@ The issue says "a depth offset on shapes". In three.js `Shape` is the name of th
 | `gpu/declare.ts` | `seenIn` reads 0 as "nothing there". `lit` adds its margin instead of taking it off. `above` is checked |
 | `gpu/sorted.ts` | How far away a row is comes from the near plane |
 | `gpu/types.ts`, `three/materials.ts` | `above`, in three.js as `polygonOffset` |
-| Guide, README of three, changeset | A few sentences each |
+| Both guides, README of three, changeset | How to use `above` |
 | Tests | `gpu-depth.test.ts` and `above.test.ts` are new. No old test had to change |
 
 ## How large a step is
@@ -174,7 +174,7 @@ One of the two is far from the origin, see "Limits". The other loses less than 0
 | 8 steps, eye 10 m high, wall 200 m away | 20 | 8 |
 | 8 steps, eye 30 m high, wall 1000 m away | 49 | 9 |
 
-SwiftShader gives 1, 1, 2, 8 and 8 rows for both. So the tests in CI cannot see this error. `measure.test.ts` does, on a real card.
+SwiftShader gives 1, 1, 2, 8 and 8 rows for both. So CI cannot see this error. The test "Gpu shows a long mark that passes below the eye through no more than the foot of a wall" is there for a run on a real card, with `CARD=real`.
 
 ## Limits
 
@@ -220,13 +220,13 @@ Also not taken:
 
 | Check | Result |
 | --- | --- |
-| All of `browser-gpu` and `browser-gpu-weak` on d9a6290, with 18 new tests | 96 of 96 pass on each. No old test had to change |
-| The same on the RTX 5090 | 189 of 192 pass, all new ones among them. The 3 that fail also fail without the prototype, see below |
+| All of `browser-gpu` and `browser-gpu-weak`, with 19 new tests | 97 of 97 pass on each. No old test had to change |
+| The same on the RTX 5090, without the test of the long mark, which came later | 189 of 192 pass, all new ones among them. The 3 that fail also fail without this change, see below |
 | `above.test.ts` of three.js on the RTX 5090 | 2 of 2 pass |
-| All browser tests of `packages/three`, `packages/vgpu` and `packages/pixi` | 145 of 145 pass, 2 of them new |
-| All browser tests in `test/browser` | 734 of 734 pass |
+| All browser tests of `packages/three`, `packages/vgpu` and `packages/pixi` | 147 of 147 pass, 2 of them new |
+| All browser tests in `test/browser` | 783 tests. Two in core failed on timing while two other suites ran, and pass when they run alone |
 | Unit tests of gpu and three, types, docs build, `sabotage:check` | Pass |
-| Which version | Tests, unit tests and types are from the patch on d9a6290. The docs build, `sabotage:check`, the next row and the twelve rules are from the version with `depthBias` |
+| Which version | The rows above are from what is built, except for the runs on the RTX 5090. Those, and the next two rows, are from prototypes with the same rules. The next two had `depthBias` |
 | The new tests on the code before | 9 of 18 fail in gpu. The others guard what a wrong turn could break: shadows, motion, sorting, the marker |
 | Twelve rules broken on purpose, see below | Each is caught by at least one new test |
 | Four more, on the new constant part | Three are caught: none of it, the wrong sign, and the slope part in the map of shadows. The constant part in that map is not. It is so small there that nothing changes |
@@ -235,8 +235,8 @@ The rules were: no constant part, no slope part, a half and a quarter of it, ste
 
 `measure.test.ts` next to this file prints the numbers for walls, for large squares and for the foot of a wall.
 
-"surface tint samples the configured background in linear color" failed once while four suites ran at the same time. It passes alone, with and without the prototype.
+"surface tint samples the configured background in linear color" failed once while four suites ran at the same time. It passes alone, with and without this change.
 
-On the RTX 5090 two old tests fail, with and without the prototype, and one of them on both sets of limits. "Gpu measures what a picture costs the card" expects its long picture to take three times as long as an empty one, and this card is too fast for that. "Gpu names the list that has outgrown the card" expects room for 256 images, and this card probably has more (*inferred*).
+On the RTX 5090 two old tests fail, with and without this change, and one of them on both sets of limits. "Gpu measures what a picture costs the card" expects its long picture to take three times as long as an empty one, and this card is too fast for that. "Gpu names the list that has outgrown the card" expects room for 256 images, and this card probably has more (*inferred*).
 
 **Not checked:** a card of AMD, Intel, Apple or a phone. Also Firefox, Safari, a real game, and the time of a frame, which should hardly change (*inferred*).

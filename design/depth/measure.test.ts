@@ -1,6 +1,6 @@
 /**
  * The numbers in DESIGN.md. Copy it to `packages/gpu/test/browser/gpu-measure.test.ts`, build the package, and run it with
- * `vitest run --project browser-gpu`. It writes `measured-*.txt`. It runs without the prototype too, and then `above` does nothing.
+ * `vitest run --project browser-gpu`. It writes `measured-*.txt`. With `CARD=real` it runs on the card of the computer.
  */
 import { it } from "@effect/vitest"
 import { commands } from "vitest/browser"

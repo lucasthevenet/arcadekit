@@ -284,6 +284,24 @@ The rim of a leaf can look dark if the clear pixels of the file are black. Expor
 
 `Asset.texture` loads pictures for `Draw2D` and does not fit here. A texture that you make yourself does, such as a `CanvasTexture` of three.js. It keeps your settings, and you dispose of it. Set its `wrapS` and `wrapT` to `RepeatWrapping` for `tile` and `scroll`.
 
+## Lay a mark on the ground
+
+Two shapes at the same place flicker, such as a stripe on a road. `above` says which one lies on top:
+
+```ts
+class Crossing extends Node.Service<Crossing>()("Crossing", {
+  make: Effect.gen(function*() {
+    yield* Draw3D.Plane.add("Road", { rotation: flat, scale: [8, 40, 1], color: 0x30343a })
+    yield* Draw3D.Plane.add("Stripe", { rotation: flat, scale: [6, 0.5, 1], color: 0xffffff, above: 1 })
+    yield* Draw3D.Plane.add("Oil", { rotation: flat, scale: [1, 1, 1], color: 0x101010, above: 2 })
+  })
+}) {}
+```
+
+It counts steps, from 0 to 8, and is no length. Nothing moves, and the camera can be anywhere. Give no more than a shape needs, because it also shows a little through what stands on it. A `Draw3D.Mesh`, `Instances` or `Model` has materials of your own, so set their `polygonOffset`.
+
+What is only close together, such as a poster on a wall, flickers when it is far away. `above: 1` on the poster helps there too, and so does a larger `near` on the camera. [`@arcadekit/gpu`](/guides/gpu/) keeps such surfaces apart by itself.
+
 ## Animate a model
 
 A model from `Three.gltf` brings its animations as clips. A [player](/guides/animation/#play-it-in-a-node) in the game says which of them play, and `Draw3D.Model` shows that pose. This hiker walks and jumps:

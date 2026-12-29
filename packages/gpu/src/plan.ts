@@ -68,7 +68,7 @@ fn place_(p: vec3f) -> vec3f { return turn_(p${size ? ` * row_.${size.member}` :
 
 /** The shader of one thing in one eye. Unless it is `colored`, it is for a map of shadows. */
 function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boolean, what: string): ThingDrawing {
-  const { each, shape: { corners }, blend, sides } = thing
+  const { each, shape: { corners }, above, blend, sides } = thing
   // What only shines or darkens leaves the motion of what is behind it alone.
   const traced = motion && (!blend || blend === "over")
   const binds = new Binds(), vertex = new Program(binds, "vertex", traced), fragment = new Program(binds, "fragment")
@@ -138,11 +138,13 @@ ${between}`
   carry_ = Carry_();
   `
   const place = traced ? "now" : clip, shifts = colored && isShifting(eye)
-  // Only what is painted is shifted. All that is worked out from a place stays exact.
-  const shifted = shifts ? `shift_(${place})` : place
+  // Only what is painted is nearer or shifted. All that is worked out from a place stays exact.
+  const near = colored && above ? `lift_(${place})` : place, shifted = shifts ? `shift_(${near})` : near
+  const lift = colored && above
+    ? [`fn lift_(at: vec4f) -> vec4f { return at + vec4f(0., 0., ${above}. * ${lookIn(vertex, eye)}.at.w, 0.); }`] : []
   const shift = shifts
     ? [`fn shift_(at: vec4f) -> vec4f { return vec4f(at.xy + ${shiftIn(vertex, eye)} * vec2f(2., -2.) * at.w, at.zw); }`] : []
-  const vertexText = vertex.finish(shared, vertexRow!, placing.text, ...shift, `fn corner_() -> vec3f { ${corner} }
+  const vertexText = vertex.finish(shared, vertexRow!, placing.text, ...lift, ...shift, `fn corner_() -> vec3f { ${corner} }
 @vertex fn main_(${list(comesIn)}, @builtin(instance_index) copy: u32) -> Between_ {
   ${traced ? before : ""}${starts}
   ${traced ? "" : "let "}at = corner_();${traced ? `\n  let now = ${clip};` : ""}

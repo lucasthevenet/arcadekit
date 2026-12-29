@@ -85,6 +85,8 @@ class Platform extends Node.Service<Platform>()("Platform", {
 
 The clear parts of a `map` are cut out, which is right for leaves and fences. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. For a `Draw3D.Mesh`, give your material an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. A glTF material with the alpha mode `MASK` does the same. A shape with an `opacity` below 1 or `alpha: "blend"` never hides what is behind it.
 
+A box, sphere or plane that lies on something else at the same place, such as a mark on the ground, needs `above: 1`, or the two of them flicker. What lies on the mark gets `2`. For a material of your own, set its `polygonOffset`. What is far away flickers less with a larger `near` on the camera.
+
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 
 ## Lighting and post-processing

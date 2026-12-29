@@ -14,7 +14,7 @@ const samplers: { readonly [K in Sampling]: GPUSamplerDescriptor } = {
   hard: {},
   "soft tiles": { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" },
   "hard tiles": { addressModeU: "repeat", addressModeV: "repeat" },
-  compare: { magFilter: "linear", minFilter: "linear", compare: "less-equal" }
+  compare: { magFilter: "linear", minFilter: "linear", compare: "greater-equal" }
 }
 
 export const premultiplied: GPUBlendState = {
@@ -335,7 +335,7 @@ export function target({ device }: Store, label: string, size: Size, paper: Pape
     ],
     ...depth && {
       depthStencilAttachment: loadOp === "load" ? { view: depth, depthReadOnly: true }
-        : { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: reads ? "store" : "discard" }
+        : { view: depth, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: reads ? "store" : "discard" }
     }
   })
   return {
