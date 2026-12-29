@@ -88,6 +88,6 @@ const graph = RenderGraph.shader({
 const layer = Three.configure({ graph }).layer
 ```
 
-For a depth-aware effect, create `const world = RenderGraph.panel()` and use `Draw3D.Camera.add("Camera", { panel: world })`. The effect then applies to what this camera draws, and a `Draw3D.layer` over it stays as it is. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew it. The renderer owns targets and materials through resize, recovery and disposal.
+For a depth-aware effect, create `const world = RenderGraph.panel()` and use `Draw3D.Camera.add("Camera", { panel: world })`. The effect then applies to what this camera draws, and a `Draw3D.layer` over it stays as it is. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew it. Pass `samples: 4` to `panel` or `surface` for smooth edges. `antialias` of `Three.configure` does not reach what a graph reads. The renderer owns targets and materials through resize, recovery and disposal.
 
 See the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.

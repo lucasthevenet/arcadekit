@@ -13,6 +13,15 @@ export interface TargetOptions {
   readonly hdr?: boolean
 }
 
+/** Storage settings for a source image, which is the only one that shapes are drawn into. */
+export interface SourceOptions extends TargetOptions {
+  /**
+   * How often each pixel looks for the edge of a shape. 4 makes edges smooth. Defaults to 1, which leaves stairs. A card
+   * that has fewer samples uses those. `antialias` of `Three.configure` does not reach an image of a graph.
+   */
+  readonly samples?: number
+}
+
 /** A color sampler. Reusing an image shares its draw within one graph evaluation. */
 export interface Color<S extends Scope = Scope> extends Pipeable.Pipeable {
   readonly channel: "color"
@@ -63,6 +72,12 @@ function size(options: TargetOptions) {
   return { scale, hdr: options.hdr ?? false }
 }
 
+function sourceOf<S extends Scope>(scope: S, options: SourceOptions): Source<S> {
+  const samples = options.samples ?? 1
+  if (!(Number.isSafeInteger(samples) && samples > 0)) throw new RangeError("Invalid samples per pixel")
+  return Object.freeze({ scope, ...size(options), samples })
+}
+
 /**
  * Describe the color and depth of what one camera draws.
  *
@@ -84,8 +99,8 @@ function size(options: TargetOptions) {
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function panel(options: TargetOptions = {}): Panel {
-  const source = Object.freeze({ scope: "panel" as const, ...size(options) })
+export function panel(options: SourceOptions = {}): Panel {
+  const source = sourceOf("panel", options)
   const depth: Depth = Object.freeze({ channel: "depth", [image]: Object.freeze({ source }) })
   return Object.freeze({ ...Pipeable.Prototype, color: color(source), depth })
 }
@@ -96,8 +111,8 @@ export function panel(options: TargetOptions = {}): Panel {
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function surface(options: TargetOptions = {}): Color<"surface"> {
-  return color(Object.freeze({ scope: "surface", ...size(options) }))
+export function surface(options: SourceOptions = {}): Color<"surface"> {
+  return color(sourceOf("surface", options))
 }
 
 /**
@@ -124,6 +139,8 @@ export function shader<S extends Scope>(options: TargetOptions & {
   readonly uniforms: Readonly<Record<string, Uniform<S>>>
   /** GLSL defining `vec4 shade(vec2 uv)`. */
   readonly fragment: string
+  /** A shader fills its whole image, so it has no edge of a shape. Give `samples` to the panel or the surface. */
+  readonly samples?: never
 }): Color<S> {
   const uniforms = { ...options.uniforms }
   let source: Source<S> | undefined

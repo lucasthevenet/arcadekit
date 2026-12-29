@@ -1,6 +1,6 @@
 # Smooth edges in a render graph: the source says how many samples it takes
 
-Status: **proposed, with a prototype that works.** This is C26 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is fe83f91. [The prototype](prototype.patch) is a patch with tests, guide and changeset. Nothing in `packages/` changes yet.
+Status: **built.** This is C26 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/lighting.md#smooth-the-edges) teaches it. "Today" below is fe83f91, the version before it.
 
 ## In short
 
@@ -8,7 +8,7 @@ Status: **proposed, with a prototype that works.** This is C26 of [#973](https:/
 2. The default is 1, so no game changes its picture or its cost.
 3. `shader` refuses `samples`, also when it comes from a spread. A shader fills its whole image and has no edges.
 4. `antialias` keeps its meaning. It smooths what is drawn right on the canvas.
-5. **To hand the number to three is not enough.** An empty surface would keep its last picture, and some cards would show black. The prototype handles both.
+5. **To hand the number to three is not enough.** An empty surface would keep its last picture, and some cards would show black. `passes.ts` handles both.
 6. **An outline from depth can get a thin rim.** The guide says how to draw one without it.
 
 ![A mill with its edges, above without and below with an outline](look.png)
