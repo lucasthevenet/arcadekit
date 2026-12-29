@@ -1,6 +1,6 @@
 # Whether the player is at the page
 
-Status: **proposed.** This is C25 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). A prototype of all of it ran, and nothing of it is on `main`. "Today" below is 821b08b.
+Status: **built.** This is C25 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/page.md#pause-when-the-player-leaves) teaches it. "Today" below is 821b08b, the version before it.
 
 ## In short
 
@@ -48,10 +48,12 @@ readonly show: (as: "focused" | "visible" | "hidden") => Effect.Effect<void, Tic
 
 `away` is a plain signal and no Effect. So `if (yield* Browser.away)`, which would always be true, does not compile.
 
+The names are in lower case because they are values that a node asks or connects to, as `Browser.screen`, `Browser.pointer` and `Node.tick` are. A capital is for what is made or provided: a class of nodes, a service, a schema or a component, such as `Audio.Sound` and `UI.Button`.
+
 One small class of the page holds everything:
 
 ```ts
-type Standing = "focused" | "visible" | "hidden"           // what is hidden never has the focus
+type Presence = "focused" | "visible" | "hidden"           // what is hidden never has the focus
 const rank = { hidden: 0, visible: 1, focused: 2 }
 
 notice() {                                                 // on blur, focus and visibilitychange
@@ -75,9 +77,10 @@ begin() {                                                  // first in every bea
 | Whether a hidden page had its last ticks | `Browser.drive` | When it is hidden, and with the next frame |
 | Whether the game is paused | The game | By the game |
 
-Four choices make it right, and each has a test that fails without it:
+Five choices make it right, and each has a test that fails without it:
 
 - **Two last ticks and not one.** The nodes run after the matches. A game that asks `visible` in `Node.process` and sets a state is heard by `frozen` one tick later. With one last tick the room of such a game plays on, and nobody notices before it is online.
+- **The last ticks run inside of the event.** What closes a tab lets nothing run after it. So the loop of `Browser.drive` always waits for the next frame or for the event, and never yields between two frames. The prototype did yield there, and lost the event now and then on a busy machine.
 - **`away` is told before the matches run.** So a match that a menu freezes does not play the tick that heard of it.
 - **The signal remembers and the readings do not.** `away` also comes for a window that was in front between two ticks, and for a browser that stops the page before its last ticks. If the readings remembered too, a tap that brings the focus back and presses "Go on" would find the page still unfocused.
 - **Hiding tells `away` again.** Someone goes on with a gamepad while another window has the focus, and then opens another tab. The focus was gone already, but this is a new leave.
@@ -147,16 +150,6 @@ A story has the focus until a test says otherwise. `story.tick` dies while the p
 - **Browser tools and dialogs** may take the focus too, and then `away` is told. Which ones do was not measured.
 - **A host that ticks `Browser.attach` by hand** has to run the last ticks itself. `Browser.drive` does it.
 
-## Which files change
-
-| File in `packages/arcadekit` | Change |
-| --- | --- |
-| `src/internal/page/attention.ts` | New, 38 lines |
-| `src/internal/page/page.ts`, `src/internal/node/tree.ts` | A page has an `Attention`, and a beat begins with it |
-| `src/browser/Browser.ts` | The three names, the listeners, and the last ticks in `drive` |
-| `src/testing/Story.ts` | `show` |
-| Tests, `scripts/sabotage-local.ts`, a changeset, the skill, and the guides for the page, rooms, sound and tests | To write. The prototype has 16 tests and a script for real tabs |
-
 ## How it was chosen
 
 Three designs were made apart from each other, each with a prototype. All three came to the two readings and the two last ticks. A judge scored them and ran six sequences of events through each. The judge was not from another vendor, because none was set up here.
@@ -177,15 +170,12 @@ Also not taken:
 
 ## What was checked
 
-On the merged prototype, except where it says otherwise:
+- **Tests that stay:** 16 without a browser, three of them in a room, two in a page of Chromium, and five with real tabs of Chromium in `attention.e2e.mjs`. The last ones cover another tab, a closed tab, a background tab, a host without last ticks, and a `Room` over a WebSocket. Six sabotage rules each break one part, and a test catches each.
+- **By hand, once:** Chromium 159 on a display, over raw CDP, for what a headless browser cannot do. The menu opened behind a second window, and the match stood still. With the clock of the development tools stopped, `away` came in the first tick after.
+- **The embedded row** ran in real Chromium on the prototype of C, and not on what was built.
+- **Not tried:** Safari, Firefox, phones, a minimized window, and a real gamepad.
 
-- **Real Chromium 159 with a window**, over raw CDP, in one run: another tab, another window, focus in a frame of the page, a background tab, a host without last ticks, and the stopped clock all behaved as in the table. A save to `localStorage` was there after the tab was closed. A real `Room` over a WebSocket stood at the same tick 0.8 and 2.3 seconds after its player had gone to another tab, and ran on after they closed the menu.
-- **16 new tests without a browser**, three of them in a room. Five changes that each break one part make one to five of them fail. The row with another window and then another tab ran only here.
-- **The embedded row** ran in real Chromium on the prototype of C, and not on the merged one.
-- **The rest of the suite:** 1393 unit tests of core and the development tools, the 16 among them, 66 browser tests of input, ticks, the screen and sound, and 3 e2e tests, one with a hidden page in a room. All of them pass, and the types are clean.
-- **Not run:** the rest of the browser and e2e tests, the sabotage rules, the docs build, a real gamepad, and other browsers.
-
-## To decide
+## Decided
 
 1. **Two last ticks for every page**, also one that never asks. It is the part that makes C25 work, and it changes what "a hidden page stops the clock" means.
 2. **The third name.** Without `away` each game keeps the last answer in a state and compares, and each has to find the gamepad and the embedded page by itself.

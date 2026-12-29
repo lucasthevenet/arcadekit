@@ -121,12 +121,50 @@ Leave `frozen` out for a menu that lets the race run on behind it. An online mat
 
 The [input guide](/guides/input/#decide-who-receives-input) has more about captures.
 
+## Pause when the player leaves
+
+`Browser.away` is told when the player turns away: they open another tab, minimize the window, or go to another window. This `Run` opens the menu then, too.
+
+```ts
+import { Browser } from "arcadekit/browser"
+
+export class PausingRun extends Node.Service<PausingRun>()("PausingRun", {
+  make: Effect.gen(function*() {
+    const menu = yield* Node.group("Menu", PauseMenu)
+    const paused = Effect.map(menu.all, open => open.length > 0)
+    const pause = Effect.flatMap(paused, open => open ? Effect.void : menu.spawn())
+    const match = yield* Session.add("Match", RaceGame, { frozen: paused })
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pause), () => pause)
+    yield* Node.connect(Browser.away, () => pause)
+    return { match }
+  })
+}) {}
+```
+
+The match stands still from the tick that hears of it, and the menu stays until the player closes it. They can leave again while it is open, so `pause` opens only one. In a [mode](/guides/modes/) that has a pause of its own, connect to `Browser.away` in the mode that plays, and it needs no such check.
+
+Two readings say where the player is now:
+
+| Read | When it is true |
+| --- | --- |
+| `Browser.visible` | The player can see the page: no other tab is in front of it, and its window is not minimized |
+| `Browser.focused` | What the player types goes to the page. It is false while the page is hidden, too |
+
+- **To wait without a menu**, write `frozen: Effect.map(Browser.focused, focused => !focused)`. The match goes on by itself when they are back. A game in a frame of another page has no focus until the player clicks in it, so it waits for that click.
+- **To save as they leave**, connect to `Browser.away` and write to a store that is done at once, such as `localStorage`. When the tab is closed, nothing runs after it.
+- **A click in a frame of the page**, such as the [inspector](/guides/inspector/), is no leave.
+- **A page that opens in a background tab** hears no `Browser.away`, because nobody has left it.
+
+A hidden page runs no ticks. It gets two last ones in the moment it is hidden, so that its nodes hear of it and [a room](/guides/multiplayer/#pause-a-match-together) is still asked for the pause. Only a node of the page can ask any of this. A game cannot, because its machines would not agree.
+
+[Test a whole page](/guides/testing/#test-a-whole-page) shows how to leave in a test.
+
 ## Show the page
 
 This node draws the race.
 
 ```ts
-import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Canvas, Draw2D } from "arcadekit/browser"
 
 class RaceView extends Node.Service<RaceView>()("RaceView", {
   make: Effect.fn(function*({ distance }: Node.Observed<typeof Race>) {

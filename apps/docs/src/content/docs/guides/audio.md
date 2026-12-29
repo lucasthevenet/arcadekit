@@ -271,6 +271,8 @@ export class Page extends Node.Service<Page>()("Page", {
 
 `gain`, `lowpass` and the gain of `sends` can be Effects. Several mixes of one bus count together: gains multiply, and of the filters and the sends the strongest one counts. So a menu, a volume that the player chose and a voice that ducks the music do not have to know of each other.
 
+For silence while another window has the focus, add `Audio.mix(Audio.master, { gain: Effect.map(Browser.focused, focused => focused ? 1 : 0) })`. [`Browser.focused`](/guides/page/#pause-when-the-player-leaves) is false in a hidden page as well.
+
 ## Keep layers in step
 
 Adaptive music is often a set of loops of one length, which come and go while they play. A few milliseconds between them are audible. `Audio.inStep` gives all sounds below a node one clock:

@@ -492,7 +492,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 - **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
 - **During a stall** the page sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
 - **When the link improves**, the long round trips leave the window and the lead falls.
-- **In a hidden page** the browser stops the clock. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
+- **In a hidden page** the clock stops after two last ticks. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
 
 ## When the connection exceeds the prediction window
 
@@ -547,6 +547,7 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 - **The allowance belongs to the player.** It runs from the moment the room announces the pause, so a player who pauses again and again uses it up as well. Coming back with the same `key` does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
+- **A player who opens another tab** can pause the match as well. Open the menu with [`Browser.away`](/guides/page/#pause-when-the-player-leaves), or pass `frozen: Effect.map(Browser.visible, visible => !visible)`. Each glance uses up some of their allowance, and `Browser.visible` does not count another window in front.
 - **A lost request is repeated.** A page asks again until the room says that it has heard it. A spectator cannot ask.
 
 Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so everything that moves or counts has to check for the pause itself.
