@@ -78,6 +78,17 @@ System.define("Spin", { query: steer, phase: Phase.motion, read: { last: physics
 const ground = Shape.mesh({ vertices: [0, 0, 0, 1, 0, 0, 0, 0, 1], triangles: new Uint16Array([0, 1, 2]) })
 declare const rock: Shape.Hull
 declare const some: Shape.Shape
+const hills = Shape.heightfield({ cell: 1, columns: 2, rows: 2, height: (x, z, column) => column === 0 ? null : x + z })
+Body.fixed({ shape: Shape.sculpt(hills, height => height === null ? null : height - 1) })
+Body.kinematic({ shape: hills })
+// @ts-expect-error a heightfield has no mass
+Body.dynamic({ shape: hills })
+// @ts-expect-error a heightfield notices nothing
+Body.fixed({ shape: hills, sensor: true })
+// @ts-expect-error a question is about a solid
+frame.overlap(hills, Body.pose(Vec3.zero))
+// @ts-expect-error a picture may have no number there, and that is not a hole
+Shape.heightfield({ cell: 1, columns: 2, rows: 2, height: (_x, _z, column) => [0, 1][column] })
 Body.fixed({ shape: ground, friction: 1 })
 Body.kinematic({ shape: some })
 Body.fixed({ shape: rock, sensor: true })

@@ -1,22 +1,36 @@
-[
-  "6a926623 acfa2d75",
-  "8a5ee661 db1a1805",
-  "db999fae eb09cbc1",
-  "c10abf9d af248cc7",
-  "54c3f5cb 1c9632a9",
-  "60d78901 e1c65909",
-  "8fa428d2 79a35e16",
-  "b47908de 62844d7e",
-  "ea0cb463 8e0ddbdc",
-  "b3a1184b ab2053c2",
-  "d70aae29 58721548",
-  "905d35ee dedb1fbf",
-  "3c0c9d22 ceace9ef",
-  "6a612fb7 535881c4",
-  "4ad9f33c 07577c60",
-  "0d2a1ddb 54eef406",
-  "6b5ad67c 5b7362f7",
-  "f403f53a 89d51c8b",
-  "296e47b0 8ff5569b",
-  "e3bc94b6 9a8ec7cd"
-]
+{
+  "matches": [
+    "6a926623 acfa2d75",
+    "8a5ee661 db1a1805",
+    "db999fae eb09cbc1",
+    "c10abf9d af248cc7",
+    "54c3f5cb 1c9632a9",
+    "60d78901 e1c65909",
+    "8fa428d2 79a35e16",
+    "b47908de 62844d7e",
+    "ea0cb463 8e0ddbdc",
+    "b3a1184b ab2053c2",
+    "d70aae29 58721548",
+    "905d35ee dedb1fbf",
+    "3c0c9d22 ceace9ef",
+    "6a612fb7 535881c4",
+    "4ad9f33c 07577c60",
+    "0d2a1ddb 54eef406",
+    "6b5ad67c 5b7362f7",
+    "f403f53a 89d51c8b",
+    "296e47b0 8ff5569b",
+    "e3bc94b6 9a8ec7cd"
+  ],
+  "heightfields": [
+    "653c5b57 b587ec06",
+    "54ca5fe0 e2b9c7fa",
+    "394bc835 f2f837e8",
+    "f59f566d 3f94d129",
+    "95fc9bc6 47fd7c37",
+    "c82f3e12 6eceb286",
+    "3b56c792 d33fa8d0",
+    "abfe7c96 a07e5a51",
+    "88e45180 02aa8677",
+    "171db30d 43be8757"
+  ]
+}

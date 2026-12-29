@@ -14,8 +14,8 @@ matrix({
   ]),
   async run({ page, origin }) {
     await page.goto(origin)
-    const found = await page.evaluate(() => jolt.matches())
+    const found = await page.evaluate(async () => ({ matches: await jolt.matches(), heightfields: await jolt.heightfields() }))
     assert.deepEqual(found, expected)
-    return { summary: `${found.length} matches of Jolt with the bytes and answers of Node` }
+    return { summary: `${found.matches.length + found.heightfields.length} matches of Jolt with the bytes and answers of Node` }
   }
 })

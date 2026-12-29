@@ -16,7 +16,7 @@ export interface Solid extends Common {
   readonly shape: Shape.Solid
   readonly sensor?: boolean
 }
-/** A body that may be a mesh. A mesh has no inside. So it has no mass, and it notices nothing. */
+/** A body that may be a mesh or a heightfield. Those have no inside. So it has no mass, and it notices nothing. */
 export interface Surface extends Common {
   readonly kind: "fixed" | "kinematic"
   readonly shape: Shape.Shape
@@ -24,9 +24,9 @@ export interface Surface extends Common {
 }
 export type Definition = Solid | Surface
 export const schema: Schema.Codec<Definition> = fields.check(Schema.makeFilter(({ kind, shape, sensor }) => {
-  if (shape.kind !== "mesh") return undefined
-  if (kind === "dynamic") return "A mesh is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls"
-  return sensor ? "A mesh is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls" : undefined
+  if (shape.kind !== "mesh" && shape.kind !== "heightfield") return undefined
+  if (kind === "dynamic") return `A ${shape.kind} is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls`
+  return sensor ? `A ${shape.kind} is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls` : undefined
 })) as unknown as Schema.Codec<Definition>
 export interface Options extends Omit<Solid, "kind"> {}
 /** Every body with an inside stays one that a query, an area and a dynamic body take the shape of. */

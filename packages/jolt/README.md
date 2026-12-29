@@ -53,7 +53,7 @@ A checkpoint carries the version of the solver that wrote it. A session or a rep
 
 ## Limits
 
-- **Two meshes do not report a contact.** Neither of them can be pushed, so nothing else changes.
+- **Two meshes or heightfields do not report a contact.** Neither of them can be pushed, so nothing else changes.
 - **A thin coin can fall through a mesh.** Of 413 cylinders of 2 cm that were dropped on hills, 4 fell through. None of 5 cm did.
 - **Small things that hit each other fast need more substeps.** A row of 5 cm dominoes falls faster with each substep, up to about 8.
 

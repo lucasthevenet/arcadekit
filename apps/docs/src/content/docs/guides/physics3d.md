@@ -100,7 +100,7 @@ A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long.
 
 ### Use the triangles of a level
 
-`Shape.mesh` is a surface of triangles, such as a cave, a race track or hills. Bodies slide over its edges without a bump, and it stops them from both sides.
+`Shape.mesh` is a surface of triangles, such as a cave or a race track. For ground with hills, use a [heightfield](#make-ground-with-hills), which is much smaller in a checkpoint. Bodies slide over its edges without a bump, and it stops them from both sides.
 
 ```ts
 const valley = Body.fixed({ shape: Shape.mesh({
@@ -128,6 +128,59 @@ Every checkpoint holds the whole mesh, so its triangles cost time and bytes. Thi
 - A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. A triangle takes about 49 bytes, so a mesh of about 20,000 reaches it. Over WebRTC the limit is 256 KiB, which a mesh of about 5,000 triangles fills alone.
 
 A mesh has no thickness, so a very thin body can fall through it. Of 413 coins of 2 cm that were dropped on hills, 4 fell through. No coin of 5 cm did, and nothing about half a metre high of any other shape. On the ground of a large box, none of them falls. Two meshes that touch do not report a contact.
+
+### Make ground with hills
+
+`Shape.heightfield` is ground from a grid of square cells, with a height for each corner. This land is 200 m long and 120 m wide, and the place of the body is in its middle:
+
+```ts
+import { Noise, Vec3 } from "arcadekit/math"
+
+const hills = Shape.heightfield({
+  cell: 1, columns: 200, rows: 120,
+  height: (x, z) => 6 * Noise.simplex(7, { size: 60, octaves: 4 }, x, z)
+})
+const body = yield* Body3D.make(Body.fixed({ shape: hills, friction: 0.8 }), Vec3.zero)
+```
+
+`height` also gets the number of the column and of the row, for heights from a picture: `(_x, _z, column, row) => pixels[row * 201 + column]! * 0.1`. Return `null` for a hole, such as the mouth of a cave. A hole is at least two cells wide, because every triangle at that corner is gone.
+
+`Shape.groundAt` gives the height and the normal at a place. It needs no solver, so use it in `make` to put a tree or a player on the ground. A `raycast` finds nothing before the first tick.
+
+```ts
+const { height, normal } = Option.getOrThrow(Shape.groundAt(hills, { x: 12, z: -30 }))
+```
+
+The place and the answer are in the space of the body. If the body is not at the origin, take its position off first.
+
+To dig a crater, give the body the ground with other heights. This one is 4 m deep, at `hit`:
+
+```ts
+const { shape } = yield* body.definition.get
+if (shape.kind === "heightfield") {
+  yield* body.definition.set(Body.fixed({
+    friction: 0.8,
+    shape: Shape.sculpt(shape, (height, x, z) => height === null ? null : height - Math.max(0, 4 - Vec3.distance({ x, y: 0, z }, { ...hit, y: 0 })))
+  }))
+}
+```
+
+To draw it, make a geometry from `Shape.read(hills)`: `vertices` is its `position`, and `triangles` its index. They are the triangles of a Three.js `PlaneGeometry` that lies flat. Take the shape from `body.definition`, so that the picture shows each crater.
+
+A heightfield follows the rules of a mesh. Only a fixed or a kinematic body takes one, and `slide` walks over it. It has at most 1,024 cells along a side. With cells of 1 m a height is kept to 1 mm up to 32 m, and to 2 mm up to 64 m.
+
+Every checkpoint holds the ground here too. This is a game with ten crates:
+
+| Cells | A checkpoint | The same as a mesh |
+| --- | --- | --- |
+| 64 × 64 | 0.03 MB | 0.4 MB |
+| 128 × 128 | 0.1 MB | 1.6 MB |
+| 256 × 256 | 0.4 MB | |
+
+- A player can join with up to 440 × 440 cells at the default limit of 1 MiB, and with 216 × 216 at the 256 KiB of WebRTC. Leave room for the rest of your game.
+- Use one ground for the whole land. Where two bodies meet, what slides over the border can hop by some centimetres. That is so for meshes and boxes too.
+- Ground that rises can bury a body. If it rises by more than half the height of the body, move the body up in the same tick.
+- Digging costs time in its tick: about 4 ms at 128 × 128 cells, and 14 ms at 256 × 256.
 
 ## Hundreds of bodies
 

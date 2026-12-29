@@ -18,7 +18,9 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
@@ -98,6 +100,36 @@ template <class S> static ShapeRefC solid(S &&settings) {
 	return made(settings);
 }
 
+/// Ground from a grid of heights, one row along x after another. NaN is a hole. Jolt cuts its cells the other way than
+/// `Shape.read`, so the field is turned by 90 degrees: its own x runs along -z, and its z along x.
+static ShapeRefC terrain(Reader &r) {
+	uint32 columns = r.u(), rows = r.u();
+	float cell = r.f(), step = r.f();
+	const Word *heights = r.at;
+	uint32 n = columns + 1, m = rows + 1;
+	r.at += n * m;
+	const float middle = 32767;
+	HeightFieldShapeSettings s;
+	// Jolt takes only squares of two blocks or more. The rest is a hole.
+	s.mSampleCount = max(4u, max(n, m));
+	s.mBitsPerSample = 16;
+	s.mBlockSize = 2;
+	// Whole numbers, as they are in the shape, so Jolt rounds nothing when it makes them 16 bits.
+	s.mMinHeightValue = 0;
+	s.mMaxHeightValue = 2 * middle;
+	s.mScale = Vec3(cell, step, cell);
+	s.mOffset = Vec3(-0.5f * float(rows) * cell, -middle * step, -0.5f * float(columns) * cell);
+	s.mHeightSamples.resize(size_t(s.mSampleCount) * s.mSampleCount, HeightFieldShapeConstants::cNoCollisionValue);
+	for (uint32 x = 0; x < n; x++) for (uint32 z = 0; z < m; z++) {
+		float h = heights[z * n + x].f;
+		if (h == h) s.mHeightSamples[x * s.mSampleCount + (m - 1 - z)] = h / step + middle;
+	}
+	ShapeRefC field = made(s);
+	if (!field) return nullptr;
+	RotatedTranslatedShapeSettings turn(Vec3::sZero(), Quat(0, 0.70710678118654752f, 0, 0.70710678118654752f), field);
+	return made(turn);
+}
+
 static ShapeRefC build(Reader &r) {
 	switch (r.u()) {
 	case 0: return solid(SphereShapeSettings(r.f()));
@@ -122,6 +154,7 @@ static ShapeRefC build(Reader &r) {
 		MeshShapeSettings settings(std::move(vertices), std::move(triangles));
 		return made(settings);
 	}
+	case 8: return terrain(r);
 	case 7: {
 		StaticCompoundShapeSettings settings;
 		for (uint32 n = r.u(); n > 0; n--) {

@@ -22,6 +22,7 @@ const cut = "./packages/rapier/src/2d/internal/outline.ts"
 const solids = "./packages/rapier/src/2d/internal/bodies.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
+const heightfield = "physics/internal/heightfield.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -791,6 +792,11 @@ const rules: readonly Sabotage[] = [
   { rule: "an index of a mesh is rounded", breaks: "refuses a mesh that names half a vertex", file: mesh, edits: [["index !== triangles[i]", "index !== Math.floor(triangles[i]!)"]] },
   { rule: "a text of a mesh may end within a triple", breaks: "refuses a literal whose vertices are no such text", file: mesh, edits: [["&& found.byteLength % 12 === 0", "&& found.byteLength % 1 === 0"]] },
   { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["text(Float32Array.from(vertices))", "text(vertices instanceof Float32Array ? new Float32Array(vertices.buffer) : Float32Array.from(vertices))"]] },
+  { rule: "a wrong index makes a hole", breaks: "refuses ground that has a height that a wrong index left out", file: heightfield, edits: [["if (h !== null && !Number.isFinite(h))", "if (h != null && !Number.isFinite(h))"]] },
+  { rule: "a line between two cells belongs to one", breaks: "has ground up to the edges of a hole", file: heightfield, edits: [["if (cell === at && cell > 0 &&", "if (cell === at && cell === count &&"]] },
+  { rule: "the cut of a cell belongs to one triangle", breaks: "has ground up to the edges of a hole", file: heightfield, edits: [["s + t >= 1, 1]", "s + t > 1, 1]"]] },
+  { rule: "a cell is cut the other way", breaks: "has the triangles of a PlaneGeometry", file: heightfield, edits: [["yield [a, b, d]", "yield [a, b, c]"]] },
+  { rule: "a step may be too small for the solver", breaks: "refuses a literal with", file: heightfield, edits: [[" || step < stepFor(cell, 0)", ""]] },
   { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
   { rule: "a polygon keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids, edits: [["({ x: x + 0, y: y + 0 })", "({ x, y })"]] },
@@ -801,7 +807,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a loaded world leaves an object behind", breaks: "a world that goes on from its bytes leaves nothing", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
   // The solver of 3D
   { rule: "a body in space that is written by hand is not checked", breaks: "breaks one game only when a mesh written by hand", file: jolt, edits: [["    check(config)\n", "    if (config.density === -1) check(config)\n"]] },
-  { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/3d/internal/queries.ts", edits: [["if (body.config.shape.kind === \"mesh\") {", "if (body.config.shape.kind === \"mesh\" && body.config.groups === 7) {"]] },
+  { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/3d/internal/queries.ts", edits: [["if (isSurface(body.config.shape)) {", "if (isSurface(body.config.shape) && body.config.groups === 7) {"]] },
+  { rule: "a heightfield slides", breaks: "does not slide", file: "./packages/jolt/src/3d/internal/shapes.ts", edits: [["|| shape.kind === \"heightfield\"", ""]] },
   { rule: "a tick with more contacts than there is room for is kept", breaks: "starts over with more room", file: jolt, edits: [["if (count < 0) {", "if (count < -9) {"]] },
   { rule: "a slow body in space falls as a fast one", breaks: "falls and turns the same way in a slow branch", file: jolt, edits: [["j.angularZ, pace\n", "j.angularZ, pace && 1\n"]] },
   { rule: "a solver answers after its scope", breaks: "answers nothing after its scope", file: jolt, edits: [["if (closed) throw", "if (closed && cache.size > 99) throw"]] },
@@ -922,6 +929,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/heightfield.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

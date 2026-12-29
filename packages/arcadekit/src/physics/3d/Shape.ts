@@ -1,8 +1,10 @@
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
 import * as Quat from "../../math/Quat.js"
 import type * as Vec3 from "../../math/Vec3.js"
 import { fault } from "../internal/hull.js"
+import * as Heights from "../internal/heightfield.js"
 import { pack, unpack } from "../internal/mesh.js"
 
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
@@ -38,15 +40,29 @@ const meshSchema = Schema.Struct({ kind: Schema.Literal("mesh"), vertices: Schem
 /** A surface without an inside. Its numbers are kept as text, and `read` returns them. */
 export type Mesh = typeof meshSchema.Type
 
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const heightfieldSchema = Schema.Struct({
+  kind: Schema.Literal("heightfield"), cell: radius, columns: count, rows: count, step: radius, heights: Schema.String
+}).check(Schema.makeFilter(Heights.fault))
+/**
+ * Ground with hills: a surface without an inside. `heights` is the text of a 16-bit number for each corner, in steps of
+ * `step` metres, and `read` and `groundAt` return metres.
+ */
+export type Heightfield = typeof heightfieldSchema.Type
+/** The shapes without an inside. Only a fixed or a kinematic body takes one. */
+export type Surface = Mesh | Heightfield
+
 /** Every shape with an inside. */
 export const solid = Schema.Union([primitive, hullSchema, compoundSchema])
 export type Solid = typeof solid.Type
-export const schema = Schema.Union([primitive, hullSchema, compoundSchema, meshSchema])
+export const schema = Schema.Union([primitive, hullSchema, compoundSchema, meshSchema, heightfieldSchema])
 export type Shape = typeof schema.Type
 
 const check = Schema.decodeUnknownSync(primitive)
 const checkHull = Schema.decodeUnknownSync(hullSchema)
 const checkMesh = Schema.decodeUnknownSync(meshSchema)
+const checkGrid = Schema.decodeUnknownSync(Schema.Struct({ cell: radius, columns: count, rows: count }))
+const checkHeightfield = Schema.decodeUnknownSync(heightfieldSchema)
 const checkParts = Schema.decodeUnknownSync(compoundSchema, { onExcessProperty: "error" })
 
 export const sphere = (radius: number): Primitive => freeze(check({ kind: "sphere", radius }))
@@ -107,14 +123,65 @@ export const mesh = ({ vertices, triangles }: {
 }): Mesh => freeze(checkMesh({ kind: "mesh", ...pack(vertices, triangles) }))
 
 /**
- * The numbers of a mesh, for a solver or to draw it. The arrays are copies.
+ * Ground with hills, from a height for each corner of a grid. It is `columns` cells wide along X and `rows` along Z, and the
+ * place of the body is in its middle. `height` is asked once for each corner, by its place in metres and its number from 0.
+ * Return `null` for a hole. Calculate with `arcadekit/math`, because `Math.sin` can differ between browsers.
  *
- * @throws a `TypeError` for a mesh that `Shape.mesh` would refuse.
+ * @throws a `TypeError` that names the corner whose height is no number or out of reach.
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function heightfield({ height, ...grid }: {
+  /** Side of a cell, in metres. */
+  readonly cell: number
+  readonly columns: number
+  readonly rows: number
+  readonly height: Heights.Height
+}): Heightfield {
+  const { cell, columns, rows } = checkGrid(grid)
+  return freeze(checkHeightfield({ kind: "heightfield", ...Heights.pack(cell, columns, rows, height) }))
+}
+
+/**
+ * The same ground with other heights, for a crater or a road. `change` is asked for each corner, and one that it returns as
+ * it was stays as it was. Give the result to the `definition` of the body.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const sculpt = (
+  ground: Heightfield, change: (height: number | null, x: number, z: number, column: number, row: number) => number | null
+): Heightfield => freeze(checkHeightfield({ kind: "heightfield", ...Heights.sculpt(ground, change) }))
+
+/**
+ * The ground of a heightfield above or below a place, all in the space of the body. None outside of the grid and in a hole.
+ * It needs no solver, so it also works in `make`, before the first tick.
+ *
  * @category Accessors
  * @since 1.0.0-alpha.3
  */
-export function read(mesh: Mesh): { readonly vertices: Float32Array<ArrayBuffer>; readonly triangles: Uint32Array<ArrayBuffer> } {
-  const found = unpack(mesh)
+export const groundAt = (ground: Heightfield, { x, z }: { readonly x: number; readonly z: number }): Option.Option<{
+  readonly height: number
+  readonly normal: Vec3.Vec3
+}> => Option.fromUndefinedOr(Heights.groundAt(ground, x, z))
+
+/**
+ * The triangles of a surface, for a solver or to draw it. The arrays are copies.
+ *
+ * @throws a `TypeError` for a surface that its constructor would refuse.
+ * @category Accessors
+ * @since 1.0.0-alpha.3
+ */
+export function read(surface: Surface): { readonly vertices: Float32Array<ArrayBuffer>; readonly triangles: Uint32Array<ArrayBuffer> } {
+  if (surface.kind === "heightfield") return Heights.read(surface)
+  const found = unpack(surface)
   if (typeof found === "string") throw new TypeError(found)
   return found
 }
+/**
+ * The height of each corner in metres, one row along X after another, and NaN in a hole. For a solver, or a map.
+ *
+ * @category Accessors
+ * @since 1.0.0-alpha.3
+ */
+export const heights: (ground: Heightfield) => Float32Array = Heights.heightsOf

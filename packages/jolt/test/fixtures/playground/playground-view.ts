@@ -24,7 +24,7 @@ function build(shape: Shape.Shape): T.BufferGeometry {
     case "cylinder": return new T.CylinderGeometry(shape.radius, shape.radius, shape.height, 24)
     case "cone": return new T.ConeGeometry(shape.radius, shape.height, 24)
     case "hull": return new ConvexGeometry(shape.points.map(({ x, y, z }) => new T.Vector3(x, y, z)))
-    case "mesh": {
+    case "mesh": case "heightfield": {
       const { vertices, triangles } = Shape.read(shape), geometry = new T.BufferGeometry()
       geometry.setAttribute("position", new T.BufferAttribute(vertices, 3))
       geometry.setIndex(new T.BufferAttribute(triangles, 1))

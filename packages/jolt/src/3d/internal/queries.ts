@@ -8,7 +8,7 @@ import { Body, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { freeze } from "arcadekit/Utils"
 import { compare } from "./contacts.js"
 import type { Native } from "./native.js"
-import { build, xyz, xyzw } from "./shapes.js"
+import { build, isSurface, xyz, xyzw } from "./shapes.js"
 import type { World } from "./world.js"
 
 type Vector = Physics3D.Vector
@@ -128,8 +128,8 @@ export function queries(native: Native, read: () => World): Physics.Queries<Vect
       const world = read(), body = find(world, entity)
       if (!body) return Option.none()
       if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
-      if (body.config.shape.kind === "mesh") {
-        throw new TypeError("A mesh is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls")
+      if (isSurface(body.config.shape)) {
+        throw new TypeError(`A ${body.config.shape.kind} is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls`)
       }
       const {
         offset = 0.01, up, slide = true, snap, maxSlope = Math.PI / 4, minSlide = Math.PI / 4, step,

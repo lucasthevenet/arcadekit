@@ -6,6 +6,9 @@ import type { Native, Words } from "./native.js"
 export const xyz = ({ x, y, z }: Vec3.Vec3) => [x + 0, y + 0, z + 0] as const
 export const xyzw = ({ x, y, z, w }: Quat.Quat) => [x + 0, y + 0, z + 0, w + 0] as const
 
+/** Whether a shape has no inside. */
+export const isSurface = (shape: Shape.Shape): shape is Shape.Surface => shape.kind === "mesh" || shape.kind === "heightfield"
+
 function write(words: Words, shape: Shape.Shape): void {
   switch (shape.kind) {
     case "sphere": return void words.u(0).f(shape.radius)
@@ -21,6 +24,8 @@ function write(words: Words, shape: Shape.Shape): void {
       const { vertices, triangles } = Shape.read(shape)
       return void words.u(6, vertices.length / 3, triangles.length / 3).all(vertices).all(triangles)
     }
+    case "heightfield":
+      return void words.u(8, shape.columns, shape.rows).f(shape.cell, shape.step).all(Shape.heights(shape))
     case "compound":
       words.u(7, shape.parts.length)
       for (const { shape: part, position = Vec3.zero, rotation = Quat.identity } of shape.parts) {

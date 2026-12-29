@@ -1,7 +1,7 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import * as Encoding from "effect/encoding/Base64"
 import { describe, expect, it } from "vitest"
-import type { Vec2, Vec3 } from "arcadekit/math"
+import { Noise, type Vec2, Vec3 } from "arcadekit/math"
 import { Body, Shape } from "arcadekit/physics/2d"
 import * as Space from "arcadekit/physics/3d"
 
@@ -168,5 +168,90 @@ describe("Shape.mesh", () => {
       expect(() => read({ kind, shape: mesh, sensor: true })).toThrow("A mesh is a surface without an inside, so nothing can be in it")
     }
     expect(() => Schema.decodeUnknownSync(Space.Shape.schema)({ kind: "compound", parts: [{ shape: mesh }] })).toThrow()
+  })
+})
+
+describe("Shape.heightfield", () => {
+  const { Body, Shape } = Space
+  const height = (x: number, z: number) => 2 * Noise.simplex(7, { size: 12, octaves: 3 }, x, z)
+  const hills = Shape.heightfield({ cell: 1, columns: 30, rows: 24, height })
+  const on = (ground: Space.Shape.Heightfield, x: number, z: number) => Option.getOrThrow(Shape.groundAt(ground, { x, z }))
+  const grid = (height: number | null | undefined) => () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: () => height as number })
+
+  it("is the same body after JSON", () => {
+    const body = Body.fixed({ shape: hills })
+    expect(Schema.decodeUnknownSync(Body.schema)(JSON.parse(JSON.stringify(body)))).toEqual(body)
+    expect(Object.isFrozen(hills)).toBe(true)
+  })
+
+  it("has the height that it was given at each corner, to half a step", () => {
+    expect(hills.step).toBe(1 / 1024)
+    for (let x = -15; x <= 15; x++) for (let z = -12; z <= 12; z++) expect(Math.abs(on(hills, x, z).height - height(x, z))).toBeLessThanOrEqual(hills.step / 2)
+    expect(on(Shape.heightfield({ cell: 2, columns: 2, rows: 4, height: (_x, _z, column, row) => column + 10 * row }), 2, 0).height).toBe(22)
+  })
+
+  it("has the triangles of a PlaneGeometry that lies flat, and those agree with `groundAt`", () => {
+    const { vertices, triangles } = Shape.read(hills), at = (i: number) => ({ x: vertices[i * 3]!, y: vertices[i * 3 + 1]!, z: vertices[i * 3 + 2]! })
+    expect(triangles).toHaveLength(30 * 24 * 6)
+    expect([...triangles.slice(0, 6)]).toEqual([0, 31, 1, 31, 32, 1])
+    for (let i = 0; i < triangles.length; i += 3) {
+      const [a, b, c] = [at(triangles[i]!), at(triangles[i + 1]!), at(triangles[i + 2]!)], middle = Vec3.scale(Vec3.add(Vec3.add(a, b), c), 1 / 3)
+      const { height, normal } = on(hills, middle.x, middle.z), flat = Vec3.normalize(Vec3.cross(Vec3.subtract(b, a), Vec3.subtract(c, a)))
+      expect(height).toBeCloseTo(middle.y, 6)
+      expect(Vec3.distance(normal, flat)).toBeLessThan(1e-5)
+    }
+  })
+
+  it("has ground up to the edges of a hole and of the grid, and none in them", () => {
+    const pit = Shape.heightfield({ cell: 1, columns: 8, rows: 8, height: (_x, _z, column, row) => column === 4 && row === 4 ? null : 3 })
+    const found = (x: number, z: number) => Option.isSome(Shape.groundAt(pit, { x, z }))
+    // The six triangles around the corner are gone. Those beside them reach these places.
+    for (const [x, z] of [[-1, 0], [0, -1], [1, 0], [0, 1], [-1, 1], [1, -1], [0.5, 0.5], [-0.5, -0.5], [4, 4], [-4, -4]] as const) expect(found(x, z), `${x}, ${z}`).toBe(true)
+    for (const [x, z] of [[0, 0], [0.4, 0.4], [-0.4, -0.4], [-0.5, 0.5], [0, 0.5], [4.01, 0], [0, -4.01], [NaN, 0]] as const) expect(found(x, z), `${x}, ${z}`).toBe(false)
+    expect(Shape.read(pit).triangles).toHaveLength((8 * 8 * 2 - 6) * 3)
+    expect(Shape.heights(pit).findIndex(Number.isNaN)).toBe(4 * 9 + 4)
+  })
+
+  it("stays exactly the same where it is not changed", () => {
+    const again = Shape.sculpt(hills, (h, x, z) => x === 3 && z === 2 ? h! + 1 : h), before = Shape.heights(hills)
+    expect(Shape.heights(again).filter((h, i) => h !== before[i])).toHaveLength(1)
+    expect(Shape.sculpt(hills, h => h)).toEqual(hills)
+  })
+
+  it("keeps its other heights to half a step when a mountain needs larger steps", () => {
+    const again = Shape.sculpt(hills, (h, x, z) => x === 3 && z === 2 ? 100 : h), before = Shape.heights(hills)
+    expect(again.step).toBe(1 / 256)
+    Shape.heights(again).forEach((h, i) => { if (h !== 100) expect(Math.abs(h - before[i]!)).toBeLessThanOrEqual(1 / 512) })
+    expect(Shape.sculpt(again, h => h)).toEqual(again)
+  })
+
+  it.each<[string, () => unknown, string]>([
+    ["has a height that is not finite", () => Shape.heightfield({ cell: 1, columns: 3, rows: 2, height: (_x, _z, column, row) => column === 2 && row === 1 ? NaN : 0 }), "The height at column 2, row 1 is NaN"],
+    ["has a height that a wrong index left out", grid(undefined), "The height at column 0, row 0 is undefined. For a hole return null"],
+    ["has a height that is out of reach", grid(1e6), "with cells of 1 m it is at most 32767. Make the cells larger"],
+    ["has no ground", grid(null), "has no ground"],
+    ["has too many cells", () => Shape.heightfield({ cell: 1, columns: 5000, rows: 24, height: () => 0 }), "at most 1024 cells along a side, and this one has 5000 by 24"],
+    ["has half a column", () => Shape.heightfield({ cell: 1, columns: 2.5, rows: 2, height: () => 0 }), "integer"],
+    ["has cells without a size", () => Shape.heightfield({ cell: 0, columns: 2, rows: 2, height: () => 0 }), "at [\"cell\"]"]
+  ])("refuses ground that %s", (_, make, message) => { expect(make).toThrow(message) })
+
+  it.each([
+    [{ columns: 5000 }, "at most 1024 cells along a side"], [{ heights: "no text" }, "are not the text of 775 numbers"],
+    [{ heights: hills.heights.slice(8) }, "are not the text of 775 numbers"], [{ step: 0.3 }, "has no step of 0.3 m"],
+    [{ step: 2 }, "has no step of 2 m"], [{ step: 2 ** -140 }, "Make it with Shape.heightfield"]
+  ])("refuses a literal with %o", (wrong, message) => {
+    const shape = { ...hills, ...wrong }
+    expect(() => Body.fixed({ shape })).toThrow(message)
+    expect(() => Shape.read(shape)).toThrow(message)
+  })
+
+  it("is only for a body that stands or is moved, and notices nothing", () => {
+    const read = Schema.decodeUnknownSync(Body.schema)
+    expect(() => read({ kind: "dynamic", shape: hills })).toThrow("A heightfield is a surface without an inside, so it has no mass")
+    for (const kind of ["fixed", "kinematic"]) {
+      expect(read({ kind, shape: hills })).toEqual({ kind, shape: hills })
+      expect(() => read({ kind, shape: hills, sensor: true })).toThrow("A heightfield is a surface without an inside, so nothing can be in it")
+    }
+    expect(() => Schema.decodeUnknownSync(Shape.schema)({ kind: "compound", parts: [{ shape: hills }] })).toThrow()
   })
 })

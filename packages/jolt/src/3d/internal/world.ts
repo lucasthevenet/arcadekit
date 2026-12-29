@@ -2,7 +2,7 @@ import * as Equal from "effect/Equal"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
 import type { Joint as Handle, Native, World as Pointer } from "./native.js"
-import { type Shapes, xyz, xyzw } from "./shapes.js"
+import { isSurface, type Shapes, xyz, xyzw } from "./shapes.js"
 
 type Link = Physics3D.Link
 interface Joined { readonly link: Link; readonly parent: Link; readonly joint: Joint.Definition; readonly handle: Handle }
@@ -50,7 +50,7 @@ export class World {
     )
     native.send()
     const flags = kinds[c.kind] | (c.sensor ? flag.sensor : 0) | (c.canSleep ?? true ? flag.canSleep : 0) |
-      (c.lockRotation ? flag.lockRotation : 0) | (c.shape.kind === "mesh" ? flag.surface : 0)
+      (c.lockRotation ? flag.lockRotation : 0) | (isSurface(c.shape) ? flag.surface : 0)
     if (!native.addBody(this.pointer, body, shape, flags, c.groups ?? Groups.all)) {
       this.shapes.leave(c.shape)
       throw new Error("Jolt has no room for a body")
