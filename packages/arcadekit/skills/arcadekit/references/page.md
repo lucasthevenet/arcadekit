@@ -168,6 +168,15 @@ export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 }) {}
 ```
 
+To pause when the player opens another tab or goes to another window, connect to `Browser.away` in the node that opens the menu. Open only one, because they can leave again while it is open:
+
+```ts
+yield* Node.connect(Browser.away, () =>
+  Effect.flatMap(pause.all, menus => menus.length > 0 ? Effect.void : pause.spawn()))
+```
+
+Do not listen to `blur` or `visibilitychange` yourself. A hidden page runs no ticks except two last ones, in which its nodes and its rooms hear of it. For a match that waits without a menu, use `frozen: Effect.map(Browser.focused, focused => !focused)`.
+
 The capture is one rule and `frozen` is another. A chat box captures and lets the race go on. In an online match `frozen` [asks the room for a pause](./multiplayer.md). Without one the pause menu only captures. A key that was down when a capture began has to be released before it counts again.
 
 ## Give each person a part

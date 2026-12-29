@@ -69,10 +69,13 @@ A camera takes one step on each tick and is drawn on its way between two, like e
 
 ## Shake the camera
 
-A shake is an `offset` that changes on every tick. Keep a number from 0 to 1 that each hit adds to and that runs down with time. Its square makes a small hit weak and lets the shake end gently.
+A shake is an `offset` that changes on every tick. Keep a number from 0 to 1 that each hit adds to and that runs down with time. Its square makes a small hit weak and lets the shake end gently. [Noise](/guides/math/#smooth-random-numbers) moves the view back and forth without a beat.
 
 ```ts
-import { Scalar } from "arcadekit/math"
+import { Noise } from "arcadekit/math"
+
+// From one side to the other and back in about 3 ticks.
+const wobble: Noise.Pattern = { size: 3 }
 
 class ShakyView extends Node.Service<ShakyView>()("ShakyView", {
   make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
@@ -81,8 +84,8 @@ class ShakyView extends Node.Service<ShakyView>()("ShakyView", {
     yield* Draw2D.Camera.add("Camera", {
       zoom, limits: park, smoothing: "200 millis",
       offset: Effect.map(Effect.all([trauma.get, Node.tick]), ([n, tick]) => {
-        const far = 14 * n ** 2 / zoom
-        return Vec2.make(far * Scalar.sin(2.2 * tick), far * Scalar.cos(1.6 * tick))
+        const far = 18 * n ** 2 / zoom
+        return Vec2.make(far * Noise.simplex(1, wobble, tick), far * Noise.simplex(2, wobble, tick))
       })
     })
     yield* Node.connect(rover.crashed, () => trauma.update(n => Math.min(1, n + 0.5)))
@@ -90,7 +93,7 @@ class ShakyView extends Node.Service<ShakyView>()("ShakyView", {
 }) {}
 ```
 
-`offset` is in units of the world, so divide by the zoom to shake equally at any of them. It does not move what a [layer](/guides/renderers/) such as the HUD draws. For somebody who prefers reduced motion, leave the offset at zero.
+With a seed each, x and y do not move alike. `offset` is in units of the world, so divide by the zoom to shake equally at any of them. It does not move what a [layer](/guides/renderers/) such as the HUD draws. For somebody who prefers reduced motion, leave the offset at zero.
 
 ## Choose the current camera
 

@@ -21,6 +21,7 @@ import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { stations } from "../internal/kernel/station.js"
 import { inside } from "../internal/node/routing.js"
 import type { Kind, Live } from "../internal/node/tree.js"
+import { lastBeats, type Presence } from "../internal/page/attention.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
 import type { Painting, Timing } from "../internal/page/painting.js"
 import type { Surfaced } from "../internal/page/surface.js"
@@ -268,6 +269,37 @@ export interface Local<out Root = unknown, E = never, R = never> {
    * actions. A seat that waits for a key takes it as the answer.
    */
   readonly tap: (seat: number, source: ButtonSource | StickSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Put the page where the player has it. It is `"focused"` at first, `"visible"` behind another window, and `"hidden"`
+   * behind another tab. What is held is let go when they leave, and the next tick hears of it.
+   *
+   * A page that is hidden gets its two last ticks here, as in a browser, and any other tick dies until it is shown again.
+   * A room it is in goes on.
+   *
+   * @example
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Node } from "arcadekit"
+   * import { Browser } from "arcadekit/browser"
+   * import { Story } from "arcadekit/testing"
+   *
+   * class Page extends Node.Service<Page>()("Page", {
+   *   make: Effect.gen(function*() {
+   *     const paused = yield* Node.state(false)
+   *     yield* Node.connect(Browser.away, () => paused.set(true))
+   *     return { paused: paused.get }
+   *   })
+   * }) {}
+   *
+   * export const paused = Effect.gen(function*() {
+   *   const story = yield* Story.run(Browser.node(Page, h => h.p("Harbour")))
+   *   yield* story.show("hidden")
+   *   yield* story.show("focused")
+   *   return yield* story.read(page => page.paused)
+   * })
+   * ```
+   */
+  readonly show: (as: "focused" | "visible" | "hidden") => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
@@ -340,8 +372,9 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
     const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
     if (input.odd) yield* Effect.logWarning(input.odd)
     const saved = yield* (yield* BindingStore).load
+    let presence: Presence = "focused"
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
-      ...options, seats: input.seats.length, record: options.record ?? true, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
+      ...options, presence: () => presence, seats: input.seats.length, record: options.record ?? true, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -378,7 +411,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       return tree.nodes().filter(({ kind }) => kind.key === view.type)
         .flatMap(live => view.controls(frame, { source: "", node: live.id }, at, size).map(one => ({ live, one })))
     }
-    const step = Effect.gen(function*() {
+    const beat = Effect.gen(function*() {
       if (tree.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
         seats.seats.forEach(seat => use(seat, source, true))
@@ -405,6 +438,10 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       }
       down = []
       seats.refresh()
+    })
+    const step = Effect.suspend(() => {
+      if (presence === "hidden") throw new Error("The page is hidden, and a browser runs no tick then. Bring it back with story.show(\"focused\")")
+      return beat
     })
 
     return {
@@ -453,6 +490,16 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           yield* step
           yield* step
         }),
+      show: as => Effect.suspend(() => {
+        const before = presence
+        presence = as
+        page.attention.notice()
+        if (as !== "focused") {
+          held.clear()
+          for (const seat of seats.seats) seat.clear()
+        }
+        return as === "hidden" && before !== "hidden" ? Effect.forEach(Array.from({ length: lastBeats }), () => beat, { discard: true }) : Effect.void
+      }),
       display: seconds => Effect.sync(() => page.display(seconds)),
       paint(view, { size, ...at } = {}) {
         const frame = page.frame()

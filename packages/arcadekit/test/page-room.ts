@@ -29,7 +29,8 @@ type Page<Root> = Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.
 /** Open the page, let it run in step with the room for a while, and hand both to the test. */
 export function inRoom<Root, const M extends Match<any, any>>(
   match: M, page: Page<Root>,
-  test: (room: Room<Root, M>) => Effect.Effect<void, unknown, Scope.Scope | Session.Transport>
+  test: (room: Room<Root, M>) => Effect.Effect<void, unknown, Scope.Scope | Session.Transport>,
+  options: { readonly pause?: { readonly seconds: number } } = {}
 ): Promise<void> {
   let host: Hosted | undefined, joined = 0, left = 0, now = 0
   /** One direction of the link: what was sent, and what arrives by this beat. */
@@ -52,7 +53,7 @@ export function inRoom<Root, const M extends Match<any, any>>(
       joined++
       yield* Effect.addFinalizer(() => Effect.sync(() => void left++))
       const [here, there] = yield* Transport.pair({ capacity: 512 })
-      host = yield* openHost(match) as Effect.Effect<Hosted, never, Scope.Scope>
+      host = yield* openHost(match, options) as Effect.Effect<Hosted, never, Scope.Scope>
       yield* host.meet("0", down.over(there))
       return up.over(here)
     })

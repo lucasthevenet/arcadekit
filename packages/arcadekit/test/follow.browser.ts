@@ -4,7 +4,7 @@ import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
 import { Tween } from "arcadekit/timeline"
 
 /** FNV-1a over the bytes of every number. */
-function print() {
+export function print() {
   const bits = new DataView(new ArrayBuffer(8))
   let hash = 0x811c9dc5
   return {

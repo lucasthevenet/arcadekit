@@ -1,14 +1,18 @@
 /** The device of a browser, which plays what the nodes of a page say with `arcadekit/audio`. */
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
+import * as Scope from "effect/Scope"
 import { Asset } from "../assets/index.js"
-import { compressing } from "../internal/audio/ask.js"
+import { compressing, guessed } from "../internal/audio/ask.js"
 import { Desk, Mixer, soft } from "../internal/audio/desk.js"
 import {
   AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, restingOf, type Reverb,
   type Start, type State, type Track, type Voice
 } from "../internal/audio/device.js"
 import { type Faded, fader, insert, lowpass } from "../internal/audio/fader.js"
+import { Current, pageOf } from "../internal/node/tree.js"
 
 export interface Settings {
   /** Sounds at once. 32 by default. */
@@ -321,17 +325,90 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
       Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
     ))
   }
-  return driver
+  /** A way of its own into a bus, so nobody can take the bus from the others. */
+  const join = (bus: Bus | Master) => {
+    // Two channels as from a voice. A filter behind it starts over, with a click, when their number changes.
+    const node = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" }), fade = fader(context, node.gain)
+    node.connect(strip(bus).input)
+    return {
+      node,
+      end: () => {
+        // While the clock stands still a fade would wait, and be heard when it goes on.
+        if (!running()) return node.disconnect()
+        // The device says when the fade is played. A timer could cut it, because its clock moves on in large steps.
+        const at = rendered(), last = new ConstantSourceNode(context, { offset: 0 })
+        fade(0, soft * 1000, at)
+        last.connect(node)
+        last.onended = () => node.disconnect()
+        last.start()
+        last.stop(at + soft)
+      }
+    }
+  }
+  return { driver, join }
 })
 
 /**
- * The device of a browser. It unlocks itself with the first gesture that the browser accepts, and stands still while the
- * page is hidden.
+ * The device as Web Audio sees it, for a game that has nodes of its own: a synthesiser, a deck that bends its own
+ * `playbackRate`, a voice chat, a library that wants a destination. {@link layer} provides it beside the `Mixer`.
+ * `Audio.silent` has none, because there is no `AudioNode` without a browser. So what asks for it does not compile in a
+ * test without one, and belongs behind a service of the game that the test replaces.
+ *
+ * @example
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Audio } from "arcadekit/audio"
+ * import { WebAudio } from "arcadekit/browser"
+ *
+ * export const synths = Audio.bus("synths", { gain: 0.6 })
+ *
+ * export class Beeper extends Context.Service<Beeper, { readonly beep: (hertz: number) => Effect.Effect<void> }>()("Beeper") {
+ *   static readonly live = Layer.effect(Beeper)(Effect.gen(function*() {
+ *     const { context, input } = yield* WebAudio.Device, out = yield* input(synths)
+ *     return {
+ *       beep: hertz => Effect.sync(() => {
+ *         const tone = new OscillatorNode(context, { frequency: hertz })
+ *         tone.connect(out)
+ *         tone.start()
+ *         tone.stop(context.currentTime + 0.1)
+ *       })
+ *     }
+ *   }))
+ *   static readonly silent = Layer.succeed(Beeper)({ beep: () => Effect.void })
+ * }
+ * ```
  *
  * @category Devices
  * @since 1.0.0-alpha.3
  */
-export const layer = (settings: Settings = {}): Layer.Layer<Mixer, AudioError, Asset.Store> => Layer.effect(Mixer)(Effect.gen(function*() {
+export class Device extends Context.Service<Device, {
+  /**
+   * What every bus is in. Make your nodes with it, and read its clock. It stands still while the device is locked or the
+   * page is hidden, and your nodes with it. Whoever made it closes it, which is the layer unless it was given one.
+   */
+  readonly context: AudioContext
+  /**
+   * A node that plays into a bus, or into `Audio.master`. Connect to it what you would connect to `context.destination`.
+   * What goes in passes the compressor, the reverb, the gain, the filter and the sends of the bus, with what each
+   * `Audio.mix` asks of it, as a `Sound` on that bus does. The bus counts as used from then on.
+   *
+   * Each call gives a node of its own, so nothing that you do to it reaches anybody else. In a `Layer` it lasts as long as
+   * the program, and in a node of the page as long as that node. Then it fades out in 20 ms. Let your sources stop a moment
+   * later, with `source.stop(context.currentTime + 0.1)`, because one that stops at once clicks.
+   *
+   * It takes no voice and has no priority, and no rollback knows of it: what a game node guessed is heard through it.
+   */
+  readonly input: (bus: Bus | Master) => Effect.Effect<AudioNode, never, Scope.Scope>
+}>()("arcadekit/WebAudio/Device") {}
+
+/**
+ * The device of a browser. It unlocks itself with the first gesture that the browser accepts, and stands still while the
+ * page is hidden. It provides the `Mixer`, which the nodes of a page play with, and {@link Device} for audio nodes of your own.
+ *
+ * @category Devices
+ * @since 1.0.0-alpha.3
+ */
+export const layer = (settings: Settings = {}): Layer.Layer<Mixer | Device, AudioError, Asset.Store> => Layer.effectContext(Effect.gen(function*() {
   const store = yield* Asset.Store, { latencyHint = "interactive" } = settings
   const context = yield* Effect.acquireRelease(
     Effect.try({
@@ -344,5 +421,21 @@ export const layer = (settings: Settings = {}): Layer.Layer<Mixer, AudioError, A
     }),
     context => settings.context || context.state === "closed" ? Effect.void : Effect.promise(() => context.close())
   )
-  return new Desk(yield* device(context, store, settings), settings.maxVoices)
+  const { driver, join } = yield* device(context, store, settings), desk = new Desk(driver, settings.maxVoices)
+  const input = (bus: Bus | Master): Effect.Effect<AudioNode, never, Scope.Scope> => Effect.gen(function*() {
+    const scope = yield* Effect.scope, owner = Option.getOrUndefined(yield* Effect.serviceOption(Current))
+    if (owner) {
+      pageOf(owner)
+      if (owner.guessed) throw guessed(owner)
+    }
+    desk.buses.use(bus)
+    // A `make` and a handler have the scope of the whole page, which outlives the node. So there the node ends it, as it ends a mix.
+    if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {
+      const { node, end } = join(bus)
+      owner.undo.push(end)
+      return node
+    }
+    return (yield* Effect.acquireRelease(Effect.sync(() => join(bus)), ({ end }) => Effect.sync(end))).node
+  })
+  return Context.make(Mixer, desk).pipe(Context.add(Device, { context, input }))
 }))
