@@ -1,7 +1,7 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
  * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and behavior trees, which
- * stand on it, of what goes after a target, of what speeds up and brakes, and of what slides over a floor.
+ * stand on it, of what goes after a target, of what speeds up and brakes, of noise, and of what slides over a floor.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -26,6 +26,7 @@ const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
+const noise = "math/Noise.ts"
 const scalar = "math/Scalar.ts"
 const quat = "math/Quat.ts"
 
@@ -690,6 +691,23 @@ const rules: readonly Sabotage[] = [
     edits: [["const way = angleDelta(value, target)\n", "const way = target - value\n"]] },
   { rule: "a far target is too far to step to", breaks: "goes just as far as asked, and stops on the target", file: scalar,
     edits: [["const way = finite(target) - finite(value)", "const way = finite(finite(target) - finite(value))"]] },
+  // Noise
+  { rule: "noise in space reaches past its cell", breaks: "has no step and no crease", file: noise,
+    edits: ["x0 * x0 - y0 * y0 - z0 * z0", "x1 * x1 - y1 * y1 - z1 * z1", "x2 * x2 - y2 * y2 - z2 * z2", "x3 * x3 - y3 * y3 - z3 * z3"].map(far => [`0.5 - ${far}`, `0.6 - ${far}`]) },
+  { rule: "noise keeps 32 bits of its seed", breaks: "has as many worlds as a match draws seeds", file: noise,
+    edits: [["mix(mix(seed | 0) ^ Math.floor(seed / 4294967296))", "mix(mix(seed | 0))"]] },
+  { rule: "noise on a line is the same as on a plane", breaks: "is another one for every seed, kind and number of dimensions", file: noise,
+    edits: [["+ salt | 0", "+ salt * 0 | 0"]] },
+  { rule: "more octaves flatten noise", breaks: "is from -1 to 1, and about a quarter of it is above 0.4", file: noise, edits: [["Math.sqrt(squares)", "squares"]] },
+  { rule: "noise in space is lower at 0 than elsewhere", breaks: "is as high at 0, where games begin, as anywhere", file: noise,
+    edits: [["const m = (x + y + z) / 3, u = x + m + shiftX(s), v = y + m + shiftY(s), w = z + m + shiftZ(s)",
+      "const p = x + shiftX(s), q = y + shiftY(s), r = z + shiftZ(s), m = (p + q + r) / 3, u = p + m, v = q + m, w = r + m"]] },
+  { rule: "noise takes a coordinate that is undefined for none", breaks: "refuses what is no place, no seed and no pattern", file: noise,
+    edits: [["n = arguments.length - 3", "n = z === undefined ? y === undefined ? 0 : 1 : 2"]] },
+  { rule: "a hill of noise is smaller than its size", breaks: "has one hilltop a size from the next", file: noise, edits: [["cells: 0.77,", "cells: 0.85,"]] },
+  // The usual kind for a line. It is 0 at every whole cell.
+  { rule: "noise on a line keeps a beat", breaks: "goes up and down on no beat", file: noise,
+    edits: [["simplexPlane(s, 5 * x, 12 * x)", "[0, 1].reduce((sum, k) => { const i = Math.floor(13 * x), d = 13 * x - i - k; return sum + (1 - d * d) ** 4 * mix(s ^ i + k) * d }, 0)"]] },
   // What slides over the floor
   { rule: "a flat floor is a slope to slip down", breaks: "goes as far as it is told in the plane", file: character, edits: [["const lean = 1e-5", "const lean = 0"]] },
   { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far in space", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
@@ -706,7 +724,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
