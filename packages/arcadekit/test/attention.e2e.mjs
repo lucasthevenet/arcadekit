@@ -58,7 +58,9 @@ test("another tab opens the menu at once, and the match stands still until the p
   await hidden(page)
   const gone = await seen(page)
   assert.deepEqual(gone.inEvent, [2], "two last ticks, inside of the event")
-  assert.deepEqual([gone.away, gone.menus, gone.visible, gone.focused], [1, 1, false, false])
+  // The focus goes first. When a frame falls in between, the player leaves twice, and there is one menu.
+  assert.ok(gone.away === 1 || gone.away === 2)
+  assert.deepEqual([gone.menus, gone.visible, gone.focused], [1, false, false])
   await wait(300)
   assert.equal((await seen(page)).tick, gone.tick, "a hidden page runs no other tick")
 
@@ -66,7 +68,7 @@ test("another tab opens the menu at once, and the match stands still until the p
   await shown(page)
   await soon(async () => assert.ok((await seen(page)).tick > gone.tick + 20))
   const back = await seen(page)
-  assert.deepEqual([back.away, back.menus, back.visible, back.focused, back.match], [1, 1, true, true, gone.match])
+  assert.deepEqual([back.away, back.menus, back.visible, back.focused, back.match], [gone.away, 1, true, true, gone.match])
   await page.getByText("Go on").click()
   await soon(async () => assert.ok((await seen(page)).match > gone.match + 10))
   assert.equal((await seen(page)).listeners, gone.listeners, "a frame leaves no listener behind")
@@ -76,7 +78,7 @@ test("another tab opens the menu at once, and the match stands still until the p
   await page.frameLocator("iframe").locator("input").focus()
   await soon(async () => assert.ok((await seen(page)).match > match + 20))
   const inside = await seen(page)
-  assert.deepEqual([inside.away, inside.focused], [1, true])
+  assert.deepEqual([inside.away, inside.focused], [gone.away, true])
 })
 
 test("what the game saves as they leave is there after the tab is closed", async ({ tabs: { open } }) => {

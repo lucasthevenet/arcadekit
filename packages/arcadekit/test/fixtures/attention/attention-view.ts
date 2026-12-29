@@ -24,10 +24,10 @@ document.removeEventListener = (...given: Parameters<typeof removeEventListener>
 
 const options = { props: { room: host === "room" } }
 const frame = Effect.callback<void>(resume => { requestAnimationFrame(() => resume(Effect.void)) })
-/** A host that gives a hidden page no last ticks, as a browser does that stops the page at once. */
+/** A host that gives no last ticks. It stops with the focus, because a frame can fall between that and the page being hidden. */
 const bare = Effect.gen(function*() {
   const page = yield* Browser.attach(PageView, main, options)
-  return yield* Effect.forever(Effect.andThen(frame, Effect.suspend(() => document.hidden ? Effect.void : page.tick)))
+  return yield* Effect.forever(Effect.andThen(frame, Effect.suspend(() => document.hasFocus() ? page.tick : Effect.void)))
 })
 Effect.runFork(Effect.gen(function*() {
   if (host === "bare") return yield* bare
