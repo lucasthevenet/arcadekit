@@ -162,7 +162,8 @@ const along = (a: Point, b: Point, t: number): Point => t === 1 ? b : { x: a.x +
  * Where on a path a disc should go to now, wherever it stands, and how long the way is from there on. Nothing if it can
  * go to no part of the path in a straight line. It starts from the part that is nearest and in sight, so nobody has to
  * remember how far it was. From there it goes for the next corner, for the one after that as soon as the line there has
- * room and costs no more, and otherwise for the last point before the corner that it sees.
+ * room and costs no more, and otherwise for the last point before the corner that it sees. Without a map it goes to each
+ * corner.
  */
 export function rejoin(rows: Rows | undefined, path: readonly Point[], at: Point, radius: number): { to: Point; left: number } | undefined {
   const sees = (to: Point) => !rows || fits(rows, at, to, radius)
@@ -177,8 +178,11 @@ export function rejoin(rows: Rows | undefined, path: readonly Point[], at: Point
   if (!joins) return undefined
   let { p: to, corner } = joins
   if (sees(path[corner]!)) {
-    while (corner < last && Vec2.distance(at, path[corner]!) < Far && sees(path[corner + 1]!) && (!rows || ground(rows, at, path[corner + 1]!) * slack <=
-      ground(rows, at, path[corner]!) + ground(rows, path[corner]!, path[corner + 1]!))) corner++
+    // Without a map nobody knows what is beside the path, so it goes to each corner. It can end up a hair away from one.
+    const passes = (now: Point, next: Point) => rows
+      ? Vec2.distance(at, now) < Far && sees(next) && ground(rows, at, next) * slack <= ground(rows, at, now) + ground(rows, now, next)
+      : Vec2.distance(at, now) <= radius / 1000
+    while (corner < last && passes(path[corner]!, path[corner + 1]!)) corner++
     to = path[corner]!
   } else {
     let from = 0, until = 1

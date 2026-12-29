@@ -923,7 +923,8 @@ const rules: readonly Sabotage[] = [
   // How they find back to a path
   { rule: "a path is always gone from its start", breaks: "is gone on with from the nearest part", file: body, edits: [["a.far - b.far || b.corner - a.corner", "a.corner - b.corner"]] },
   { rule: "a unit goes for a part of its path behind a wall", breaks: "is gone on with from a part that the unit sees", file: body, edits: [[".find(({ p }) => sees(p))", ".find(({ p }) => sees(p) || true)"]] },
-  { rule: "a unit goes to each point of its path", breaks: "is gone straight over open ground", file: body, edits: [["Vec2.distance(at, path[corner]!) < Far", "Vec2.distance(at, path[corner]!) < Far * 0"]] },
+  { rule: "a unit goes to each point of its path", breaks: "is gone straight over open ground", file: body, edits: [["Vec2.distance(at, now) < Far", "Vec2.distance(at, now) < Far * 0"]] },
+  { rule: "a unit without a map goes straight for the end", breaks: "is followed from corner to corner on a mesh", file: body, edits: [["Vec2.distance(at, now) <= radius / 1000", "true"]] },
   { rule: "a unit goes straight back to its path", breaks: "is not gone back to where it is nearest", file: body, edits: [["to = along(to, path[corner]!, from)", "to = along(to, path[corner]!, from * 0)"]] },
   { rule: "a unit cuts across ground that its path went around", breaks: "leads around what costs more", file: body, edits: [["(!rows || ground(rows, at, path[corner + 1]!) * slack <=", "(!rows || 0 * ground(rows, at, path[corner + 1]!) <="]] },
   { rule: "a unit is never lost", breaks: "is lost for a unit that sees no part of it", file: units, edits: [["          lost = true\n", ""]] }

@@ -82,11 +82,11 @@ No existing name changes. `follow` is a method and not an extension of `Steering
 | `map` | One cell is one unit of length, as for `Nav`. All that is outside the map is a wall |
 | No overlap | Units that all steer and do not overlap will not overlap, and none enters a wall of its map. This holds if the game moves each of them by the answer |
 | Overlap at the start | They come apart, half each. Two on one spot get a direction from their ids |
-| Head on | Both go to the right |
+| Head on | Both turn to the same side, so they pass. It is their right where y goes up, and their left on a canvas |
 | Who goes first in a jam | Who has not arrived yet, then who joined first. A stuck unit makes those right in front of it step aside, and they pass that on |
-| Where on the path | At the nearest part that the unit sees in a straight line. Nothing has to be saved for it |
+| Where on the path | At the nearest part that the unit sees in a straight line. Nothing has to be saved for it. Without a map it goes from corner to corner |
 | `lost` | It sees no part of the path. The velocity is 0. Search again from its place |
-| `arrived` | It has been at the end. It is also true if others who came for the same end stand in front of it. It stays true while the unit makes way, and is false again after a jump |
+| `arrived` | It has been at the end. It is also true if others who came for the same end stand in front of it. It stays true while the unit makes way. It is false again after a jump, and while the unit is `lost` |
 | Time | A velocity is per second of the unit's own `Node.delta`. While its time stands still, it is in the way |
 | 3D | Units are circles on x and z. Two whose heights differ by more than both radii do not mind each other |
 | Wrong input | An empty path, a radius that is not above 0, or a speed that is negative or not finite is a `RangeError`. A unit without a place, declared twice, on a page, or asked in `make` is a `TypeError` |
@@ -142,7 +142,7 @@ Nothing. A game that declares no unit runs as before. A game that adds units cha
 - **On something that moves, a unit drifts.** One that walks across the deck of a sailing ship next to another unit was carried along the deck instead. Its measured velocity has that of the ship in it. Alone, or with the ship at rest, it goes right. A fix has to save the velocity of the carrier.
 - **Many units on one spot are slow.** 100 that start on top of each other take 21 ms of a tick until they are apart, and 500 take 340 ms. Spread them out.
 - **A path that crosses itself is ambiguous.** A unit can go on along the wrong part. `Nav` never gives such a path. A patrol should follow one leg at a time.
-- **Grids only.** On a mesh `follow` works without a map, so a unit can be pushed over the edge. Use `body.slide` there.
+- **Grids only.** On a mesh `follow` goes from corner to corner without a map, so others can push a unit over the edge. Use `body.slide` there.
 - **Nodes only.** Entities of a `World` cannot be units yet. `avoid.ts` knows nothing of nodes, so that can come later.
 - **Bodies push each other too.** Give a body a little less radius than its unit.
 - **Ask in the unit's own process.** `Node.delta` answers for the node that runs. A parent that moves a child with another time scale moves it too far.

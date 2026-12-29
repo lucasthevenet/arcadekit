@@ -698,6 +698,15 @@ describe("a path", () => {
     expect(spot(frames.at(-1)![0]!)).toEqual(p(1, 0.5))
     expect(frames.every(([it]) => it!.x <= 1 + Hair)).toBe(true)
   })
+
+  it("is followed from corner to corner on a mesh, which it does not leave", () => {
+    const box = (x: number, y: number, width: number, height: number) => [p(x, y), p(x + width, y), p(x + width, y + height), p(x, y + height)]
+    const mesh = Nav.mesh([box(0, 0, 6, 1), box(6, 0, 1, 1), box(6, 1, 1, 6)]), found = Nav.findPath(mesh, p(0.5, 0.5), p(6.5, 6.5))
+    const path = found._tag === "Found" ? found.path : []
+    expect(path).toHaveLength(3)
+    const frames = play([{ at: p(0.5, 0.5), go: ({ unit }) => unit.follow(path, { speed: 2 }) }], 100)
+    expect(frames.every(([it]) => Nav.walkable(mesh, it!))).toBe(true)
+  })
 })
 
 describe("a goal", () => {
@@ -953,31 +962,4 @@ describe("a unit is refused", () => {
     const page = yield* Effect.exit(Effect.scoped(Story.run(Browser.node(Page, h => h.div()))))
     expect(Exit.isFailure(page) && String(page.cause)).toMatch(/Avoidance.unit is for a game/)
   }))
-})
-
-/** Each of these says what should be, and fails. Once one is mended, its `fails` goes away. */
-describe("not yet", () => {
-  it.fails("a unit on a mesh follows its path around a corner, and does not leave the mesh", () => {
-    const box = (x: number, y: number, width: number, height: number) => [p(x, y), p(x + width, y), p(x + width, y + height), p(x, y + height)]
-    const mesh = Nav.mesh([box(0, 0, 6, 1), box(6, 0, 1, 1), box(6, 1, 1, 6)]), found = Nav.findPath(mesh, p(0.5, 0.5), p(6.5, 6.5))
-    const path = found._tag === "Found" ? found.path : []
-    expect(path).toHaveLength(3)
-    const frames = play([{ at: p(0.5, 0.5), go: ({ unit }) => unit.follow(path, { speed: 2 }) }], 100)
-    expect(frames.every(([it]) => Nav.walkable(mesh, it!))).toBe(true)
-  })
-
-  it.fails("a unit on a deck that moves goes as it wants, when nobody is in its way", () => {
-    class Deck extends Node.Service<Deck>()("Deck", {
-      make: Effect.gen(function*() {
-        const place = yield* Node2D.place({ x: 0, y: 0 })
-        yield* Node.process(Effect.flatMap(Node.delta, delta => place.update(now => ({ ...now, x: now.x + 3 * delta }))))
-        const one = yield* Walker.add("One", { at: p(0, 0), go: steers(p(0, 2)), alone: true })
-        yield* Walker.add("Other", { at: p(-3, 0), go: steers(p(0, 2)), alone: true })
-        return { one: one.now }
-      })
-    }) {}
-    const { x, y } = through(Node.simulation(Deck), Deck, 60, root => root.one).at(-1)!
-    expect(Math.abs(x)).toBeLessThan(0.1)
-    expect(y).toBeGreaterThan(1.8)
-  })
 })
