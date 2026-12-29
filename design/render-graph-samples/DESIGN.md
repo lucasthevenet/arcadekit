@@ -79,7 +79,13 @@ export function shader(options: TargetOptions & { …; readonly samples?: never 
 Only a game that asks pays. These numbers are for `samples: 4`.
 
 - **Memory**, computed: 66 MB more at 1920 × 1080, or 100 MB with `hdr`. That is for each canvas and each camera that is bound to a panel.
-- **Time**, measured with design C below, in software, at 1280 × 720 with 12 lit boxes, two runs: 25 ms with 1 sample, 31 to 32 with 4, and 56 to 58 with `scale: 2`. A real card will differ.
+- **Time**, measured with design C below, in software, at 1280 × 720 with 12 lit boxes, two runs: 25 ms with 1 sample, 31 to 32 with 4, and 56 to 58 with `scale: 2`.
+- **Time on a real card**, an RTX 5090 with Chromium on Windows. It is what the card itself took for a frame of 200 knots at 1920 × 1080. Each number is the median of 50, and a second run gave the same within 0.005 ms.
+
+| | 1 sample | 2 | 4 | 8 | `scale: 2` |
+| --- | --- | --- | --- | --- | --- |
+| 8-bit color | 0.08 ms | 0.09 ms | 0.12 ms | 0.18 ms | 0.14 ms |
+| `hdr` | 0.08 ms | not measured | 0.14 ms | 0.25 ms | not measured |
 
 ## Limits
 
@@ -120,6 +126,7 @@ The judge found the spread into `shader`, the counts that differ between color a
 | Browser tests of the graph | 27 pass, 16 of them new |
 | Renderer, resize and other browser tests of `@arcadekit/three` | Pass |
 | All 1,727 unit tests, both type checks, the lighting e2e, the docs build | Pass |
+| On an RTX 5090, which has 8, 4, 2 and 1 samples for both kinds of color and for the depth: the 94 browser tests of the graph, renderers and resize, the 22 others of `@arcadekit/three`, and the lighting e2e | Pass |
 | Six rules broken on purpose: the empty drawing, the counts in three ways, the copy of the depth, and `samples` itself | Each fails at least one new test |
 
-**Not checked:** a real graphics card, a phone, a headset, Firefox and Safari. The software card has 4 samples and no other count, so cards with fewer were emulated in the tests.
+**Not checked:** a phone, a headset, a card that is not from NVIDIA, Firefox and Safari. Cards with fewer samples for one format than for another were only emulated in the tests.
