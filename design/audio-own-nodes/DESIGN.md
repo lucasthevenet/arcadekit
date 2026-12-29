@@ -1,6 +1,6 @@
 # Your own audio nodes on a bus
 
-Status: **proposed.** This is C24 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). Nothing of it is in the source yet. [`prototype.patch`](prototype.patch) has all of it with its tests, on top of 821b08b.
+Status: **built.** This is C24 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). `arcadekit/browser` has it, and [the guide](../../apps/docs/src/content/docs/guides/audio.md#play-audio-nodes-of-your-own) teaches it.
 
 ## In short
 
@@ -11,7 +11,7 @@ const { context, input } = yield* WebAudio.Device
 source.connect(yield* input(music))   // was: source.connect(context.destination)
 ```
 
-The issue asks for the `AudioNode` that a bus takes its input from. This gives **a node in front of that one, a new one for each caller**. The node of the bus itself belongs to everybody: on a bus without a compressor or a reverb it is the very gain that `Audio.mix` moves. In the prototype one `disconnect()` on it silenced the bus for all.
+The issue asks for the `AudioNode` that a bus takes its input from. This gives **a node in front of that one, a new one for each caller**. The node of the bus itself belongs to everybody: on a bus without a compressor or a reverb it is the very gain that `Audio.mix` moves. In a trial one `disconnect()` on it silenced the bus for all.
 
 ## Who needs it
 
@@ -34,11 +34,11 @@ export class Device extends Context.Service<Device, {
 export const layer: (settings?: Settings) => Layer.Layer<Audio.Mixer | Device, Audio.AudioError, Asset.Store>
 ```
 
-Only `src/browser/WebAudio.ts` changes, and one line of TSDoc in `device.ts`. `arcadekit/audio`, `Driver`, `Desk`, `Buses` and `Audio.silent` stay as they are.
+Only `src/browser/WebAudio.ts` changed, and one line of TSDoc in `device.ts`. `arcadekit/audio`, `Driver`, `Desk`, `Buses` and `Audio.silent` stayed as they were.
 
 ## What a game writes
 
-`Speakers`, the service that made the `AudioContext`, goes. So does `Deck.volume`. The whole of it runs in `test/fixtures/audio/frets.ts` of the patch.
+`Speakers`, the service that made the `AudioContext`, goes. So does `Deck.volume`. The whole of it runs in [`test/fixtures/audio/frets.ts`](../../packages/arcadekit/test/fixtures/audio/frets.ts).
 
 ```ts
 export const music = Audio.bus("music", { gain: 0.8 }), clicks = Audio.bus("clicks")
@@ -81,15 +81,15 @@ Chromium 159, headless, recorded sample by sample.
 - **The end of one** leaves every sample of an `Audio.Sound` on the same bus as it was.
 - **Two channels, always.** A mono source behind a filter clicked when a stereo sound came or went on the bus, by up to 0.9999 of full scale. So an input has two channels, whatever goes in.
 
-All 13 new tests pass, and so do the audio tests from before. Each of these changes to the prototype makes at least one fail: the node of the bus itself, no fade, no fixed channels, no rule for `make`, a rule for `make` without handlers, no check for a guess.
+All 13 new tests pass, and so do the audio tests from before. [`scripts/sabotage-local.ts`](../../scripts/sabotage-local.ts) breaks six rules of it, one at a time, and each makes a test fail: the node of the bus itself, no fade, no fixed channels, no rule for `make`, a rule that takes a scope inside of `make` for the node, and no check for a game or a guess.
 
 ```bash
-git checkout -b own-nodes 821b08b && git apply design/audio-own-nodes/prototype.patch && pnpm install && pnpm run build && pnpm exec vitest run --project 'browser*' packages/arcadekit/test/browser/audio-own.test.ts
+pnpm run build && pnpm exec vitest run --project 'browser*' packages/arcadekit/test/browser/audio-own.test.ts
 ```
 
 ## Weak points
 
-1. **One `NaN` silences a bus with a low-pass for good**, and with it all that is heard. A filter never forgets it. A worklet with a bug is enough. Without a filter the bus recovers, also with a compressor or an echo. The guide should say so. To prevent it takes a worklet of ours.
+1. **One `NaN` silences a bus with a low-pass for good**, and with it all that is heard. A filter never forgets it. A worklet with a bug is enough. Without a filter the bus recovers, also with a compressor or an echo. The guide says so. To prevent it takes a worklet of ours.
 2. **A source that stops at once clicks.** The game has to stop it a moment after the fade, with `stop(context.currentTime + 0.1)`. The TSDoc says so.
 3. **The same clip is louder.** A mono clip is heard at 0.707 on each side in an `Audio.Sound`, and at 1 here, as at `context.destination`.
 4. **A compressor delays its bus by 6 ms**, as the guide says for sounds. A rhythm game should leave it off the bus of its song.
@@ -106,9 +106,3 @@ git checkout -b own-nodes 821b08b && git apply design/audio-own-nodes/prototype.
 | `Audio.connect(bus, context => node)`, skipped when silent | `Deck` needs its nodes later, in `brake` and `follow` |
 | A `Sound` with a node in place of its clip | The deck has no page. `loop`, `rate` and a voice that can be taken away mean nothing for a microphone. It can come later, on top of `input` |
 | To refuse it in `make` | `Audio.mix` works there, and a beep on a press is made in a handler |
-
-## To build it
-
-1. Apply the patch.
-2. Add "Play audio nodes of your own" to `guides/audio.md`, with weak points 1 to 4.
-3. Add a line to `skills/arcadekit/references/browser.md`, a changeset, and a sentence in section 7 of `design/audio/DESIGN.md`.

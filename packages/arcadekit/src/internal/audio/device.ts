@@ -75,7 +75,7 @@ export interface Stats {
   readonly state: State
   /** How many sounds are heard right now. */
   readonly voices: number
-  /** Each bus that a node has used so far, with the gain that it has right now. */
+  /** Each bus that a node or an input of `WebAudio.Device` has used so far, with the gain that it has right now. */
   readonly buses: Readonly<Record<string, { readonly voices: number; readonly gain: number }>>
 }
 

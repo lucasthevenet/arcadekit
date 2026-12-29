@@ -299,6 +299,56 @@ The device plays 32 sounds at once unless `maxVoices` says otherwise, and a bus 
 
 A `Sound` without a voice goes on in silence, and comes back where it would be as soon as there is room. A shot without a voice is over. A sound that is held, has a `gain` of 0 or is beyond its `far` takes no voice.
 
+## Play audio nodes of your own
+
+A synthesiser, a voice chat or a deck that bends the speed of a song is no clip, so it makes Web Audio nodes itself. Connected to `context.destination`, they would miss the gain, the mixes and the effects of every bus. `WebAudio.layer` also provides `WebAudio.Device`, which has the `AudioContext` and a node to connect to instead:
+
+```ts
+import { Context } from "effect"
+
+const beeps = Audio.bus("beeps", { gain: 0.5 })
+
+export class Beeper extends Context.Service<Beeper, { readonly beep: (hertz: number) => Effect.Effect<void> }>()("Beeper") {
+  static readonly live = Layer.effect(Beeper)(Effect.gen(function*() {
+    const { context, input } = yield* WebAudio.Device
+    const out = yield* input(beeps)
+    return {
+      beep: hertz => Effect.sync(() => {
+        const tone = new OscillatorNode(context, { frequency: hertz })
+        tone.connect(out)
+        tone.start()
+        tone.stop(context.currentTime + 0.1)
+      })
+    }
+  }))
+  static readonly silent = Layer.succeed(Beeper)({ beep: () => Effect.void })
+}
+
+export const sound = Layer.provideMerge(Beeper.live, Layer.provide(WebAudio.layer(), Asset.layer()))
+```
+
+Provide `sound` in place of the device at the entry. Make one `WebAudio.layer` for the page and the services, because a mix does not reach the nodes on another one.
+
+`Audio.silent` has no `WebAudio.Device`, since there are no audio nodes without a browser. So keep such nodes in a service, and give a test its stand-in: `Effect.provide([Audio.silent(), Beeper.silent])`.
+
+Each `input(bus)` is a node of its own, and what you do to it changes nothing for the others on the bus. It fades out in 20 ms with whoever asked for it:
+
+| Where you ask | How long it lasts |
+| --- | --- |
+| In a `Layer` | As long as the program |
+| In the `make` or a handler of a node of the page | As long as that node |
+| In `Node.fork` or `Effect.scoped` | As long as that scope |
+
+These nodes differ from an `Audio.Sound` in a few ways:
+
+- **They take no voice.** `maxVoices` and `priority` do not count them, and they have no place. Start them from something certain, such as `race.heard(Finished)` or a press, because no rollback takes them back.
+- **Their clock stands still** while the device is locked or the page is hidden. What you start before the first gesture is heard with it, all at once.
+- **Stop a source a moment after its node**, with `source.stop(context.currentTime + 0.1)`. One that stops at once clicks.
+- **A mono clip is louder** than in an `Audio.Sound`, which plays it at 0.71 on each side.
+- **One `NaN` silences a bus with a `lowpass` for good**, and with it all that is heard. An `AudioWorklet` with a bug is enough, so check what yours puts out.
+
+A `compressor` delays its bus by 6 ms for these nodes too. Leave it off the bus of a song that a player has to hit in time.
+
 ## Wait for a clip
 
 Each sound loads what it plays, and a cue loads its clips with its node, so that the first shot is on time. To load a clip on a loading screen, or to do something else when it fails, use `Audio.prepare`. It also works while the device is locked, and keeps the clips for its scope:
