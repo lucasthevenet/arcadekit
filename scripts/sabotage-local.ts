@@ -13,6 +13,7 @@ const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
+const attention = "internal/page/attention.ts"
 const cameras = "internal/page/cameras.ts"
 const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
@@ -236,6 +237,20 @@ const rules: readonly Sabotage[] = [
     edits: [["          if (tick > wish.at) {",
       "          if (tick > Infinity) {"]] },
 
+  // Whether the player is there
+  { rule: "a hidden page gets no last ticks", breaks: "is asked to pause before a hidden page falls silent: menu", file: attention,
+    edits: [["lastBeats = 2", "lastBeats = 0"]] },
+  { rule: "a hidden page gets one last tick", breaks: "is asked to pause before a hidden page falls silent: asks", file: attention,
+    edits: [["lastBeats = 2", "lastBeats = 1"]] },
+  { rule: "a player who is back before the next tick has not left", breaks: "hears of a window that was in front between two ticks",
+    file: attention, edits: [["  begin(): Run {\n", "  begin(): Run {\n    this.left = rank[this.ask()] < rank[this.now]\n"]] },
+  { rule: "only the loss of the focus is a leave", breaks: "hears of the other tab after a pad has gone on without the focus",
+    file: attention, edits: [["if (rank[this.latest] < rank[before])", "if (before === \"focused\" && rank[this.latest] < 2)"]] },
+  { rule: "a match runs once more before it is told to stand still", breaks: "opens once and stays open: hidden", file: page,
+    edits: [["      tree.now(attention.begin())\n", "      attention.notice()\n"],
+      ["const heard: Effect.Effect<void>[] = []", "const heard: Effect.Effect<void>[] = [attention.begin() as Effect.Effect<void>]"]] },
+  { rule: "nobody hears between two frames that the page is hidden", breaks: "the last ticks run inside of the event", file: "browser/Browser.ts", page: true,
+    edits: [["{ disableYield: true }", "{ disableYield: false }"]] },
   // What a node of the page started
   { rule: "what a node started goes on without it", breaks: "lets go of what it holds when it ends", file: page,
     edits: [["        fiber.interruptUnsafe()\n", ""], ["        closing.push(Fiber.await(fiber))\n", "        void Fiber\n"]] },
@@ -829,10 +844,23 @@ const rules: readonly Sabotage[] = [
   { rule: "an echo that could not be loaded is not tried again", breaks: "two buses share one echo", file: web, page: true,
     edits: [["        echo.state = \"empty\"\n", ""]] },
   { rule: "nothing is before the speakers", breaks: "a compressor brings a loud and a quiet sound closer together", file: web, page: true,
-    edits: [["bus : { compressor }", "bus : { compressor: compressor && undefined }"]] }
+    edits: [["bus : { compressor }", "bus : { compressor: compressor && undefined }"]] },
+  { rule: "an input is the node of the bus itself", breaks: "its end is a fade, and neither that nor", file: web, page: true,
+    edits: [["    node.connect(strip(bus).input)\n    return {\n      node,", "    node.connect(strip(bus).input)\n    return {\n      node: strip(bus).input as GainNode,"]] },
+  { rule: "an input ends without a fade", breaks: "its end is a fade, and neither that nor", file: web, page: true,
+    edits: [["        fade(0, soft * 1000, at)\n", "        node.disconnect()\n        void fade\n"]] },
+  { rule: "an input has as many channels as what goes in", breaks: "a mono node goes on without a click", file: web, page: true,
+    edits: [["new GainNode(context, { channelCount: 2, channelCountMode: \"explicit\" }), fade", "new GainNode(context), fade"]] },
+  { rule: "an input of a `make` stays with the page", breaks: "a node has one for as long as it is there", file: web, page: true,
+    edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope === undefined) {"]] },
+  { rule: "an input goes with its node and not with a scope inside of it", breaks: "a scope inside of a `make` ends it", file: web, page: true,
+    edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope) {"]] },
+  { rule: "a game and a guess get an input", breaks: "a game is refused, and so is a node of the page", file: web, page: true,
+    edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] }
 ]
 
 const suites = [
+  "packages/arcadekit/test/page-attention.test.ts",
   "packages/arcadekit/test/audio-cue.test.ts",
   "packages/arcadekit/test/audio-mix.test.ts",
   "packages/arcadekit/test/audio-rollback.test.ts",
@@ -850,9 +878,11 @@ const suites = [
 ]
 
 const pages = [
+  "packages/arcadekit/test/browser/attention.test.ts",
   "packages/arcadekit/test/browser/node-follow.test.ts",
   "packages/arcadekit/test/browser/audio-sound.test.ts",
   "packages/arcadekit/test/browser/audio-mix.test.ts",
+  "packages/arcadekit/test/browser/audio-own.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
   "packages/arcadekit/test/browser/confirmed.test.ts"

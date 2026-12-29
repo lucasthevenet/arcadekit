@@ -1,6 +1,7 @@
 /** How a camera in space moves and sees. */
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import type { Bounds3 } from "../../math/Bounds3.js"
 import * as Mat4 from "../../math/Mat4.js"
 import * as Quat from "../../math/Quat.js"
@@ -69,18 +70,6 @@ interface State { readonly goal: Node3D.Pose; readonly at: Node3D.Pose }
 
 const ahead = Vec3.make(0, 0, -1)
 
-/** Turned to a point, with up being up. One that looks straight up or down keeps its right side at the right. */
-function towards(from: Vec3.Vec3, to: Vec3.Vec3) {
-  const z = Vec3.normalize(Vec3.subtract(from, to)), side = Vec3.cross(Vec3.unitY, z)
-  if (z === Vec3.zero) return Quat.identity
-  const x = Vec3.normalize(Vec3.length(side) < 1e-6 ? Vec3.unitX : side), y = Vec3.cross(z, x), w = 1 + x.x + y.y + z.z
-  if (w > 1e-6) return Quat.make(y.z - z.y, z.x - x.z, x.y - y.x, w)
-  // It is turned by half a circle, so another part of the quaternion is what is not near 0.
-  if (x.x > y.y && x.x > z.z) return Quat.make(1 + x.x - y.y - z.z, y.x + x.y, z.x + x.z, y.z - z.y)
-  if (y.y > z.z) return Quat.make(y.x + x.y, 1 + y.y - x.x - z.z, z.y + y.z, z.x - x.z)
-  return Quat.make(z.x + x.z, z.y + y.z, 1 + z.z - x.x - y.y, x.y - y.x)
-}
-
 /** What a matrix with a depth from 0 to 1 shows, as six planes that look inward. */
 function frustumOf(m: Mat4.Mat4): Frustum {
   function plane(row: number, sign: number, w = 1) {
@@ -114,7 +103,7 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
   view(was, now, alpha, here, look, { width, height }) {
     const { projection = "perspective", fov = 50, near = 0.1, far = 2000, lookAt } = look, flat = projection === "orthographic"
     const at = lagOf(look.smoothing) ? Node3D.lerp(was.at, now.at, alpha) : here, from = Vec3.make(at.x, at.y, at.z)
-    const rotation = lookAt ? towards(from, Vec3.make(...lookAt)) : at.rotation, { x = 0, y = 0 } = look.offset ?? {}
+    const rotation = lookAt ? Option.getOrElse(Quat.lookRotation(Vec3.subtract(Vec3.make(...lookAt), from)), () => Quat.identity) : at.rotation, { x = 0, y = 0 } = look.offset ?? {}
     const position = Vec3.add(from, Quat.rotate(rotation, Vec3.make(x, y, 0))), back = Quat.inverse(rotation)
     const angle = Scalar.radians(fov), aspect = (width || 1) / (height || 1)
     const lens = flat ? Mat4.orthographic(look.height ?? 2, aspect, near, far) : Mat4.perspective(angle, aspect, near, far)

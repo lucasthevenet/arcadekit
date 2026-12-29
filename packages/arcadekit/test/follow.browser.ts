@@ -1,9 +1,10 @@
 /** Fingerprints of the arithmetic of what moves a value. Node and the browser both have to find the same ones. */
+import { Option } from "effect"
 import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
 import { Tween } from "arcadekit/timeline"
 
 /** FNV-1a over the bytes of every number. */
-function print() {
+export function print() {
   const bits = new DataView(new ArrayBuffer(8))
   let hash = 0x811c9dc5
   return {
@@ -21,6 +22,10 @@ const over = (fn: (x: number) => number) => {
   for (let i = 1; i <= 500_000; i++) all.add(fn(-i * 0.00008))
   return all.text
 }
+function fromXYZ(x: number, y: number, z: number) {
+  const [a, b, c] = [x / 2, y / 2, z / 2], sx = Scalar.sin(a), cx = Scalar.cos(a), sy = Scalar.sin(b), cy = Scalar.cos(b), sz = Scalar.sin(c), cz = Scalar.cos(c)
+  return Quat.make(sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz)
+}
 /** 50,000 ticks of every function and kind of value, with jumps, `was`, and a time scale that changes `dt`. */
 function follow() {
   const all = print(), spring = { frequency: 2.5, damping: 0.3 }, slow = { frequency: 1, damping: 2.5 }
@@ -28,7 +33,7 @@ function follow() {
   let q: Quat.Motion = { value: Quat.identity, velocity: Vec3.zero }, dq = Quat.identity, to = Quat.identity
   for (let i = 1; i <= 50_000; i++) {
     const dt = (1 / 60) * (0.2 + 0.8 * (i % 240) / 240), angle = Math.floor(i / 50) * 2.4, jump = i % 300 < 150 ? 40 : -7
-    if (i % 50 === 0) to = Quat.fromEuler(Vec3.make(angle, angle / 3, -angle / 7))
+    if (i % 50 === 0) to = fromXYZ(angle, angle / 3, -angle / 7)
     n = Scalar.damp(n, i % 200, 0.2, dt, i % 200 ? i % 200 - 1 : undefined)
     a = Scalar.dampAngle(a, angle, 0.2, dt)
     s = Scalar.spring(s, jump, spring, dt)
@@ -64,6 +69,18 @@ function accelerate() {
   }
   return all.text
 }
+/** 20,000 directions and turns of `Quat`. */
+function turns() {
+  const all = print()
+  let q = Quat.identity
+  for (let i = 0; i < 20_000; i++) {
+    const a = i * 2.4, way = Vec3.make(Scalar.sin(a), Scalar.cos(a * 0.37), Scalar.cos(a)), up = i % 3 ? Vec3.unitY : Vec3.make(Scalar.cos(a), 1, 0.2)
+    const to = i % 50 < 25 ? Option.getOrThrow(Quat.lookRotation(way, up)) : Quat.fromTo(way, up), { yaw, pitch, roll } = Quat.toEuler(to)
+    q = Quat.rotateTowards(q, to, 0.3)
+    all.add(...Quat.toTuple(to), ...Quat.toTuple(q), yaw, pitch, roll, Quat.angleBetween(q, to), ...Quat.toTuple(Quat.fromEuler({ yaw: a, pitch, roll })))
+  }
+  return all.text
+}
 /** Every tick of every length from 1 to 120 ticks. */
 function eased(ease: Tween.Ease) {
   const all = print(), at = Tween.curve(ease)
@@ -76,7 +93,7 @@ const curves = () => ({
 })
 /** Every engine has to find these. Another number means other bits, which would part an old replay from a new one. */
 export const expected = {
-  exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9",
+  exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9", turns: "b3d6706c",
   curves: {
     linear: "b3242099", inQuad: "7b40d7fb", outQuad: "cec2ef13", inOutQuad: "6a5997d9", inCubic: "16d1563a", outCubic: "21a0d20e",
     inOutCubic: "8852f267", smooth: "e603d639", hold: "2ae19645", bezier: "a7a25e68",
@@ -85,4 +102,4 @@ export const expected = {
     inBounce: "2f144b26", outBounce: "57c2a96c", inOutBounce: "7ca07adc"
   }
 }
-export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate(), curves: curves() })
+export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate(), turns: turns(), curves: curves() })

@@ -158,9 +158,9 @@ it("3D reparenting retains rotations, reflections and nonuniform scales", () => 
   const plan = World.define({ components: [Local], relations: [Parent] })
   const prefab = Prefab.make("3D", { local: Local })
   const initial = plan.initial(w => {
-    const a = w.spawn(prefab, { local: local({ rotation: Quat.fromEuler(Vec3.one), scale: Vec3.make(1, 3, 4) }) })
+    const a = w.spawn(prefab, { local: local({ rotation: Quat.fromEuler({ yaw: 1, pitch: 1, roll: 1 }), scale: Vec3.make(1, 3, 4) }) })
     const b = w.spawn(prefab, { local: local({ x: 9, z: 2, scale: Vec3.make(-2, 3, 1) }) })
-    const c = w.spawn(prefab, { local: local({ z: 4, rotation: Quat.fromEuler(Vec3.unitZ) }) })
+    const c = w.spawn(prefab, { local: local({ z: 4, rotation: Quat.fromEuler({ roll: 1 }) }) })
     w.relate(c, Parent, a)
     w.relate(b, Parent, a)
   })
@@ -181,12 +181,14 @@ it.effect("goes on from a match that was saved when transforms were in `arcadeki
   const plan = World.define({
     components: [Transform2D.Local, Transform3D.Local], relations: [Transform2D.Parent, Transform3D.Parent], systems: [move, turn]
   })
+  // The bits that it was saved with.
+  const tilted = { x: 0.5709414713577319, y: 0.1675187912463969, z: 0.5709414713577319, w: 0.5656758145325665 }
   class Rig extends Node.Service<Rig>()("Rig", {
     make: () => Effect.map(World.add("World", plan, world => {
       const ship = world.spawn(Flat, { local: Transform2D.local({ x: 1, angle: 0.5, scale: Vec2.make(2, -3) }) })
       const light = world.spawn(Flat, { local: Transform2D.local({ x: 3 }) })
       world.relate(light, Transform2D.Parent, ship)
-      const arm = world.spawn(Solid, { local: Transform3D.local({ z: 2, rotation: Quat.fromEuler(Vec3.one) }) })
+      const arm = world.spawn(Solid, { local: Transform3D.local({ z: 2, rotation: tilted }) })
       const hand = world.spawn(Solid, { local: Transform3D.local({ x: 4 }) })
       world.relate(hand, Transform3D.Parent, arm)
     }), held => held.view)

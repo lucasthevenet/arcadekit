@@ -75,6 +75,8 @@ Use `Random` of Effect. Every draw is part of the match, so a replay rolls the s
 | `yield* Random.choice(["fox", "hare"])` | One of a list |
 | `yield* Random.shuffle(deck)` | The list in another order |
 
+Each number has nothing to do with the one before. For ground or clouds, where near places are alike, draw one seed with `Random.nextInt` and use [noise](/guides/math/#smooth-random-numbers).
+
 The seed is an option of the match, as in `at: Session.here({ seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
 
 All nodes of a match draw from one row of numbers. One more draw somewhere changes every number after it. Nothing is wrong with that, but a test that expects certain numbers has to be adjusted when you add a draw.
