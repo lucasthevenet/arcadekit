@@ -3,16 +3,17 @@ import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Draw2D, type Renderer } from "arcadekit/browser"
-import { Quat, Vec3 } from "arcadekit/math"
+import { Mat3, Quat, type Vec2, Vec3 } from "arcadekit/math"
 import type { Particles, Particles3D } from "arcadekit/particles"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
+import { UI } from "arcadekit/ui"
 import { inRoom, pressing } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
 interface Spot { readonly x: number; readonly y: number; readonly size: number; readonly alpha: number }
 type Shape = { readonly key: string } & (
-  | { readonly at: Node2D.Pose; readonly inside: readonly Shape[] }
+  | { readonly at: Mat3.Mat3; readonly inside: readonly Shape[] }
   | { readonly quads: Draw2D.Quads }
   | { readonly name: string }
 )
@@ -20,24 +21,26 @@ type Shape = { readonly key: string } & (
 const paper = Layer.succeed(Draw2D.Renderer2D, {
   open: () => Effect.die("no page"),
   draw: {
-    quads: (key: string, quads: Draw2D.Quads): Shape => ({ key, quads }), circle: (key: string): Shape => ({ key, name: "circle" })
+    quads: (key: string, quads: Draw2D.Quads): Shape => ({ key, quads }), circle: (key: string): Shape => ({ key, name: "circle" }),
+    transform: (key: string, at: Mat3.Mat3, inside: readonly Shape[]): Shape => ({ key, at, inside }),
+    clip: (key: string, _: unknown, inside: readonly Shape[]): Shape => ({ key, at: Mat3.identity, inside })
   } as never,
   stage: {
     space: Node2D.space,
-    place: (key: string, at: Node2D.Pose, inside: readonly Shape[]): Shape => ({ key, at, inside }),
+    place: (key: string, { x, y, angle }: Node2D.Pose, inside: readonly Shape[]): Shape => ({ key, at: Mat3.compose({ x, y }, angle), inside }),
     camera: (_: string, __: unknown, ___: unknown, nodes: readonly Shape[]) => nodes,
-    layer: (key: string, inside: readonly Shape[]): Shape => ({ key: `over ${key}`, at: Node2D.space.identity, inside })
+    layer: (key: string, inside: readonly Shape[]): Shape => ({ key: `over ${key}`, at: Mat3.identity, inside })
   } as Renderer.Stage<any, Node2D.Pose>
 })
-const flat = (nodes: readonly Shape[], above: Node2D.Pose = Node2D.space.identity): readonly (readonly [string, readonly Spot[]])[] =>
+const flat = (nodes: readonly Shape[], above: Mat3.Mat3 = Mat3.identity): readonly (readonly [string, readonly Spot[]])[] =>
   nodes.flatMap(node => {
-    if ("inside" in node) return flat(node.inside, Node2D.compose(above, node.at))
+    if ("inside" in node) return flat(node.inside, Mat3.multiply(above, node.at))
     if (!("quads" in node)) return [[node.name, []] as const]
     const { count, write } = node.quads
     return [["particles", Array.from({ length: count }, (_, i) => {
       const row = {} as Particles.Quad
       write(row, i)
-      return { ...Node2D.compose(above, { x: row.x + row.width / 2, y: row.y + row.height / 2 }), size: row.width, alpha: row.alpha }
+      return { ...Mat3.transformPoint(above, { x: row.x + row.width / 2, y: row.y + row.height / 2 }), size: row.width, alpha: row.alpha }
     })] as const]
   })
 const size = [100, 100] as const
@@ -113,6 +116,38 @@ describe("particles of a node", () => {
       expect(seen(0)).toEqual(near([30, 0], [30, 3]))
       expect(seen()).toEqual(near([30, 4], [26, 3]))
     }))
+  })
+
+  it("leave a scaled node the way that it is drawn, and keep their size and speed", async () => {
+    const flown = async (scale: Vec2.Vec2, direction: number, angle = 0) => {
+      class Hero extends Node.Service<Hero>()("Hero", {
+        make: Effect.fnUntraced(function*() {
+          yield* Node2D.place({ x: 100, y: 100 })
+          yield* Draw2D.item({ scale })
+          const look = { ...still, speed: [30, 30], spread: 0, direction } as const, first = Effect.map(Node.tick, tick => tick === 1 ? 1 : 0)
+          const sparks = yield* Draw2D.Particles.add("Sparks", look)
+          yield* sparks.burst(1, { x: 10, y: 0, angle })
+          yield* Draw2D.Particles.add("Flow", { ...look, rate: first })
+        })
+      }) {}
+      let found: readonly Spot[] = []
+      await inPage(Hero, (story, seen) => Effect.gen(function*() {
+        yield* story.tick(3)
+        found = seen()
+      }))
+      return found.map(({ x, y, size }) => [x, y, size].map(Math.round))
+    }
+    const up = -Math.PI / 2, right = 0
+    expect(await flown({ x: 1, y: 1 }, up)).toEqual([[110, 40, 2], [100, 40, 2]])
+    // What goes up still does when left and right change places.
+    expect(await flown({ x: -2, y: 1 }, up)).toEqual([[80, 40, 2], [100, 40, 2]])
+    expect(await flown({ x: -2, y: 1 }, right)).toEqual([[20, 100, 2], [40, 100, 2]])
+    expect(await flown({ x: 1, y: -1 }, up)).toEqual([[110, 160, 2], [100, 160, 2]])
+    // The turn of a burst comes before the mirror.
+    expect(await flown({ x: -1, y: 1 }, up, Math.PI / 2)).toEqual([[30, 100, 2], [100, 40, 2]])
+    // One whose way has no length any more goes on as it would without the scale.
+    expect(await flown({ x: 0, y: 0 }, right)).toEqual([[160, 100, 2], [160, 100, 2]])
+    expect(await flown({ x: 1, y: 0 }, up)).toEqual([[110, 40, 2], [100, 40, 2]])
   })
 
   it("flow at a rate that is asked for on each tick, and can be hidden while they go on", () => {
@@ -213,6 +248,33 @@ describe("particles of a node", () => {
       // Seen from the torch, which is at 30 now.
       expect(flat(story.paint(Part as never) as never)[0]![1]).toEqual(near([-20, 0], [-10, 0], [0, 0]))
     }))
+  })
+
+  it("know their place on a surface that shows a part of what is scaled", async () => {
+    const wide = Draw2D.item({ scale: { x: 2, y: 1 } }), high = Draw2D.item({ scale: { x: 1, y: 2 } })
+    const smoke = Draw2D.Particles.add("Smoke", { ...still, rate: 1 })
+    for (const [around, own, inside, x, before] of [
+      [Effect.void, high, smoke, 45, -5], [wide, Effect.void, smoke, 50, 0], [wide, high, smoke, 50, 0],
+      [wide, high, UI.Scroll.add("List", { label: "List" }, smoke), 50, 0]
+    ] as const) {
+      class Torch extends Node.Service<Torch>()("Torch", {
+        make: () => Effect.all([Node2D.place({ x: 5, y: 0 }), own, inside], { discard: true })
+      }) {}
+      class Hand extends Node.Service<Hand>()("Hand", {
+        make: Effect.fnUntraced(function*() {
+          const place = yield* Node2D.place({ x: 20, y: 7 })
+          yield* Node.process(place.update(at => ({ ...at, x: at.x + 10 })))
+          yield* Effect.andThen(around, Torch.add("Torch"))
+        })
+      }) {}
+      const Part = Browser.surface(Torch, { size })
+      await inPage(Hand, (story, seen) => Effect.gen(function*() {
+        yield* story.tick(2)
+        expect(seen()).toEqual(near([x - 10, 7], [x, 7]))
+        // The one from before is ten away on the page, which is half as many units of a torch that is drawn twice as wide.
+        expect(flat(story.paint(Part as never) as never).flatMap(([, spots]) => spots)).toEqual(near([before, 0], [5, 0]))
+      }))
+    }
   })
 
   it("keep their node until the last of them is gone, when it drains them at its end", () => {

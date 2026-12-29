@@ -39,9 +39,12 @@
  * ```
  */
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import { type Look2D, optics2D } from "../internal/page/camera2d.js"
-import { viewports } from "../internal/page/scene.js"
+import { scales, viewports } from "../internal/page/scene.js"
+import type { Mat3 } from "../math/Mat3.js"
+import type { Vec2 } from "../math/Vec2.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
@@ -78,6 +81,11 @@ export interface Vocabulary<in out N> {
   readonly quads: (key: string, props: Quads) => N
   /** Show only what lies in the box. One in another shows what lies in both. */
   readonly clip: (key: string, box: Box, shapes: readonly N[]) => N
+  /**
+   * Draw shapes through a matrix, which can make them wider than high, lean them over or mirror them. It can always be
+   * turned around, because what has no size is left out. A text and a round corner stay sharp, however large they get.
+   */
+  readonly transform: (key: string, matrix: Mat3, shapes: readonly N[]) => N
   /** A shape that lets through what is behind it. One in another lets through more. */
   readonly fade: (key: string, opacity: number, shape: N) => N
   /**
@@ -103,6 +111,16 @@ export interface Seen {
   readonly visible?: boolean
   /** From 0, which is not there, to 1. */
   readonly opacity?: number
+}
+/** How a node is drawn, with everything below it. */
+export interface Item extends Seen {
+  /**
+   * How many times as large it is, or that for each of its own axes. Below 0 it is mirrored, so `{ x: -1, y: 1 }` looks the
+   * other way, and at 0 nothing is seen of it.
+   */
+  readonly scale?: number | Vec2
+  /** The point that stays where it is when it is scaled, such as its feet. It is seen from the node, whose origin it is by default. */
+  readonly pivot?: Vec2
 }
 /** A shape with a picture that may still be loading, and is not drawn before it is there. */
 type Pictured<P extends { readonly image: unknown }> = Omit<P, "image"> & { readonly image: P["image"] | undefined }
@@ -333,10 +351,17 @@ export const layer = nodes.layer
 export const viewport = viewports(Renderer2D)
 
 /**
- * Hide this node with everything below it, or let what is behind them through. What `opacity` says multiplies with that of
- * what is around the node. Each shape is faded by itself, so two of them that lie over each other show both.
+ * Say how this node is drawn, with everything below it: whether it is seen, how much of it, and how large it is. What
+ * `opacity` and `scale` say multiplies with that of what is around the node. Each shape is faded by itself, so two of them
+ * that lie over each other show both.
  *
- * It is about what is drawn. A hidden node goes on, and a camera below it still looks. A world in space is not changed.
+ * It is about what is drawn and nothing else. A hidden node goes on, and a camera below it still looks. A body keeps its
+ * shape however large it is drawn, and a control keeps its room. A world in space is not changed.
+ *
+ * What is below a scaled node is where it is drawn, and `Node2D.pose` says so on a page. Its angle is the way in which its
+ * x axis points, so what a mirrored fighter throws flies the other way. A camera below it goes there too. It keeps its
+ * `zoom`, and is not turned over. Particles are born there and keep their own size. Give the scale to a `Node.box` around
+ * the picture alone when the rest should stay as it is.
  *
  * @example
  * ```ts
@@ -353,10 +378,31 @@ export const viewport = viewports(Renderer2D)
  *     yield* Draw2D.Text.add("Text", { x: 8, y: 16, value: "Jump with Space", font: "12px sans-serif", fill: "white" })
  *   })
  * }) {}
+ *
+ * class Hero extends Node.Service<Hero>()("Hero", {
+ *   make: Effect.gen(function*() {
+ *     const squash = yield* Node.state(0.4)
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => squash.update(n => n * 0.001 ** dt)))
+ *     return { squash: squash.get }
+ *   })
+ * }) {}
+ *
+ * export class HeroView extends Node.Service<HeroView>()("HeroView", {
+ *   make: Effect.fn(function*(hero: Node.Observed<typeof Hero>) {
+ *     // As much wider as it is lower, and its feet stay on the ground.
+ *     const scale = Effect.map(Node.between(hero.squash), n => ({ x: 1 + n, y: 1 / (1 + n) }))
+ *     yield* Node.box("Picture", Draw2D.item({ scale, pivot: { x: 0, y: 16 } }),
+ *       Draw2D.Rect.add("Body", { x: -8, y: -16, width: 16, height: 32, fill: "tomato" }))
+ *   })
+ * }) {}
  * ```
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
  */
-export const item = nodes.item<Seen>(opacityOf, ({ draw }) => draw.fade)
-
+export const item = ({ scale, pivot, ...seen }: Props<Item>): Effect.Effect<void, never, Node.Making | Node.OnPage | Renderer2D> => {
+  const own = Object.keys(seen).length > 0 ? faded(seen) : Effect.void
+  // Whether it has a scale never changes, so a renderer keeps its objects while the scale comes and goes.
+  return scale === undefined ? own : Effect.andThen(own, scaled({ scale, ...pivot !== undefined && { pivot } }))
+}
+const faded = nodes.item<Seen>(opacityOf, ({ draw }) => draw.fade), scaled = scales(Renderer2D)

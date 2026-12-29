@@ -4,7 +4,7 @@ import type * as Scope from "effect/Scope"
 import * as V from "vgpu"
 import { Renderer } from "arcadekit/browser"
 import type { Settings } from "./Vgpu.js"
-import { type FrameContext, type Node, origin, type Placed } from "./nodes.js"
+import { type FrameContext, type Node, origin, type Placed, within } from "./nodes.js"
 import { type Clip, type Leaf, quads } from "./quads.js"
 import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
@@ -38,19 +38,12 @@ function flatten(nodes: readonly Node[], at: Placed = origin, path = "", into: L
     if (keys.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
     keys.add(node.key)
     if (node._tag === "Group") {
-      const inner = compose(at, node.at)
+      const inner = within(at, node)
       flatten(node.children, inner, `${path}${node.key}\0`, into, opacity * (node.opacity ?? 1),
         node.clip ? { box: node.clip, at: inner, outer: clip } : clip)
     } else into.push({ node, at, path, opacity, clip })
   }
   return into
-}
-function compose(outer: Placed, { x, y, angle, scale }: Placed): Placed {
-  const c = Math.cos(outer.angle) * outer.scale, s = Math.sin(outer.angle) * outer.scale
-  return {
-    x: outer.x + c * x - s * y, y: outer.y + s * x + c * y,
-    angle: outer.angle + angle, scale: outer.scale * scale
-  }
 }
 const keyOf = ({ path, node }: Leaf) => path + node.key
 

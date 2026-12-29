@@ -180,7 +180,7 @@ export const RunGame = Node.simulation(Run, {
 | End this node, with all below it | `Node.free` |
 | Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Do not keep what `spawn` returned in a handler: reading it fails once the member is gone. A `make` may keep what it spawned itself. |
 | Every node of a class | `Node.all(Enemy)` |
-| A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
+| A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game, and `Node2D.toLocal(point)` is where a point is from there. |
 | Something for each player | `yield* Player.each("Cars", Car)`, then `all`, `of(id)` and `renew(id)`. `props` and `wire` go in its third argument. A node in there finds its player in `yield* Player.Me`. |
 | Held controls | `yield* Input.read(Group)` in the branch of a player, `Player.of(id).read(Group)` for one you name, `Player.anyone.read(Group)` for all |
 | A press | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by }`. Both bring `ago`, the seconds from the press to the end of this tick, for a game that judges when it was. |

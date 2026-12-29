@@ -171,6 +171,7 @@ export function configure(options: Renderer.Resolution = {}) {
         open,
         draw: {
           ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node),
+          transform: (key, transform, shapes) => draw.group(key, { transform }, ...shapes as readonly Node[]),
           clip: (key, clip, shapes) => draw.group(key, { clip }, ...shapes as readonly Node[]),
           quads: (key, props) => draw.paint(key, ctx => quads(ctx, props)),
           ...drawsElements() && { element: (key: string, props: ElementShape): Node => ({ ...props, key, _tag: "Element" }) }
@@ -218,7 +219,7 @@ function rounded(ctx: CanvasRenderingContext2D, { x, y, width, height, radius = 
     left + inset, top + inset, Math.abs(width) - 2 * inset, Math.abs(height) - 2 * inset, Math.max(0, round - inset)
   )
   // The fill goes on for half a pixel under the line, so that nothing shines through between them.
-  const { a, b } = ctx.getTransform(), under = Math.min(line, 0.5 / Math.hypot(a, b))
+  const { a, b, c, d } = ctx.getTransform(), under = Math.min(line, 0.5 / Math.min(Math.hypot(a, b), Math.hypot(c, d)))
   ctx.beginPath()
   trace(line - under)
   ctx.fill()

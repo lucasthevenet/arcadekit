@@ -6,6 +6,7 @@ import { HTMLSource } from "pixi.js/html-source"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
+import type { Mat3 } from "arcadekit/math"
 import type { Particles } from "arcadekit/particles"
 
 export interface Settings extends WebGL.Options {
@@ -63,6 +64,8 @@ type Write = (particle: P.Particle, index: number) => void
 export type Node = { readonly key: string } & (
   | {
     readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[]
+    /** Where it is, when a turn and a scale cannot say it. */
+    readonly matrix?: Mat3.Mat3
     /** Only what lies in it is shown. */
     readonly clip?: Box
   }
@@ -274,6 +277,10 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
       let mask: P.Graphics | undefined
       object = group
       update = (next, previous) => {
+        if (next._tag === "Container" && next.matrix) {
+          const [a, b, , c, d, , x, y] = next.matrix
+          group.setFromMatrix(new P.Matrix(a, b, c, d, x, y))
+        }
         const clip = next._tag === "Container" ? next.clip : undefined, before = previous?._tag === "Container" ? previous.clip : undefined
         if (!clip) {
           group.mask = null
@@ -463,6 +470,7 @@ const plane: Draw2D.Vocabulary<Node> = {
     }, { blendMode: blend })
   },
   clip: (key, box, children) => ({ _tag: "Container", key, props: {}, clip: upright(box), children }),
+  transform: (key, matrix, children) => ({ _tag: "Container", key, props: {}, matrix, children }),
   // The object of a shape stays the same when it begins to fade.
   fade: (_, opacity, shape) => ({ ...shape, props: { ...shape.props, alpha: opacity * (shape.props.alpha ?? 1) } }) as Node,
   ...drawsElements && { element: (key: string, { element, ...box }: Draw2D.ElementShape): Node => ({ _tag: "Element", key, element, props: box }) }

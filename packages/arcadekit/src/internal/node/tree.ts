@@ -25,6 +25,7 @@ import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
+import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
 import type { Hands } from "../page/hands.js"
@@ -211,6 +212,18 @@ interface Place {
   readonly cell: number | undefined
   /** A body moves by itself, so what carries its node does not carry it. */
   readonly free: boolean
+  /** Whether `own` is being asked. Its node is without a place then, and without the scale that comes after that. */
+  asking?: boolean
+}
+/** Ask what can depend on where its node is. While that is being asked, the node is where it would be `without` it. */
+export function answering<A>(asked: { asking?: boolean }, ask: () => A, without: A): A {
+  if (asked.asking) return without
+  asked.asking = true
+  try {
+    return ask()
+  } finally {
+    asked.asking = false
+  }
 }
 
 /** Something with a size, which a layout puts somewhere before a page is drawn. */
@@ -316,7 +329,7 @@ export class Live {
   }
 }
 
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, how large they are, or what is around them. */
 export type Drawing = { readonly by: By } & (
   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
@@ -333,6 +346,11 @@ export type Drawing = { readonly by: By } & (
   | { readonly _tag: "Layer"; readonly box: Run<Box>; readonly clip: Clip }
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
+  /**
+   * For the node and all below it, after its place. `own` gives its matrix, and nothing while it is being asked.
+   * `put` draws shapes through a matrix.
+   */
+  | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
 )
 /** Show only what lies in the box. */
 export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown

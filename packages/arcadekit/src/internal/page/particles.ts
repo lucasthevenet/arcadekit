@@ -9,7 +9,7 @@ import type { OnPage, Reading } from "../../Node.js"
 import { type Live, Making, pageOf, type Run, type Seen, touch } from "../node/tree.js"
 import { timeIn } from "../node/time.js"
 import { type Drawer, drawing, reading } from "./drawing.js"
-import { standing } from "./standing.js"
+import { leaving, spotted } from "./standing.js"
 
 /** What a node that emits particles offers. */
 export interface Emitting<in At> {
@@ -46,6 +46,8 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
     const renderer = yield* service, node: Live = yield* Making, { space } = renderer.stage, time = timeIn(node)
     pageOf(node)
     const emitter = make(props), look = reading<object>(props)
+    // Only the plane has scales, and a direction is an angle there.
+    const { direction } = props as { readonly direction?: unknown }, toward = typeof direction === "number" ? direction : 0
     let bursts: { readonly amount: number; readonly at: At | undefined }[] = []
     /** Who waits until it is empty. Nothing but bursts is emitted while somebody does, or after that. */
     const waiting = new Set<() => void>()
@@ -56,9 +58,10 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
       if (time.pace === 0) return emitter.step(undefined, 0, 0)
       const now = bursts, flows = rate !== 0 && !drained && waiting.size === 0
       bursts = []
-      const at = flows || now.length > 0 ? standing(space, node, 1) as P | undefined : undefined
-      emitter.step(flows ? at : undefined, rate, time.pace)
-      if (at) for (const one of now) emitter.burst(one.at ? space.compose(at, whole(one.at)) : at, one.amount)
+      const spot = flows || now.length > 0 ? spotted<P>(space, node, 1) : undefined
+      const from = spot && ((at = space.identity) => leaving(space, spot, at, toward))
+      emitter.step(flows ? from?.() : undefined, rate, time.pace)
+      if (from) for (const { at, amount } of now) emitter.burst(from(at && whole(at)), amount)
       if (waiting.size > 0 && over()) {
         drained = true
         for (const done of waiting) done()

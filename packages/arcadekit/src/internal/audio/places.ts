@@ -4,7 +4,7 @@ import { type Live, type Making, making, pageOf, type Run, type Space, within } 
 import type { OnPage } from "../../Node.js"
 import * as Node2D from "../../Node2D.js"
 import { cameraIn, partOf, pictureOf } from "../page/cameras.js"
-import { layerOf, standing } from "../page/standing.js"
+import { layerOf, spotted, type Spot as Seen, standing, through } from "../page/standing.js"
 import { type Desk, Mixer } from "./desk.js"
 import type { Look } from "./device.js"
 
@@ -17,13 +17,13 @@ export interface Point {
 }
 type Reached = Pick<Look, "near" | "pan">
 /** Where a node is in its picture, and where that is heard from. */
-export interface Spot { readonly here: unknown; readonly ears: unknown }
+export interface Spot { readonly seen: Seen<unknown>; readonly ears: unknown }
 
 /** How a point that is seen from a node is heard. Closer than `near` its side matters less and less. While the node is nowhere, nothing is. */
 export function reaching({ space, near, far, at }: Point, spot: Spot | undefined): Reached {
   if (!spot) return { near: 0, pan: 0 }
   const { x, y, z = 0 }: { readonly x: number; readonly y: number; readonly z?: number } =
-    space.relative(spot.ears, at ? space.compose(spot.here, at) : spot.here)
+    space.relative(spot.ears, (at ? through(space, spot.seen, at) : spot.seen).here)
   const away = Math.hypot(x, y, z), least = Math.max(away, near)
   const left = far === Infinity ? 1 : Math.min(1, Math.max(0, (far - away) / (far - near)))
   return { near: near / least * left, pan: x / least }
@@ -67,6 +67,6 @@ const earsOf = (desk: Desk, space: Space<any>, picture: Live): Run<any> => Effec
 
 /** Where a node is and who hears it there, or nothing while it is nowhere. */
 export const spotOf = (desk: Desk, node: Live, space: Space<any>): Run<Spot | undefined> => Effect.suspend(() => {
-  const here = standing(space, node, 1)
-  return here === undefined ? Effect.undefined : Effect.map(earsOf(desk, space, pictureOf(space, node)), ears => ({ here, ears }))
+  const seen = spotted(space, node, 1)
+  return seen === undefined ? Effect.undefined : Effect.map(earsOf(desk, space, pictureOf(space, node)), ears => ({ seen, ears }))
 })
