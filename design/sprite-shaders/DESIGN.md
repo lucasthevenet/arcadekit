@@ -216,6 +216,17 @@ Most of what WebGPU adds in software is the copy, which grows with the pixels of
 
 One more copy takes 0.4 to 0.6 ms, so about 3 ms of the first one is waiting for the two devices to meet and not work. The time hardly depends on the size, so the picture seems to stay on the card. This was a page made for the question, with the same steps as the core and a white flash as the shader, and not a whole game. A pixel that came out was compared with the right color for each size.
 
+The finished code was then run on that card too, with 400 sprites of 64 by 64 that all move. This is how long the page is busy with a frame, as a median of 120:
+
+| Flashing | Canvas | Pixi | vgpu | gpu |
+| --- | --- | --- | --- | --- |
+| 0 | 0.9 | 1.1 | 1.0 | 0.8 |
+| 20 | 1.0 | 1.2 | 1.2 | 0.9 |
+| 100 | 1.1 | 1.3 | 1.2 | 1.0 |
+| 400 | 1.3 | 1.5 | 1.4 | 1.2 |
+
+Frames came as often with 400 that flash as with none.
+
 So no renderer runs a shader itself. If a slower card shows that it has to, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer` can learn it behind an optional part of the `Vocabulary`. What a game writes stays, plus a WGSL text or a translator for the two that need WGSL.
 
 ## Limits
@@ -266,4 +277,4 @@ In Chromium with SwiftShader, by tests that stay in the repository:
 - **Mistakes.** All of 7 and 8, a browser without WebGL 2, a picture that is too large and one from another site.
 - **Types.** The code above compiles in strict mode, and the wrong calls do not.
 
-By hand, on a real card: only the copy, as told in [the cost](#what-it-costs). Not checked: Firefox and Safari beyond what the browser jobs of the repository run, a phone, `display-p3`, and how each driver words a shader error.
+By hand, on the real card of [the cost](#what-it-costs) in Chrome: flash, outline, dissolve and `opacity` with `Pixi`, `Vgpu` and `Gpu`. No color is more than 1 of 255 from the canvas. Not checked: a slower card, Firefox and Safari beyond what the browser jobs of the repository run, a phone, `display-p3`, and how each driver words a shader error.
