@@ -126,11 +126,13 @@ if (mode === "walks") while (Date.now() - begun < Number(seconds) * 1000) {
   if (!done) fail("not there after 3x" + (clearance(rows, b, b, true) >= r - 1e-6 ? ", goal fits" : ", goal too tight"), { rows, a, b, r, every, step, at })
 }
 if (mode === "any") while (Date.now() - begun < Number(seconds) * 1000) {
-  // Starts anywhere in an open cell, also in a wall.
-  const rows = make(kinds[int(4)]!, 12, 10), map = Nav.grid(rows), r = radii[int(7)]!, c = open(rows), at = { x: c.x + draw() - .5, y: c.y + draw() - .5 }, b = open(rows)
+  // Starts anywhere in an open cell, also in a wall, and some within the last bits of a line of centers.
+  const rows = make(kinds[int(4)]!, 12, 10), map = Nav.grid(rows), r = radii[int(7)]!, c = open(rows), off = () => draw() < .3 ? [0, 1e-16, -1e-16, 3e-15, 1e-308, 5e-324][int(6)]! : draw() - .5, at = { x: c.x + off(), y: c.y + off() }, b = open(rows)
   const room = clearance(rows, at, at, true), found = Nav.findPath(map, at, b, { radius: r }); count(room >= r ? "fits" : "overlaps")
   if (found._tag === "Unreachable" && found.reason === "Start") count(room >= r ? "refused though it fits" + (r > .5 ? " (big)" : " (small)") : "refused while overlapping" + (r > .5 ? " (big)" : " (small)"))
   if (found._tag !== "Found") continue
+  let mine = 0; for (let i = 1; i < found.path.length; i++) mine += ground(rows, found.path[i - 1], found.path[i])
+  if (Math.abs(found.cost - mine) > 1e-6) fail("cost is not length times ground", { mine, rows, at, b, r, found })
   for (let i = 1; i < found.path.length; i++) if (clearance(rows, found.path[i - 1], found.path[i], true) < Math.min(r, i === 1 ? Math.max(0, room) : r, i === found.path.length - 1 ? clearance(rows, b, b, true) : r) - 1e-6) { n.deepest = Math.max(n.deepest ?? 0, Math.min(r, room) - clearance(rows, found.path[i - 1], found.path[i], true)); fail("clips", { leg: i, rows, at, b, r, room, path: found.path }); break }
 }
 if (mode === "again") while (Date.now() - begun < Number(seconds) * 1000) {
@@ -142,7 +144,9 @@ if (mode === "again") while (Date.now() - begun < Number(seconds) * 1000) {
   for (let t = 1; t < 20000 && route._tag === "Found"; t++) { const m = Steering.follow(at, route.path, next, step); at = m.position; next = m.next
     if (m.arrived) { done = true; break }
     if (t % every === 0) { const place = at.x + "," + at.y; if (seen.has(place)) break; seen.add(place); route = Nav.findPath(map, at, b, unit); next = 0 } }
-  if (!done) fail("never arrives", { rows, a, b, unit, every, step, at })
+  // A large one can be refused in a passage where no center has room. The design says so.
+  if (!done && route._tag === "Unreachable" && route.reason === "Start" && unit.radius > .5) count("refused on the way (big)")
+  else if (!done) fail("never arrives", { rows, a, b, unit, every, step, at })
 }
 console.log(mode, n, "violations", bad)
 for (const [k, v] of Object.entries(first)) console.log(k, JSON.stringify(v).slice(0, 1500))

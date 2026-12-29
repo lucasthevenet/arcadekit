@@ -233,3 +233,175 @@ it("steering slows near a goal and consumes a distance budget across repeated po
   assert.throws(() => Steering.follow(Vec2.zero, [], 1, 1))
   assert.throws(() => Steering.follow(Vec2.zero, [], 0, Infinity))
 })
+
+it("a unit goes in straight lines that its radius can pass, and a point cuts closer", () => {
+  const map = Nav.grid([[1, 1, 1, 1, 1, 1], [1, 0, 1, 1, 1, 1]])
+  const go = (radius: number) => Nav.findPath(map, Vec2.zero, p(5, 1), { radius })
+  // The corner of the wall is 0.196 from the straight line.
+  for (const [radius, ...path] of [
+    [0.19, Vec2.zero, p(5, 1)], [0.2, Vec2.zero, p(1, 0), p(5, 1)], [0.4, Vec2.zero, p(2, 0), p(5, 1)]
+  ] as const) {
+    const found = go(radius)
+    assert.equal(found._tag, "Found")
+    assert.deepEqual(found.path, path)
+    const length = path.slice(1).reduce((sum, b, i) => sum + Vec2.distance(path[i]!, b), 0)
+    assert.ok(Math.abs(found.cost - length) < 1e-9)
+  }
+  // Wider than a cell: no room beside a wall or the edge of the map.
+  assert.deepEqual(go(0.6), { _tag: "Unreachable", reason: "Start", expanded: 0 })
+  assert.equal(Nav.walkable(map, p(3, 0)), true)
+  assert.equal(Nav.walkable(map, p(3, 0), { radius: 0.5 }), true)
+  assert.equal(Nav.walkable(map, p(3, 0), { radius: 0.6 }), false)
+})
+
+it("a straight line never costs more than the cells it skips, and cost is length times ground", () => {
+  const field = Nav.grid(["......", ".9999.", ".9999.", "......"].map(row => Array.from(row, c => c === "." ? 1 : 9)))
+  const around = Nav.findPath(field, p(0, 0), p(5, 3), { radius: 0.4 })
+  assert.equal(around._tag, "Found")
+  assert.deepEqual(around.path, [p(0, 0), p(4, 0), p(5, 1), p(5, 3)])
+  assert.ok(Math.abs(around.cost - (6 + Math.SQRT2)) < 1e-9)
+  // Straight on it would be 8.49, half of it over the 9.
+  const corner = Nav.findPath(Nav.grid([[3, 9], [2, 9]]), Vec2.zero, Vec2.one, { radius: 0.4 })
+  assert.equal(corner._tag, "Found")
+  assert.deepEqual(corner.path, [Vec2.zero, p(0, 1), Vec2.one])
+  assert.equal(corner.cost, 8)
+  const even = Nav.findPath(Nav.grid([[7, 7, 7], [7, 7, 7]]), Vec2.zero, p(2, 1), { radius: 0 })
+  assert.equal(even._tag, "Found")
+  assert.ok(Math.abs(even.cost - 7 * Math.sqrt(5)) < 1e-9)
+})
+
+it("a line enters no cell between its ends that is dearer than the cheapest one it replaces", () => {
+  // Straight from (0, 0) to (3, 1) is cheaper than the cells, but it crosses the 2. The step onto the 2 is one of the route.
+  const found = Nav.findPath(Nav.grid([[1, 2, 1, 1, 1], [1, 3, 1, 1, 1], [1, 1, 1, 3, 1]]), Vec2.zero, p(4, 2), { radius: 0.4 })
+  assert.equal(found._tag, "Found")
+  assert.deepEqual(found.path, [Vec2.zero, p(1, 0), p(3, 1), p(4, 2)])
+})
+
+it("a unit slides along a wall, and a large one that was pushed into it can leave", () => {
+  const map = Nav.grid(Array.from({ length: 9 }, () => [1, 1, 1, 1, 0]))
+  for (let i = 0; i <= 100; i++) {
+    const at = p(2, 2 + i / 25)
+    const found = Nav.findPath(map, at, p(2, 2), { radius: 1.5 })
+    assert.equal(found._tag, "Found")
+    assert.deepEqual(found.path, i ? [at, p(2, 2)] : [at])
+  }
+  const pushed = Nav.findPath(map, p(2.3, 4), p(2, 2), { radius: 1.5 })
+  assert.equal(pushed._tag, "Found")
+  assert.deepEqual(pushed.path, [p(2.3, 4), p(2, 4), p(2, 2)])
+  // The goal is a cell with room for all of it.
+  assert.deepEqual(Nav.findPath(map, p(2, 4), p(3, 4), { radius: 1.5 }), { _tag: "Unreachable", reason: "Goal", expanded: 0 })
+})
+
+it("a point does not slip through a corner where two walls touch", () => {
+  const found = Nav.findPath(Nav.grid([[1, 0, 1], [1, 1, 1]]), Vec2.zero, p(2, 0), { radius: 0 })
+  assert.equal(found._tag, "Found")
+  assert.deepEqual(found.path, [Vec2.zero, p(0, 1), p(2, 1), p(2, 0)])
+})
+
+it("a large unit goes around a passage that is too narrow for it", () => {
+  const map = Nav.grid(["........", "........", "........", "#.##...#", "........", "........", "........"]
+    .map(row => Array.from(row, c => c === "#" ? 0 : 1)))
+  for (const [radius, ...path] of [
+    [0.5, p(1, 1), p(1, 5)], [1, p(1, 1), p(4, 1), p(5, 3), p(4, 5), p(1, 5)]
+  ] as const) {
+    const found = Nav.findPath(map, p(1, 1), p(1, 5), { radius })
+    assert.equal(found._tag, "Found")
+    assert.deepEqual(found.path, path)
+  }
+})
+
+it("a unit does not clip a wall on the way to its first cell", () => {
+  const start = (row: number[]) => Nav.findPath(Nav.grid([[1, 1, 1], row, [1, 1, 1], [1, 1, 1]]), p(1.7, 2.2), p(1, 2), { radius: 0.7 })
+  assert.equal(start([1, 1, 1])._tag, "Found")
+  // It touches the wall now, and on the way to the only center with room it would cut the corner.
+  assert.deepEqual(start([1, 1, 0]), { _tag: "Unreachable", reason: "Start", expanded: 0 })
+})
+
+it("a line that is almost upright or almost level is priced and tested like one that is", () => {
+  const swamp = Nav.grid([[1, 1, 1], [1, 1, 1], [1, 9, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]])
+  const door = Nav.grid([[1, 0, 1], [1, 1, 1]])
+  for (const off of [0, 1e-16, 5e-324, 1e-308]) {
+    const around = Nav.findPath(swamp, p(1 - off, 0), p(1, 6), { radius: 0.4 })
+    assert.equal(around._tag, "Found")
+    assert.deepEqual(around.path, [p(1 - off, 0), p(0, 2), p(1, 6)])
+    const under = Nav.findPath(door, p(0, off), p(2, 0), { radius: 0.4 })
+    assert.equal(under._tag, "Found")
+    assert.deepEqual(under.path.slice(-3), [p(0, 1), p(2, 1), p(2, 0)])
+  }
+  // Two cells of 9 touch this diagonal only at a corner, so it does not enter them.
+  const past = Nav.findPath(Nav.grid([[1, 9, 1], [1, 1, 1], [1, 1, 1]]), Vec2.zero, p(2, 2), { radius: 0.4 })
+  assert.equal(past._tag, "Found")
+  assert.deepEqual(past.path, [Vec2.zero, p(2, 2)])
+})
+
+it("a large unit against a wall or the edge of the map goes to the nearest cell with room, and a unit in a wall has none", () => {
+  const open = (size: number) => Nav.grid(Array.from({ length: size }, () => Array.from({ length: size }, () => 1)))
+  const far = Nav.findPath(open(9), p(0, 4), p(5, 4), { radius: 2.5 })
+  assert.equal(far._tag, "Found")
+  assert.deepEqual(far.path, [p(0, 4), p(2, 4), p(5, 4)])
+  const edge = Nav.findPath(open(5), p(0.2, 2), p(3, 2), { radius: 1 })
+  assert.equal(edge._tag, "Found")
+  assert.deepEqual(edge.path, [p(0.2, 2), p(1, 2), p(3, 2)])
+  assert.deepEqual(Nav.findPath(Nav.grid([[1, 1, 1], [1, 0, 1], [1, 1, 1]]), Vec2.one, Vec2.zero, { radius: 0.4 }),
+    { _tag: "Unreachable", reason: "Start", expanded: 0 })
+})
+
+it("a unit starts where it stands, and saves its radius with the search", () => {
+  const map = Nav.grid(Array.from({ length: 4 }, () => [1, 1, 1, 1, 1, 1]))
+  const at = p(1.4, 1.2), unit = { radius: 0.4 }
+  const job = Nav.advance(Nav.start(map, at, p(5, 3), unit), 1)
+  assert.equal(job._tag, "Searching")
+  unit.radius = 9
+  assert.deepEqual(job.unit, { radius: 0.4 })
+  const found = Nav.advance(job, 24)
+  assert.equal(found._tag, "Found")
+  assert.deepEqual(found.path, [at, p(5, 3)])
+  assert.deepEqual(Nav.advance(roundTrip(job), 24), found)
+  assert.deepEqual(Nav.start(map, at, p(5, 3)), { _tag: "Unreachable", reason: "Start", expanded: 0 })
+  // A wall went up beside it. It backs off to the center of its cell first.
+  const tight = Nav.findPath(Nav.update(map, [{ x: 2, y: 1, cost: 0 }]), at, p(5, 3), { radius: 0.4 })
+  assert.equal(tight._tag, "Found")
+  assert.deepEqual(tight.path[1], p(1, 1))
+  for (const radius of [-1, NaN, Infinity]) assert.throws(() => Nav.start(map, at, at, { radius }), RangeError)
+  const mesh = Nav.mesh([box(0, 0), box(1, 0)])
+  // @ts-expect-error a mesh leaves room for the radius itself
+  assert.throws(() => Nav.start(mesh, p(0.5, 0.5), p(1.5, 0.5), { radius: 0.4 }), RangeError)
+  assert.throws(() => decode({ ...encode(Nav.start(mesh, p(0.5, 0.5), p(1.5, 0.5))), unit: { radius: 0.4 } }))
+})
+
+it.effect("a guard asks again from between two cells, and a replay walks the same way", () => Effect.gen(function*() {
+  const map = Nav.grid(["........", "..##....", "..##.##.", "........"].map(row => Array.from(row, c => c === "#" ? 0 : 1)))
+  const body = { radius: 0.4 }
+  class Guard extends Node.Service<Guard>()("Guard", {
+    make: Effect.fnUntraced(function*() {
+      const position = yield* Node.state(Vec2.zero)
+      const next = yield* Node.state(0)
+      const route = yield* Node.state<Nav.Search>(Nav.start(map, Vec2.zero, p(7, 3), body), { schema: Nav.searchSchema })
+      yield* Node.process(Effect.gen(function*() {
+        if ((yield* Node.tick) === 40) {
+          yield* route.set(Nav.start(map, yield* position.get, p(7, 0), body))
+          yield* next.set(0)
+        }
+        yield* route.update(search => Nav.advance(search, 8))
+        const found = yield* route.get
+        if (found._tag !== "Found") return
+        const step = Steering.follow(yield* position.get, found.path, yield* next.get, 3 * (yield* Node.delta))
+        yield* position.set(step.position)
+        yield* next.set(step.next)
+      }))
+      return { position: position.get }
+    })
+  }) {}
+  const Game = Node.simulation(Guard)
+  const live = yield* Story.simulate(Game), replay = yield* Story.simulate(Game)
+  for (let i = 0; i < 41; i++) live.tick()
+  const at = live.read(guard => guard.position)
+  assert.ok(!Number.isInteger(at.x) || !Number.isInteger(at.y))
+  replay.restore(live.checkpoint())
+  for (let i = 0; i < 300; i++) {
+    live.tick()
+    replay.tick()
+    assert.equal(live.checkpoint(), replay.checkpoint())
+  }
+  assert.deepEqual(live.read(guard => guard.position), p(7, 0))
+}))

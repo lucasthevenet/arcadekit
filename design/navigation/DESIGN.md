@@ -1,6 +1,6 @@
 # Grid paths for a unit: say its radius, and get straight lines
 
-Status: **proposed**, with a prototype that runs. This is the core part of I7 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b. The prototype is [`prototype.patch`](prototype.patch), and [`check.ts`](check.ts) tries to break it.
+Status: **built.** This is the core part of I7 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/navigation.mdx) teaches it. "Today" below is 821b08b. [`check.ts`](check.ts) tries to break it.
 
 ## In short
 
@@ -102,7 +102,7 @@ The cells of a grid come from the level, and nobody can shrink them by 0.4. The 
 
 ## How it works
 
-`body.ts` is new, with 152 lines. `search.ts` and `mesh.ts` do not change, and the module grows from 555 to 747 lines.
+`body.ts` is new, with 154 lines. `search.ts` and `mesh.ts` did not change, and the module grew from 555 to 749 lines.
 
 - `fits` says if a disc has room on a line. It reads only the cells near the line.
 - `ground` is the price of a line.
@@ -113,7 +113,7 @@ All of it uses `+ - * /`, `Math.sqrt` and functions that only pick or round. Com
 
 ## One fix comes first
 
-The new field hides `boat.route` from the page of the harbor game in `test/fixtures/navigation`, and the game stops compiling. The fault is older. `HasNodes` in `Node.ts` hides the answer of every offered Effect whose type has an optional key. The prototype fixes that line and has a type test for it. This is a commit of its own, before the rest.
+The new field hides `boat.route` from the page of the harbor game in `test/fixtures/navigation`, and the game stops compiling. The fault is older. `HasNodes` in `Node.ts` hid the answer of every offered Effect whose type has an optional key. That line is fixed, with a type test, in a commit of its own before the rest.
 
 ## What breaks
 
@@ -122,16 +122,14 @@ Nothing for a game that passes no unit. The changeset is a minor. A game that st
 - The path has no point for each cell. To count steps or paint tiles, leave the unit out.
 - Read the ground under the unit for its speed, and not under `path[next]`, which may now be far away. The harbor game does the latter.
 
-The guide needs a section on units, and changes to the bullet of `Nav.grid`, the meaning of `cost` and "from the agent's current cell".
-
 ## Limits
 
 - **Large units need odd passages.** A unit goes through the centers of cells. A radius of 1 needs a passage of three cells, although two would do. Use smaller cells.
 - **No path of cells for a large unit.** One that moves tile by tile and covers four of them cannot ask for its steps. It could be a second option later.
 - **Not always the shortest.** The search picks the route by steps, and the lines only improve that route. The table below has the numbers.
 - **Ground that changes from cell to cell stays stepped**, because of the last rule for lines.
-- **A large unit costs more to search**, 1.5 to 2 times as much per search above a radius of 0.5.
-- **A large unit may be refused where it stands.** It gets `Start` if no center near it has room, or `Disconnected` if the nearest one is on the wrong side of a wall.
+- **A large unit costs more to search**, about 2 times as much at a radius of 1 and 4 times at 5.
+- **A large unit may be refused where it stands**, also on a path that it was just given. It gets `Start` if no center near it has room, or `Disconnected` if the nearest one is on the wrong side of a wall.
 - **An edit does not touch a path that was found.** That is [#1014](https://github.com/lucasthevenet/arcadekit/issues/1014).
 
 ## Not taken
@@ -164,13 +162,15 @@ The judge and the designs are all models of one vendor, so they may share blind 
 
 ## What was checked
 
-All of this ran on the prototype in the patch. `check.ts` has its own geometry and uses only the public API.
+`check.ts` has its own geometry and uses only the public API. These runs are of the code that was built.
 
-- 16,149 requests on random maps with radii from 0 to 1.5. No line clips a wall or costs more than the cells. `Unreachable` agrees with a flood fill. Random budgets and restores give the same path.
-- 1921 walks with 41,266 new searches on the way. All arrived.
-- 99,124 starts at any point of an open cell, 41,894 of them too near a wall. No path came nearer to a wall than the radius, or than the unit already was.
-- Eight faults put in on purpose are each caught, seven by `check.ts` and one by a unit test.
-- In a clean checkout with the patch, 1518 unit tests, the types and the replay of the harbor game in Chromium pass. The example above compiles.
+- 12,187 requests on random maps with radii from 0 to 1.5. No line clips a wall or costs more than the cells. `Unreachable` agrees with a flood fill. Random budgets and restores give the same path.
+- 2442 walks with 53,076 new searches on the way. All arrived.
+- 132,556 starts at any point of an open cell, 51,722 of them too near a wall. No path came nearer to a wall than the radius, or than the unit already was, and each `cost` was right.
+- 111,146 walks that ask again until they arrive. Two units with a radius of 0.7 were refused in a passage two cells wide, as the limits say. None went back and forth.
+- `pnpm run sabotage:kernel` breaks 14 rules of this module, one at a time. A unit test catches each.
+
+A review of the finished code found two faults that `check.ts` had missed. A line one bit off a column had no price for a swamp on its way, and a line that was almost level saw no wall. Both are fixed, and `check.ts` now also starts within the last bits of a line of centers.
 
 Length times ground against the best lines on the whole map, 24 x 24 cells. 1 is perfect.
 
@@ -187,17 +187,16 @@ Milliseconds for the whole search, and for its last tick alone. Each is the medi
 
 | Map | No unit | Radius 0.4 | Radius 1 |
 | --- | --- | --- | --- |
-| `bench/navigation.ts`, 96 x 64 | 13.5 / 0.3 | 14.0 / 0.9 | No route |
-| Open, 512 x 512 | 1.4 / 0.2 | 1.6 / 0.4 | 2.8 / 0.5 |
-| Road in grass, 256 x 256 | 131.8 / 0.2 | 128.3 / 0.6 | 227.9 / 0.7 |
-| Cost 1 to 3 at random, 256 x 256 | 127.0 / 0.2 | 123.9 / 0.6 | 197.9 / 0.7 |
+| `bench/navigation.ts`, 96 x 64 | 14.7 / 0.3 | 15.8 / 0.9 | No route |
+| Open, 512 x 512 | 1.4 / 0.2 | 3.0 / 0.5 | 3.2 / 0.5 |
+| Road in grass, 256 x 256 | 147.4 / 0.2 | 143.9 / 0.6 | 259.2 / 0.7 |
+| Cost 1 to 3 at random, 256 x 256 | 143.1 / 0.2 | 136.0 / 0.6 | 223.9 / 0.8 |
 
-Not checked: browsers other than Chromium, a proof that a unit that asks again always arrives, and the pages of the guide.
+Not checked: a proof that a unit that asks again always arrives.
 
 To run it again:
 
 ```bash
-git apply design/navigation/prototype.patch
 pnpm run build:core
 node --experimental-strip-types design/navigation/check.ts paths   # or walks, any, again
 ```
