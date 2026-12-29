@@ -53,7 +53,7 @@ class MillView extends Node.Service<MillView>()("MillView", {
   make: Effect.fn(function*(mill: Node.Observed<typeof Mill>) {
     const angle = Node.between(mill.angle)
     yield* Eye.add("Eye")
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [0, 0, 1], intensity: 3 })
     yield* Draw3D.Plane.add("Back", { scale: 4, color: 0x51dfcc, lit: true })
     yield* Draw3D.Box.add("Sail", {
       position: [0, 0, 1], rotation: Effect.map(angle, angle => [0, 0, angle]), color: 0x51dfcc, lit: true
@@ -139,7 +139,7 @@ const graph = RenderGraph.shader({
   uniforms: { picture: RenderGraph.surface(), tint: [1, 0.9, 0.8] },
   fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
 })
-const renderer = Three.configure({ graph, shadows: true })
+const renderer = Three.configure({ graph })
 ```
 
 ## Migrate existing graphs
@@ -150,6 +150,27 @@ The host scopes targets, textures and materials to the mounted renderer. Every s
 
 ## Lights and shadows
 
-Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
+Give a light a `shadow`. Set `castShadow` on what stands in its way, and `receiveShadow` and `lit: true` on what the shadow falls on. This is a sun over a world that is larger than its shadows, and a torch in the hand of the player:
+
+```ts
+class HeroView extends Node.Service<HeroView>()("HeroView", {
+  make: Effect.fn(function*(hero: Node.Observed<typeof Hero>) {
+    yield* Draw3D.Box.add("Body", { scale: [0.6, 1.8, 0.4], lit: true, castShadow: true })
+    yield* Draw3D.SpotLight.add("Torch", {
+      position: [0.3, 0.4, -0.3], reach: 25, angle: 0.4, intensity: Effect.map(hero.torch, on => on ? 200 : 0), shadow: {}
+    })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 40, mapSize: 2048 } })
+  })
+}) {}
+```
+
+- **A sun** comes `from` a direction, which is the same everywhere. Its shadows are around its node, at least as far as `reach`. They follow the node in whole pixels of the map, so they do not crawl. When several players have a view, put the sun in a node of its own instead, and let that follow the one who watches with `Node3D.bind`. Two suns are twice as bright.
+- **A lamp** stands at a place and shines as far as `reach`. `SpotLight` shines along -z of its node, or to a point with `lookAt`. It draws one map, and a `PointLight` draws six. A lamp without a `shadow` needs no `reach`.
+- **Fine or soft.** A small `reach` and a large `mapSize` show fine things. `softness` is the width of the edge in units of the world. What is lower than that may throw no shadow.
+- **Off and on.** Set `intensity` to 0. Then the map is not drawn again, and nothing has to be compiled when the light comes back.
+- **Slow cards.** `Three.configure({ shadows: false })` leaves out all shadows.
+- **Lights of your own** that `beforeRender` adds, and those in a glTF model, keep the settings of three.js.
+
+`Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
 
 Run `pnpm run test:lighting` to check the WebGL output, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.

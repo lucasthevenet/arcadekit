@@ -30,7 +30,7 @@
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Node.simulation(Buoy))
- *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
+ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 2, 3], intensity: 3 })
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *     yield* Eye.add("Eye")
  *   })
@@ -178,17 +178,44 @@ export class Particles extends Node.Service<Particles>()("Particles", {
   )
 }) {}
 
-/** Light from everywhere. */
+/** Light from everywhere. It throws no shadow. */
 export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.ambientLight(key, props))
+  make: nodes.shape<Three.AmbientLight>(({ draw }, key, props) => draw.ambientLight(key, props))
 }) {}
-/** Light like that of the sun. It shines from its `position` towards the origin of the picture, wherever its node is. */
+/**
+ * Light like that of the sun. It comes `from` the same direction everywhere, so it does not matter for the light where its
+ * node is. Its shadows are around the node, at least as far as the `reach` of its `shadow`. In a world larger than that, add it to a
+ * node that goes where the player looks.
+ *
+ * What throws a shadow has `castShadow`, and what it falls on has `receiveShadow` and is `lit`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * export class Daylight extends Node.Service<Daylight>()("Daylight", {
+ *   make: Effect.fn(function*({ around }: { readonly around: Node.Reading<Node3D.At> }) {
+ *     yield* Node3D.bind(around)
+ *     yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 30 } })
+ *   })
+ * }) {}
+ * ```
+ */
 export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.directionalLight(key, props))
+  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props))
 }) {}
-/** Light from one point into all directions. */
+/** Light from one point into all directions, as far as its `reach`. It needs one to throw a shadow. */
 export class PointLight extends Node.Service<PointLight>()("PointLight", {
-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props))
+  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props))
+}) {}
+/**
+ * Light in a cone, such as that of a torch or of a lamp on a ceiling. It shines along -z of its node, as a camera looks, or
+ * at a point of the world with `lookAt`.
+ */
+export class SpotLight extends Node.Service<SpotLight>()("SpotLight", {
+  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props))
 }) {}
 /**
  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a

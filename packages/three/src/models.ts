@@ -3,6 +3,7 @@ import { clone } from "three/addons/utils/SkeletonUtils.js"
 import type { Clip } from "./clips.js"
 import type { Model } from "./gltf.js"
 import { joints as jointsOf, type Joints, posed, shower } from "./joints.js"
+import { throws } from "./lights.js"
 import type { Transform } from "./Three.js"
 
 export interface ModelProps extends Transform {
@@ -36,7 +37,7 @@ export function modelCopy(model: Model) {
   const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
   copy.traverse(child => {
     if (child instanceof T.Mesh) meshes.push({
-      mesh: child, cast: child.castShadow, receive: child.receiveShadow,
+      mesh: throws(child), cast: child.castShadow, receive: child.receiveShadow,
       weights: child.morphTargetInfluences?.slice() ?? []
     })
   })
