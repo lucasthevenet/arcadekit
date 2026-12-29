@@ -1,15 +1,7 @@
 diff --git a/packages/arcadekit/src/Input.ts b/packages/arcadekit/src/Input.ts
-index da36451b..7a0b93ea 100644
+index da36451b..5ed44016 100644
 --- a/packages/arcadekit/src/Input.ts
 +++ b/packages/arcadekit/src/Input.ts
-@@ -1,6 +1,6 @@
- export {
-   type Action, actions, type Axis, axis, type AxisOptions, type AxisSource, Binding, type Button, button, type ButtonOptions, type Buttons,
--  type ButtonSource, type Control, type Group, type IdsOf, key, keys, type KeySource, pad, padAxis, pointer, type PointerButton, type PointerDevice,
-+  type ButtonSource, type Clickable, type Control, type Group, type IdsOf, key, keys, type KeySource, pad, padAxis, pointer, type PointerButton, type PointerDevice,
-   pointerDown, type PointerDownOptions, type Pressable, type Repeat, repeatDefault, Source, type SourceOf, type StickOptions, type StickSource,
-   type Value, type Values, type Vector, vector, type VectorAction, type VectorOptions, type VectorSource, wheel
- } from "./input/actions.js"
 @@ -10,4 +10,4 @@ export { bind, type Bound, layer, layerSeats, type Sources, type Station } from
  export * from "./input/map.js"
  export { type Bindings, bindings, BindingStore, layerStore, type Slot, sourceLabel } from "./input/rebinding.js"
@@ -116,7 +108,7 @@ index 276f82d8..464ab1d2 100644
    }
  }
 diff --git a/packages/arcadekit/src/browser/Browser.ts b/packages/arcadekit/src/browser/Browser.ts
-index 72562031..1b29e1a1 100644
+index 72562031..8e3958aa 100644
 --- a/packages/arcadekit/src/browser/Browser.ts
 +++ b/packages/arcadekit/src/browser/Browser.ts
 @@ -350,6 +350,11 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
@@ -131,7 +123,13 @@ index 72562031..1b29e1a1 100644
    /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
    readonly tap: (seat: number, source: ButtonSource | StickSource) => void
    /**
-@@ -383,7 +388,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
+@@ -378,12 +383,12 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
+     // Older than the page below, so it closes after every surface on it.
+     const shared = yield* Scope.fork(yield* Effect.scope)
+     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
+-    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
++    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised, win.event?.timeStamp))
+     const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
      if (input.odd) yield* Effect.logWarning(input.odd)
      if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
      const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
@@ -159,6 +157,15 @@ index 72562031..1b29e1a1 100644
      // While a seat waits for a binding it is mute, and the next source it drives becomes the binding.
      const idle = { pointer: () => {}, wheel: () => {}, clear: () => {} }
      stop.push(keys.listen({
+@@ -463,7 +469,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
+           // The game had this click already.
+           if (keys.taken() && seats.pointed().length > 0) return
+           answered = true
+-          page.raise(raised)
++          page.raise(raised, win.event?.timeStamp)
+         }, head: false
+       }
+     ), Painting, surfaces.service)
 @@ -482,14 +488,15 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
        past = at
        root.setProps(shows(latest))
@@ -173,7 +180,7 @@ index 72562031..1b29e1a1 100644
        const started = watchers.size === 0 ? undefined : performance.now()
        keys.settle()
 -      yield* page.beat(seats.frames(devices.gamepads()))
-+      yield* page.beat(seats.frames(devices.gamepads(), ago))
++      yield* page.beat(seats.frames(devices.gamepads(), ago), ago)
        if (started !== undefined) {
          const ms = performance.now() - started
          for (const one of watchers.values()) one.ticked?.(page.tick, ms)
@@ -371,7 +378,7 @@ index 5db8fe3b..2f79f602 100644
    readonly gamepads: () => readonly (GamepadState | null)[]
  }>()("arcadekit/Input/Devices") {}
 diff --git a/packages/arcadekit/src/input/actions.ts b/packages/arcadekit/src/input/actions.ts
-index b8a05ed8..3c5522e8 100644
+index b8a05ed8..d9133640 100644
 --- a/packages/arcadekit/src/input/actions.ts
 +++ b/packages/arcadekit/src/input/actions.ts
 @@ -195,9 +195,11 @@ export interface Axis {
@@ -387,28 +394,25 @@ index b8a05ed8..3c5522e8 100644
    readonly repeat?: Repeat
  }
  
-@@ -212,8 +214,10 @@ export interface Vector {
+@@ -212,7 +214,7 @@ export interface Vector {
  
  export type Control = Axis | Button | Vector
  
 -/** What a view can press: a button as it is declared. */
 +/** A button as it is declared. */
  export type Pressable = Action<string, Button>
-+/** What a click can press. It comes when the finger lifts, so it cannot say when a `timed` button went down. `h.hold` can. */
-+export type Clickable = Action<string, Button<boolean, false>>
  
  export interface AxisOptions {
-   /** Steps between zero and full deflection, so that frames stay small and compare exactly. */
-@@ -232,6 +236,8 @@ export interface ButtonOptions {
+@@ -232,6 +234,8 @@ export interface ButtonOptions {
    /** `true` for `repeatDefault`, or the delay and interval to use instead. */
    readonly repeat?: boolean | { readonly delay?: number; readonly interval?: number }
    readonly global?: boolean
-+  /** Say with each press when it went down: `Input.pressed` then brings `{ ago }`, in seconds before the end of this tick. */
++  /** Say with each press when it was: `Input.pressed` then brings `{ ago }`, in seconds before the end of this tick. */
 +  readonly timed?: boolean
  }
  
  function steps(value: number | undefined) {
-@@ -317,6 +323,9 @@ export function vector(options: VectorOptions = {}): Vector {
+@@ -317,6 +321,9 @@ export function vector(options: VectorOptions = {}): Vector {
  /**
   * Declare a button. `repeat` presses it again while it is held. What drives it is in `Input.bind`.
   *
@@ -418,7 +422,7 @@ index b8a05ed8..3c5522e8 100644
   * @example
   * ```ts
   * import { Input } from "arcadekit"
-@@ -327,14 +336,16 @@ export function vector(options: VectorOptions = {}): Vector {
+@@ -327,14 +334,16 @@ export function vector(options: VectorOptions = {}): Vector {
   * @category Controls
   * @since 1.0.0-alpha.3
   */
@@ -440,7 +444,7 @@ index b8a05ed8..3c5522e8 100644
  
  /** A named control. Its id is the wire, recording and persistence key. */
 diff --git a/packages/arcadekit/src/input/controls.ts b/packages/arcadekit/src/input/controls.ts
-index f7064b27..618dec9c 100644
+index f7064b27..4b229078 100644
 --- a/packages/arcadekit/src/input/controls.ts
 +++ b/packages/arcadekit/src/input/controls.ts
 @@ -1,5 +1,5 @@
@@ -454,7 +458,7 @@ index f7064b27..618dec9c 100644
  /** A handler may choose between several actions, and then it asks for each one. */
  export type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
  
-+/** When a `timed` button went down. */
++/** When a `timed` button was pressed. For a click that is when the finger lifted. */
 +export interface Moment {
 +  /**
 +   * How many seconds before the end of this tick that was, as {@link Node.delta} counts them in the node that hears it. It
@@ -492,7 +496,7 @@ index f7064b27..618dec9c 100644
  /**
   * Hold input of the player or the seat whose branch this node is in back from every node that is neither this one nor below
 diff --git a/packages/arcadekit/src/input/frame.ts b/packages/arcadekit/src/input/frame.ts
-index b12559fd..63239491 100644
+index b12559fd..d1b38ae6 100644
 --- a/packages/arcadekit/src/input/frame.ts
 +++ b/packages/arcadekit/src/input/frame.ts
 @@ -1,6 +1,6 @@
@@ -507,7 +511,7 @@ index b12559fd..63239491 100644
  export interface Press {
    readonly held: boolean
    readonly pressed: boolean
-+  /** A press of a `timed` button: how many ticks before the end of this tick it went down. Below 0 it was after that. */
++  /** A press of a `timed` button: how many ticks before the end of this tick it was. Below 0 it was after that. */
 +  readonly ago?: number
  }
  
@@ -521,7 +525,7 @@ index b12559fd..63239491 100644
  
  /**
   * The wire, recording and checkpoint form of a frame. Axes are quantized when they are sampled, not here.
-@@ -94,7 +96,8 @@ export function raise(frame: Frame, ...input: readonly Act[]): Frame {
+@@ -94,17 +96,27 @@ export function raise(frame: Frame, ...input: readonly Act[]): Frame {
        actions[id] = [...isTold(before) ? before : [], data]
      } else {
        const now = actions[one.id]
@@ -531,7 +535,17 @@ index b12559fd..63239491 100644
      }
    }
    return freeze({ ...frame, actions })
-@@ -104,7 +107,8 @@ export function raise(frame: Frame, ...input: readonly Act[]): Frame {
+ }
++/** The same for one thing that an event of a device did, this many ticks before the end of the tick. The first press counts. */
++export function raiseAt(frame: Frame, act: Act, ago: number): Frame {
++  const one = acting(act)
++  if (said in one || !one.control.timed) return raise(frame, act)
++  const now = frame.actions[one.id], held = isPress(now) && now.held, press = down(one, held, ago)
++  const first = isPress(now) && now.pressed && (now.ago ?? 0) >= press.ago! ? now : press
++  return freeze({ ...frame, actions: { ...frame.actions, [one.id]: first } })
++}
+ 
+ /**
   * Two consecutive samples of one seat as one frame, for a host tick that submits fewer frames than it sampled.
   *
   * The later sample says what is held and where an axis stands, and a press of either sample survives, so a tick a
@@ -541,7 +555,7 @@ index b12559fd..63239491 100644
   *
   * What a wheel turned in both adds up, so it may pass the full step an axis moves in one tick. A session takes one step
   * a tick and carries the rest into the next. An axis that a wheel moved in one sample and something else holds in the
-@@ -122,10 +126,7 @@ export function merge(first: Frame, second: Frame): Frame {
+@@ -122,10 +134,7 @@ export function merge(first: Frame, second: Frame): Frame {
      if (isTold(before) || isTold(after)) {
        actions[action] = [...isTold(before) ? before : [], ...isTold(after) ? after : []]
      } else if (isPress(before) || isPress(after)) {
@@ -920,7 +934,7 @@ index b6fbeb20..8e2212da 100644
  const maxFrame = maxInput + maxInput / 16
  /** What the authority can say in one tick, as JSON. A commit keeps this free, whatever the players of the tick send. */
 diff --git a/packages/arcadekit/src/internal/node/controls.ts b/packages/arcadekit/src/internal/node/controls.ts
-index 50fde0bc..28ab271f 100644
+index 50fde0bc..ea722bde 100644
 --- a/packages/arcadekit/src/internal/node/controls.ts
 +++ b/packages/arcadekit/src/internal/node/controls.ts
 @@ -1,13 +1,14 @@
@@ -944,8 +958,8 @@ index 50fde0bc..28ab271f 100644
  export const didAny = (name: string): Effect.Effect<Heard<Did>> => asking(node => signalOf(node.tree.did(name)))
  
 +/**
-+ * When a timed button went down, in seconds of the node that hears it. A press says nothing of it when no device made it, such
-+ * as a click in a view or a bot, and then it went down at the end of this tick.
++ * When a timed button was pressed, in seconds of the node that hears it. A press says nothing of it when no device made it,
++ * such as that of a bot, and then it was at the end of this tick.
 + */
 +const whenOf = (ticks: unknown, node: Live) => ({ ago: (ticks as number | undefined ?? 0) * deltaOf(node) || 0 })
 +
@@ -961,11 +975,61 @@ index 50fde0bc..28ab271f 100644
  /** What the owner of the branch tells the game. */
  export const ownTold = ({ tag }: FromPlayer): Effect.Effect<Heard<unknown>> => didOf(tag, (node, context) => {
    if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and ${tag} is for a game. A view can call a method of the node`)
+diff --git a/packages/arcadekit/src/internal/page/elements.ts b/packages/arcadekit/src/internal/page/elements.ts
+index f510ace3..9b432fce 100644
+--- a/packages/arcadekit/src/internal/page/elements.ts
++++ b/packages/arcadekit/src/internal/page/elements.ts
+@@ -94,7 +94,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
+ 
+   over.addEventListener("click", event => {
+     const node = nodeAt(event.target)
+-    if (node) hands.use(node)
++    if (node) hands.use(node, event.timeStamp)
+   }, { signal })
+   over.addEventListener("input", event => {
+     const node = nodeAt(event.target)
+@@ -107,7 +107,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
+   over.addEventListener("keydown", event => {
+     // Enter that ends what an input method composes is not meant for the field.
+     if (event.key !== "Enter" || event.isComposing || event.repeat || !isField(elementOf(event.target))) return
+-    hands.press(nodeAt(event.target)!)
++    hands.press(nodeAt(event.target)!, event.timeStamp)
+   }, { signal })
+   over.addEventListener("compositionstart", ({ target }) => { composing = target }, { signal })
+   over.addEventListener("compositionend", () => { composing = null }, { signal })
 diff --git a/packages/arcadekit/src/internal/page/hands.ts b/packages/arcadekit/src/internal/page/hands.ts
-index 846bfe5c..92a20e9e 100644
+index 846bfe5c..8b7f921f 100644
 --- a/packages/arcadekit/src/internal/page/hands.ts
 +++ b/packages/arcadekit/src/internal/page/hands.ts
-@@ -181,8 +181,8 @@ export class Hands {
+@@ -124,12 +124,17 @@ function* scrollers(one: Settled, find: (node: Live) => Settled | undefined): Ge
+   for (let at = one.scroller && find(one.scroller); at; at = at.scroller && find(at.scroller)) yield at
+ }
+ 
++/** When the event of a device was that makes something happen right now. A press that comes of it was at that time. */
++export interface Caused {
++  time: number | undefined
++}
++
+ export class Hands {
+   private readonly pictures = new Map<object, Picture>()
+   private readonly hands = new Map<number, Hand>()
+   /** The control that has the focus, for the root and for each node that holds back `Keys`. */
+   private readonly kept = new Map<Live, Kept>()
+-  private readonly waiting: { readonly node: Live; readonly run: () => Run }[] = []
++  private readonly waiting: { readonly node: Live; readonly run: () => Run; readonly time: number | undefined }[] = []
+   /** Something was given the focus that no layout has seen yet. */
+   private fresh: Live | undefined
+   /** The control that `Keys.Accept` holds. */
+@@ -155,7 +160,7 @@ export class Hands {
+   /** Whether a player did anything here, so that the page may take the focus of the browser. */
+   used = false
+ 
+-  constructor(private readonly tree: () => Tree, private readonly player: string) {}
++  constructor(private readonly tree: () => Tree, private readonly player: string, private readonly caused: Caused) {}
+ 
+   /** The control of a node as it was drawn last. */
+   private record(node: Live): Settled | undefined {
+@@ -181,8 +186,8 @@ export class Hands {
      return holds && this.tree().page!.holding.mark({ source: "", node: node.id }, holds)
    }
    /** Start to hold what a control holds, for a pointer at this place on it or for a key of this player. */
@@ -976,7 +1040,33 @@ index 846bfe5c..92a20e9e 100644
    }
    private drop(id: number) {
      this.hands.get(id)?.holds?.end()
-@@ -347,7 +347,7 @@ export class Hands {
+@@ -317,18 +322,18 @@ export class Hands {
+     this.settle()
+   }
+ 
+-  private later(node: Live, run: () => Run) {
+-    this.waiting.push({ node, run })
++  private later(node: Live, run: () => Run, time?: number) {
++    this.waiting.push({ node, run, time })
+   }
+   /** Use a control, as a click does. */
+-  use(node: Live) {
++  use(node: Live, time?: number) {
+     if (this.record(node)?.acts?.write) this.focus(node)
+-    else this.press(node)
++    else this.press(node, time)
+   }
+   /** The same for a field, where it is done with Enter. */
+-  press(node: Live, player = seatOf(node)?.toString() ?? this.player) {
+-    const acts = this.record(node)?.acts
+-    if (acts) this.later(node, () => acts.press(player))
++  press(node: Live, time?: number) {
++    const acts = this.record(node)?.acts, player = seatOf(node)?.toString() ?? this.player
++    if (acts) this.later(node, () => acts.press(player), time)
+   }
+   /** Give the value of a control that has one. */
+   set(node: Live, value: number) {
+@@ -347,7 +352,7 @@ export class Hands {
    }
  
    /** Say where a pointer is on a surface, in parts of its size. It is true for one that belongs to a control. */
@@ -985,7 +1075,7 @@ index 846bfe5c..92a20e9e 100644
      const was = this.hands.get(id), held = was?.on
      if (type === "cancel") {
        this.drop(id)
-@@ -360,11 +360,11 @@ export class Hands {
+@@ -360,11 +365,11 @@ export class Hands {
        if (type === "up") this.drop(id)
        return held !== undefined && held !== null
      }
@@ -999,7 +1089,7 @@ index 846bfe5c..92a20e9e 100644
      const was = this.hands.get(id), held = was?.on, over = this.at(picture, x, y)
      if (type === "down") {
        this.used = true
-@@ -375,7 +375,7 @@ export class Hands {
+@@ -375,7 +380,7 @@ export class Hands {
        // A finger stops what still moves.
        this.gliding.clear()
        if (!over) return false
@@ -1008,6 +1098,27 @@ index 846bfe5c..92a20e9e 100644
        if (first && this.usable(over)) {
          // A finger can be about to scroll, and the focus on a field opens the keyboard of a phone.
          const waits = device === "touch" && over.acts!.write
+@@ -400,7 +405,7 @@ export class Hands {
+       if (one) was!.holds?.move(placeIn(one.rect, x, y))
+     }
+     if (type === "up") was?.holds?.end()
+-    if (held && type === "up" && was!.first && over?.node === held) this.use(held)
++    if (held && type === "up" && was!.first && over?.node === held) this.use(held, time)
+     if (type === "up" && device === "touch") this.hands.delete(id)
+     // A mouse that is already down when it comes here belongs to where it went down.
+     else this.hands.set(id, {
+@@ -492,7 +497,10 @@ export class Hands {
+       const one = this.record(node)
+       return one && this.usable(one) ? within(node, what) : Effect.void
+     })
+-    const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run), { discard: true })
++    const clicked = Effect.forEach(this.waiting.splice(0), one => Effect.suspend(() => {
++      this.caused.time = one.time
++      return Effect.ensuring(run(one.node, one.run), Effect.sync(() => { this.caused.time = undefined }))
++    }), { discard: true })
+     const { events, players, level } = tree.beat!, { focus } = tree
+     this.glide(tree.dt)
+     if (!players.some(({ id }) => level(id, accept) > 0)) this.release()
 diff --git a/packages/arcadekit/src/internal/page/holding.ts b/packages/arcadekit/src/internal/page/holding.ts
 index 54a60b6d..5b53bdd3 100644
 --- a/packages/arcadekit/src/internal/page/holding.ts
@@ -1043,10 +1154,17 @@ index 54a60b6d..5b53bdd3 100644
        spot, move: at => hold.move(valueOf(holds, at)),
        end: () => {
 diff --git a/packages/arcadekit/src/internal/page/page.ts b/packages/arcadekit/src/internal/page/page.ts
-index 3de8107e..09334e19 100644
+index 3de8107e..da1226b1 100644
 --- a/packages/arcadekit/src/internal/page/page.ts
 +++ b/packages/arcadekit/src/internal/page/page.ts
-@@ -19,7 +19,7 @@ import type { Hold } from "../../input/sampler.js"
+@@ -13,13 +13,13 @@ import * as Fiber from "effect/Fiber"
+ import * as Scheduler from "effect/Scheduler"
+ import type * as Scope from "effect/Scope"
+ import type { Action, LevelOf } from "../../input/actions.js"
+-import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
++import { type Act, type Frame, neutral, raise, raiseAt } from "../../input/frame.js"
+ import type { Every } from "../../input/rebinding.js"
+ import type { Hold } from "../../input/sampler.js"
  import { Id as PlayerId } from "../../Player.js"
  import type * as Policy from "../../Policy.js"
  import { TickFailed } from "../errors.js"
@@ -1055,6 +1173,15 @@ index 3de8107e..09334e19 100644
  import type { Placed } from "../kernel/players.js"
  import type { Seat, SystemClock } from "../kernel/records.js"
  import { placeOf } from "../node/look.js"
+@@ -29,7 +29,7 @@ import { acting } from "../said.js"
+ import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+ import { clockOf, join, type Watchers } from "../watchers.js"
+ import { Followers } from "./follow.js"
+-import { Hands } from "./hands.js"
++import { type Caused, Hands } from "./hands.js"
+ import { Holding, type Holds } from "./holding.js"
+ import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+ import { Pointing } from "./pointing.js"
 @@ -58,7 +58,7 @@ const whose = (node: Live) => seatOf(node)?.toString()
  interface Given<E, R> extends Options<E, R> {
    readonly globals: ReadonlySet<string>
@@ -1064,7 +1191,77 @@ index 3de8107e..09334e19 100644
  }
  
  export interface Page<E = never, R = never> {
-@@ -229,7 +229,7 @@ export function page<E = never, R = never>(
+@@ -77,12 +77,12 @@ export interface Page<E = never, R = never> {
+   readonly sessions: ReadonlyMap<string, Driven<E, R>>
+   /** Ask the root something, as of the last beat. */
+   readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
+-  /** One beat from the raw frame of each station. */
+-  readonly beat: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
++  /** One beat from the raw frame of each station. `ago` says how many ticks before its end a time of the devices is. */
++  readonly beat: (raw: Readonly<Record<string, Frame>>, ago?: (time: number) => number) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+   /** Do something for a player of this machine, the first one by default. The next beat hears it, unless a node holds it back. */
+   readonly act: (one: Act, player?: string) => void
+-  /** Do what a view asked for, unless something in front of that view holds everything back. */
+-  readonly raise: (raised: Raised) => void
++  /** Do what a view asked for, unless something in front of that view holds everything back. `time` is that of the event. */
++  readonly raise: (raised: Raised, time?: number) => void
+   /** What the nodes do before each displayed frame, this many seconds after the last one. */
+   readonly display: (seconds: number) => void
+   /** The page and all its sessions, for the views. */
+@@ -104,7 +104,8 @@ export function page<E = never, R = never>(
+   const stations: readonly Seat<PlayerId>[] = players.map((player, seat) => Object.freeze({ seat, player }))
+   const seated: readonly Placed[] = stations.map(({ seat, player }) => Object.freeze({ id: player, slot: seat, here: true }))
+   /** What nodes and views did for each player since the last beat. */
+-  const acted = new Map<string, Act[]>()
++  const acted = new Map<string, { readonly act: Act; readonly time: number | undefined }[]>()
++  const caused: Caused = { time: undefined }
+   const waiting: (() => void)[] = []
+   /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
+   const closing: Effect.Effect<unknown>[] = []
+@@ -116,7 +117,17 @@ export function page<E = never, R = never>(
+ 
+   const act = (one: Act, player: string = players[0]!) => {
+     if (!players.includes(player as PlayerId)) throw new TypeError(`No player ${player} sits at this machine`)
+-    acted.set(player, [...acted.get(player) ?? [], one])
++    acted.set(player, [...acted.get(player) ?? [], { act: one, time: caused.time }])
++  }
++
++  /** Do what an event of a device asks for. */
++  function during(time: number | undefined, run: () => void) {
++    caused.time = time
++    try {
++      run()
++    } finally {
++      caused.time = undefined
++    }
+   }
+ 
+   const isMade = ({ shape, parent }: Live): boolean => shape !== undefined && (!parent || isMade(parent))
+@@ -175,7 +186,7 @@ export function page<E = never, R = never>(
+     return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
+   }
+   const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
+-  const hands = new Hands(() => tree, players[0]!), pointing = new Pointing()
++  const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing()
+   const open: Host = {
+     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
+     fork, act, hands, holding, pointing, settled, follow: followers.add,
+@@ -203,11 +214,12 @@ export function page<E = never, R = never>(
+ 
+   const failed = (cause: unknown) => cause instanceof TickFailed ? cause : new TickFailed({ tick: tick + 1, cause })
+ 
+-  const beat: Page<E, R>["beat"] = sampled => Effect.gen(function*() {
++  const beat: Page<E, R>["beat"] = (sampled, ago) => Effect.gen(function*() {
+     if (broken) return yield* Effect.fail(failed(broken.cause))
+     // A click joins the raw frame before it is routed, so what holds a key back holds it back too.
+     const raw = Object.fromEntries(players.map(player =>
+-      [player, raise(sampled[player] ?? neutral, ...acted.get(player) ?? [])]))
++      [player, (acted.get(player) ?? []).reduce((frame, { act, time }) =>
++        time === undefined || !ago ? raise(frame, act) : raiseAt(frame, act, ago(time)), sampled[player] ?? neutral)]))
+     acted.clear()
+     last = raw
+     const heard: Effect.Effect<void>[] = []
+@@ -229,7 +241,7 @@ export function page<E = never, R = never>(
          read: frames => ({
            level: (player, action) => level(frames[player]?.actions[action]),
            events: players.flatMap(player => Object.entries(frames[player]!.actions).flatMap(([action, entry]) =>
@@ -1073,17 +1270,43 @@ index 3de8107e..09334e19 100644
          }),
          announce(message) {
            throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
+@@ -251,17 +263,19 @@ export function page<E = never, R = never>(
+     get tick() { return tick },
+     read: what => tree.read(root, what as never) as never,
+     beat, act,
+-    raise({ source, node: id, doing }) {
++    raise({ source, node: id, doing }, time) {
+       const found = usable({ source, node: id })
+       if (!found) return
+       const { node, player } = found
+-      if (!Effect.isEffect(doing)) return act(acting(doing), player)
+-      if (source !== "") throw new TypeError("A view inside a session can press a button or send a message of the player, and nothing else")
+-      try {
+-        tree.now(within(node, () => doing as Effect.Effect<void>))
+-      } catch (cause) {
+-        broken ??= { cause }
+-      }
++      during(time, () => {
++        if (!Effect.isEffect(doing)) return act(acting(doing), player)
++        if (source !== "") throw new TypeError("A view inside a session can press a button or send a message of the player, and nothing else")
++        try {
++          tree.now(within(node, () => doing as Effect.Effect<void>))
++        } catch (cause) {
++          broken ??= { cause }
++        }
++      })
+     },
+     display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
+       Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
 diff --git a/packages/arcadekit/src/internal/page/screen.ts b/packages/arcadekit/src/internal/page/screen.ts
-index 60c2eeaa..262c2918 100644
+index 60c2eeaa..cb869894 100644
 --- a/packages/arcadekit/src/internal/page/screen.ts
 +++ b/packages/arcadekit/src/internal/page/screen.ts
-@@ -7,8 +7,8 @@ import * as Schema from "effect/Schema"
- import type * as Scope from "effect/Scope"
+@@ -8,7 +8,7 @@ import type * as Scope from "effect/Scope"
  import { Component, type View as UiView } from "effect/ui"
  import type { Html } from "effect/ui/html"
--import type { Action, Axis, Pressable, Vector } from "../../input/actions.js"
+ import type { Action, Axis, Pressable, Vector } from "../../input/actions.js"
 -import type { Act } from "../../input/frame.js"
-+import type { Action, Axis, Clickable, Pressable, Vector } from "../../input/actions.js"
 +import type { Sent } from "../../Message.js"
  import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
  import type { Current, Making, Wiring } from "../node/tree.js"
@@ -1093,7 +1316,7 @@ index 60c2eeaa..262c2918 100644
   * need a service of the program, which the view then asks for. An Effect from elsewhere has to find its service in `make`.
   */
 -export type Doing<Shape = unknown> = Act | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
-+export type Doing<Shape = unknown> = Clickable | Sent | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
++export type Doing<Shape = unknown> = Pressable | Sent | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
  
  /** What a view asked for, on its way to its node. */
  export const Raised = Schema.TaggedStruct("@arcadekit/raised", {
@@ -1253,7 +1476,7 @@ index 69cacf31..d437838d 100644
          let sending = carried
          carried = new Map()
 diff --git a/packages/arcadekit/src/testing/Story.ts b/packages/arcadekit/src/testing/Story.ts
-index 5aab6a9f..6651ae6a 100644
+index 5aab6a9f..759f5e51 100644
 --- a/packages/arcadekit/src/testing/Story.ts
 +++ b/packages/arcadekit/src/testing/Story.ts
 @@ -3,18 +3,18 @@ import * as Effect from "effect/Effect"
@@ -1261,7 +1484,7 @@ index 5aab6a9f..6651ae6a 100644
  import * as Browser from "../browser/Browser.js"
  import type { Size } from "../browser/Renderer.js"
 -import type { Action, ButtonSource, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
-+import type { Action, Button, ButtonSource, Clickable, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
++import type { Action, Button, ButtonSource, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
  import type { GamepadState, Receiver } from "../input/Devices.js"
  import { type Act, type Frame, type Press, neutral, raise } from "../input/frame.js"
  import { given as layers } from "../input/layer.js"
@@ -1344,7 +1567,7 @@ index 5aab6a9f..6651ae6a 100644
     */
    readonly click: <const T extends Drawable>(
 -    type: T, what: Act | ((node: Offered<T>) => Act | Effect.Effect<unknown, never, any>)
-+    type: T, what: Clickable | Sent | ((node: Offered<T>) => Clickable | Sent | Effect.Effect<unknown, never, any>)
++    type: T, what: Pressable | Sent | ((node: Offered<T>) => Pressable | Sent | Effect.Effect<unknown, never, any>)
    ) => Effect.Effect<void>
    /**
     * Press a physical button through the seat's bindings, or push a stick, for rebinding screens and buttons bound to two
@@ -1499,6 +1722,95 @@ index 8c081d05..2d6c519c 100644
    }
    const rig: Seats = Object.assign({
      sample,
+diff --git a/packages/arcadekit/test/browser/timed-click.test.ts b/packages/arcadekit/test/browser/timed-click.test.ts
+new file mode 100644
+index 00000000..126d2833
+--- /dev/null
++++ b/packages/arcadekit/test/browser/timed-click.test.ts
+@@ -0,0 +1,83 @@
++/** What presses a `timed` button when the finger lifts: a click in a view, an Effect of a click, and a drawn control. */
++import { expect, it, vi } from "@effect/vitest"
++import { Effect } from "effect"
++import { Input, Node, Seat } from "arcadekit"
++import { Browser, Canvas } from "arcadekit/browser"
++import { UI } from "arcadekit/ui"
++import { mouse, touch } from "../controls.ts"
++
++const Pads = Input.actions("Lifted", { Click: Input.button({ timed: true }), Made: Input.button({ timed: true }), Drawn: Input.button({ timed: true }) })
++const names = ["Click", "Made", "Drawn"] as const
++const heard: { readonly name: string; readonly tick: number; readonly ago: number }[] = []
++
++class Page extends Node.Service<Page>()("Page", {
++  make: Effect.gen(function*() {
++    const drawn = yield* UI.Button.add("Drawn", { label: "Drawn", align: { x: "start", y: "start" }, minWidth: 80, maxWidth: 80, minHeight: 60, maxHeight: 60 })
++    yield* Node.connect(drawn.pressed, () => Seat.of(Seat.first).press(Pads.Drawn))
++    for (const name of names) {
++      yield* Node.connect(Seat.anyone.pressed(Pads[name]), ({ ago }) => Effect.map(Node.tick, tick => void heard.push({ name, tick, ago })))
++    }
++  })
++}) {}
++const Field = Browser.surface(Page, { size: [200, 100] })
++const at = (left: number) => `position:absolute;left:${left}px;top:0;width:80px;height:60px`
++const View = Browser.node(Page, h => h.div(
++  h.viewport(Field),
++  h.button.attrs({ id: "click", style: at(220) }).on("click", Pads.Click).children("Click"),
++  h.button.attrs({ id: "made", style: at(320) }).on("click", Input.press(Pads.Made)).children("Made")
++))
++const places = { Click: 260, Made: 360, Drawn: 40 }
++
++it.live("says when the finger lifted, and not when it went down", () => Effect.gen(function*() {
++  const element = yield* Effect.acquireRelease(Effect.sync(() => {
++    const element = document.createElement("div")
++    element.style.cssText = "position:fixed;left:0;top:0;width:420px;height:200px"
++    document.body.append(element)
++    return element
++  }), element => Effect.sync(() => element.remove()))
++  const downs: number[] = [], ups: number[] = []
++  const listeners = new AbortController(), { signal } = listeners
++  yield* Effect.addFinalizer(() => Effect.sync(() => listeners.abort()))
++  window.addEventListener("pointerdown", ({ timeStamp }) => { downs.push(timeStamp) }, { capture: true, signal })
++  window.addEventListener("pointerup", ({ timeStamp }) => { ups.push(timeStamp) }, { capture: true, signal })
++  const handle = yield* Browser.attach(View, element).pipe(Effect.provide([Canvas.layer, Input.layer(Input.bind(Pads, { Click: [], Made: [], Drawn: [] }))]))
++  const shown: { readonly last: number; readonly dropped: number }[] = []
++  yield* Effect.forkScoped(Browser.drive(Object.assign(Object.create(handle) as typeof handle, {
++    draw: (timing: Parameters<typeof handle.draw>[0], time: number) => {
++      shown.push({ last: handle.page.tick, dropped: timing.dropped })
++      return handle.draw(timing, time)
++    }
++  }), element))
++  yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")).not.toBeNull()))
++  yield* Effect.sleep("300 millis")
++  const order: string[] = []
++  for (let i = 0; i < 60; i++) {
++    const name = names[i % 3]!, x = places[name], held = 5 + (i * 37) % 90
++    order.push(name)
++    // Half of them are a mouse, and the others a finger.
++    if (i % 2 === 0) {
++      yield* mouse("mousePressed", x, 30, 1)
++      yield* Effect.sleep(held)
++      yield* mouse("mouseReleased", x, 30)
++    } else {
++      yield* touch("touchStart", { id: 1, x, y: 30 })
++      yield* Effect.sleep(held)
++      yield* touch("touchEnd")
++    }
++    yield* Effect.sleep(40 + (i * 29) % 19)
++  }
++  yield* Effect.sleep("200 millis")
++
++  expect([downs.length, ups.length]).toEqual([60, 60])
++  expect(heard.map(({ name }) => name)).toEqual(order)
++  const dt = 1000 / 60, wide = (all: readonly number[]) => Math.max(...all) - Math.min(...all)
++  const lost = (tick: number) => shown.reduce((all, { last, dropped }) => last < tick ? all + dropped : all, 0)
++  const starts = (events: readonly number[], name: string, timed: boolean) => heard.flatMap((one, i) =>
++    one.name === name ? [events[i]! - (one.tick + lost(one.tick) - (timed ? one.ago * 60 : 0)) * dt] : [])
++  for (const name of names) {
++    const lifts = wide(starts(ups, name, true)), today = wide(starts(ups, name, false)), pressed = wide(starts(downs, name, true))
++    console.log(`LIFT ${name}: 20 presses, spread ${lifts.toFixed(3)} ms from when it lifted, ${pressed.toFixed(1)} from when it went down, and ${today.toFixed(1)} from the tick`)
++    expect(lifts).toBeLessThan(1)
++    expect(pressed).toBeGreaterThan(30)
++  }
++}))
 diff --git a/packages/arcadekit/test/browser/timed-pad.test.ts b/packages/arcadekit/test/browser/timed-pad.test.ts
 new file mode 100644
 index 00000000..f6bf2e66
@@ -1545,10 +1857,10 @@ index 00000000..f6bf2e66
 +}))
 diff --git a/packages/arcadekit/test/browser/timed.test.ts b/packages/arcadekit/test/browser/timed.test.ts
 new file mode 100644
-index 00000000..296c40fc
+index 00000000..67aa2215
 --- /dev/null
 +++ b/packages/arcadekit/test/browser/timed.test.ts
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,95 @@
 +/** A `timed` button under real events, with the clock of a real page. */
 +import { expect, it, vi } from "@effect/vitest"
 +import { Effect } from "effect"
@@ -1557,15 +1869,15 @@ index 00000000..296c40fc
 +import { keyboard, mouse, touch } from "../controls.ts"
 +
 +const Frets = Input.actions("Timed", {
-+  Key: Input.button({ timed: true }), Point: Input.button({ timed: true }), Hold: Input.button({ timed: true }), Click: Input.button({ timed: true })
++  Key: Input.button({ timed: true }), Point: Input.button({ timed: true }), Hold: Input.button({ timed: true })
 +})
-+const FretKeys = Input.bind(Frets, { Key: [Input.key("KeyF")], Point: [Input.pointerDown()], Hold: [], Click: [] })
++const FretKeys = Input.bind(Frets, { Key: [Input.key("KeyF")], Point: [Input.pointerDown()], Hold: [] })
 +const heard: { readonly name: string; readonly tick: number; readonly ago: number }[] = []
 +
 +class Page extends Node.Service<Page>()("Page", {
 +  make: Effect.gen(function*() {
 +    yield* Draw2D.Rect.add("Field", { x: 0, y: 0, width: 200, height: 100, fill: "teal" })
-+    for (const name of ["Key", "Point", "Hold", "Click"] as const) {
++    for (const name of ["Key", "Point", "Hold"] as const) {
 +      yield* Node.connect(Seat.anyone.pressed(Frets[name]), ({ ago }) => Effect.map(Node.tick, tick => void heard.push({ name, tick, ago })))
 +    }
 +  })
@@ -1573,8 +1885,7 @@ index 00000000..296c40fc
 +const Field = Browser.surface(Page, { size: [200, 100] })
 +const View = Browser.node(Page, h => h.div(
 +  h.viewport(Field),
-+  h.div.attrs({ id: "hold", style: "position:absolute;left:220px;top:0;width:80px;height:80px;background:teal", ...h.hold(Frets.Hold) }),
-+  h.button.attrs({ id: "click", style: "position:absolute;left:320px;top:0;width:60px;height:60px" }).on("click", Input.press(Frets.Click)).children("Click")
++  h.div.attrs({ id: "hold", style: "position:absolute;left:220px;top:0;width:80px;height:80px;background:teal", ...h.hold(Frets.Hold) })
 +))
 +
 +it.live("a key, a pointer and an element say when the browser had them", () => Effect.gen(function*() {
@@ -1587,8 +1898,8 @@ index 00000000..296c40fc
 +  // What the browser says of each press, heard before the page does.
 +  const stamps: { readonly name: string; readonly at: number }[] = []
 +  const note = (event: Event) => {
-+    const name = event.type === "keydown" ? "Key" : (event.target as Element).id === "hold" ? "Hold" : (event.target as Element).id === "click" ? "" : "Point"
-+    if (name) stamps.push({ name, at: event.timeStamp })
++    const name = event.type === "keydown" ? "Key" : (event.target as Element).id === "hold" ? "Hold" : "Point"
++    stamps.push({ name, at: event.timeStamp })
 +  }
 +  for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, note, { capture: true })
 +  yield* Effect.addFinalizer(() => Effect.sync(() => {
@@ -1623,11 +1934,8 @@ index 00000000..296c40fc
 +    yield* mouse("mouseReleased", 50, 50)
 +    yield* Effect.sleep(20 + (i * 31) % 29)
 +  }
-+  yield* mouse("mousePressed", 350, 30, 1)
-+  yield* mouse("mouseReleased", 350, 30)
 +  yield* Effect.sleep("200 millis")
 +
-+  expect(heard.filter(({ name }) => name === "Click").map(({ ago }) => ago)).toEqual([0])
 +  const dt = 1000 / 60, gaps = shown.slice(1).map(({ time }, i) => time - shown[i]!.time).sort((a, b) => a - b)
 +  console.log(`${shown.length} displayed frames, ${gaps[gaps.length >> 1]!.toFixed(1)} ms apart, at most ${gaps.at(-1)!.toFixed(1)}, ticks dropped: ${shown.reduce((all, { dropped }) => all + dropped, 0)}`)
 +  for (const name of ["Key", "Point", "Hold"]) {
@@ -1648,19 +1956,6 @@ index 00000000..296c40fc
 +    expect(wide(today)).toBeGreaterThan(10)
 +  }
 +}))
-diff --git a/packages/arcadekit/test/fixtures/level/level-canvas.ts b/packages/arcadekit/test/fixtures/level/level-canvas.ts
-index 8ba5e8e7..18911497 100644
---- a/packages/arcadekit/test/fixtures/level/level-canvas.ts
-+++ b/packages/arcadekit/test/fixtures/level/level-canvas.ts
-@@ -42,7 +42,7 @@ const screen = Browser.surface(Desk, { size: [width, height] })
- const Toolbar = Browser.node(AlpineRoute, Effect.fnUntraced(function*(h, { train }) {
-   const heading = yield* train.direction
-   const arrow = (d: string) => h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
--  const drive = (id: string, direction: number, button: Input.Pressable) => h.button
-+  const drive = (id: string, direction: number, button: Input.Clickable) => h.button
-     .attrs({ id, "aria-pressed": heading === direction ? "true" : "false" }).on("click", button)
-   return h.header(
-     h.h1("Alpine Post"),
 diff --git a/packages/arcadekit/test/session-multiplayer.test.ts b/packages/arcadekit/test/session-multiplayer.test.ts
 index 52c5929c..e830fea1 100644
 --- a/packages/arcadekit/test/session-multiplayer.test.ts
@@ -1833,10 +2128,10 @@ index 00000000..efc17048
 +})
 diff --git a/packages/arcadekit/test/timed-press.test.ts b/packages/arcadekit/test/timed-press.test.ts
 new file mode 100644
-index 00000000..8f270fc4
+index 00000000..464ed258
 --- /dev/null
 +++ b/packages/arcadekit/test/timed-press.test.ts
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,357 @@
 +/**
 + * A `timed` button says when it went down. The true moment of a press here comes from the test's own clock, and never from
 + * what the driver says of a tick.
@@ -1846,6 +2141,7 @@ index 00000000..8f270fc4
 +import { Input, Node, Player, Session, Tick } from "arcadekit"
 +import { Replay } from "arcadekit/replay"
 +import { Transport } from "arcadekit/transport"
++import { raiseAt } from "../dist/input/frame.js"
 +import { agoOf, beside } from "../dist/internal/input.js"
 +import { joinHost, many, openHost } from "./hosting.ts"
 +
@@ -2003,6 +2299,13 @@ index 00000000..8f270fc4
 +    // A host without a clock has nothing to say, and neither has a number that is none.
 +    sampler.key("KeyF", true, 95)
 +    expect(sampler.sample().actions).toEqual({ [green]: { held: true, pressed: true, ago: 0 } })
++  })
++  it("takes the first of a click and a key in one tick, whichever that is", () => {
++    const key: Input.Frame = { actions: { [green]: { held: true, pressed: true, ago: 0.5 } }, groups: [] }
++    expect(raiseAt(key, Frets.Green, 0.25).actions[green]).toEqual({ held: true, pressed: true, ago: 0.5 })
++    expect(raiseAt(key, Frets.Green, 0.75).actions[green]).toEqual({ held: true, pressed: true, ago: 0.75 })
++    expect(raiseAt(Input.neutral, Frets.Green, -0.25).actions[green]).toEqual({ held: false, pressed: true, ago: -0.25 })
++    expect(raiseAt(Input.neutral, Frets.Strum, 0.25).actions[Frets.Strum.id]).toEqual({ held: false, pressed: true })
 +  })
 +  it("keeps the first press when two frames meet", () => {
 +    const at = (ago: number, held = true): Input.Frame => ({ actions: { [green]: { held, pressed: true, ago } }, groups: [] })
@@ -2188,10 +2491,10 @@ index 00000000..8f270fc4
 +}))
 diff --git a/packages/arcadekit/test/timed.contract.ts b/packages/arcadekit/test/timed.contract.ts
 new file mode 100644
-index 00000000..8e32ec94
+index 00000000..181177f1
 --- /dev/null
 +++ b/packages/arcadekit/test/timed.contract.ts
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,49 @@
 +/** What the types let a game write about when a button went down. */
 +import { Effect } from "effect"
 +import { Input, Node, Player, Seat } from "arcadekit"
@@ -2222,11 +2525,10 @@ index 00000000..8e32ec94
 +  yield* Node.connect(Input.pressed(any), ({ ago }) => Effect.log(ago))
 +})
 +
-+// A click comes when the finger lifts, so a view holds a timed button and does not click it.
++// A game may want the moment that the finger lifts, and another one that it goes down.
 +class Stand extends Node.Service<Stand>()("TimedStand", { make: Effect.succeed({}) }) {}
 +Browser.node(Stand, h => h.button.on("click", Frets.Strum))
 +Browser.node(Stand, h => h.button.attrs(h.hold(Frets.Green)))
-+// @ts-expect-error a click cannot say when a timed button went down
 +Browser.node(Stand, h => h.button.on("click", Frets.Green))
 +
 +declare const story: Story.Local<unknown>
