@@ -160,34 +160,11 @@ describe("smoothing", () => {
   })))
 })
 
-describe("a shake", () => {
-  it("moves the picture by units of the surface and dies away, and the strongest one counts", () => run(Effect.gen(function*() {
-    const { camera, story, paint } = yield* filming({ zoom: 4, limits: park })
-    const shift = Effect.map(camera.worldToScreen(Vec2.make(500, 300)), ({ x, y }) => Math.hypot(x - 200, y - 100))
-    expect(yield* shift).toBeCloseTo(0, 9)
-    yield* camera.shake({ amplitude: 20, duration: "500 millis" })
-    yield* camera.shake({ amplitude: 5, duration: "500 millis" })
-    const seen: number[] = []
-    for (let i = 0; i < 40; i++) {
-      yield* story.tick()
-      paint(0.5)
-      const past = Math.min(1, (i + 0.5) / 30), now = yield* shift
-      expect(now).toBeLessThanOrEqual(20 * Math.SQRT2 * (1 - past) ** 2 + 1e-9)
-      seen.push(now)
-      // It is about the picture. The camera is where it was.
-      expect(yield* camera.pose).toMatchObject(at(500, 300))
-    }
-    expect(Math.max(...seen)).toBeGreaterThan(10)
-    expect(seen.slice(31).every(n => n < 1e-9)).toBe(true)
-  })))
-})
-
 describe("what a camera answers", () => {
-  it("turns points into each other, also while it is turned, moved, at a limit and shaking", () => run(Effect.gen(function*() {
+  it("turns points into each other, also while it is turned, moved and at a limit", () => run(Effect.gen(function*() {
     const { camera, go, paint } = yield* filming({
       zoom: 1.7, limits: park, smoothing: "100 millis", drag: 0.2, offset: Vec2.make(7, -3), turns: true
     })
-    yield* camera.shake({ amplitude: 30, duration: "1 second" })
     for (let i = 0; i < 30; i++) {
       yield* go({ x: 500 + 25 * i, y: 300 - 9 * i, angle: i / 10 })
       paint(i / 30)
@@ -221,10 +198,6 @@ describe("what a camera answers", () => {
     }
     const { go } = yield* filming({ drag: 1.5 })
     expect(yield* Effect.flip(go({ x: 0, y: 0 }))).toMatchObject({ cause: { message: expect.stringContaining("from 0 to 1") } })
-    const { camera } = yield* filming({})
-    for (const shake of [{ amplitude: -1, duration: 5 }, { amplitude: 1, duration: 0 }, { amplitude: NaN, duration: 5 }]) {
-      expect(String(yield* Effect.catchCause(camera.shake(shake), cause => Effect.succeed(cause)))).toContain("A shake has")
-    }
   })))
 
   it("refuses a prop that asks the camera itself", () => run(Effect.sync(() => {

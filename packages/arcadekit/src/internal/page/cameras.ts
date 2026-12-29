@@ -8,19 +8,9 @@ import * as Effect from "effect/Effect"
 import type { Box } from "../../browser/Canvas.js"
 import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
-import * as Scalar from "../../math/Scalar.js"
-import * as Vec2 from "../../math/Vec2.js"
 import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
 import { layerOf, standing } from "./standing.js"
-
-/** How a camera shakes. */
-export interface Shake {
-  /** How far the picture goes at most, in units of the surface. So it looks equally strong at any zoom. */
-  readonly amplitude: number
-  /** How long it takes to die away. */
-  readonly duration: Duration.Input
-}
 
 /** What every camera offers. */
 export interface Looking<P> {
@@ -31,11 +21,9 @@ export interface Looking<P> {
   readonly makeCurrent: Effect.Effect<void>
   /** Whether its picture is seen through this one. */
   readonly current: Reading<boolean>
-  /** Shake what the camera sees. While several shakes run, the strongest one counts. */
-  readonly shake: (shake: Shake) => Effect.Effect<void>
   /** Go to the node at once, whatever `smoothing` and `drag` say. Use it after a teleport. */
   readonly snap: Effect.Effect<void>
-  /** Where the camera is and how it is turned, without a shake. */
+  /** Where the camera is and how it is turned. */
   readonly pose: Reading<P>
 }
 
@@ -47,8 +35,8 @@ export interface Optics<P, Look extends object, State, View extends { readonly p
   readonly begin: (goal: P, look: Look, area: Box) => State
   /** One tick of `dt` seconds. */
   readonly step: (was: State, goal: P, look: Look, area: Box, dt: number) => State
-  /** What it shows between two ticks. `here` is where its node is drawn, and `shift` moves the picture on the surface. */
-  readonly view: (was: State, now: State, alpha: number, here: P, look: Look, area: Box, shift: Vec2.Vec2) => View
+  /** What it shows between two ticks. `here` is where its node is drawn. */
+  readonly view: (was: State, now: State, alpha: number, here: P, look: Look, area: Box) => View
   /** What it answers beside what every camera does. */
   readonly answers: (view: Reading<View>) => Answers
 }
@@ -112,20 +100,9 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
     let was: State | undefined, now: State | undefined
     /** The view that it showed last, and the size of the surface then. */
     let seen: View | undefined, size: Seen["size"] = [0, 0]
-    let shakes: { readonly amplitude: number; readonly seconds: number; readonly from: number }[] = []
     let chosen = 0, asking = false
 
-    const shift = (alpha: number) => {
-      const moment = (tree.tick - 1 + alpha) * tree.dt
-      let amount = 0
-      for (const { amplitude, seconds, from } of shakes) {
-        const past = (moment - from) / seconds
-        if (past >= 0 && past < 1) amount = Math.max(amount, amplitude * (1 - past) ** 2)
-      }
-      return amount === 0 ? Vec2.zero : Vec2.make(Scalar.sin(130 * moment) * amount, Scalar.cos(98 * moment) * amount)
-    }
     const step: Run = Effect.suspend(() => {
-      shakes = shakes.filter(({ from, seconds }) => tree.tick * tree.dt - from < seconds)
       // Before it was drawn it has no size to work with, and nothing it is bound to has to be there.
       if (size[0] === 0) return Effect.void
       return Effect.zipWith(asked(some), areaOf(space, node, size), (look, area) => {
@@ -141,7 +118,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
       return Effect.ensuring(Effect.zipWith(asked(all), areaOf(space, node, size), (look, area) => {
         const here = standing(space, node, alpha) ?? space.identity
         const still = now ?? optics.begin(standing(space, node, 1) ?? here, look, area)
-        return { look, view: optics.view(was ?? still, still, alpha, here, look, area, shift(alpha)) }
+        return { look, view: optics.view(was ?? still, still, alpha, here, look, area) }
       }), Effect.sync(() => { asking = false }))
     })
     node.drawings.push({
@@ -170,12 +147,6 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
     return {
       makeCurrent: change(() => { chosen = ++choices }),
       current: Effect.sync(() => cameraIn(space, pictureOf(space, node))?.node === node),
-      shake: ({ amplitude, duration }: Shake) => change(() => {
-        const seconds = Duration.toSeconds(duration)
-        if (!(amplitude >= 0 && Number.isFinite(amplitude))) throw new RangeError("A shake has an amplitude of 0 or more")
-        if (!(seconds > 0 && Number.isFinite(seconds))) throw new RangeError("A shake has a duration above 0")
-        shakes.push({ amplitude, seconds, from: tree.tick * tree.dt })
-      }),
       snap: change(() => { was = now = undefined }),
       pose: Effect.map(view, ({ pose }) => pose),
       ...optics.answers(view as Reading<View>)

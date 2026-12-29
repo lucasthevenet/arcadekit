@@ -34,10 +34,9 @@ class Park extends Node.Service<Park>()("Park", {
 const park = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
 
 class RoverView extends Node.Service<RoverView>()("RoverView", {
-  make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof Rover>) {
     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "#ff6443" })
-    const camera = yield* Draw2D.Camera.add("Camera", { zoom: 1.5, limits: park, smoothing: "200 millis", drag: 0.2 })
-    yield* Node.connect(rover.crashed, () => camera.shake({ amplitude: 14, duration: "500 millis" }))
+    yield* Draw2D.Camera.add("Camera", { zoom: 1.5, limits: park, smoothing: "200 millis", drag: 0.2 })
   })
 }) {}
 class ParkView extends Node.Service<ParkView>()("ParkView", {
@@ -61,13 +60,37 @@ Each prop is a value, or an Effect that is asked for one, such as `zoom: zoom.ge
 | `offset` | Moves the view, in units of the world | `0, 0` |
 | `turns` | Whether the view turns with the node | `false`, it stays upright |
 
-They work in that order: the node pulls the camera along by its margins, the limits hold it back, and `smoothing` takes it there. `offset` and a shake come last, so they can show what is outside of the limits. Draw the ground a little larger than them.
+They work in that order: the node pulls the camera along by its margins, the limits hold it back, and `smoothing` takes it there. `offset` comes last, so it can show what is outside of the limits. Draw the ground a little larger than them.
 
 A camera takes one step on each tick and is drawn on its way between two, like everything else. So it is in the same place on a display of 30, 60 or 144 frames per second.
 
-- **`camera.shake({ amplitude, duration })`** moves the picture by up to `amplitude` units of the surface and dies away. While several shakes run, the strongest one counts. A shake does not move what a [layer](/guides/renderers/) such as the HUD draws.
 - **`camera.snap`** takes the camera to its node with the next tick. Use it after a teleport.
 - **To look at something else**, give the camera a node of its own with a place, such as `Node2D.bind`.
+
+## Shake the camera
+
+A shake is an `offset` that changes on every tick. Keep a number from 0 to 1 that each hit adds to and that runs down with time. Its square makes a small hit weak and lets the shake end gently.
+
+```ts
+import { Scalar } from "arcadekit/math"
+
+class ShakyView extends Node.Service<ShakyView>()("ShakyView", {
+  make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
+    const trauma = yield* Node.state(0), zoom = 1.5
+    yield* Node.process(Effect.flatMap(Node.delta, dt => trauma.update(n => Math.max(0, n - 2 * dt))))
+    yield* Draw2D.Camera.add("Camera", {
+      zoom, limits: park, smoothing: "200 millis",
+      offset: Effect.map(Effect.all([trauma.get, Node.tick]), ([n, tick]) => {
+        const far = 14 * n ** 2 / zoom
+        return Vec2.make(far * Scalar.sin(2.2 * tick), far * Scalar.cos(1.6 * tick))
+      })
+    })
+    yield* Node.connect(rover.crashed, () => trauma.update(n => Math.min(1, n + 0.5)))
+  })
+}) {}
+```
+
+`offset` is in units of the world, so divide by the zoom to shake equally at any of them. It does not move what a [layer](/guides/renderers/) such as the HUD draws. For somebody who prefers reduced motion, leave the offset at zero.
 
 ## Choose the current camera
 
@@ -114,11 +137,11 @@ class Driver extends Node.Service<Driver>()("Driver", {
 }) {}
 ```
 
-In a handler the camera answers for the picture that was drawn last, with its zoom, its limits and its shake. That is the one the player tapped. In a prop or a paint it answers for the picture that is being drawn, so a mark stays on its target.
+In a handler the camera answers for the picture that was drawn last, with its zoom, its limits and its offset. That is the one the player tapped. In a prop or a paint it answers for the picture that is being drawn, so a mark stays on its target.
 
 ## Look into space
 
-`Draw3D.Camera` from `@arcadekit/three` is the same kind of node. It looks along -z of its node, or at the point `lookAt`. `makeCurrent`, `current`, `shake`, `snap`, `smoothing` and `pose` are those of the plane, and `offset` goes to the right and up as the camera sees it. It has no limits and no margins, because what a view in space shows depends on the distance. Keep the place of its node where you want it instead.
+`Draw3D.Camera` from `@arcadekit/three` is the same kind of node. It looks along -z of its node, or at the point `lookAt`. `makeCurrent`, `current`, `snap`, `smoothing` and `pose` are those of the plane, and `offset` goes to the right and up as the camera sees it. It has no limits and no margins, because what a view in space shows depends on the distance. Keep the place of its node where you want it instead.
 
 ```ts
 import { Node3D } from "arcadekit"

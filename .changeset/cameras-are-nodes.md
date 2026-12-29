@@ -10,11 +10,11 @@
 
 ```ts
 const camera = yield* Draw2D.Camera.add("Camera", { zoom: 1.5, limits: park, smoothing: "200 millis", drag: 0.2 })
-yield* Node.connect(rover.crashed, () => camera.shake({ amplitude: 14, duration: "500 millis" }))
+yield* Node.connect(rover.teleported, () => camera.snap)
 ```
 
 - `camera.makeCurrent` changes the camera of a picture while playing, and the one before it takes over when it is gone.
-- `camera.screenToWorld`, `camera.worldToScreen`, `camera.visible`, `camera.ray` and `camera.frustum` answer for the picture that the player saw, also at a limit and while it shakes.
+- `camera.screenToWorld`, `camera.worldToScreen`, `camera.visible`, `camera.ray` and `camera.frustum` answer for the picture that the player saw, also at a limit.
 - `Browser.pointer` is where the pointer is on the surface of a node.
 - `Draw2D.viewport` makes a node a picture in a part of the surface, for a split screen or a small map.
 - `Mat4` has `lookAt`, `perspective` and `orthographic`.

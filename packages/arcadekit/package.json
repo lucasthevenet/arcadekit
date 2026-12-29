@@ -59,10 +59,6 @@
       "types": "./dist/abilities/index.d.ts",
       "import": "./dist/abilities/index.js"
     },
-    "./combat": {
-      "types": "./dist/combat/index.d.ts",
-      "import": "./dist/combat/index.js"
-    },
     "./dialogue": {
       "types": "./dist/dialogue/index.d.ts",
       "import": "./dist/dialogue/index.js"

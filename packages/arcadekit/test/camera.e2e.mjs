@@ -14,10 +14,9 @@ browserTest("camera", async open => {
     await page.waitForFunction(() => document.querySelector("output").value.startsWith("Red"))
     assert.equal(await page.textContent("#mode"), "Split view")
     await page.locator("input").press("End")
-    await page.click("#shake")
     await tap(590, 240)
-    // A rover may be 24 away from the middle before the camera goes along, and the shake moves the tap by up to 7. With a
-    // zoom of 1 the rover would stop at 590 or more.
+    // A rover may be 24 away from the middle before the camera goes along. With a zoom of 1 the rover would stop at
+    // 590 or more.
     await page.waitForFunction(() => /^Red · (4[89]|5[0-4])\d,/.test(document.querySelector("output").value))
   }
 }, { keyboard: true })

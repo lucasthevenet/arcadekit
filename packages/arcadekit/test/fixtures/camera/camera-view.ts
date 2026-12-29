@@ -148,9 +148,6 @@ class Park extends Node.Service<Park>()("Park", {
     yield* Node.connect(Seat.anyone.pressed(Pad.Split), Effect.fnUntraced(function*() {
       yield* open((yield* sides.all).length === 1)
     }))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Shake), Effect.fnUntraced(function*() {
-      yield* (yield* selected).camera.shake({ amplitude: 14, duration: "500 millis" })
-    }))
     return {
       zoom: zoom.get, zoomTo: zoom.set, active: active.get, split: Effect.map(sides.all, all => all.length > 1),
       at: Effect.flatMap(selected, ({ rover }) => rover.at)
@@ -169,7 +166,6 @@ const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
     h.viewport(picture),
     h.nav(
       h.button.attr("id", "mode").on("click", Pad.Split).children((yield* page.split) ? "Solo view" : "Split view"),
-      h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
       h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(yield* page.zoom))
         .on("input", ({ value }) => page.zoomTo(Number(value))))
     ),

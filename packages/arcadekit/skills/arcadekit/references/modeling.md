@@ -71,7 +71,6 @@ Define a ruleset once. For definitions that expose `.schema` and `.initial()`, k
 | --- | --- |
 | [Items and crafting](https://arcadekit.dev/guides/inventory/) | `Inventory` and `Crafting` from `arcadekit/inventory` check capacity and ingredients together. Test that a refused batch preserves every slot. |
 | [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability.make` from `arcadekit/abilities` for costs, charges, cooldowns and casts that take time. The cast is a `Timeline` whose calls act on the game. Handle the refusal of `cast`. |
-| [Hit stop](https://arcadekit.dev/guides/hit-stop/) | Use `HitStop.make` from `arcadekit/combat` in the `make` of each fighter, and `target.stop.hit({ for, by: attacker.stop, knock })` when a blow lands. Push the target in `release`, never next to `hit`. Hits that follow each other get shorter by themselves. |
 | [Modes](https://arcadekit.dev/guides/modes/) | Use `Mode.make` when a node does different things at different times. Declare handlers, timers and children in the mode they belong to. Do not keep a mode in a `Node.state` that every handler has to check. |
 | [Tweens and timelines](https://arcadekit.dev/guides/timeline/) | Use `Tween.make` for a value that is sent somewhere while the game runs and `Timeline.make` for a known sequence. |
 | [Turn order](https://arcadekit.dev/guides/turns/) | Use `Turns` from `arcadekit/turns` for simultaneous or sequential choices. Check the turn number and player. Advance timed windows in ticks. |

@@ -52,26 +52,24 @@ interface Shot {
   readonly look: Parameters<typeof Draw2D.Camera.add>[1]
   readonly from: Node2D.At
   readonly go: Vec2.Vec2
-  readonly shake?: boolean
   readonly box?: Bounded
 }
 const shots: Record<string, Shot> = {
   "zoomed in": { look: { zoom: 2.5 }, from: { x: 200, y: 150 }, go: Vec2.make(1.7, 0.6) },
   "at a limit": { look: { zoom: 1.5, limits }, from: { x: 360, y: 280 }, go: Vec2.make(1, 0.4) },
-  shaking: { look: { zoom: 2 }, from: { x: 200, y: 150 }, go: Vec2.zero, shake: true },
   "smooth, with margins and an offset": {
     look: { zoom: 1.5, limits, smoothing: "200 millis", drag: 0.2, offset: Vec2.make(12, -9) }, from: { x: 150, y: 150 }, go: Vec2.make(3, 1)
   },
   turned: { look: { zoom: 2, limits, turns: true }, from: { x: 200, y: 150, angle: 0.5 }, go: Vec2.one },
   "all of it at once, on a part of the surface": {
     look: { zoom: 1.7, limits, smoothing: "125 millis", drag: 0.1, offset: Vec2.make(5, 5), turns: true },
-    box: { x: 20, y: 30, width: 120, height: 90 }, from: { x: 370, y: 260, angle: -0.3 }, go: Vec2.make(2, 1), shake: true
+    box: { x: 20, y: 30, width: 120, height: 90 }, from: { x: 370, y: 260, angle: -0.3 }, go: Vec2.make(2, 1)
   }
 }
 const renderers: Record<string, Layer.Layer<Draw2D.Renderer2D>> = {
   pixi: Pixi.configure({ antialias: true }).layer, vgpu: Vgpu.configure({ antialias: true }).layer, gpu: Gpu.layer
 }
-const filmed = ({ look, from, go, shake, box }: Shot, renderer: Layer.Layer<Draw2D.Renderer2D>) => Effect.scoped(Effect.gen(function*() {
+const filmed = ({ look, from, go, box }: Shot, renderer: Layer.Layer<Draw2D.Renderer2D>) => Effect.scoped(Effect.gen(function*() {
   let camera!: typeof Draw2D.Camera.Service
   const mark = Vec2.make(from.x + 8 * go.x + (box ? -6 : 14), from.y + 8 * go.y - 8)
   class Eye extends Node.Service<Eye>()("Eye", {
@@ -79,7 +77,6 @@ const filmed = ({ look, from, go, shake, box }: Shot, renderer: Layer.Layer<Draw
       const at = yield* Node2D.place(from)
       yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + go.x, y: pose.y + go.y })))
       camera = yield* Draw2D.Camera.add("Camera", look)
-      if (shake) yield* Node.after("100 millis", camera.shake({ amplitude: 14, duration: "500 millis" }))
     })
   }) {}
   class World extends Node.Service<World>()("World", {
@@ -117,7 +114,7 @@ const views: Record<string, Parameters<typeof Draw3D.Camera.add>[1]> = {
   "without perspective, and smooth": { projection: "orthographic", height: 8, smoothing: "160 millis" },
   "that looks at a point": { lookAt: [1, 0.5, 0], fov: 35 }
 }
-it.live.each(Object.keys(views).flatMap(name => [[name, false], [name, true]] as const))("a camera in space %s, shaking: %s", ([name, shake]) =>
+it.live.each(Object.keys(views))("a camera in space %s", name =>
   Effect.scoped(Effect.gen(function*() {
     let camera!: typeof Draw3D.Camera.Service, native!: T.Camera
     const mark = Vec3.make(1.2, 0.8, -0.5)
@@ -126,7 +123,6 @@ it.live.each(Object.keys(views).flatMap(name => [[name, false], [name, true]] as
         const at = yield* Node3D.place({ x: 0, y: 0.5, z: 7, rotation: Quat.fromEuler(Vec3.make(-0.05, 0.1, 0.2)) })
         yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 0.05 })))
         camera = yield* Draw3D.Camera.add("Camera", views[name]!)
-        if (shake) yield* Node.after("100 millis", camera.shake({ amplitude: 14, duration: "500 millis" }))
       })
     }) {}
     class World extends Node.Service<World>()("World", {
@@ -166,7 +162,7 @@ it.live.each(Object.keys(views).flatMap(name => [[name, false], [name, true]] as
     expect(yield* camera.worldToScreen(Vec3.add(pose, Vec3.scale(ahead, -3)))).toBeUndefined()
   }).pipe(Effect.provide(services))) as Effect.Effect<void>)
 
-it.live("smoothing, margins, a limit and a shake end in the same place at any rate of the display", () => Effect.gen(function*() {
+it.live("smoothing, margins and a limit end in the same place at any rate of the display", () => Effect.gen(function*() {
   const all = new Map<string, readonly string[]>()
   for (const [name, gaps] of Object.entries({
     "30 Hz": [1 / 30], "60 Hz": [1 / 60], "144 Hz": [1 / 144], uneven: [1 / 144, 1 / 30, 1 / 90, 1 / 20]
@@ -183,7 +179,6 @@ it.live("smoothing, margins, a limit and a shake end in the same place at any ra
           camera = yield* Draw2D.Camera.add("Camera", {
             zoom: 1.5, smoothing: "200 millis", drag: 0.2, limits: Bounds2.make(Vec2.zero, Vec2.make(420, 400))
           })
-          yield* Node.after("500 millis", camera.shake({ amplitude: 10, duration: "700 millis" }))
         })
       }) {}
       const handle = yield* Browser.attach(Browser.surface(Eye, { size }), yield* stage), told: string[] = []

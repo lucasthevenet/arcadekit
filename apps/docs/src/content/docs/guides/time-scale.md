@@ -11,8 +11,6 @@ Your own `Node.process` follows when it multiplies by `Node.delta`. Code such as
 
 A punch stops both fighters for a tenth of a second. The rest of the match goes on.
 
-For a fight, use [`HitStop`](/guides/hit-stop/). It also holds the knockback until the stop ends, and shortens hits that follow each other. This is how a stop works inside.
-
 ```ts
 import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
@@ -46,6 +44,38 @@ const Game = Node.simulation(Ring, { input: [Pad] })
 You do not set the scale. You say what it is, and the game asks at the start of each tick. The whole tick then goes at that pace, so a hit lets its own tick finish, and the stop begins with the next one.
 
 `Node.unscaled` declares something that the scale of this node does not reach. The timer needs it. Without it, the timer would stand still together with the fighter, and the stop would never end.
+
+### Hold the knockback until the stop ends
+
+A knockback hits harder when it starts with the first tick that moves. Keep it in a state, and push in the effect of the timer. That runs in the last tick that stands still. This fighter also stops for less on each further hit, until half a second goes by without one.
+
+```ts
+class Boxer extends Node.Service<Boxer>()("Boxer", {
+  make: Effect.gen(function*() {
+    const speed = yield* Node.state(0), knock = yield* Node.state(0), share = yield* Node.state(1)
+    const calm = yield* Node.timer("500 millis", share.set(1))
+    const stop = yield* Node.unscaled(Node.timer("130 millis", Effect.gen(function*() {
+      const by = yield* knock.get
+      yield* knock.set(0)
+      yield* speed.update(speed => speed + by)
+    })))
+    yield* Node.timeScale(Effect.map(stop.left, left => left > 0 ? 0 : 1))
+    return {
+      speed: speed.get,
+      struck: (by: number) => Effect.gen(function*() {
+        const seconds = 0.13 * (yield* share.get)
+        yield* share.update(share => share * 0.7)
+        yield* calm.start()
+        yield* knock.update(knock => knock + by)
+        // A short hit does not cut a longer stop.
+        if (seconds >= (yield* stop.left)) yield* stop.start(`${seconds * 1000} millis`)
+      })
+    }
+  })
+}) {}
+```
+
+Call `struck` on the target with the knockback, and on the attacker with 0. Both then stand still.
 
 ## Slow down and speed up again
 

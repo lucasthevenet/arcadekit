@@ -109,7 +109,7 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
 | `Draw2D.Camera.add("Camera", { zoom, limits, smoothing: "200 millis", drag: 0.2 })` | Look at the place of the node that adds it. In the view of a car it goes with the car. `zoom: "fit"` shows all of `limits`, for a map. |
-| `camera.shake({ amplitude, duration })`, `camera.snap`, `camera.makeCurrent` | Shake the picture, cut to the node after a teleport, and see the picture through this camera |
+| `camera.snap`, `camera.makeCurrent` | Cut to the node after a teleport, and see the picture through this camera. For a shake, bind `offset` to a value that dies away |
 | `Draw2D.viewport({ x, y, width, height })` | Make this node a picture in a part of the surface, with a camera of its own. For a split screen or a small map |
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
