@@ -18,6 +18,64 @@ export function scalar(n: number, steps: number | undefined) {
   return (steps ? Math.round(value * steps) / steps : value) || 0
 }
 
+/** A tick is cut into this many parts. Sums of them and of whole ticks are exact, so a moment has the same bits in any tick. */
+const parts = 128
+/**
+ * A device says no more than this many ticks, before or after. A page runs five of them at most for one displayed frame. A
+ * browser may tell of a press only after the frame that ends such a gap, and the next frame can come two ticks later.
+ */
+const reach = 8
+
+/** How many ticks before the end of its tick a press went down, as a frame has it. */
+export const agoOf = (ticks: number) => Math.round(Math.min(reach, Math.max(-reach, ticks)) * parts) / parts || 0
+
+/** A button that is pressed. A press at the end of the tick, such as one of a bot or a tool, has no `ago`. */
+export const down = (held: boolean, ago = 0): Press => {
+  const when = agoOf(ago)
+  return when === 0 ? { held, pressed: true } : { held, pressed: true, ago: when }
+}
+
+/** A button of which several things are known. It was pressed when one of them says so, and the first one says when. */
+export function pressOf(held: boolean, ...all: readonly (Entry | undefined)[]): Press {
+  for (const one of all) if (isPress(one) && one.pressed) return one.ago === undefined ? { held, pressed: true } : { held, pressed: true, ago: one.ago }
+  return { held, pressed: false }
+}
+
+/** What the event of a press says of when it was, in ticks. */
+export const momentOf = ({ ago }: Press) => ago === undefined ? undefined : { data: ago }
+
+/** Change when the presses of a frame were. A frame without one is left as it is. */
+function retimed(frame: Frame, change: (ago: number) => number): Frame {
+  const presses = Object.entries(frame.actions).flatMap(([action, entry]) => isPress(entry) && entry.pressed ? [[action, entry] as const] : [])
+  if (presses.length === 0) return frame
+  return freeze({
+    ...frame,
+    actions: {
+      ...frame.actions,
+      ...Object.fromEntries(presses.map(([action, { held, ago = 0 }]) => {
+        const now = change(ago)
+        return [action, now === 0 ? { held, pressed: true } : { held, pressed: true, ago: now }]
+      }))
+    }
+  })
+}
+
+/** What happened in a frame, heard this many ticks after the tick it was sent for. Every press keeps its moment. */
+export const delayed = (frame: Frame, ticks: number): Frame => retimed(frame, ago => ago + ticks)
+
+/**
+ * A frame of a page, for a match that keeps pace with its room and so runs no tick or two in some ticks of the page. Then
+ * the picture stands still for one, or moves twice as fast. A press has the moment of the match that its player saw:
+ * `before` is how many ticks of the match the last tick of the page ran, and `after` how many this one runs.
+ */
+export const paced = (frame: Frame, before: number, after: number): Frame =>
+  before === 1 && after === 1 ? frame : retimed(frame, ago => ago > 0
+    ? Math.min(ago, 1) * before + Math.max(ago - 1, 0)
+    : Math.max(ago, -1) * after + Math.min(ago + 1, 0))
+
+/** The frame of a machine that may lie, with only what a device can say of when a press was. */
+export const honest = (frame: Frame): Frame => retimed(frame, agoOf)
+
 /** An entry as a number: where an axis stands, or 1 for a button that was down for any part of the tick. */
 export const level = (entry: Entry | undefined): number =>
   typeof entry === "number" ? entry : isPress(entry) ? Number(entry.held || entry.pressed) : 0
@@ -43,8 +101,8 @@ export function beside(own: Frame, other: Frame): Frame {
   for (const [action, entry] of Object.entries(other.actions)) {
     const before = actions[action], rest = turned[action]
     if (isPress(entry)) {
-      const was = isPress(before) ? before : { held: false, pressed: false }
-      actions[action] = { held: was.held || entry.held, pressed: was.pressed || (entry.pressed && !was.held) }
+      const was = isPress(before) && before.held
+      actions[action] = pressOf(was || entry.held, before, was ? undefined : entry)
     } else if (typeof entry === "number") {
       if (Math.abs(entry) > Math.abs(level(before))) {
         actions[action] = entry

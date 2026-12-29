@@ -18,8 +18,8 @@ import type { Given } from "../../input/layer.js"
 export interface Stations {
   /** One per seat, in seat order. A host hands device observations to these. */
   readonly seats: readonly Sampler[]
-  /** Raw frames for one host tick. A seat waiting for a binding is mute. */
-  readonly frames: (pads?: Parameters<Sampler["sample"]>[0]) => Record<string, Frame>
+  /** Raw frames for one host tick, from what `Sampler.sample` takes. A seat waiting for a binding is mute. */
+  readonly frames: (...given: Parameters<Sampler["sample"]>) => Record<string, Frame>
   /** Hold an action for a tool. It stays held when the window loses the focus, which lets go of what the devices hold. */
   readonly hold: <const A extends Action>(seat: number, action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
   /** Tell every sampler when a rebind changed what it reads. */
@@ -100,11 +100,11 @@ export function stations({ listening, changed, answer }: Bound, { actions, defau
     pointed: () => pointed.map(({ id }) => id),
     clicks: button => pointed.some(({ buttons }) => buttons.includes(button)),
     listening,
-    frames(pads) {
+    frames(pads, ago) {
       const waiting = listening()
       const frames: Record<string, Frame> = {}
       for (const [seat, station] of seats.entries()) {
-        const own = station.sample(pads), tool = tools.get(seat)
+        const own = station.sample(pads, ago), tool = tools.get(seat)
         const frame = tool ? beside(own, tool.sample()) : own
         frames[String(seat)] = answered.delete(seat) || waiting?.seat === seat ? neutral : frame
       }

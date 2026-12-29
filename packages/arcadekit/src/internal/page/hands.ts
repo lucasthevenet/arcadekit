@@ -98,8 +98,11 @@ const middle = ({ x, y, width, height }: Settled["rect"]) => ({ x: x + width / 2
 const holds = ({ x, y, width, height }: Settled["rect"], at: Spot) =>
   at.x >= x && at.x < x + width && at.y >= y && at.y < y + height
 
-const placeIn = ({ x, y, width, height }: Settled["rect"], left: number, top: number): Place =>
-  ({ x: width > 0 ? (left - x) / width : 0.5, y: height > 0 ? (top - y) / height : 0.5 })
+/** A place in a control, from where that begins. */
+function placeIn({ rect: { x, y, width, height }, flips }: Settled, left: number, top: number): Place {
+  const at = { x: width > 0 ? (left - x) / width : 0.5, y: height > 0 ? (top - y) / height : 0.5 }
+  return { x: flips.x ? 1 - at.x : at.x, y: flips.y ? 1 - at.y : at.y }
+}
 
 /** The nearest one of a list that is this way, or nothing. One beside the way counts as farther than it is. */
 function next(from: Settled["rect"], all: readonly Settled[], { axis, by }: Way): Settled | undefined {
@@ -124,12 +127,19 @@ function* scrollers(one: Settled, find: (node: Live) => Settled | undefined): Ge
   for (let at = one.scroller && find(one.scroller); at; at = at.scroller && find(at.scroller)) yield at
 }
 
+/** When the event of a device was that makes something happen right now. A press that comes of it was at that time. */
+export interface Caused {
+  time: number | undefined
+  /** The time that is this many ticks before the end of the beat that runs. */
+  readonly at: (ago: number) => number | undefined
+}
+
 export class Hands {
   private readonly pictures = new Map<object, Picture>()
   private readonly hands = new Map<number, Hand>()
   /** The control that has the focus, for the root and for each node that holds back `Keys`. */
   private readonly kept = new Map<Live, Kept>()
-  private readonly waiting: { readonly node: Live; readonly run: () => Run }[] = []
+  private readonly waiting: { readonly node: Live; readonly run: () => Run; readonly time: number | undefined }[] = []
   /** Something was given the focus that no layout has seen yet. */
   private fresh: Live | undefined
   /** The control that `Keys.Accept` holds. */
@@ -155,7 +165,7 @@ export class Hands {
   /** Whether a player did anything here, so that the page may take the focus of the browser. */
   used = false
 
-  constructor(private readonly tree: () => Tree, private readonly player: string) {}
+  constructor(private readonly tree: () => Tree, private readonly player: string, private readonly caused: Caused) {}
 
   /** The control of a node as it was drawn last. */
   private record(node: Live): Settled | undefined {
@@ -181,8 +191,8 @@ export class Hands {
     return holds && this.tree().page!.holding.mark({ source: "", node: node.id }, holds)
   }
   /** Start to hold what a control holds, for a pointer at this place on it or for a key of this player. */
-  private begin({ node, holds, disabled }: Settled, at?: Place, by?: string): Held | undefined {
-    return holds && !disabled ? this.tree().page!.holding.begin({ source: "", node: node.id }, holds, at, by) : undefined
+  private begin({ node, holds, disabled }: Settled, at?: Place, by?: string, time?: number): Held | undefined {
+    return holds && !disabled ? this.tree().page!.holding.begin({ source: "", node: node.id }, holds, at, by, time) : undefined
   }
   private drop(id: number) {
     this.hands.get(id)?.holds?.end()
@@ -317,18 +327,18 @@ export class Hands {
     this.settle()
   }
 
-  private later(node: Live, run: () => Run) {
-    this.waiting.push({ node, run })
+  private later(node: Live, run: () => Run, time?: number) {
+    this.waiting.push({ node, run, time })
   }
   /** Use a control, as a click does. */
-  use(node: Live) {
+  use(node: Live, time?: number) {
     if (this.record(node)?.acts?.write) this.focus(node)
-    else this.press(node)
+    else this.press(node, time)
   }
   /** The same for a field, where it is done with Enter. */
-  press(node: Live, player = seatOf(node)?.toString() ?? this.player) {
-    const acts = this.record(node)?.acts
-    if (acts) this.later(node, () => acts.press(player))
+  press(node: Live, time?: number) {
+    const acts = this.record(node)?.acts, player = seatOf(node)?.toString() ?? this.player
+    if (acts) this.later(node, () => acts.press(player), time)
   }
   /** Give the value of a control that has one. */
   set(node: Live, value: number) {
@@ -347,7 +357,7 @@ export class Hands {
   }
 
   /** Say where a pointer is on a surface, in parts of its size. It is true for one that belongs to a control. */
-  point(picture: object | null, { id, type, device, buttons, x, y }: Pointer): boolean {
+  point(picture: object | null, { id, type, device, buttons, x, y, time }: Pointer): boolean {
     const was = this.hands.get(id), held = was?.on
     if (type === "cancel") {
       this.drop(id)
@@ -360,11 +370,11 @@ export class Hands {
       if (type === "up") this.drop(id)
       return held !== undefined && held !== null
     }
-    return this.move(picture, { id, type, device, buttons, x: x * size[0], y: y * size[1] })
+    return this.move(picture, { id, type, device, buttons, x: x * size[0], y: y * size[1], ...(time !== undefined && { time }) })
   }
 
   /** The same for a pointer that is on a surface, in its units. */
-  move(picture: object, { id, type, device, buttons, x, y }: Pointer): boolean {
+  move(picture: object, { id, type, device, buttons, x, y, time }: Pointer): boolean {
     const was = this.hands.get(id), held = was?.on, over = this.at(picture, x, y)
     if (type === "down") {
       this.used = true
@@ -375,14 +385,14 @@ export class Hands {
       // A finger stops what still moves.
       this.gliding.clear()
       if (!over) return false
-      if (first) this.hands.get(id)!.holds = this.begin(over, placeIn(over.rect, x, y))
+      if (first) this.hands.get(id)!.holds = this.begin(over, placeIn(over, x, y), undefined, time)
       if (first && this.usable(over)) {
         // A finger can be about to scroll, and the focus on a field opens the keyboard of a phone.
         const waits = device === "touch" && over.acts!.write
         if (this.scope && inside(over.node, this.scope) && !waits) this.focus(over.node)
         // It is under the pointer, so it does not move away from there.
         this.follows = false
-        this.drag(over, x)
+        this.drag(over, x, y)
       }
       return true
     }
@@ -396,11 +406,11 @@ export class Hands {
     }
     if (held && type === "move" && was!.first) {
       const one = this.record(held)
-      if (one) this.drag(one, x)
-      if (one) was!.holds?.move(placeIn(one.rect, x, y))
+      if (one) this.drag(one, x, y)
+      if (one) was!.holds?.move(placeIn(one, x, y))
     }
     if (type === "up") was?.holds?.end()
-    if (held && type === "up" && was!.first && over?.node === held) this.use(held)
+    if (held && type === "up" && was!.first && over?.node === held) this.use(held, time)
     if (type === "up" && device === "touch") this.hands.delete(id)
     // A mouse that is already down when it comes here belongs to where it went down.
     else this.hands.set(id, {
@@ -415,9 +425,11 @@ export class Hands {
     const chain = [over, ...scrollers(over, node => this.record(node))]
     // A wheel that only goes up and down is all that some mice have.
     const flat = x === 0 && !chain.some(({ scrolled }) => scrolled?.along.y)
-    for (const { node, scrolled } of chain) {
+    for (const { node, scrolled, zoom, flips } of chain) {
       if (!scrolled || this.inert(node)) continue
-      const { offset, most } = scrolled, near = (axis: "x" | "y", by: number) => Math.max(0, Math.min(offset[axis] + by, most[axis]))
+      // What is in it goes as far as the finger, however large it is drawn.
+      const own = (axis: "x" | "y", by: number) => zoom[axis] > 0 ? (flips[axis] ? -by : by) / zoom[axis] : 0
+      const { offset, most } = scrolled, near = (axis: "x" | "y", by: number) => Math.max(0, Math.min(offset[axis] + own(axis, by), most[axis]))
       const next = { x: near("x", flat ? y : x), y: near("y", y) }
       if (next.x === offset.x && next.y === offset.y) continue
       scrolled.offset = next
@@ -468,9 +480,10 @@ export class Hands {
     }
   }
 
-  private drag({ node, acts, rect }: Settled, x: number) {
-    const value = acts?.value
-    if (value) this.later(node, () => value.at(rect.width > 0 ? (x - rect.x) / rect.width : 0))
+  private drag(one: Settled, x: number, y: number) {
+    const value = one.acts?.value
+    // While a scale leaves nothing of it, a pointer is at no part of it.
+    if (value && one.rect.width > 0) this.later(one.node, () => value.at(placeIn(one, x, y).x))
   }
 
   private release() {
@@ -488,15 +501,17 @@ export class Hands {
   readonly beat: Run = Effect.suspend(() => {
     const tree = this.tree()
     if (!tree.controls) return Effect.void
-    const run = (node: Live, what: () => Run) => Effect.suspend(() => {
+    const run = (node: Live, what: () => Run, time?: number) => Effect.suspend(() => {
       const one = this.record(node)
-      return one && this.usable(one) ? within(node, what) : Effect.void
+      if (!one || !this.usable(one)) return Effect.void
+      this.caused.time = time
+      return Effect.ensuring(within(node, what), Effect.sync(() => { this.caused.time = undefined }))
     })
-    const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run), { discard: true })
+    const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run, one.time), { discard: true })
     const { events, players, level } = tree.beat!, { focus } = tree
     this.glide(tree.dt)
     if (!players.some(({ id }) => level(id, accept) > 0)) this.release()
-    return Effect.andThen(clicked, Effect.forEach(events, ({ player, action }) => {
+    return Effect.andThen(clicked, Effect.forEach(events, ({ player, action, data }) => {
       if (!focus || focus.player !== undefined && focus.player !== player) return Effect.void
       if (action !== accept && !ways.has(action) || !tree.hears(focus.node, player, action)) return Effect.void
       const node = this.focused, one = node && this.record(node), acts = one?.acts, way = ways.get(action)
@@ -517,8 +532,9 @@ export class Hands {
       if (way) return run(node, () => acts.value!.step(way.by))
       this.release()
       this.keyed = node
-      if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player)
-      return run(node, () => acts.press(player))
+      const time = typeof data === "number" ? this.caused.at(data) : undefined
+      if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player, time)
+      return run(node, () => acts.press(player), time)
     }, { discard: true }))
   })
 }

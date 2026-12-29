@@ -281,7 +281,15 @@ const houses = Gpu.thing({
 
 `Gpu.image()` in `given` takes a texture, or pixels that the game has made. Load a file with `Node.load(Asset.texture("/crate.png"))`, and give another image until it is there. In a list it needs a `size`, and each row has its own: `skin: Gpu.image({ size: [256, 256] })` is read as `${each.skin}(${mesh.uv})`. Rows that give the same one share it. An image of the game is another one when its array is, so make a new array to change it. Pass `pixels: true` for pixel art, `tiles: true` to repeat an image, and `numbers: true` for heights and normals.
 
-`blend: "over"` lets through what is behind, and `color` then returns a `vec4f` whose last number is how much it covers. Rows are painted far to near. `"add"` shines and `"multiply"` darkens. `holes` cuts a leaf out of a square, in its shadow too.
+`blend: "over"` lets through what is behind, and `color` then returns a `vec4f` whose last number is how much it covers. `"add"` shines and `"multiply"` darkens. `holes` cuts a leaf out of a square, in its shadow too.
+
+An eye paints all rows that let light through far to near, whatever thing they belong to. So smoke between two panes looks right from both sides, and a pane covers the spark behind it. What counts is the `at` of a row and not where its corners are. Cut something large, such as a lake, into tiles with a row for each, and smoke can stand before and behind it.
+
+A thing without `each`, a list without `at` and rows that a shader makes have no place that the renderer knows. They are painted where `sees` has them, after all that is listed before them and before all that is listed after them. So put a lake of one piece first and a haze last.
+
+A list inside of `sees` asks for the same. With `camera: [[tracks], [stains], smoke, panes]` tracks and stains keep their order on the ground, and smoke and panes are sorted between each other. Do this for every wide mark on the ground. It is sorted by its middle otherwise, and covers the smoke above its far half. Give each mark its own list, because things that share one are sorted between each other.
+
+Sorting is work for the page. As soon as an eye sees something with `"over"`, its sparks are sorted too. With very many of them, write `[sparks]`. The graphics card then finds out alone which ones are seen, and they are painted all before or all after the rest.
 
 `paint` makes an image out of others. This one puts a sky behind the world:
 
@@ -389,7 +397,7 @@ const meadow = Gpu.thing({
 - Shapes of `Draw2D` that stand in the world, such as a name over a head. They lie over the whole picture.
 - Split screen in one picture and levels of detail.
 - Loading and playing animated characters. A `corner` can read bones out of a table, and the game has to work them out.
-- Sorting see-through things of different kinds between each other. They are painted in the order of `sees`.
-- `"over"` for rows that a shader makes, because only the graphics card knows which is in front. `"add"` and `"multiply"` need no order.
+- Sorting rows that a shader makes, because only the graphics card knows which is in front. They can have `"add"` and `"multiply"`, and stand where `sees` has them.
+- See-through things that cut through each other. Each row is painted whole, before or after another.
 - A `make` that reads an image of the same picture. All rows are made before anything is painted.
 - Browsers without WebGPU or without its feature `indirect-first-instance`.

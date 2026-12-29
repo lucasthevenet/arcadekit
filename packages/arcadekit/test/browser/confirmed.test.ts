@@ -96,7 +96,7 @@ const open = Effect.gen(function*() {
       room.host = host
       const send: typeof here.send = packet => {
         room.sent = (JSON.parse(packet) as { readonly tick: number }).tick
-        if (packet.includes(`"${Pad.Grab.id}":{"held":false,"pressed":true}`)) {
+        if (packet.includes(`"${Pad.Grab.id}":{"held":false,"pressed":true`)) {
           room.beat = false
           room.grabbed = room.sent
         }

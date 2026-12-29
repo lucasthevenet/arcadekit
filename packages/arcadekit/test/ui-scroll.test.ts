@@ -46,6 +46,24 @@ describe("a container that scrolls", () => {
     expect((yield* ui.find("button", "Row 0")).rect.y).toBe(0)
   })))
 
+  it("goes as far as the wheel however large it is drawn, and the way of the wheel when it is mirrored", () => run(Effect.gen(function*() {
+    const list = (log: string[]) => UI.Scroll.add("List", { label: "List", padding: 0 }, rows(log, 10))
+    const scaled = (scale: Draw2D.Item["scale"] & {}) => (log: string[]) => Node.box("Pop", Effect.all([UI.stack({}), Draw2D.item({ scale, pivot: { x: 0, y: 50 } })]), list(log))
+    for (const make of [
+      scaled({ x: 1, y: 2 }), scaled({ x: 1, y: 0.5 }), scaled({ x: 1, y: -1 }),
+      (log: string[]) => Effect.andThen(Draw2D.Camera.add("Camera", { zoom: 2 }), list(log))
+    ]) {
+      const { ui } = yield* opened(make), top = Effect.map(ui.find("button", "Row 0"), ({ rect }) => rect.y), before = yield* top
+      const wheel = (y: number) => Effect.flatMap(ui.find("group", "List"), found => found.wheel({ y }))
+      // One that is mirrored shows its end at the top, so it can only go down from where it begins.
+      const way = before > 50 ? -1 : 1
+      yield* wheel(way * 40)
+      expect((yield* top) - before).toBeCloseTo(way * -40)
+      yield* wheel(way * -30)
+      expect((yield* top) - before).toBeCloseTo(way * -10)
+    }
+  })))
+
   it("cuts what it draws, leaves out what is not in sight, and shows how far it is", () => run(Effect.gen(function*() {
     const { story, view, ui } = yield* opened(log => UI.Scroll.add("List", { label: "List", padding: 0 }, rows(log, 10)))
     const texts = () => all(story.paint(view) as readonly Canvas.Node[]).flatMap(node => node._tag === "Text" ? [node.value] : [])

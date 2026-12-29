@@ -5,8 +5,7 @@ import * as Schema from "effect/Schema"
 import type { Pressable } from "./input/actions.js"
 import type { Controls } from "./input/controls.js"
 import { type Bindings, seatBindings } from "./input/rebinding.js"
-import { heardAs } from "./internal/node/cell.js"
-import { acts, captured, didAny, didOf, own, valuesOf } from "./internal/node/controls.js"
+import { acts, captured, own, pressed, pressedAny, valuesOf } from "./internal/node/controls.js"
 import { Current, Here, type Kind, pageOf } from "./internal/node/tree.js"
 import type { Match } from "./internal/page/match.js"
 import { chosen, following, named, sat } from "./internal/page/seats.js"
@@ -231,7 +230,7 @@ export interface Station extends Controls<OnPage, void> {
  */
 export const of = (seat: Id): Station => ({
   read: group => valuesOf(group, named(seat)) as never,
-  pressed: action => didOf(action.id, named(seat)) as never,
+  pressed: action => pressed(action, named(seat)) as never,
   capture: what => captured(what, named(seat)) as never,
   press: input => acts(input, named(seat)) as never,
   tell: message => acts(message, named(seat)) as never,
@@ -250,8 +249,7 @@ export const of = (seat: Id): Station => ({
  */
 export const anyone: Controls<OnPage, Id> = {
   read: group => valuesOf(group, () => undefined) as never,
-  pressed: action => Effect.andThen(Effect.map(Current, pageOf), Effect.map(didAny(action.id), it =>
-    heardAs(it, ({ player }) => ({ by: Number(player) })))) as never,
+  pressed: action => Effect.andThen(Effect.map(Current, pageOf), pressedAny(action, Number)) as never,
   capture: what => captured(what, () => undefined) as never
 }
 

@@ -11,7 +11,7 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Frame, merge, neutral, predict } from "../input/frame.js"
 import type { Refused, TickFailed } from "../internal/errors.js"
-import { fit } from "../internal/input.js"
+import { fit, paced } from "../internal/input.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { declare, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
@@ -96,6 +96,8 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     let at = session.confirmed.tick
     /** The frame of each player for a tick the pacer did not take, folded into the next one it does. */
     let carried: ReadonlyMap<string, Frame> = new Map()
+    /** How many ticks the match ran in the last tick of its host. */
+    let ran = 1
     /** What a wheel turned beyond the full step an axis moves in one tick. The next tick takes it in. */
     let over: ReadonlyMap<string, Frame> = new Map()
 
@@ -168,13 +170,15 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
           // The match stands still here. What the player does meanwhile must not happen when it goes on.
           carried = new Map()
           for (const { player } of wish.mine) session.outgoing(player, neutral)
+          ran = 0
           return
         }
-        carried = sampled(given, carried)
         const ahead = predicted - confirmed
         const want = measure.value
         // A one-tick deadband keeps the local cadence steady when confirmations arrive in bunches.
         const steps = Math.max(0, Math.min(window - ahead, room, ahead < want - 2 ? 2 : ahead > want ? 0 : 1))
+        carried = sampled(given.map(frame => paced(frame, ran, steps)), carried)
+        ran = steps
         if (steps === 0) return
         let sending = carried
         carried = new Map()

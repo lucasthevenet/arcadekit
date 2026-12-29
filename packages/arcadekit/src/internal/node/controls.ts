@@ -1,13 +1,14 @@
 /** What players do, as a node asks for it: for one that it names, for the owner of its branch, or for everybody. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { Action, Group } from "../../input/actions.js"
+import type { Action, Button, Group } from "../../input/actions.js"
 import type { Act } from "../../input/frame.js"
 import type { FromPlayer, Sent } from "../../Message.js"
 import { partsOf, strongest } from "../parts.js"
 import { acting, isFromPlayer } from "../said.js"
 import { type Doing, doing, sending } from "./bots.js"
 import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
+import { deltaOf } from "./time.js"
 import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest, type Run } from "./tree.js"
 
 /** Whose controls a node asks for, as the player's id. Nothing stands for everybody. */
@@ -55,6 +56,20 @@ export const didOf = (name: string, whose: Whose): Effect.Effect<Heard<unknown>>
 
 /** The same of everybody, with who it was. */
 export const didAny = (name: string): Effect.Effect<Heard<Did>> => asking(node => signalOf(node.tree.did(name)))
+
+/**
+ * When a button was pressed, in seconds of the node that hears it. A press says nothing of it when no device made it,
+ * such as that of a bot, and then it was at the end of this tick.
+ */
+const whenOf = (ticks: unknown, node: Live) => ({ ago: (ticks as number | undefined ?? 0) * deltaOf(node) || 0 })
+
+/** One player presses this button. */
+export const pressed = ({ id }: Action<string, Button>, whose: Whose): Effect.Effect<Heard<unknown>> =>
+  Effect.flatMap(didOf(id, whose), heard => asking(node => heardAs(heard, ticks => whenOf(ticks, node))))
+/** The same of everybody, with who it was. */
+export const pressedAny = <By>({ id }: Action<string, Button>, by: (player: string) => By): Effect.Effect<Heard<unknown>> =>
+  Effect.flatMap(didAny(id), heard => asking(node => heardAs(heard, ({ player, data }) =>
+    ({ by: by(player), ...whenOf(data, node) }))))
 
 /** What the owner of the branch tells the game. */
 export const ownTold = ({ tag }: FromPlayer): Effect.Effect<Heard<unknown>> => didOf(tag, (node, context) => {

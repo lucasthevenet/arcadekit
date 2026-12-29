@@ -3,6 +3,8 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { cdp } from "vitest/browser"
 import { Input, Node, Player, Seat } from "arcadekit"
+import { Draw2D } from "arcadekit/browser"
+import type { Vec2 } from "arcadekit/math"
 import { UI } from "arcadekit/ui"
 import { button, keyboard, list, mouse, opened, PadKeys, touch } from "../controls.ts"
 
@@ -162,6 +164,37 @@ it.live("a slider is moved by a drag, by keys and by a screen reader", () => Eff
   input.dispatchEvent(new Event("input", { bubbles: true }))
   yield* frame
   expect(log).toEqual(["10"])
+}))
+
+it.live("a slider and a list follow a finger when they are mirrored or larger", () => Effect.gen(function*() {
+  let scale: number | Vec2.Vec2 = { x: -1, y: 1 }
+  const { log, frame, named } = yield* opened(log => UI.Column.add("All", { gap: 0 }, list(
+    UI.Slider.add("Volume", {
+      label: "Volume", max: 82, step: 1, align: { x: "start", y: "start" }, maxWidth: 100, scale: Effect.sync(() => scale),
+      value: { get: Effect.succeed(0), set: to => Effect.sync(() => void log.push(String(to))) }
+    }),
+    Node.box("Large", Effect.all([UI.stack({ grow: 1 }), Draw2D.item({ scale: { x: 1, y: 2 } })]), list10(log))
+  )))
+  // It is 200 pixels wide, and begins at the right.
+  yield* touch("touchStart", { x: 60, y: 20, id: 1 })
+  yield* frame
+  yield* touch("touchMove", { x: 100, y: 20, id: 1 })
+  yield* frame
+  expect(log.splice(0)).toEqual(["61", "41"])
+  // No part of it is under a finger while nothing is left of it.
+  scale = 0
+  yield* frame
+  yield* touch("touchMove", { x: 140, y: 20, id: 1 })
+  yield* frame
+  expect(log).toEqual([])
+  yield* touch("touchEnd")
+  const y = () => named("Row 0").getBoundingClientRect().y, before = y()
+  yield* touch("touchStart", { x: 100, y: 180, id: 1 })
+  yield* touch("touchMove", { x: 100, y: 120, id: 1 })
+  yield* frame
+  yield* frame
+  expect(y() - before).toBeCloseTo(-60, 0)
+  yield* touch("touchEnd")
 }))
 
 it.live("a menu is a dialog, holds the focus of the browser, and leaves it to what was there before", () => Effect.gen(function*() {

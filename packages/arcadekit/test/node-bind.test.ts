@@ -139,6 +139,41 @@ describe("a node that is where an Effect says", () => {
     }).pipe(Effect.provide(Canvas.layer)))
   })
 
+  it("can ask where its node is, which is where it would be without that place", () => run(Effect.gen(function*() {
+    const drift = { lost: false }
+    class Leaf extends Node.Service<Leaf>()("Leaf", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node2D.bind(Effect.map(Node2D.pose, ({ x, y }) => {
+          if (drift.lost) throw new Error("lost")
+          return { x: x / 10, y: y / 10 }
+        }))
+        yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red" })
+      })
+    }) {}
+    class Branch extends Node.Service<Branch>()("Branch", {
+      make: () => Effect.andThen(Node2D.place({ x: 20, y: 30 }), Leaf.add("Leaf"))
+    }) {}
+    const view = Browser.surface(Branch, { size: [320, 180] }), story = yield* Story.run(view)
+    const drawn = () => spots(story.paint(view) as readonly Canvas.Node[]).map(([, at]) => at)
+    expect(drawn()).toEqual([near({ x: 22, y: 33, angle: 0 })])
+    drift.lost = true
+    expect(drawn).toThrow()
+    // It is asked again after it failed.
+    drift.lost = false
+    expect(drawn()).toEqual([near({ x: 22, y: 33, angle: 0 })])
+  }).pipe(Effect.provide(Canvas.layer))))
+
+  it("can ask that in space too", () => run(Effect.gen(function*() {
+    class Leaf extends Node.Service<Leaf>()("Leaf", {
+      make: () => Effect.andThen(Node3D.bind(Effect.map(Node3D.pose, ({ x, y, z }) => ({ x: x / 10, y: y / 10, z: z / 10 }))), Draw3D.Box.add("Dot", {}))
+    }) {}
+    class Branch extends Node.Service<Branch>()("Branch", {
+      make: () => Effect.andThen(Node3D.place({ x: 20, y: 30, z: 40 }), Leaf.add("Leaf"))
+    }) {}
+    const view = Browser.surface(Branch, { size: [100, 100] }), story = yield* Story.run(view)
+    expect(story.paint(view)).toMatchObject([{ props: { position: [20, 30, 40] }, children: [{ props: { position: [2, 3, 4] } }] }])
+  }).pipe(Effect.provide(Three.layer))))
+
   it("has one place, and is part of a page", () => run(Effect.gen(function*() {
     const at = Effect.succeed({ x: 0, y: 0 })
     class Twice extends Node.Service<Twice>()("Twice", {

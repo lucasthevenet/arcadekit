@@ -107,11 +107,13 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Node.between(boat.x)` | A number between the last two ticks, for smooth motion. What follows a node with a place moves with it and needs none. It blends the state of a page as well. What a click or `Node.frame` sets between two ticks is there at once. |
 | `Node.between(car.facing, Quat.slerp)` | The same for what is not one number. The function gets the previous value, the value now and the share between them. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. |
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
+| `Node2D.toLocal(point)` | Where a point is as this node has to draw it, such as the end of a beam, in any scale. A game can ask it too, and so can `Node2D.bind`, to turn a gun to its target. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
 | `Draw2D.Camera.add("Camera", { zoom, limits, smoothing: "200 millis", drag: 0.2 })` | Look at the place of the node that adds it. In the view of a car it goes with the car. `zoom: "fit"` shows all of `limits`, for a map. |
 | `camera.snap`, `camera.makeCurrent` | Cut to the node after a teleport, and see the picture through this camera. For a shake, bind `offset` to `Noise.simplex(1, { size: 3 }, tick)` for x and seed 2 for y, times a value that dies away |
 | `Draw2D.viewport({ x, y, width, height })` | Make this node a picture in a part of the surface, with a camera of its own. For a split screen or a small map |
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
+| `Draw2D.item({ scale, pivot })` | Draw this node with all below it larger, squashed as `{ x: 1.3, y: 0.7 }` or mirrored as `{ x: -1, y: 1 }`, about `pivot`. The game and its bodies never have a scale. Bind a flip without `Node.between`. A control takes `scale` as a prop. |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
 | `Browser.screen` | The `size` of the surface now, and the `cost` and `gpuCost` of an earlier draw in milliseconds. Feed `quality.sample(Math.max(cost, gpuCost ?? 0))` to `Quality.adaptive` in `Node.frame`. |

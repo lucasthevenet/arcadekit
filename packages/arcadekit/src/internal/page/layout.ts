@@ -11,7 +11,7 @@ import type { Holds } from "./holding.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
 import type { HtmlView } from "./screen.js"
-import { layerOf, outside, stand, type Standing } from "./standing.js"
+import { layerOf, outside, type Spot, stand, type Standing, through } from "./standing.js"
 
 export type Axis = "x" | "y"
 export type Align = "fill" | "start" | "center" | "end"
@@ -132,8 +132,12 @@ export interface Settled extends About {
   /** The nearest control around it that scrolls, and how far this one is scrolled if it does so itself. */
   readonly scroller: Live | undefined
   readonly scrolled: Scrolled | undefined
-  /** How large the camera of its picture shows it. */
-  readonly zoom: number
+  /** How large it is drawn on each axis, by the camera of its picture and by what scales it. */
+  readonly zoom: Both<number>
+  /** Whether it is seen the other way round on an axis of the surface, so that it begins at the right or at the bottom. */
+  readonly flips: Both<boolean>
+  /** How large it is without that. */
+  readonly size: Dimensions
   /** How much of it is seen through, for what the browser draws. */
   readonly opacity: number
 }
@@ -357,7 +361,7 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
   interface Picture {
     camera?: { readonly chosen: number; readonly view: View2D }
     readonly box?: Rect | undefined
-    readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
+    readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly spot: Spot<Node2D.Pose> })[]
   }
   const pictures: Picture[] = [{ found: [] }]
   let order = 0
@@ -375,16 +379,16 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
       if (!picture.camera || chosen > picture.camera.chosen) picture.camera = { chosen, view: ask<Sight<View2D>>(node, drawing.look).view }
     }
     const within = picture === outer ? holder : undefined
-    if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
+    if (control) picture.found.push({ node, control, spot: own, within, scroller, order: order++ })
     for (const child of node.children) visit(child, own, picture, control ? node : within, control?.scrolled ? node : scroller)
   }
   visit(root, outside(space), pictures[0]!, undefined, undefined)
   const sights = new Map<Live, Rect | undefined>()
-  return pictures.flatMap(({ camera, box, found }) => found.map(({ node, control, here, within, scroller, order }) => {
-    const { size } = control, flat = here.angle === 0 && !camera?.view.pose.angle
+  return pictures.flatMap(({ camera, box, found }) => found.map(({ node, control, spot, within, scroller, order }) => {
+    const { size } = control, { here, frame } = spot, flat = !frame && here.angle === 0 && !camera?.view.pose.angle
     // One that is not turned is known by two of its corners, and nearly all of them are not.
     const corners = [[0, 0], [size.width, size.height], ...flat ? [] : [[size.width, 0], [0, size.height]]].map(([x, y]) => {
-      const at = Node2D.compose(here, { x: x!, y: y! })
+      const at = through(space, spot, { x: x!, y: y!, angle: 0 }).here
       return camera ? camera.view.worldToScreen(at) : box ? { x: at.x + box.x, y: at.y + box.y } : at
     })
     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
@@ -395,7 +399,14 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
     const seen = left && left.width > 0 && left.height > 0 ? left : undefined
     if (control.scrolled) sights.set(node, seen)
     control.away = left === undefined
+    const near = camera?.view.zoom ?? 1, m = frame?.matrix
+    const zoom = m ? { x: near * Math.hypot(m[0], m[1]), y: near * Math.hypot(m[3], m[4]) } : { x: near, y: near }
+    // One that is turned takes the room of the box around it, as it is seen.
+    const inner = { width: zoom.x > 0 ? rect.width / zoom.x : size.width, height: zoom.y > 0 ? rect.height / zoom.y : size.height }
+    const [first, , right, below] = corners, flips = { x: !flat && right!.x < first!.x, y: !flat && below!.y < first!.y }
     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
-    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.view.zoom ?? 1, opacity, ...about, rect, seen }
+    return {
+      node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom, flips, size: inner, opacity, ...about, rect, seen
+    }
   }))
 }

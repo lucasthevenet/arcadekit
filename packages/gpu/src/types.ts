@@ -290,8 +290,10 @@ export type ThingOptions<L, S, C, B> = {
   readonly shape: S
   readonly carry?: C
   /**
-   * Lets what is behind it through. The rows of one thing with `"over"` are painted far to near, and one thing after the
-   * other as `sees` lists them. It throws no shadow. `"over"` needs one mesh for all rows, and rows that the page gives.
+   * Lets what is behind it through, and throws no shadow. An eye paints the rows of all such things far to near, whatever
+   * thing they belong to, by the `at` of each row. What has no `at` for that is painted where `sees` has it: a thing without
+   * `each`, a list without `at`, and rows that a shader makes. `"over"` needs one mesh for all rows, and rows that the page
+   * gives.
    */
   readonly blend?: B
   /** For what is thin, like a leaf. Its `normal` faces the eye. Otherwise the backs of triangles are left out. */
@@ -339,8 +341,16 @@ export interface RowsOptions<F extends Fields & Group> {
 
 export interface PictureOptions<D extends Declared> {
   readonly given: Given<D>
-  /** Which things each eye sees. */
-  readonly sees: { readonly [K in keyof D as D[K] extends EyeField ? K : never]: readonly Thing[] }
+  /**
+   * Which things each eye sees. The order counts only for things with `blend`, and there only where depth does not decide: at
+   * the same depth, and for what stands nowhere, see `blend`. All that is listed before such a thing is painted before it, and
+   * all that is listed after it is painted later.
+   *
+   * Things in a list of their own are painted in one go like that, wherever they stand. So in `[[tracks], [stains], smoke,
+   * panes]` the tracks come first and the stains next, and the smoke and the panes are sorted between each other. Things that
+   * share an inner list are sorted between each other too, so give each its own to keep their order.
+   */
+  readonly sees: { readonly [K in keyof D as D[K] extends EyeField ? K : never]: readonly (Thing | readonly Thing[])[] }
   readonly show: Image
 }
 export interface Picture<G = Given> extends Is<"picture"> { readonly given: G }

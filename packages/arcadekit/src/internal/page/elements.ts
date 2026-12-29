@@ -94,7 +94,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
 
   over.addEventListener("click", event => {
     const node = nodeAt(event.target)
-    if (node) hands.use(node)
+    if (node) hands.use(node, event.timeStamp)
   }, { signal })
   over.addEventListener("input", event => {
     const node = nodeAt(event.target)
@@ -107,7 +107,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
   over.addEventListener("keydown", event => {
     // Enter that ends what an input method composes is not meant for the field.
     if (event.key !== "Enter" || event.isComposing || event.repeat || !isField(elementOf(event.target))) return
-    hands.press(nodeAt(event.target)!)
+    hands.press(nodeAt(event.target)!, event.timeStamp)
   }, { signal })
   over.addEventListener("compositionstart", ({ target }) => { composing = target }, { signal })
   over.addEventListener("compositionend", () => { composing = null }, { signal })
@@ -160,12 +160,12 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
         : ";display:block;overflow:auto;overscroll-behavior:contain;user-select:text"
       const looks = `;font:${text.font};color:${text.color}${inner};pointer-events:${one.disabled ? "none" : "auto"}`
       say("drawable", held && "")
-      const { zoom, opacity } = one
+      const { zoom, size: { width, height }, opacity } = one
       // It has its size in the units of its own picture, and is then as large as the camera shows it.
-      const scaled = zoom === 1 ? "" : `;width:${rect.width / zoom}px;height:${rect.height / zoom}px;transform:scale(${zoom});transform-origin:0 0`
+      const scaled = zoom.x === 1 && zoom.y === 1 ? "" : `;width:${width}px;height:${height}px;transform:scale(${zoom.x},${zoom.y});transform-origin:0 0`
       // In a canvas the renderer does all else, with the element as it is by itself.
       say("style", held
-        ? `all:initial;position:absolute;box-sizing:border-box;left:0;top:0;width:${rect.width / zoom}px;height:${rect.height / zoom}px${looks}`
+        ? `all:initial;position:absolute;box-sizing:border-box;left:0;top:0;width:${width}px;height:${height}px${looks}`
         : `${base}${scaled};z-index:${front}${looks}${opacity === 1 ? "" : `;opacity:${opacity}`}${without(one, holes)}`)
     } else {
       // What is in a group can be seen, and the group itself draws nothing.
@@ -220,7 +220,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
 
   /** Tell the canvas where its elements are, from back to front, and what covers them. A click does not see what is drawn. */
   function place(records: readonly Settled[], { canvas, across, down }: Held, moved: boolean) {
-    const under: Rect[] = [], all: { readonly on: HTMLElement | undefined; readonly id: number; readonly rect: Rect; readonly zoom: number; readonly seen: Rect | undefined }[] = []
+    const under: Rect[] = [], all: { readonly on: HTMLElement | undefined; readonly id: number; readonly rect: Rect; readonly zoom: Settled["zoom"]; readonly seen: Rect | undefined }[] = []
     for (const one of records) {
       const { node, rect, zoom, seen } = one, part = seen && meet(seen, rect), there = part && part.width > 0 && part.height > 0 ? part : undefined
       if (one.field || one.island) {
@@ -233,7 +233,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
           const both = meet(rect, seen)
           return both !== undefined && both.width > 0 && both.height > 0
         })
-        if (covers) all.push({ on: undefined, id: 0, rect: seen, zoom: 1, seen })
+        if (covers) all.push({ on: undefined, id: 0, rect: seen, zoom: { x: 1, y: 1 }, seen })
       }
     }
     const now = JSON.stringify([across, down, all.map(({ on: _, ...where }) => where)])
@@ -247,8 +247,8 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
         canvas.updateElementGeometry(shield, { canvasTransform: { a: rect.width * across, d: rect.height * down, ...at } })
       } else if (!seen) canvas.clearElementGeometry(on)
       else {
-        const canvasClip = { x: (seen.x - rect.x) / zoom, y: (seen.y - rect.y) / zoom, width: seen.width / zoom, height: seen.height / zoom }
-        canvas.updateElementGeometry(on, { canvasTransform: { a: across * zoom, d: down * zoom, ...at }, canvasClip })
+        const canvasClip = { x: (seen.x - rect.x) / zoom.x, y: (seen.y - rect.y) / zoom.y, width: seen.width / zoom.x, height: seen.height / zoom.y }
+        canvas.updateElementGeometry(on, { canvasTransform: { a: across * zoom.x, d: down * zoom.y, ...at }, canvasClip })
       }
     }
     for (const shield of shields.splice(used)) shield.remove()

@@ -36,3 +36,17 @@ it("keeps the keys of a picture when the next camera takes over", () => Effect.r
   const [second] = paint()
   expect(second).toMatchObject({ key: first!.key, at: { x: 160 - 100, scale: 2 }, children: (first as { children: unknown }).children })
 })).pipe(Effect.provide(Vgpu.layer))))
+
+it.each(["before", "after"])("cuts a viewport to its box when its page paints by hand %s it", order => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const part = { x: 0, y: 0, width: 50, height: 50 }
+  const hand = Vgpu.paint(h => h.circle("hand", { x: 1, y: 1, radius: 1, fill: "red" }))
+  const map = Node.box("Map", Draw2D.viewport(part), Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "blue" }))
+  class Page extends Node.Service<Page>()("Page", {
+    make: () => Effect.all(order === "before" ? [hand, map] : [map, hand], { discard: true })
+  }) {}
+  const PageView = Browser.surface(Page, { size }), story = yield* Story.run(PageView)
+  expect(story.paint(PageView)).toMatchObject([
+    { _tag: "Group", children: [{ _tag: "Circle", props: { fill: "red" } }] },
+    { children: [{ _tag: "Group", clip: part, children: [{ children: [{ _tag: "Circle", props: { fill: "blue" } }] }] }] }
+  ])
+})).pipe(Effect.provide(Vgpu.layer))))
