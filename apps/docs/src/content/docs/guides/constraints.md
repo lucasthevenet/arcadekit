@@ -108,10 +108,7 @@ class Runner extends Node.Service<Runner>()("Runner", {
       const { Move } = yield* Input.read(Walk), dt = yield* Node.delta, on = yield* grip.get
       const x = Scalar.accelerate(yield* speed.get, Move, on === null ? fall : run, dt, on ?? 1)
       const { velocity, grounded, collisions } = yield* body.slide({ x, y: (yield* rise.get) - 20 * dt }, { snap: 0.1 })
-
-      // It keeps its own speed, unless a wall took it.
-      const wall = collisions.some(hit => hit.normal.x * x < -0.7 * Math.abs(x))
-      yield* speed.set(wall ? velocity.x : x)
+      yield* speed.set(velocity.x)
       yield* rise.set(velocity.y)
 
       // On some ticks no collision names the floor. Then the last grip still counts.

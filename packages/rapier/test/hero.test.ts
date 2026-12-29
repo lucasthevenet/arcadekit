@@ -28,7 +28,7 @@ class Hero extends Node.Service<Hero>()("Hero", {
       const { Move } = yield* Player.of(player).read(Walk), dt = yield* Node.delta, on = yield* grip.get
       const x = Scalar.accelerate(yield* speed.get, Move, on === null ? fall : run, dt, on ?? 1)
       const { velocity, grounded, collisions } = yield* body.slide({ x, y: (yield* rise.get) - 20 * dt }, { snap: 0.1 })
-      yield* speed.set(collisions.some(hit => hit.normal.x * x < -0.7 * Math.abs(x)) ? velocity.x : x)
+      yield* speed.set(velocity.x)
       yield* rise.set(velocity.y)
       const under = collisions.find(hit => hit.normal.y > 0.7)
       const floor = under && Option.getOrUndefined(yield* Node.part(under.node, Floor))
@@ -55,10 +55,14 @@ it("is at full speed after the time that it was given, at any tick rate and in s
     // It lands first, so that it knows the floor.
     story.tick(30)
     story.hold(player, Walk.Move, 1)
-    story.tick(ticks - 1)
-    expect(story.read(hero => hero).speed).toBeLessThan(6)
-    story.tick()
-    expect(story.read(hero => hero).speed).toBe(6)
+    story.tick(ticks / 2)
+    expect(Math.abs(story.read(hero => hero).speed - 3)).toBeLessThan(0.05)
+    story.tick(ticks / 2 - 1)
+    // The solver finds the floor a little tilted now and then, which moves the speed by some millimetres per second.
+    for (let i = 0; i < 60; i++) {
+      story.tick()
+      expect(Math.abs(story.read(hero => hero).speed - 6)).toBeLessThan(0.01)
+    }
   }
 }).pipe(Effect.scoped, Effect.provide(Rapier2D.layer))))
 
