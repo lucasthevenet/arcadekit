@@ -72,10 +72,12 @@ it.live("says when the finger lifted, and not when it went down", () => Effect.g
   expect(heard.map(({ name }) => name)).toEqual(order)
   const dt = 1000 / 60, wide = (all: readonly number[]) => Math.max(...all) - Math.min(...all)
   const lost = (tick: number) => shown.reduce((all, { last, dropped }) => last < tick ? all + dropped : all, 0)
+  // A press further than 8 ticks from its tick is cut, so it has no moment to compare. Only a page that drops ticks has those.
   const starts = (events: readonly number[], name: string) => heard.flatMap((one, i) =>
-    one.name === name ? [events[i]! - (one.tick + lost(one.tick) - one.ago * 60) * dt] : [])
+    one.name === name && Math.abs(one.ago) < 8 / 60 ? [events[i]! - (one.tick + lost(one.tick) - one.ago * 60) * dt] : [])
   for (const name of names) {
     const lifts = wide(starts(ups, name)), pressed = wide(starts(downs, name))
+    expect(starts(ups, name).length).toBeGreaterThan(14)
     expect(lifts).toBeLessThan(1)
     expect(pressed).toBeGreaterThan(30)
   }
