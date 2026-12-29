@@ -17,11 +17,14 @@ for (const [name, stamp] of [
   heard.length = 0
   const element = document.body.appendChild(document.createElement("div")), presses: number[] = []
   for (let at = performance.now() + 400; presses.length < 60; at += 61 + (presses.length * 37) % 29) presses.push(at)
-  // A page that stands still for a whole press cannot know of it.
-  const seen = new Set<number>()
+  // A page that stands still for a whole press cannot know of it, and one that stands still between two presses takes
+  // them for one. So a press counts only when the pad was seen released before it.
+  const events: number[] = []
+  let down = false
   const pads = vi.spyOn(navigator, "getGamepads").mockImplementation(() => {
     const now = performance.now(), press = presses.find(at => at <= now && now < at + 30), pressed = press !== undefined
-    if (pressed) seen.add(press)
+    if (pressed && !down) events.push(press)
+    down = pressed
     return [{ connected: true, timestamp: stamp(now), axes: [Math.sin(now), 0], buttons: [{ pressed, value: Number(pressed) }] } as never]
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => { pads.mockRestore(); element.remove() }))
@@ -34,7 +37,6 @@ for (const [name, stamp] of [
     }
   }), element))
   yield* Effect.sleep(presses.at(-1)! - performance.now() + 200)
-  const events = [...seen]
   expect(events.length).toBeGreaterThan(50)
   expect(heard.length).toBe(events.length)
   const lost = (tick: number) => shown.reduce((all, { last, dropped }) => last < tick ? all + dropped : all, 0)
