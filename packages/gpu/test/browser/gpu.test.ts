@@ -526,12 +526,14 @@ it.live("Gpu measures what a picture costs the card", () => Effect.gen(function*
   const work = Gpu.paint({ name: "work", color: () => Gpu.wgsl`
     var x = ${slow.other}; for (var i = 0u; i < ${slow.turns}; i++) { x = sin(x + 1.); } return vec4f(x);` })
   let cost = 0
-  const sample = (ms: number) => { cost = ms }
+  const sample = (ms: number) => { cost = ms }, opened = devices()
   const game = yield* play(Gpu.picture({ given: slow, sees: { camera: [] }, show: work }), { settings: { sample } })
   const measure = (turns: number) => Effect.gen(function*() {
     const costs: number[] = []
     for (let i = 0; i < 12; i++) {
       game.draw({ camera: null, turns, other: i })
+      // A picture tells what the last one cost that is done, so a slow card has to get there first.
+      yield* Effect.promise(() => opened[0]!.queue.onSubmittedWorkDone())
       yield* Effect.sleep("20 millis")
       if (i > 3) costs.push(cost)
     }

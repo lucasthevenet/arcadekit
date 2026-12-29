@@ -166,10 +166,10 @@ it.live("Gpu paints what lets light through far to near, from both sides, and it
   const sheets = yield* play(picture(sheet)), one = { panes: [panes[0]], ...none }
   near(middle(yield* sheets.ready({ camera: front, ...one })), [half, half, 255])
   near(middle(sheets.show({ camera: back, ...one })), [half, half, 0])
-  // Neither does one of them hide what a later one paints behind it.
+  // Light in front of a pane shines over it, although the eye sees the lights first.
   const later = Gpu.thing({ each: shop.boxes, shape: Gpu.square(), blend: "over", color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, .5)` })
   const first = yield* play(picture(flare, later))
-  near(middle(yield* first.ready({ camera: front, panes: [panes[1]], boxes: [{ at: [0, 0, 0], color: green }], light: 0.5 })), [0, half, quarter])
+  near(middle(yield* first.ready({ camera: front, panes: [panes[1]], boxes: [{ at: [0, 0, 0], color: green }], light: 0.5 })), [0, half, half])
   // Light adds to what is behind it and shade takes some away, and neither covers it.
   const lamps = yield* play(picture(box, flare, shade)), boxes = [{ at: [0, 0, -1], color: 0x808080 }] as const
   const flat = { camera: front, panes: [panes[0]], boxes }, gray = 0.2158605

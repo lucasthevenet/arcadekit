@@ -74,6 +74,9 @@ export class Copies {
     return this.rows
   }
 
+  /** What a row looks like, if there is anything to see. */
+  mesh(row: number) { return this.mine[this.thing.shape.from === "row" ? row : 0] }
+
   /** `data` is the mesh that all copies have. */
   update(data: MeshData | null | undefined, now: number) {
     const { rows, thing: { shape } } = this
@@ -186,33 +189,19 @@ export async function cullOn(device: GPUDevice): Promise<Made<GPUComputePipeline
 /** What a shader has become on a device. */
 export interface Made<Pipeline = GPURenderPipeline> { readonly layout: GPUBindGroupLayout; readonly pipeline: Pipeline }
 
-/** One thing in one eye. */
+/** One thing as one eye sees it: its copies, the shaders that paint them, and all that these read. */
 export class Sight {
+  /** The rows that are painted, in this order. */
   readonly seen: Room
-  private readonly orders: Room
-  private readonly task: GPUBuffer | undefined
-  private readonly culled: Group
   private readonly group: Group
   private readonly read: readonly Link[]
-  /** Far to near, for `"over"`. */
-  private sorted: number[] = []
-  private readonly bundles = new Map<Block, Recent<{
-    readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
-  }>>()
 
   /** `links` gives what its shaders read, where each drawing has its own list of the rows that it draws. */
   constructor(
-    private readonly store: Store, cull: Made<GPUComputePipeline>, eye: EyeNode, private readonly paper: Paper,
-    private readonly made: Made, readonly copies: Copies, binds: Binds,
+    store: Store, eye: EyeNode, readonly made: Made, readonly copies: Copies, binds: Binds,
     links: (binds: Binds, own: Link["resource"]) => readonly Link[]
   ) {
-    const { rows, thing } = copies
     this.seen = new Room(store, "What an eye sees", usage.rows)
-    this.orders = new Room(store, "Orders to draw", usage.orders)
-    if (rows && thing.blend !== "over") this.task = store.device.createBuffer({ label: "cull", size: 128, usage: usage.settings })
-    this.culled = new Group(store, cull.layout, [
-      () => this.task!, () => rows!.buffer, () => copies.of.buffer, () => this.orders.buffer, () => this.seen.buffer
-    ].map(resource => ({ resource })))
     const read = links(binds, () => this.seen.buffer), places = Array.from(binds.all.values(), bind => bind.place)
     this.group = new Group(store, made.layout, read)
     // Its own eye moves everything in it, so that says nothing about this thing.
@@ -220,22 +209,59 @@ export class Sight {
   }
 
   /** When something that decides how it looks has last changed. */
-  get changed() { return Math.max(this.copies.changed, this.copies.rows?.changed ?? 0, newest(this.read)) }
+  get changed() { return Math.max(this.placed, newest(this.read)) }
+  /** When a row has last changed, or the mesh of one. */
+  get placed() { return Math.max(this.copies.changed, this.copies.rows?.changed ?? 0) }
+  get bound() { return this.group.get() }
+}
 
-  /** Send what the card needs to paint this. True if it has to count first what the eye sees. */
+/** A part of what an eye sees that is painted in one go. */
+export interface Painting {
+  /** Whether it lets nothing through. */
+  readonly solid: boolean
+  readonly changed: number
+  /** Send what the card needs to paint this, and give what the card has to count first. */
+  readonly prepare: (view: View) => readonly Counted[]
+  readonly paint: (pass: GPURenderPassEncoder) => void
+  /** After each picture. */
+  readonly rest: () => void
+  readonly destroy: () => void
+}
+
+/** A thing whose rows are painted in any order. The card finds out which ones an eye sees. */
+export class Counted implements Painting {
+  private readonly orders: Room
+  private readonly task: GPUBuffer | undefined
+  private readonly culled: Group
+  private readonly bundles = new Map<Block, Recent<{
+    readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
+  }>>()
+
+  constructor(private readonly store: Store, cull: Made<GPUComputePipeline>, private readonly paper: Paper, private readonly sight: Sight) {
+    const { copies, seen } = sight, { rows } = copies
+    this.orders = new Room(store, "Orders to draw", usage.orders)
+    if (rows) this.task = store.device.createBuffer({ label: "cull", size: 128, usage: usage.settings })
+    this.culled = new Group(store, cull.layout, [
+      () => this.task!, () => rows!.buffer, () => copies.of.buffer, () => this.orders.buffer, () => seen.buffer
+    ].map(resource => ({ resource })))
+  }
+
+  get solid() { return !this.sight.copies.thing.blend }
+  get changed() { return this.sight.changed }
+
   prepare(view: View) {
-    const { copies: { orders, rows, thing, blocks }, store: { device } } = this
+    const { sight: { seen, copies: { orders, rows, thing, blocks } }, store: { device } } = this
     const count = blocks.size ? rows ? rows.count : 1 : 0
     this.orders.fit(orders.byteLength)
-    this.seen.fit(count * 4)
+    seen.fit(count * 4)
     if (!this.task) {
       const own = orders.slice()
-      own[1] = rows ? this.sort(view, count) : count
+      own[1] = count
       this.orders.write(own)
-      return false
+      return []
     }
     this.orders.write(orders)
-    if (!count) return false
+    if (!count) return []
     const each = thing.each!, { layout } = each, at = cellOf(layout, "at"), size = cellOf(layout, "size")
     const task = new Uint32Array(32), floats = new Float32Array(task.buffer)
     floats.set(view.planes)
@@ -243,42 +269,20 @@ export class Sight {
     floats[30] = thing.moves === "anywhere" ? 1e30 : thing.moves
     task[31] = each.kind === "rows" ? each.there.at : none
     device.queue.writeBuffer(this.task, 0, task)
-    return true
+    return [this]
   }
 
   dispatch(pass: GPUComputePassEncoder) {
     pass.setBindGroup(0, this.culled.get())
-    dispatch(pass, this.copies.rows!.count)
+    dispatch(pass, this.sight.copies.rows!.count)
   }
 
-  /** List the rows that the eye sees, far to near. They are mostly in order already, which is what the sort is fast for. */
-  private sort({ numbers: clip, planes }: View, count: number) {
-    const { list: { floats }, thing, orders } = this.copies, { layout } = thing.each!
-    const wide = layout.stride / 4, at = cellOf(layout, "at")?.at, size = cellOf(layout, "size")
-    const reach = new Float32Array(orders.buffer)[5]!, moves = thing.moves === "anywhere" ? Infinity : thing.moves
-    const depth = new Float32Array(count), hidden = new Uint8Array(count)
-    for (let row = 0; row < count && at !== undefined; row++) {
-      const own = row * wide, x = floats[own + at]!, y = floats[own + at + 1]!, z = floats[own + at + 2]!
-      let most = size ? 0 : 1
-      for (let i = 0; size && i < size.size; i++) most = Math.max(most, Math.abs(floats[own + size.at + i]!))
-      depth[row] = clip[2]! * x + clip[6]! * y + clip[10]! * z
-      for (let i = 0; i < 24; i += 4) {
-        if (planes[i]! * x + planes[i + 1]! * y + planes[i + 2]! * z + planes[i + 3]! < -(reach + moves) * most) hidden[row] = 1
-      }
-    }
-    const sorted = this.sorted.length > count ? this.sorted.filter(row => row < count) : this.sorted
-    for (let row = sorted.length; row < count; row++) sorted.push(row)
-    this.sorted = sorted.sort((a, b) => depth[b]! - depth[a]!)
-    const seen = Uint32Array.from(sorted.filter(row => !hidden[row]))
-    this.seen.write(seen)
-    return seen.length
-  }
-
+  paint(pass: GPURenderPassEncoder) { pass.executeBundles(this.drawn()) }
   /** The commands that draw it. They stay the same until a buffer or an image in them is another one. */
-  drawn(): readonly GPURenderBundle[] {
-    const { copies: { blocks, rows, orders: { length }, meshes, thing }, store: { device }, bundles } = this
+  private drawn(): readonly GPURenderBundle[] {
+    const { sight, sight: { made, copies: { blocks, rows, orders: { length }, meshes, thing } }, store: { device }, bundles } = this
     if (rows?.count === 0 || !blocks.size) return []
-    const group = this.group.get(), orders = this.orders.buffer
+    const group = sight.bound, orders = this.orders.buffer
     for (const block of bundles.keys()) if (!blocks.has(block)) bundles.delete(block)
     return Array.from(blocks, block => {
       let recent = bundles.get(block)
@@ -290,7 +294,7 @@ export class Sight {
         label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth },
         ...thing.blend && { depthReadOnly: true }
       })
-      pass.setPipeline(this.made.pipeline)
+      pass.setPipeline(made.pipeline)
       pass.setBindGroup(0, group)
       pass.setVertexBuffer(0, block.vertex)
       pass.setIndexBuffer(block.index, "uint32")
@@ -301,11 +305,11 @@ export class Sight {
   }
 
   rest() {
-    this.seen.rest()
+    this.sight.seen.rest()
     this.orders.rest()
   }
   destroy() {
-    this.seen.destroy()
+    this.sight.seen.destroy()
     this.orders.destroy()
     this.task?.destroy()
   }
