@@ -1,6 +1,6 @@
 --- a/Jolt/Geometry/ConvexHullBuilder.cpp
 +++ b/Jolt/Geometry/ConvexHullBuilder.cpp
-@@ -344,6 +344,7 @@ ConvexHullBuilder::EResult ConvexHullBuilder::Initialize(int inMaxVertices, floa
+@@ -344,6 +344,7 @@
  			}
  		}
  	JPH_ASSERT(idx2 >= 0);
@@ -8,7 +8,7 @@
  
  	// Find point that forms the biggest triangle
  	int idx3 = -1;
-@@ -359,7 +360,7 @@ ConvexHullBuilder::EResult ConvexHullBuilder::Initialize(int inMaxVertices, floa
+@@ -359,7 +360,7 @@
  			}
  		}
  	JPH_ASSERT(idx3 >= 0);
@@ -17,7 +17,7 @@
  	{
  		outError = "Could not find a suitable initial triangle because its area was too small";
  		return EResult::Degenerate;
-@@ -943,7 +944,7 @@ void ConvexHullBuilder::MergeFaces(Edge *inEdge)
+@@ -943,7 +944,7 @@
  void ConvexHullBuilder::MergeDegenerateFace(Face *inFace, Faces &ioAffectedFaces)
  {
  	// Check area of face
@@ -26,7 +26,7 @@
  	{
  		// Find longest edge, since this face is a sliver this should keep the face convex
  		float max_length_sq = 0.0f;
-@@ -1296,7 +1297,7 @@ void ConvexHullBuilder::GetCenterOfMassAndVolume(Vec3 &outCenterOfMass, float &o
+@@ -1296,7 +1297,7 @@
  	}
  
  	// Calculate center of mass, fall back to average point in case there is no volume (everything is on a plane in this case)
@@ -37,7 +37,7 @@
  		outCenterOfMass = v4;
 --- a/Jolt/Geometry/ConvexHullBuilder.h
 +++ b/Jolt/Geometry/ConvexHullBuilder.h
-@@ -131,7 +131,7 @@ public:
+@@ -131,7 +131,7 @@
  
  private:
  	/// Minimal square area of a triangle (used for merging and checking if a triangle is degenerate)
@@ -46,7 +46,7 @@
  
  	/// Extra slop used to determine if the hull is coplanar / a point is on a face.
  	static constexpr float cCoplanarSlopFactor = 6.0f;
-@@ -258,6 +258,7 @@ private:
+@@ -258,6 +258,7 @@
  #endif
  
  	const Positions &	mPositions;							///< List of positions (some of them are part of the hull)
@@ -56,7 +56,7 @@
  	struct Coplanar
 --- a/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
 +++ b/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
-@@ -60,7 +60,12 @@ public:
+@@ -60,7 +60,12 @@
  	virtual AABox			GetLocalBounds() const override;
  
  	// See Shape::GetInnerRadius
@@ -80,7 +80,7 @@
  #include <Jolt/Physics/Constraints/SpringSettings.h>
  #include <Jolt/Physics/StateRecorder.h>
  
-@@ -170,6 +171,18 @@ public:
+@@ -170,6 +171,18 @@
  			mSpringPart.CalculateSpringPropertiesWithSettings(inDeltaTime, inv_effective_mass, inBias, inC, inSpringSettings, mEffectiveMass);
  	}
  
@@ -99,9 +99,30 @@
  	/// Deactivate this constraint
  	inline void					Deactivate()
  	{
+--- a/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h
+@@ -194,6 +194,18 @@
+ 		return this->mTotalLambda + lambda;
+ 	}
+ 
++	/// How much an impulse along one contact point changes the speed at another (K12 = J1 M^-1 J2^T)
++	JPH_INLINE float			GetCoupling(const ContactConstraintPart &inOther, float inInvMass1, float inInvMass2) const
++	{
++		float k = 0.0f;
++		if constexpr (Type1 == EMotionType::Dynamic)
++			k += inInvMass1 + Vec3::sLoadFloat3Unsafe(this->mInvI1_R1PlusUxAxis).Dot(Vec3::sLoadFloat3Unsafe(inOther.mR1PlusUxAxis));
++		if constexpr (Type2 == EMotionType::Dynamic)
++			k += inInvMass2 + Vec3::sLoadFloat3Unsafe(this->mInvI2_R2xAxis).Dot(Vec3::sLoadFloat3Unsafe(inOther.mR2xAxis));
++		return k;
++	}
++	JPH_INLINE float			GetEffectiveMass() const											{ return this->mEffectiveMass; }
++
+ 	/// Part 2 of AxisConstraint::SolveVelocityConstraint: apply new lambda
+ 	JPH_INLINE bool				SolveVelocityConstraintApplyLambda(Vec3 &ioLinearVelocity1, Vec3 &ioAngularVelocity1, Vec3 &ioLinearVelocity2, Vec3 &ioAngularVelocity2, float inInvMass1, float inInvMass2, Vec3Arg inWorldSpaceAxis, float inTotalLambda)
+ 	{
 --- a/Jolt/Physics/Constraints/ConstraintPart/HingeRotationConstraintPart.h
 +++ b/Jolt/Physics/Constraints/ConstraintPart/HingeRotationConstraintPart.h
-@@ -84,6 +84,10 @@ public:
+@@ -84,6 +84,10 @@
  		float dot = mA1.Dot(a2);
  		if (dot <= 1.0e-3f)
  		{
@@ -114,7 +135,7 @@
  			if (perp.LengthSq() < 1.0e-6f)
 --- a/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
 +++ b/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
-@@ -209,6 +209,14 @@ public:
+@@ -209,6 +209,14 @@
  		return false;
  	}
  
@@ -129,9 +150,61 @@
  	/// Return lagrange multiplier
  	Vec3						GetTotalLambda() const
  	{
+--- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
++++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+@@ -1743,6 +1743,37 @@
+ 	if (angular_friction_active && constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
+ 		any_impulse_applied = true;
+ 
++	if (sSolvePairs && constraint.mNumContactPoints == 2)
++	{
++		auto &p1 = constraint.mContactPoints[0].mNonPenetrationConstraint, &p2 = constraint.mContactPoints[1].mNonPenetrationConstraint;
++		float m1 = p1.GetEffectiveMass(), m2 = p2.GetEffectiveMass();
++		if (m1 > 0.0f && m2 > 0.0f)
++		{
++			float k11 = 1.0f / m1, k22 = 1.0f / m2, k12 = p1.GetCoupling(p2, constraint.mInvMass1, constraint.mInvMass2), det = k11 * k22 - k12 * k12;
++			if (det > 1.0e-3f * k11 * k22)
++			{
++				// Find impulses x >= 0 with K x >= b, where a point that pushes comes to rest (K x = b)
++				float a1 = p1.GetTotalLambda(), a2 = p2.GetTotalLambda();
++				float d1 = k11 * (p1.SolveVelocityConstraintGetTotalLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, ws_normal) - a1);
++				float d2 = k22 * (p2.SolveVelocityConstraintGetTotalLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, ws_normal) - a2);
++				float b1 = d1 + k11 * a1 + k12 * a2, b2 = d2 + k12 * a1 + k22 * a2;
++				float x1 = (k22 * b1 - k12 * b2) / det, x2 = (k11 * b2 - k12 * b1) / det;
++				if (x1 < 0.0f || x2 < 0.0f)
++				{
++					float only1 = max(b1 * m1, 0.0f), only2 = max(b2 * m2, 0.0f);
++					if (k12 * only1 >= b2) { x1 = only1; x2 = 0.0f; }
++					else { x1 = 0.0f; x2 = only2; }
++				}
++				if (p1.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, ws_normal, x1))
++					any_impulse_applied = true;
++				if (p2.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, ws_normal, x2))
++					any_impulse_applied = true;
++				sSetVelocities<Type1, Type2>(ioMotionProperties1, ioMotionProperties2, linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2);
++				return any_impulse_applied;
++			}
++		}
++	}
++
+ 	// Then apply all non-penetration constraints
+ 	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+ 	{
+--- a/Jolt/Physics/Constraints/ContactConstraintManager.h
++++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
+@@ -498,6 +498,9 @@
+ 	};
+ 
+ public:
++	/// Solve the two points of a manifold at the same time. One after the other, the last one gets more, and a tall stack of boxes in a plane leans over
++	static inline bool			sSolvePairs = false;
++
+ 	/// Maximum size a single constraint can take
+ 	static constexpr uint32		cMaxConstraintSize = sizeof(ContactConstraint<EMotionType::Dynamic, EMotionType::Dynamic>) + (MaxContactPoints - 1) * sizeof(WorldContactPoint<EMotionType::Dynamic, EMotionType::Dynamic>);
+ 
 --- a/Jolt/Physics/Constraints/HingeConstraint.cpp
 +++ b/Jolt/Physics/Constraints/HingeConstraint.cpp
-@@ -242,7 +242,12 @@ void HingeConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -242,7 +242,12 @@
  	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
  	CalculateA1AndTheta();
  	CalculateRotationLimitsConstraintProperties(inDeltaTime);
@@ -144,7 +217,7 @@
  }
  
  void HingeConstraint::ResetWarmStart()
-@@ -282,6 +287,8 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -282,6 +287,8 @@
  	bool motor = false;
  	if (mMotorConstraintPart.IsActive())
  	{
@@ -153,7 +226,7 @@
  		switch (mMotorState)
  		{
  		case EMotorState::Off:
-@@ -304,6 +311,8 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -304,6 +311,8 @@
  
  	// Solve rotation constraint
  	bool rot = mRotationConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
@@ -162,7 +235,7 @@
  
  	// Solve rotation limits
  	bool limit = false;
-@@ -326,6 +335,7 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -326,6 +335,7 @@
  			max_lambda = 0.0f;
  		}
  		limit = mRotationLimitsConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2, mA1, min_lambda, max_lambda);
@@ -172,7 +245,7 @@
  	return motor || pos || rot || limit;
 --- a/Jolt/Physics/Constraints/SliderConstraint.cpp
 +++ b/Jolt/Physics/Constraints/SliderConstraint.cpp
-@@ -271,6 +271,9 @@ void SliderConstraint::SetupVelocityConstraint(float inDeltaTime)
+@@ -271,6 +271,9 @@
  	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, *mBody2, rotation2);
  	CalculateSlidingAxisAndPosition(rotation1);
  	CalculatePositionLimitsConstraintProperties(inDeltaTime);
@@ -182,7 +255,7 @@
  	CalculateMotorConstraintProperties(inDeltaTime);
  }
  
-@@ -330,7 +333,7 @@ bool SliderConstraint::SolveVelocityConstraint(float inDeltaTime)
+@@ -330,7 +333,7 @@
  			min_lambda = -FLT_MAX;
  			max_lambda = FLT_MAX;
  		}
@@ -193,7 +266,7 @@
  			max_lambda = FLT_MAX;
 --- a/Jolt/Physics/PhysicsSystem.cpp
 +++ b/Jolt/Physics/PhysicsSystem.cpp
-@@ -1792,7 +1792,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+@@ -1792,7 +1792,7 @@
  	// Settings
  	ShapeCastSettings settings;
  	settings.mUseShrunkenShapeAndConvexRadius = true;
@@ -202,7 +275,7 @@
  	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
  	settings.mReturnDeepestPoint = true;
  	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
-@@ -1854,7 +1854,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+@@ -1854,7 +1854,9 @@
  					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
  					{
  						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
@@ -213,7 +286,7 @@
  						{
  							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
  
-@@ -1982,6 +1984,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+@@ -1982,6 +1984,13 @@
  				if (mBody1.GetID() == inResult.mBodyID)
  					return;
  
@@ -227,7 +300,7 @@
  				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
  				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
  				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
-@@ -2007,12 +2016,12 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+@@ -2007,12 +2016,12 @@
  				AABox bounds = body2.GetWorldSpaceBounds();
  				bounds.mMin -= mBody1Extent;
  				bounds.mMax += mBody1Extent;
@@ -243,7 +316,7 @@
  				mCollector.mValidateBodyPair = true;
  				mCollector.mRejectAll = false;
  
-@@ -2026,11 +2035,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+@@ -2026,11 +2035,13 @@
  				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
  				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
  

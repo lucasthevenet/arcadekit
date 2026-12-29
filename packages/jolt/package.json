@@ -18,6 +18,10 @@
     "#jolt": "./wasm/jolt.js"
   },
   "exports": {
+    "./2d": {
+      "types": "./dist/2d/index.d.ts",
+      "import": "./dist/2d/index.js"
+    },
     "./3d": {
       "types": "./dist/3d/index.d.ts",
       "import": "./dist/3d/index.js"

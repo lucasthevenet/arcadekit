@@ -12,7 +12,7 @@ interface Exports {
   readonly out: () => number
   readonly shape: () => number
   readonly unshape: (shape: number) => void
-  readonly create: (bodies: number, contacts: number, x: number, y: number, z: number, unit: number) => World
+  readonly create: (bodies: number, contacts: number, x: number, y: number, z: number, unit: number, flat: number) => World
   readonly destroy: (world: World) => void
   readonly addBody: (world: World, id: number, shape: number, flags: number, groups: number) => number
   readonly removeBody: (world: World, id: number) => void

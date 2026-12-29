@@ -133,6 +133,31 @@ static ShapeRefC build(Reader &r) {
 		}
 		return made(settings);
 	}
+	case 8: {
+		// Outlines without notches, as prisms around z = 0. Jolt cannot make a hull of one that is too thin, and nothing would notice it.
+		float half = r.f();
+		StaticCompoundShapeSettings settings;
+		ShapeRefC last;
+		uint32 count = 0;
+		uint32 pieces = r.u();
+		// Where two round pieces meet there is a groove, and a pebble sinks into it. Where two sharp ones meet, a fast body hits the seam.
+		bool many = pieces > 1;
+		for (uint32 n = pieces; n > 0; n--) {
+			Array<Vec3> points;
+			AABox box;
+			for (uint32 m = r.u(); m > 0; m--) {
+				float x = r.f(), y = r.f();
+				for (float z : { -half, half }) { points.push_back(Vec3(x, y, z)); box.Encapsulate(points.back()); }
+			}
+			ConvexHullShapeSettings hull(points, many ? min(0.004f, 0.1f * box.GetExtent().ReduceMin()) : rounding(box.GetExtent().ReduceMin()));
+			hull.mHullTolerance = min(1e-3f, 1e-4f * max(box.GetExtent().GetX(), box.GetExtent().GetY()));
+			ShapeRefC part = solid(hull);
+			if (!part) continue;
+			settings.AddShape(Vec3::sZero(), Quat::sIdentity(), last = part);
+			count++;
+		}
+		return count == 1 ? last : count == 0 ? nullptr : made(settings);
+	}
 	}
 	return nullptr;
 }
@@ -179,10 +204,16 @@ struct World {
 	std::map<uint64, std::vector<Found>> resting;
 	uint32 fresh = 0;
 	float unit = 1;
+	/// Bodies move in x and y and turn around z.
+	bool flat = false;
 	BodyInterface &bodies() { return system.GetBodyInterfaceNoLock(); }
 	Body &body(uint32 id) { return *system.GetBodyLockInterfaceNoLock().TryGetBody(BodyID(id)); }
 	Own &of(const BodyID &id) { return own[id.GetIndex()]; }
 };
+
+static Quat spin(float angle) { return Quat::sRotation(Vec3::sAxisZ(), angle); }
+/// Of a turn around z, from -pi to pi.
+static float angleOf(QuatArg q) { return 2 * (q.GetW() < 0 ? ATan2(-q.GetZ(), -q.GetW()) : ATan2(q.GetZ(), q.GetW())); }
 
 static TempAllocator *temp;
 static JobSystem *jobs;
@@ -196,6 +227,7 @@ struct Seams final : CollideShapeCollector {
 	/// Further than Jolt looks ahead.
 	static inline Vec3 up = Vec3::sAxisY();
 	static inline float lift = 0;
+	static inline bool flat = false;
 	CollideShapeCollector &next;
 	std::vector<CollideShapeResult> ahead;
 	explicit Seams(CollideShapeCollector &next) : CollideShapeCollector(next), next(next) {}
@@ -206,33 +238,61 @@ struct Seams final : CollideShapeCollector {
 		return abs(normal.Dot(way)) > 0.9998f;
 	}
 	/// The side of something, or an edge. A slope is neither.
-	static bool blocks(const CollideShapeResult &r) {
+	static bool blocks(const CollideShapeResult &r, Vec3Arg up) {
 		Vec3 way = r.mPenetrationAxis.NormalizedOr(up);
 		float rise = abs(way.Dot(up));
 		return rise < 0.1f || (rise < 0.985f && !along(r.mShape1Face, way) && !along(r.mShape2Face, way));
 	}
 	void AddHit(const CollideShapeResult &r) override {
-		if (lift > 0 && r.mPenetrationDepth < 0 && blocks(r)) { ahead.push_back(r); return; }
-		next.AddHit(r);
+		if (lift > 0 && r.mPenetrationDepth < 0 && (aside ? blocks(r, side[0]) || blocks(r, side[1]) || blocks(r, up) : blocks(r, up))) { ahead.push_back(r); return; }
+		give(r);
 		UpdateEarlyOutFraction(next.GetEarlyOutFraction());
 	}
+	/// Two prisms touch along lines through the plane. One point of each is enough.
+	void give(const CollideShapeResult &r) {
+		if (flat) {
+			CollideShapeResult &own = const_cast<CollideShapeResult &>(r);
+			own.mPenetrationAxis.SetZ(0);
+			own.mContactPointOn1.SetZ(0);
+			own.mContactPointOn2.SetZ(0);
+			if (r.mShape1Face.size() >= 3 && r.mShape2Face.size() >= 3) {
+				CollideShapeResult::Face cut;
+				for (uint i = 0, n = r.mShape1Face.size(); i < n && cut.size() < 2; i++) {
+					Vec3 a = r.mShape1Face[i], b = r.mShape1Face[(i + 1) % n];
+					if ((a.GetZ() < 0) != (b.GetZ() < 0)) { Vec3 p = a + (b - a) * (a.GetZ() / (a.GetZ() - b.GetZ())); p.SetZ(0); cut.push_back(p); }
+				}
+				if (cut.size() == 2) own.mShape1Face = cut;
+			}
+		}
+		next.AddHit(r);
+	}
+	/// Of a tile, which has seams also where no gravity says what is up.
+	Vec3 side[2];
+	bool aside = false;
 	struct Any final : CollideShapeCollector {
 		bool met = false;
+		Vec3 up;
 		void AddHit(const CollideShapeResult &r) override {
-			if (blocks(r)) { met = true; ForceEarlyOut(); }
+			if (blocks(r, up)) { met = true; ForceEarlyOut(); }
 		}
 	};
 	void finish(const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, const CollideShapeSettings &settings, const ShapeFilter &filter) {
 		if (ahead.empty()) return;
-		for (float by : { lift, -lift }) {
-			Any any;
-			CollisionDispatch::sCollideShapeVsShape(a.GetShape(), b.GetShape(), Vec3::sOne(), Vec3::sOne(), ta.PostTranslated(up * by), tb, SubShapeIDCreator(), SubShapeIDCreator(), settings, any, filter);
-			if (!any.met) return;
-		}
-		for (const CollideShapeResult &r : ahead) next.AddHit(r);
+		auto passes = [&](Vec3Arg up) {
+			if (std::none_of(ahead.begin(), ahead.end(), [&](const CollideShapeResult &r) { return blocks(r, up); })) return false;
+			for (float by : { lift, -lift }) {
+				Any any;
+				any.up = up;
+				CollisionDispatch::sCollideShapeVsShape(a.GetShape(), b.GetShape(), Vec3::sOne(), Vec3::sOne(), ta.PostTranslated(up * by), tb, SubShapeIDCreator(), SubShapeIDCreator(), settings, any, filter);
+				if (!any.met) return true;
+			}
+			return false;
+		};
+		if (passes(up) || (aside && (passes(side[0]) || passes(side[1])))) return;
+		for (const CollideShapeResult &r : ahead) give(r);
 	}
 };
-API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, float unit) {
+API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, float unit, uint32 flat) {
 	if (!temp) {
 		RegisterDefaultAllocator();
 		Factory::sInstance = new Factory();
@@ -249,6 +309,7 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 	}
 	World *w = new World;
 	w->unit = unit;
+	w->flat = flat;
 	w->own.resize(bodies);
 	w->system.Init(bodies, 1, contacts, contacts, *broad, *wide, *layers);
 	w->system.SetGravity(Vec3(x, y, z));
@@ -270,6 +331,12 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 	w->system.SetSimCollideBodyVsBody([](const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, CollideShapeSettings &settings, CollideShapeCollector &collector, const ShapeFilter &filter) {
 		settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
 		Seams seams(collector);
+		if (Seams::flat && a.IsDynamic() != b.IsDynamic()) {
+			Quat turn = (a.IsDynamic() ? b : a).GetRotation();
+			seams.aside = true;
+			seams.side[0] = turn.RotateAxisX();
+			seams.side[1] = turn.RotateAxisY();
+		}
 		PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, ta, tb, settings, seams, filter);
 		seams.finish(a, b, ta, tb, settings, filter);
 	});
@@ -329,6 +396,7 @@ API int addBody(World *w, uint32 id, uint32 shapeId, uint32 flags, uint32 groups
 	c.mLinearDamping = own.linear;
 	c.mAngularDamping = own.angular;
 	if (flags & LockRotation) c.mAllowedDOFs = EAllowedDOFs::TranslationX | EAllowedDOFs::TranslationY | EAllowedDOFs::TranslationZ;
+	if (w->flat) c.mAllowedDOFs = flags & LockRotation ? EAllowedDOFs::TranslationX | EAllowedDOFs::TranslationY : EAllowedDOFs::Plane2D;
 	c.mCollisionGroup = CollisionGroup(w->meet, groups, id);
 	float scale = 1;
 	c.mOverrideMassProperties = EOverrideMassProperties::MassAndInertiaProvided;
@@ -348,6 +416,12 @@ API int addBody(World *w, uint32 id, uint32 shapeId, uint32 flags, uint32 groups
 		MotionProperties *motion = body->GetMotionProperties();
 		motion->SetInverseMass(motion->GetInverseMassUnchecked() * scale);
 		motion->SetInverseInertia(motion->GetInverseInertiaDiagonal() * scale, motion->GetInertiaRotation());
+		if (w->flat) {
+			// Of the outline, and not of the solid that stands for it.
+			float mass = r.f() * density, inertia = r.f() * density;
+			motion->SetInverseMass(1 / mass);
+			motion->SetInverseInertia(flags & LockRotation ? Vec3::sZero() : Vec3(0, 0, 1 / inertia), Quat::sIdentity());
+		}
 	}
 	w->bodies().AddBody(body->GetID(), type == EMotionType::Static ? EActivation::DontActivate : EActivation::Activate);
 	w->fresh++;
@@ -533,9 +607,13 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 		ids.push_back(id);
 		Body &body = w->body(id);
 		const Own &own = w->of(body.GetID());
-		Vec3 at = r.v();
-		Quat turn = r.q();
-		Vec3 linear = r.v(), angular = r.v(), push = r.v(), spin = r.v();
+		auto flat = [&]() { float x = r.f(), y = r.f(); return Vec3(x, y, 0); };
+		auto around = [&]() { return Vec3(0, 0, r.f()); };
+		Vec3 at = w->flat ? flat() : r.v();
+		Quat turn = body.GetRotation();
+		if (!w->flat) turn = r.q();
+		else if (float angle = r.f(); angle != angleOf(turn)) turn = isfinite(angle) ? ::spin(angle) : Quat(angle, 0, 0, NAN);
+		Vec3 linear = w->flat ? flat() : r.v(), angular = w->flat ? around() : r.v(), push = w->flat ? flat() : r.v(), spin = w->flat ? around() : r.v();
 		float pace = r.f();
 		if (!finite(at) || turn.IsNaN() || !finite(linear) || !finite(angular) || !finite(push) || !finite(spin)) return -2;
 		// The same steps for a live world and a restored one, so nothing here may ask what the body was in the tick before.
@@ -567,7 +645,9 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	}
 	Vec3 gravity = w->system.GetGravity();
 	Seams::up = -gravity.NormalizedOr(-Vec3::sAxisY());
-	Seams::lift = gravity == Vec3::sZero() ? 0 : 0.03f * w->unit;
+	Seams::flat = w->flat;
+	ContactConstraintManager::sSolvePairs = w->flat;
+	Seams::lift = gravity == Vec3::sZero() && !w->flat ? 0 : 0.03f * w->unit;
 	std::set<uint64> touch;
 	for (int i = 0; i < pairs; i++) { uint32 a = r.u(), b = r.u(); touch.insert(pairOf(a, b)); }
 	if (!moved.empty()) wakeOther(w, touch, moved);
@@ -593,6 +673,12 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	for (uint32 id : ids) {
 		const Body &body = w->body(id);
 		Quat q = body.GetRotation();
+		if (w->flat) {
+			Vec3 at = Vec3(body.GetPosition()), v = body.IsStatic() ? Vec3::sZero() : body.GetLinearVelocity();
+			put(at.GetX()); put(at.GetY()); put(angleOf(q)); put(v.GetX()); put(v.GetY());
+			put(body.IsStatic() ? 0.0f : body.GetAngularVelocity().GetZ());
+			continue;
+		}
 		put(Vec3(body.GetPosition()));
 		put(q.GetX()); put(q.GetY()); put(q.GetZ()); put(q.GetW());
 		put(body.IsStatic() ? Vec3::sZero() : body.GetLinearVelocity());
@@ -827,8 +913,18 @@ API int lines(World *w) {
 		shape.GetTrianglesStart(context, AABox::sBiggest(), RVec3::sZero());
 		Float3 corners[3 * 64];
 		while (int n = shape.GetTrianglesNext(context, 64, corners))
-			for (int t = 0; t < n; t++)
+			for (int t = 0; t < n; t++) {
+				if (w->flat) {
+					for (int e = 0; e < 3; e++) {
+						Vec3 a(corners[3 * t + e]), b(corners[3 * t + (e + 1) % 3]);
+						if ((a.GetZ() < 0) == (b.GetZ() < 0)) continue;
+						Vec3 p = a + (b - a) * (a.GetZ() / (a.GetZ() - b.GetZ()));
+						put(p.GetX()); put(p.GetY());
+					}
+					continue;
+				}
 				for (int e = 0; e < 3; e++) { put(Vec3(corners[3 * t + e])); put(Vec3(corners[3 * t + (e + 1) % 3])); }
+			}
 	}
 	return int(output.size());
 }

@@ -38,7 +38,7 @@ export class World {
     readonly settings: Physics3D.Settings, readonly room: Room
   ) {
     const { gravity, lengthUnit } = settings
-    this.pointer = native.create(room.bodies, room.contacts, ...xyz(gravity), lengthUnit)
+    this.pointer = native.create(room.bodies, room.contacts, ...xyz(gravity), lengthUnit, 0)
   }
 
   add(link: Link, { pose, velocity: v }: Pick<Physics3D.Row, "pose" | "velocity">) {
