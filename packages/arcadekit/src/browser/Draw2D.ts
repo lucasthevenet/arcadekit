@@ -43,6 +43,7 @@ import * as Effect from "effect/Effect"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import { type Look2D, optics2D } from "../internal/page/camera2d.js"
 import { scales, viewports } from "../internal/page/scene.js"
+import { define, given, shaded } from "../internal/page/shading.js"
 import type { Mat3 } from "../math/Mat3.js"
 import type { Vec2 } from "../math/Vec2.js"
 import * as Node from "../Node.js"
@@ -54,6 +55,7 @@ import type { Sprite as SpriteShape } from "./sprites.js"
 
 export type { Bound } from "./Renderer.js"
 export type { Drag } from "../internal/page/camera2d.js"
+export { ShaderError } from "../internal/page/shading.js"
 
 /** Squares that are each turned and coloured in their own way, such as particles. */
 export interface Quads {
@@ -77,6 +79,10 @@ export interface Vocabulary<in out N> {
   /** It is written from `x`, on a line at `y`. */
   readonly text: (key: string, props: TextShape) => N
   readonly image: (key: string, props: ImageShape) => N
+  /**
+   * Its `image` can be a `<canvas>` that shows something else in each frame, as for one with a shader, and `Pictures.changes`
+   * says whether it does.
+   */
   readonly sprite: (key: string, props: SpriteShape) => N
   readonly quads: (key: string, props: Quads) => N
   /** Show only what lies in the box. One in another shows what lies in both. */
@@ -127,6 +133,102 @@ type Pictured<P extends { readonly image: unknown }> = Omit<P, "image"> & { read
 
 const nodes = Renderer.nodes(Renderer2D)
 
+/** What a page hands to a shader, by what GLSL calls it. */
+export interface Kinds {
+  readonly float: number
+  readonly vec2: readonly [number, number]
+  readonly vec3: readonly [number, number, number]
+  readonly vec4: readonly [number, number, number, number]
+}
+/** The kind of each number that a shader takes. */
+export type Uniforms = Readonly<Record<string, keyof Kinds>>
+/** The numbers for a shader that takes these. */
+export type Numbers<U extends Uniforms> = { readonly [K in keyof U]: Kinds[U[K]] }
+
+declare const numbered: unique symbol
+/** A shader with its numbers, for the `shader` of a sprite. */
+export interface Shaded { readonly [numbered]: true }
+/** Give it its numbers. One without `uniforms` takes none. */
+export interface Shader<U extends Uniforms> {
+  (...numbers: keyof U extends never ? [] : [numbers: Numbers<U>]): Shaded
+}
+
+/** What a {@link shader} is made of. */
+export interface ShaderOptions<U extends Uniforms> {
+  /** For errors. */
+  readonly name: string
+  /** The numbers that the page can change, by their names in the shader. */
+  readonly uniforms?: U
+  /** How many pixels of the picture it draws beyond each side of the sprite, such as 1 for a thin outline. It is 0 by default. */
+  readonly reach?: number
+  /**
+   * GLSL ES 3.00 that defines `vec4 shade(vec2 at)`, the color of one pixel. `at` counts in pixels of the picture from the
+   * upper left of the sprite, and the middle of the first pixel is at `vec2(.5)`. It has:
+   *
+   * - `vec4 picture(vec2 at)`, the pixel of the sprite there. Outside of the sprite it is clear, also in a sheet.
+   * - `vec2 size`, how many pixels the sprite has.
+   * - every one of the `uniforms`.
+   *
+   * Colors are sRGB as stored, and already multiplied by their alpha. So white over a pixel `c` is `vec3(c.a)`, and `c * .5`
+   * is half as much of it.
+   */
+  readonly fragment: string
+}
+/**
+ * Write how a sprite looks, pixel by pixel. Define it once, outside of the nodes. Every shader that is defined is compiled
+ * before the next picture of the page, so a wrong one is heard of at the start and not when it is first seen.
+ *
+ * It makes a new picture, which is then drawn like any other: scaled, turned, faded and cut. It has no clock. Give it a
+ * number from the game or the page.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * const White = Draw2D.shader({
+ *   name: "White", uniforms: { amount: "float" },
+ *   fragment: `vec4 shade(vec2 at) {
+ *     vec4 c = picture(at);
+ *     return vec4(mix(c.rgb, vec3(c.a), amount), c.a);
+ *   }`
+ * })
+ *
+ * class Slime extends Node.Service<Slime>()("Slime", {
+ *   make: Effect.gen(function*() {
+ *     const hurt = yield* Node.state(1)
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => hurt.update(n => Math.max(0, n - 4 * dt))))
+ *     return { hurt: hurt.get }
+ *   })
+ * }) {}
+ *
+ * export class SlimeView extends Node.Service<SlimeView>()("SlimeView", {
+ *   make: Effect.fn(function*(slime: Node.Observed<typeof Slime>) {
+ *     const image = yield* Node.load(Asset.texture("/slime.png"))
+ *     const shader = Effect.map(slime.hurt, amount => amount > 0 ? White({ amount }) : undefined)
+ *     yield* Draw2D.Image.add("Body", { image, x: -16, y: -16, width: 32, height: 32, shader })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function shader<const U extends Uniforms = {}>(options: ShaderOptions<U>): Shader<U> {
+  const source = define(options)
+  return (...[numbers = {}]) => given(source, numbers)
+}
+/** For the props of {@link Image}, {@link Sprite} and {@link AnimatedSprite}. */
+interface Shades {
+  /**
+   * What makes its picture. Give none while there is nothing to see of it, because each change of a number makes the picture
+   * again. Without WebGL 2 the sprite is drawn as it is.
+   */
+  readonly shader?: Shaded | undefined
+}
+
 function opacityOf({ visible = true, opacity = 1 }: Seen) {
   if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
   return visible ? opacity : undefined
@@ -154,14 +256,17 @@ export class Text extends Node.Service<Text>()("Text", {
 }) {}
 /** A picture. Give it one that `Node.load` gives, and it is drawn once that is there. */
 export class Image extends Node.Service<Image>()("Image", {
-  make: pictured<ImageShape>((draw, key, props) => draw.image(key, props))
+  make: pictured<ImageShape & Shades>((draw, key, { shader, ...props }) => {
+    const made = shaded(shader, props)
+    return made ? draw.sprite(key, made) : draw.image(key, props)
+  })
 }) {}
 /** A part of a picture. For one that changes with time, use {@link AnimatedSprite}. */
 export class Sprite extends Node.Service<Sprite>()("Sprite", {
-  make: pictured<SpriteShape>((draw, key, props) => draw.sprite(key, props))
+  make: pictured<SpriteShape & Shades>((draw, key, { shader, ...props }) => draw.sprite(key, shaded(shader, props) ?? props))
 }) {}
 
-export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape>, "region"> {
+export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape & Shades>, "region"> {
   /** What a player of `Animation.sprites` offers as its `pose`. */
   readonly pose: Playing<SpriteLayer>
 }
@@ -193,11 +298,12 @@ export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape>, "region
  */
 export class AnimatedSprite extends Node.Service<AnimatedSprite>()("AnimatedSprite", {
   make: nodes.shape<AnimatedSpriteProps & Seen>(({ draw }, key, props) => {
-    const { image, pose, visible: _, opacity: __, ...box } = props, opacity = opacityOf(props)
+    const { image, pose, shader, visible: _, opacity: __, ...box } = props, opacity = opacityOf(props)
     if (image === undefined || opacity === undefined) return null
     // The newest clip is the first of a pose, and what is drawn last is in front.
     return pose.toReversed().map(({ region, weight }, i) => {
-      const own = `${key}/${i}`, sprite = draw.sprite(own, { ...box, image, region }), seen = opacity * weight
+      const own = `${key}/${i}`, part = { ...box, image, region }, seen = opacity * weight
+      const sprite = draw.sprite(own, shaded(shader, part) ?? part)
       return seen === 1 ? sprite : draw.fade(`${own}/fade`, seen, sprite)
     })
   })

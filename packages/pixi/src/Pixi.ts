@@ -5,7 +5,7 @@ import * as P from "pixi.js"
 import { HTMLSource } from "pixi.js/html-source"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
-import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
+import { Draw2D, Pictures, Renderer, Retained, WebGL } from "arcadekit/browser"
 import type { Mat3 } from "arcadekit/math"
 import type { Particles } from "arcadekit/particles"
 
@@ -126,10 +126,8 @@ function insert(parent: P.Container, child: P.Container, index: number) {
 }
 
 interface Elements {
-  readonly HTMLCanvasElement: HTMLCanvasElement
   readonly HTMLImageElement: HTMLImageElement
   readonly HTMLVideoElement: HTMLVideoElement
-  readonly OffscreenCanvas: OffscreenCanvas
   readonly SVGImageElement: SVGImageElement
 }
 /** Whether it is one of these. A test without a browser has none of them. */
@@ -137,9 +135,6 @@ function is<K extends keyof Elements>(kind: K, image: unknown): image is Element
   const type = (globalThis as unknown as Partial<Record<K, new() => Elements[K]>>)[kind]
   return type !== undefined && image instanceof type
 }
-/** Whether its picture can change while it stays the same object. */
-const changes = (image: Image) =>
-  is("HTMLCanvasElement", image) || is("HTMLVideoElement", image) || is("OffscreenCanvas", image)
 
 function textures(scaleMode: "nearest" | "linear") {
   const live = new Map<Exclude<Image, P.Texture>, { texture: P.Texture; refs: number }>()
@@ -165,7 +160,7 @@ function textures(scaleMode: "nearest" | "linear") {
   }
   return {
     acquire,
-    refresh() { for (const [image, { texture }] of live) if (changes(image)) texture.source.update() }
+    refresh() { for (const [image, { texture }] of live) if (Pictures.changes(image)) texture.source.update() }
   }
 }
 
