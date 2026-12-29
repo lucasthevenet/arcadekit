@@ -49,7 +49,7 @@ const stone = [{ x: 0, top: 0, width: 60, grip: 1 }], ice = [{ x: 0, top: 0, wid
 const course = [{ x: 0, top: 0, width: 16, grip: 1 }, { x: 13, top: 0, width: 10, grip: 0.1 }, { x: 38, top: -3, width: 40, grip: 1 }]
 const open = (floors: readonly Ground[], rate = 60, scale = 1) => Story.simulate(Node.simulation(Hall, { input: [Walk], rate }), { props: { floors, scale } })
 
-it.each(engines)("$name: is at full speed after the time that it was given, at any tick rate and in slow motion", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("is at full speed after the time that it was given, at any tick rate and in slow motion, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   for (const [floors, seconds] of [[stone, 0.2], [ice, 2]] as const) for (const [rate, scale] of [[30, 1], [60, 1], [120, 1], [60, 0.5]] as const) {
     const story = yield* open(floors, rate, scale), ticks = Math.round(seconds * rate / scale)
     // It lands first, so that it knows the floor.
@@ -66,7 +66,7 @@ it.each(engines)("$name: is at full speed after the time that it was given, at a
   }
 }).pipe(Effect.scoped, Effect.provide(layer))))
 
-it.each(engines)("$name: goes over stone and ice, through the air and into a wall, the same from any checkpoint", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("goes over stone and ice, through the air and into a wall, the same from any checkpoint, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const story = yield* open(course), other = yield* open(course), saved: string[] = [], grips = new Set<number | null>()
   const move = (i: number) => i < 90 ? 1 : i < 120 ? 0 : i < 144 ? -1 : i < 210 ? 1 : i < 240 ? 0 : 1
   for (let i = 0; i < 600; i++) {

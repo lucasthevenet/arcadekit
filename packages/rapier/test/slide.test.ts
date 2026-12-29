@@ -52,7 +52,7 @@ const plane = (layer: EngineLayer, walk: Walk, ticks: number) => Effect.runPromi
   return story.read(({ walker }) => walker)
 }).pipe(Effect.scoped, Effect.provide(layer)))
 describe("a character that presses on a flat floor", () => {
-  it.each(engines)("$name: goes as far as it is told in the plane, and meets no wall", async ({ layer }) => {
+  it.each(engines)("goes as far as it is told in the plane, and meets no wall, on $name", async ({ layer }) => {
     for (const blocks of [whole, tiles]) for (const shape of ["capsule", "box"] as const) for (const speed of [0.5, 3, -3, 6]) {
       const ticks = 180, { at, slow, walls, floors, stands } = await plane(layer, { blocks, shape, speed }, ticks), told = `${shape} at ${speed} on ${blocks.length}`
       expect(Math.abs(at.x / (speed * ticks / 60) - 1), told).toBeLessThan(0.01)
@@ -64,14 +64,14 @@ describe("a character that presses on a flat floor", () => {
 
 })
 
-it.each(engines)("$name: a wall still stops it, and is named", async ({ layer }) => {
+it.each(engines)("a wall still stops it, and is named, on $name", async ({ layer }) => {
   const { at, walls } = await plane(layer, { blocks: [...whole, { x: 3, y: 2, w: 1, h: 6 }], speed: 3 }, 180)
   // The face of the wall is at 2.5.
   expect(at.x).toBeCloseTo(2.19, 2)
   expect(walls).toBeGreaterThan(120)
 })
 
-it.each(engines)("$name: climbs a step that it stands at, and not one that is too high", async ({ layer }) => {
+it.each(engines)("climbs a step that it stands at, and not one that is too high, on $name", async ({ layer }) => {
   const climb = (h: number, shape: "capsule" | "box") => plane(layer, { blocks: [...whole, { x: 8, y: h / 2, w: 10, h }], speed: 3, shape, step: { height: 0.25, width: 0.15 } }, 120)
   for (const shape of ["capsule", "box"] as const) {
     expect((await climb(0.2, shape)).at.x, shape).toBeGreaterThan(5.7)
@@ -79,14 +79,14 @@ it.each(engines)("$name: climbs a step that it stands at, and not one that is to
   }
 })
 
-it.each(engines)("$name: keeps its speed when it lands", async ({ layer }) => {
+it.each(engines)("keeps its speed when it lands, on $name", async ({ layer }) => {
   for (let i = 0; i < 40; i++) {
     const { slow } = await plane(layer, { blocks: whole, speed: 3, y: 1 + i / 97 }, 60)
     expect(slow, `from ${1 + i / 97}`).toBe(0)
   }
 })
 
-it.each(engines)("$name: does not help it up a slope, or hold it on one that is too steep", async ({ layer }) => {
+it.each(engines)("does not help it up a slope, or hold it on one that is too steep, on $name", async ({ layer }) => {
   const slope = (degrees: number) => ({ x: 0, y: -0.5 / Scalar.cos(Scalar.radians(degrees)), w: 60, h: 1, angle: Scalar.radians(degrees) })
   // Uphill it presses against the slope, which costs it some of its way, as it always did.
   expect((await plane(layer, { blocks: [slope(15)], speed: 3 }, 180)).at.x).toBeCloseTo(8.73, 1)
@@ -94,6 +94,6 @@ it.each(engines)("$name: does not help it up a slope, or hold it on one that is 
   expect((await plane(layer, { blocks: [slope(55)], speed: 0 }, 180)).at.x).toBeLessThan(-1)
 })
 
-it.each(engines)("$name: stops at what it meets first when it may not slide", async ({ layer }) => {
+it.each(engines)("stops at what it meets first when it may not slide, on $name", async ({ layer }) => {
   expect((await plane(layer, { blocks: whole, speed: 3, slide: false }, 60)).at.x).toBeLessThan(1)
 })

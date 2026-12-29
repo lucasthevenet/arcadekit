@@ -29,7 +29,7 @@ const arena = (physics: Physics2D.Definition, ...bodies: ReturnType<typeof Body.
 /** The saved frame of the solver, in a checkpoint of such a game. */
 const framesOf = (json: any) => json.tree.root.children[0].cells[0].resources
 
-it.effect.each(engines)("$name: a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick", ({ name, layer }) =>
+it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick, on $name", ({ name, layer }) =>
   Effect.gen(function*() {
     const live = yield* Story.simulate(LandingGame)
     const report: [number, boolean, string][] = []
@@ -84,7 +84,7 @@ it.effect.each(engines)("$name: a sensor admits the ball, a solid stops it and m
     assert.deepEqual(live.emitted.map(fact => fact.message), [new Landed({ ticks: 60 })])
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: queries normalize directions, apply filters, expose portable refs and keep older frames readable", ({ layer }) =>
+it.effect.each(engines)("queries normalize directions, apply filters, expose portable refs and keep older frames readable, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const game = arena(physics,
@@ -145,7 +145,7 @@ it.effect.each(engines)("$name: queries normalize directions, apply filters, exp
     assert.throws(() => frame.raycast(origin, east, -1), /distance/)
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: collision masks are mutual and sensor transitions are ordered across substeps", ({ layer }) =>
+it.effect.each(engines)("collision masks are mutual and sensor transitions are ordered across substeps, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 8 })
     const gate = Body.fixed({ shape: Shape.box(0.4, 4), sensor: true, groups: Groups.make(1, 2) })
@@ -167,7 +167,7 @@ it.effect.each(engines)("$name: collision masks are mutual and sensor transition
     assert.deepEqual(story.read(view => view).resource(physics.frame).contacts, [])
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: direct component writes reach the solver, impulses last one tick and contacts run afterward", ({ layer }) =>
+it.effect.each(engines)("direct component writes reach the solver, impulses last one tick and contacts run afterward, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 4 })
     const move = System.define("Steer", {
@@ -206,7 +206,7 @@ it.effect.each(engines)("$name: direct component writes reach the solver, impuls
     assert.deepEqual(seen, ["begin", "stay", "end"])
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: despawn, slot reuse and shape changes retire contacts without transferring the old generation", ({ layer }) =>
+it.effect.each(engines)("despawn, slot reuse and shape changes retire contacts without transferring the old generation, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const sensor = Body.fixed({ sensor: true, shape: Shape.circle(1) })
@@ -252,7 +252,7 @@ it.effect.each(engines)("$name: despawn, slot reuse and shape changes retire con
     ])
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: a failed solver input or later system cannot advance the last published state", ({ layer }) =>
+it.effect.each(engines)("a failed solver input or later system cannot advance the last published state, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const Keys = Input.actions("Physics2d", {
@@ -291,7 +291,7 @@ it.effect.each(engines)("$name: a failed solver input or later system cannot adv
     }
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: restore rejects corrupted snapshots, incompatible settings and invalid body mappings", ({ layer, version }) =>
+it.effect.each(engines)("restore rejects corrupted snapshots, incompatible settings and invalid body mappings, on $name", ({ layer, version }) =>
   Effect.gen(function*() {
     const physics = Physics2D.define()
     const spec = Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
@@ -322,7 +322,7 @@ it.effect.each(engines)("$name: restore rejects corrupted snapshots, incompatibl
     assert.equal(story.checkpoint(), saved)
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: scoped solvers are independent and released frames cannot access native resources", ({ layer }) => Effect.gen(function*() {
+it.effect.each(engines)("scoped solvers are independent and released frames cannot access native resources, on $name", ({ layer }) => Effect.gen(function*() {
   const physics = Physics2D.define()
   const game = arena(physics, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 }))
   const play = Effect.gen(function*() {
@@ -362,7 +362,7 @@ const drop = Physics2D.define()
 const Falling = arena(drop,
   Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
 
-it.effect.each(engines)("$name: a session keeps the solver of the program that opened it, whichever program ticks it", ({ layer }) =>
+it.effect.each(engines)("a session keeps the solver of the program that opened it, whichever program ticks it, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const steps: string[] = []
     const play = (version: string) => Effect.gen(function*() {
@@ -386,7 +386,7 @@ it.effect.each(engines)("$name: a session keeps the solver of the program that o
     }).pipe(Effect.provide(counted(layer, "outer", steps)))
   }))
 
-it.effect.each(engines)("$name: a solver of another version refuses a save and a frame it did not write", ({ layer, version }) => Effect.gen(function*() {
+it.effect.each(engines)("a solver of another version refuses a save and a frame it did not write, on $name", ({ layer, version }) => Effect.gen(function*() {
   const refusal = new RegExp(`saved by ${version}, and this program runs next`)
   const { frame, save } = yield* Effect.gen(function*() {
     const story = yield* Story.simulate(Falling)
@@ -402,7 +402,7 @@ it.effect.each(engines)("$name: a solver of another version refuses a save and a
   }).pipe(Effect.provide(counted(layer, "next", [])))
 }))
 
-it.effect.each(engines)("$name: two definitions under one layer keep their own gravity, wherever their nodes sit", ({ layer }) => Effect.gen(function*() {
+it.effect.each(engines)("two definitions under one layer keep their own gravity, wherever their nodes sit, on $name", ({ layer }) => Effect.gen(function*() {
   const ball = Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 })
   const falls = (y: number) =>
     World.add("World", World.define(Physics2D.define({ gravity: { x: 0, y } })), world => void world.spawn(Body.prefab, ball))
@@ -444,7 +444,7 @@ it.effect("matches of one game that tick in turn never reload each other, and mo
     assert.deepEqual(many, few)
   }).pipe(Effect.provide(Rapier2D.layer)))
 
-it.effect.each(engines)("$name: a world that has not ticked needs no solver, and an untyped program without one is told which", ({ layer }) =>
+it.effect.each(engines)("a world that has not ticked needs no solver, and an untyped program without one is told which, on $name", ({ layer }) =>
   Effect.gen(function*() {
     // What a caller without types can do. The cast is the mistake under test.
     const asked = Story.simulate(Falling)
@@ -472,7 +472,7 @@ it.effect.each(engines)("$name: a world that has not ticked needs no solver, and
     assert.throws(() => story.restore(save), missing)
   }))
 
-it.effect.each(engines)("$name: a page reads a resumed world before its first tick, and shows a damaged one as a refused link", ({ layer }) =>
+it.effect.each(engines)("a page reads a resumed world before its first tick, and shows a damaged one as a refused link, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const source = yield* Story.simulate(Falling)
     source.tick(20)
@@ -532,7 +532,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     }
   }))
 
-it.effect.each(engines)("$name: a physical contact routes a match after the sensor has updated the node", ({ layer }) =>
+it.effect.each(engines)("a physical contact routes a match after the sensor has updated the node, on $name", ({ layer }) =>
   Effect.scoped(Effect.gen(function*() {
     const match = yield* Story.run(DropView).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* match.tick(45)

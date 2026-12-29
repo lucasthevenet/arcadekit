@@ -17,6 +17,10 @@ interface Types {
   readonly pose: Physics2D.Pose
 }
 
+function unknown(kind: never): never {
+  throw new TypeError(`Jolt does not know ${JSON.stringify(kind)}`)
+}
+
 const cut = new WeakMap<object, ReturnType<typeof parts>>()
 
 /**
@@ -46,10 +50,7 @@ function write(words: Words, shape: Shape.Shape): void {
       }
       return
     }
-    default: {
-      const unknown: never = shape
-      throw new TypeError(`Jolt has no shape ${JSON.stringify(unknown)}`)
-    }
+    default: return unknown(shape)
   }
 }
 
@@ -71,6 +72,7 @@ function mass(shape: Shape.Shape): { readonly mass: number; readonly inertia: nu
       }
     }
     case "polygon": return massOf(shape.points)
+    default: return unknown(shape)
   }
 }
 
@@ -89,6 +91,7 @@ function joint(j: Joint.Definition): Joint3.Definition {
     case "revolute": return { ...j, ...ends, axis: { x: 0, y: 0, z: 1 } }
     case "prismatic": return { ...j, ...ends, axis: place(j.axis) }
     case "rope": case "spring": return { ...j, ...ends }
+    default: return unknown(j)
   }
 }
 

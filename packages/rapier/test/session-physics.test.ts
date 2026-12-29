@@ -39,7 +39,7 @@ const idle = Player.Id.make("idle")
 const empty: Input.Frame = { actions: {}, groups: [] }
 const roster = [pusher, idle]
 
-it.effect.each(engines)("$name: a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed", ({ layer }) =>
+it.effect.each(engines)("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const open = shared(many(Game, { room: "yard", seats: 2 }))
     const framed = Effect.gen(function*() {
@@ -81,7 +81,7 @@ it.effect.each(engines)("$name: a prediction the solver has to re-simulate lands
     assert.equal(slow.checkpoint(), clean.checkpoint())
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: a world restored from a checkpoint keeps simulating the same bytes", ({ layer }) =>
+it.effect.each(engines)("a world restored from a checkpoint keeps simulating the same bytes, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const first = yield* Session.run(Game)
     for (let tick = 1; tick <= 12; tick++) yield* first.tick()
@@ -97,7 +97,7 @@ it.effect.each(engines)("$name: a world restored from a checkpoint keeps simulat
     }
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: the native world goes with the engine's scope, not with the session", ({ layer }) =>
+it.effect.each(engines)("the native world goes with the engine's scope, not with the session, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const outside = yield* Effect.gen(function*() {
       const game = yield* Session.run(Game)

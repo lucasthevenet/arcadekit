@@ -14,7 +14,7 @@ const Wall = Node.Service<{ readonly Wall: true }>()("Wall", {
     Effect.asVoid(Body2D.make(Body.fixed({ shape: Shape.box(w, h) }), { x, y }))
 })
 
-it.each(engines)("$name: notices what enters an area that another node carries", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("notices what enters an area that another node carries, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const Reach = only("Reach", Effect.fnUntraced(function*() {
     const area = yield* Body2D.area({ shape: Shape.circle(1) }, { x: 3, y: 0 })
     const log = yield* Node.state<readonly string[]>([])
@@ -46,7 +46,7 @@ it.each(engines)("$name: notices what enters an area that another node carries",
 }).pipe(Effect.provide(layer))))
 const Target = only("Target", () => Effect.asVoid(Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 10, y: 0 })))
 
-it.each(engines)("$name: slides along a wall and sees it with a ray", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("slides along a wall and sees it with a ray, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const Hero = only("Hero", Effect.fnUntraced(function*() {
     const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 0 })
     const seen = yield* Node.state<number | null>(null)
@@ -73,7 +73,7 @@ it.each(engines)("$name: slides along a wall and sees it with a ray", ({ layer }
   expect(seen).toBeCloseTo(2.5 - pose.x, 1)
 }).pipe(Effect.provide(layer))))
 
-it.each(engines)("$name: leaves a list of nodes out of its questions and out of its way", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("leaves a list of nodes out of its questions and out of its way, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   const east = { x: 1, y: 0 }, foeX = 7, width = 1
   const Fighter = Node.Service<{ readonly team: string; readonly ref: Node.Ref }>()("Fighter", {
     make: Effect.fnUntraced(function*({ team, x, until }: { readonly team: string; readonly x: number; readonly until?: Duration.Input }) {
@@ -125,7 +125,7 @@ it.each(engines)("$name: leaves a list of nodes out of its questions and out of 
   expect(story.read(() => Body2D.point(at, { exclude: [] }))).toEqual([two])
 }).pipe(Effect.provide(layer))))
 
-it.each(engines)("$name: is on its way between two ticks for a body of the page", ({ layer }) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+it.each(engines)("is on its way between two ticks for a body of the page, on $name", ({ layer }) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const seen: (readonly [y: number, speed: number])[] = []
   const Stone = only("Stone", Effect.fnUntraced(function*() {
     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })

@@ -35,7 +35,7 @@ class Room extends Node.Service<Room>()("Room", {
   })
 }) {}
 
-it.each(engines)("$name: keeps a shot in a room at the same speed, and lets one that starts in a wall out", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it.each(engines)("keeps a shot in a room at the same speed, and lets one that starts in a wall out, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
   for (const from of [Vec2.zero, Vec2.make(-5, 0)]) {
     const story = yield* Story.simulate(Node.simulation(Room, { rate: 60 }), { props: { from } })
     let bounces = 0, before = story.read(shot => shot).velocity

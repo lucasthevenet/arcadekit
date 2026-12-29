@@ -15,8 +15,10 @@ const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
 const character = "./packages/rapier/src/internal/character.ts"
-const jolt = "./packages/jolt/src/3d/internal/engine.ts"
-const joltWorld = "./packages/jolt/src/3d/internal/world.ts"
+const jolt = "./packages/jolt/src/internal/engine.ts"
+const joltWorld = "./packages/jolt/src/internal/world.ts"
+const joltSpace = "./packages/jolt/src/3d/internal/engine.ts"
+const joltPlane = "./packages/jolt/src/2d/internal/engine.ts"
 const outline = "physics/internal/outline.ts"
 const cut = "./packages/rapier/src/2d/internal/outline.ts"
 const solids = "./packages/rapier/src/2d/internal/bodies.ts"
@@ -799,13 +801,16 @@ const rules: readonly Sabotage[] = [
   { rule: "a world with cut bodies stays live between ticks", breaks: "with stars on a box", file: solids,
     edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind !== \"dynamic\" &&"]] },
   { rule: "a loaded world leaves an object behind", breaks: "a world that goes on from its bytes leaves nothing", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
-  // The solver of 3D
+  // Jolt
   { rule: "a body in space that is written by hand is not checked", breaks: "breaks one game only when a mesh written by hand", file: jolt, edits: [["    check(config)\n", "    if (config.density === -1) check(config)\n"]] },
-  { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/3d/internal/queries.ts", edits: [["if (body.config.shape.kind === \"mesh\") {", "if (body.config.shape.kind === \"mesh\" && body.config.groups === 7) {"]] },
+  { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/internal/queries.ts", edits: [["if (space.hollow(body.config.shape)) {", "if (space.hollow(body.config.shape) && body.config.groups === 7) {"]] },
   { rule: "a tick with more contacts than there is room for is kept", breaks: "starts over with more room", file: jolt, edits: [["if (count < 0) {", "if (count < -9) {"]] },
-  { rule: "a slow body in space falls as a fast one", breaks: "falls and turns the same way in a slow branch", file: jolt, edits: [["j.angularZ, pace\n", "j.angularZ, pace && 1\n"]] },
+  { rule: "a slow body in space falls as a fast one", breaks: "falls and turns the same way in a slow branch", file: joltSpace, edits: [["j.angularZ, pace\n", "j.angularZ, pace && 1\n"]] },
   { rule: "a solver answers after its scope", breaks: "answers nothing after its scope", file: jolt, edits: [["if (closed) throw", "if (closed && cache.size > 99) throw"]] },
   { rule: "what was joined to a body that is gone sleeps on", breaks: "goes on from its bytes as it does alive", file: joltWorld, edits: [["      this.shuffled = true\n", ""]] },
+  { rule: "a slow body in the plane falls as a fast one", breaks: "falls the same way in a slow branch", file: joltPlane, edits: [["j.angular, pace)", "j.angular, pace && 1)"]] },
+  { rule: "a body in the plane weighs a part of its outline", breaks: "weighs its area", file: joltPlane, edits: [["massOf(shape.points)", "massOf(shape.points.slice(0, 3))"]] },
+  { rule: "an outline becomes its hull in Jolt", breaks: "is empty in its notch", file: "./packages/jolt/src/2d/internal/outline.ts", edits: [["if (convex && p.length", "if ((convex || area) && p.length"]] },
   // What a unit has room for on its path
   { rule: "a unit may clip a wall a little", breaks: passes, file: body, edits: [["square(radius * slack), margin", "square(radius * 0.95), margin"]] },
   { rule: "a unit that touches a wall is stopped by the last bit", breaks: slides, file: body, edits: [["square(radius * slack), margin", "square(radius * (2 - slack)), margin"]] },

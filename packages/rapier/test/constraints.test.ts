@@ -25,7 +25,7 @@ it("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", (
   assert.throws(() => Joint.revolute({ parent, motor: { speed: 1, factor: -1 } }))
 })
 
-it.effect.each(engines)("$name: revolute joints survive a body rebuild and rollback but never follow a recycled slot", ({ layer }) =>
+it.effect.each(engines)("revolute joints survive a body rebuild and rollback but never follow a recycled slot, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const p = Physics2D.define({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
@@ -70,7 +70,7 @@ it.effect.each(engines)("$name: revolute joints survive a body rebuild and rollb
     assert.ok(ball!.pose.y < -5)
   }).pipe(Effect.provide(layer)))
 
-it.effect.each(engines)("$name: kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", ({ layer }) =>
+it.effect.each(engines)("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle, on $name", ({ layer }) =>
   Effect.gen(function*() {
     const p = Physics2D.define()
     const Walk = studio(World.define(p), world => {
