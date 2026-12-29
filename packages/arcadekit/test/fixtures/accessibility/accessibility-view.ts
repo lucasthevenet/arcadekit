@@ -1,9 +1,9 @@
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Component, Mount } from "effect/ui"
 import { Input, Node, Seat } from "arcadekit"
-import { Accessibility, Captions, Focus, Haptics } from "arcadekit/accessibility"
+import { Accessibility, Captions, Haptics, Locale } from "arcadekit/accessibility"
 import { Browser } from "arcadekit/browser"
+import { UI } from "arcadekit/ui"
 import { notes, play, words } from "./accessibility.ts"
 
 const colors = { low: "#ffb489", mid: "#ffe087", high: "#9be0cd" }
@@ -12,34 +12,7 @@ const options = ["captions", "quiet", "large", "contrast", "vibration", "sound"]
 /** How long a caption stays, in ticks. */
 const reading = 96
 
-const Controls = Input.actions("Bells", {
-  Reset: Input.button(),
-  // The keyboard already moves between the bells. A controller does the same through these.
-  Left: Input.button(),
-  Right: Input.button(),
-  Up: Input.button(),
-  Down: Input.button(),
-  Activate: Input.button()
-})
-const ControlsKeys = Input.bind(Controls, {
-  Reset: [],
-  Left: [Input.pad("Left")],
-  Right: [Input.pad("Right")],
-  Up: [Input.pad("Up")],
-  Down: [Input.pad("Down")],
-  Activate: [Input.pad("South")]
-})
-const direction = Schema.Literals(["left", "right", "up", "down", "first", "activate"])
-
-/** Arrow keys walk the bells inside this element, and every new move asked for walks them too. */
-const Bells = Mount.make("Bells", { args: { turn: Schema.Int, to: direction } }, (node: HTMLElement, _args, changes) =>
-  Effect.gen(function*() {
-    const group = yield* Focus.group(node)
-    yield* Stream.runForEach(changes, ({ turn, to }) => Effect.sync(() => {
-      // The stream opens with the arguments of the first render, which nobody asked for.
-      if (turn > 0 && node.ownerDocument.hasFocus()) group.move(to)
-    }))
-  }).pipe(Effect.as(Component.noop)))
+const Controls = Input.actions("Bells", { Reset: Input.button() })
 
 /** What the garden is given from outside the tree. */
 interface Outside {
@@ -59,9 +32,8 @@ class Garden extends Node.Service<Garden>()("Garden", {
     const captions = yield* Node.state(Captions.track([]))
     const time = yield* Node.state(0)
     yield* Node.process(time.update(n => n + 1))
-    /** The last move asked of the bells' focus group. */
-    const move = yield* Node.state<{ readonly turn: number; readonly to: typeof direction.Type }>({ turn: 0, to: "first" })
-    const walk = (to: typeof direction.Type) => move.update(({ turn }) => ({ turn: turn + 1, to }))
+    /** Arabic reads from the right, and a row of a cursor goes from the left. */
+    const bells = yield* UI.cursor(Effect.map(locale.get, now => [Locale.direction(now) === "rtl" ? notes.toReversed() : notes]), { start: "low" })
 
     const ring = Effect.fnUntraced(function*(note: typeof notes[number]) {
       const { text } = words(yield* locale.get)
@@ -77,7 +49,7 @@ class Garden extends Node.Service<Garden>()("Garden", {
     yield* Node.connect(Seat.anyone.pressed(Controls.Reset), Effect.fnUntraced(function*() {
       yield* score.set(0)
       yield* captions.set(Captions.track([]))
-      yield* walk("first")
+      yield* bells.go("low")
     }))
     const speak = Effect.fnUntraced(function*(next: string) {
       yield* locale.set(next)
@@ -96,13 +68,9 @@ class Garden extends Node.Service<Garden>()("Garden", {
         default: return option satisfies never
       }
     })
-    yield* Node.connect(Seat.anyone.pressed(Controls.Left), () => walk("left"))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Right), () => walk("right"))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Up), () => walk("up"))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Down), () => walk("down"))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Activate), () => walk("activate"))
+    yield* Node.connect(bells.chosen, ({ id }) => ring(id))
     return {
-      ring, speak, choose, score: score.get, locale: locale.get, prefer: prefer.get, move: move.get,
+      bells, speak, choose, score: score.get, locale: locale.get, prefer: prefer.get,
       caption: Effect.flatMap(captions.get, track => Effect.map(time.get, now => track.at(now)[0]?.text))
     }
   })
@@ -113,8 +81,8 @@ const GardenView = Browser.node(Garden, Effect.fnUntraced(function*(h, garden) {
   const { text } = words(locale)
   return h.div(
     h.header(h.h1(text("title")), h.output(score === 3 ? text("win") : text("score", { n: score }))),
-    h.section.attrs({ role: "group", "aria-label": text("notes") }).onMount(Bells(yield* garden.move)).children(
-      ...notes.map(note => h.button.on("click", garden.ring(note)).children(
+    h.section.attrs({ role: "group", "aria-label": text("notes") }).children(
+      ...notes.map(note => h.button.attrs(h.item(garden.bells, note)).children(
         h.svg.attrs({ viewBox: "0 0 100 100", "aria-hidden": "true" }).children(
           h.circle.attrs({ cx: "50", cy: "18", r: "12", fill: "none", stroke: colors[note], "stroke-width": "6" }),
           h.circle.attrs({ cx: "50", cy: "77", r: "13", fill: "#ffa25c" }),
@@ -160,7 +128,7 @@ const program = Effect.gen(function*() {
     osc.start()
     osc.stop(ctx.currentTime + .6)
   }
-  return yield* Browser.run(GardenView, document.getElementById("game")!, { swallow: [], props: { page, tone } }).pipe(Effect.provide(Input.layer(ControlsKeys)))
+  return yield* Browser.run(GardenView, document.getElementById("game")!, { props: { page, tone } }).pipe(Effect.provide(Input.layer(Input.bind(Controls, { Reset: [] }), UI.DefaultKeys)))
 }).pipe(Effect.provide(Layer.provide(Input.layerStore({ key: "accessibility" }), KeyValueStore.layerMemory)))
 
 const fiber = Effect.runFork(Effect.scoped(program))

@@ -27,6 +27,8 @@ export interface Settings extends WebGL.Options {
   /** Final color image for the surface, or for the camera bound to its source panel. */
   readonly graph?: RenderGraph.Color
   readonly shadows?: boolean
+  /** Smooths what is drawn right on the canvas. For what a `graph` reads, give `samples` to its panel or surface. */
+  readonly antialias?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
   /**
@@ -496,11 +498,14 @@ export function configure(settings: Settings = {}): Configured {
           if (settings.environment) scene.environment = settings.environment
           settings.beforeRender?.(scene, camera, renderer)
         }
-        const render = () => views.forEach((view, index) => {
-          if (index > 0) renderer.clearDepth()
-          if (view.effect) view.effect.render(renderer, time / 1000, view)
-          else renderer.render(view.scene, view.camera)
-        })
+        const render = () => {
+          views.forEach((view, index) => {
+            if (index > 0) renderer.clearDepth()
+            if (view.effect) view.effect.render(renderer, time / 1000, view)
+            else renderer.render(view.scene, view.camera)
+          })
+          return views.length > 0
+        }
         if (surface) surface.render(renderer, time / 1000, render)
         else { renderer.clear(); render() }
       },

@@ -106,11 +106,27 @@ const graph = panel.pipe(depthView)
 
 Panel passes start on transparent black. Return premultiplied color and preserve alpha, so the `background` of the canvas shows through. An opaque background of the Three.js scene covers it.
 
+## Smooth the edges
+
+What a graph reads has one sample per pixel, so every edge of a shape is a staircase. Give the panel or the surface `samples: 4`:
+
+```ts
+import { RenderGraph } from "@arcadekit/three"
+
+const world = RenderGraph.panel({ samples: 4 })
+```
+
+- **`antialias` of `Three.configure`** smooths only what is drawn right on the canvas. With a surface nothing is, so leave it off. With a panel, set it as well if a HUD beside the panel needs smooth edges.
+- **The cost** is memory. With 4 samples at 1920 × 1080 the card keeps 66 MB more, or 100 MB with `hdr`. Every camera that is bound to a panel has a source of its own. Each layer of a surface costs one more copy.
+- **A card with fewer samples** uses the most that it has. With `hdr` some cards have none, and then the edges stay as they are.
+- **Depth is not mixed.** On an edge, `panel.depth` is that of one shape, so a line that a shader finds in the depth stays a staircase. If the line is only on the nearer side of a step, as with `max(neighbors) - depth`, a thin rim of mixed color shows beside it. Draw it on both sides of the step to cover the rim.
+- **A texture with an `alphaTest`** is cut inside of a shape, so its edges stay as they are too. Set `alphaToCoverage: true` on the material to smooth them.
+
 ## Share intermediate images
 
 A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per frame of a surface. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
-Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
+Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders, and `samples` only to sources. The final shader writes at full resolution with output color conversion.
 
 ## Process the whole surface
 
