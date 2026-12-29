@@ -1,5 +1,5 @@
 /** Bodies and areas as nodes, on the real solver, in the plane and in space. */
-import { Effect, Option } from "effect"
+import { type Duration, Effect, Option } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
@@ -99,3 +99,55 @@ it("runs bodies in space, and goes on from a checkpoint the same way", () => Eff
   expect(bumps).toBeGreaterThan(0)
   expect(other.checkpoint()).toBe(story.checkpoint())
 }).pipe(Effect.provide(Rapier3D.layer))))
+
+it("leaves a list of nodes out of its questions and out of its way", () => Effect.runPromise(Effect.gen(function*() {
+  const east = { x: 1, y: 0 }, foeX = 7, width = 1
+  const Fighter = Node.Service<{ readonly team: string; readonly ref: Node.Ref }>()("Fighter", {
+    make: Effect.fnUntraced(function*({ team, x, until }: { readonly team: string; readonly x: number; readonly until?: Duration.Input }) {
+      yield* Body2D.make(Body.fixed({ shape: Shape.box(width, width) }), { x, y: 0 })
+      if (until !== undefined) yield* Node.after(until, Node.free)
+      return { team, ref: yield* Node.self }
+    })
+  })
+  const Scout = only("Scout", Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(width, width) }), { x: 0, y: 0 })
+    const ref = yield* Node.self
+    const team = Effect.map(Node.all(Fighter), all => [ref, ...all.filter(it => it.team === "red").map(it => it.ref)])
+    yield* Node.process(Effect.gen(function*() {
+      yield* body.slide({ x: 6, y: 0 }, { exclude: yield* team })
+    }))
+    const onTheRay = Effect.gen(function*() {
+      const passed = [ref]
+      while (passed.length < 9) {
+        const hit = yield* Body2D.raycast({ x: 0, y: 0 }, east, 50, { exclude: passed })
+        if (Option.isNone(hit)) break
+        passed.push(hit.value.node)
+      }
+      return passed.slice(1)
+    })
+    const enemy = Effect.gen(function*() {
+      const hit = yield* Body2D.raycast({ x: 0, y: 0 }, east, 50, { exclude: yield* team })
+      return Option.getOrThrow(hit).node
+    })
+    return { pose: body.pose.get, onTheRay, enemy }
+  }))
+  const Game = Node.simulation(only("Field", Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+    const one = yield* Fighter.add("One", { team: "red", x: 2, until: "0.5 seconds" })
+    const two = yield* Fighter.add("Two", { team: "red", x: 4 })
+    const foe = yield* Fighter.add("Foe", { team: "blue", x: foeX })
+    return { scout: yield* Scout.add("Scout"), one: one.ref, two: two.ref, foe: foe.ref }
+  })))
+  const story = yield* Story.simulate(Game)
+  story.tick()
+  const { one, two, foe } = story.read(({ one, two, foe }) => ({ one, two, foe }))
+  expect(story.read(({ scout }) => scout.onTheRay)).toEqual([one, two, foe])
+  expect(story.read(({ scout }) => scout.enemy)).toEqual(foe)
+  story.tick(89)
+  expect(story.read(({ scout }) => scout.pose).x).toBeCloseTo(foeX - width, 1)
+  expect(story.read(({ scout }) => scout.onTheRay)).toEqual([two, foe])
+  const at = { x: 4, y: 0 }
+  expect(story.read(() => Body2D.point(at, { exclude: [one] }))).toEqual([two])
+  expect(story.read(() => Body2D.point(at, { exclude: [one, two] }))).toEqual([])
+  expect(story.read(() => Body2D.point(at, { exclude: [] }))).toEqual([two])
+}).pipe(Effect.provide(Rapier2D.layer))))

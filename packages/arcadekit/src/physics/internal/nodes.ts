@@ -2,6 +2,7 @@
  * Bodies as nodes. One server per game holds the solver's state. After every node has processed, it hands the solver the
  * bodies in the order they joined, writes back what moved and tells both sides of each new contact.
  */
+import * as Arr from "effect/Array"
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -22,10 +23,13 @@ import { frames } from "./frames.js"
 /** The solver knows a body by the id of its node. An id is never used again, so there is one generation. */
 export const entityOf = (ref: Ref): Entity.Ref => ({ index: ref.node, generation: 1 })
 const nodeRef = (entity: Entity.Ref): Ref => Object.freeze({ node: entity.index })
+const forSolver = <O extends { readonly exclude?: Ref | readonly Ref[] }>({ exclude, ...options }: O) =>
+  ({ ...options, ...(exclude && { exclude: Arr.ensure(exclude).map(entityOf) }) })
 
 /** Which bodies a question is about. */
 export interface Filter extends Omit<Physics.Filter, "exclude"> {
-  readonly exclude?: Ref
+  /** The nodes to leave out, one or a list. The bodies of nodes below them stay in. A node that is gone leaves out nothing. */
+  readonly exclude?: Ref | readonly Ref[]
 }
 export interface Hit<V> extends Omit<Physics.Hit<V>, "entity"> {
   readonly node: Ref
@@ -52,7 +56,8 @@ export interface Touch {
 }
 
 export interface SlideOptions<V> extends Omit<Physics.CharacterOptions<V>, "exclude"> {
-  readonly exclude?: Ref
+  /** The nodes to go through, one or a list, as in a `Filter`. */
+  readonly exclude?: Ref | readonly Ref[]
 }
 export interface Slide<V> {
   /** The velocity that is left after what stood in the way. */
@@ -247,12 +252,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           for (const [name, value] of Object.entries(by) as [string, number][]) sum[name] = (sum[name] ?? 0) + value
           return sum as M
         }),
-        slide: (wanted, { exclude, ...given } = {}) => Effect.suspend(() => {
+        slide: (wanted, options = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
           const dt = deltaOf(node)
           const motion = dt === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
-            entityOf(refOf(node)), scaled(wanted, dt), { ...given, ...(exclude && { exclude: entityOf(exclude) }) }
+            entityOf(refOf(node)), scaled(wanted, dt), forSolver(options)
           ))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
           const left = motion ? scaled(motion.movement, 1 / dt) : scaled(wanted, 1)
@@ -273,16 +278,14 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   })
 
   const asked = <A>(ask: (frame: Frame) => A) => Effect.map(Current, node => ask(frameOf(rest(node))))
-  const filtered = ({ exclude, ...filter }: Filter = {}): Physics.Filter =>
-    ({ ...filter, ...(exclude && { exclude: entityOf(exclude) }) })
   const hit = Option.map(({ entity, ...found }: Physics.Hit<V>): Hit<V> => ({ ...found, node: nodeRef(entity) }))
   const queries: Queries<V, F, S> = {
-    raycast: (origin, direction, distance, filter) =>
-      asked(frame => hit(frame.raycast(origin, direction, distance, filtered(filter)))),
-    castShape: (shape, pose, direction, distance, filter) =>
-      asked(frame => hit(frame.castShape(shape, pose, direction, distance, filtered(filter)))),
-    overlap: (shape, pose, filter) => asked(frame => frame.overlap(shape, pose, filtered(filter)).map(nodeRef)),
-    point: (point, filter) => asked(frame => frame.point(point, filtered(filter)).map(nodeRef))
+    raycast: (origin, direction, distance, filter = {}) =>
+      asked(frame => hit(frame.raycast(origin, direction, distance, forSolver(filter)))),
+    castShape: (shape, pose, direction, distance, filter = {}) =>
+      asked(frame => hit(frame.castShape(shape, pose, direction, distance, forSolver(filter)))),
+    overlap: (shape, pose, filter = {}) => asked(frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef)),
+    point: (point, filter = {}) => asked(frame => frame.point(point, forSolver(filter)).map(nodeRef))
   }
   return { configure, rigid, area, queries }
 }
