@@ -431,7 +431,7 @@ it.effect("matches of one game that tick in turn never reload each other, and mo
       for (let i = 0; i < 5; i++) for (const match of matches) match.tick()
       return new Set(matches.map(match => match.checkpoint()))
     })
-    const restore = vi.spyOn(Rapier.World, "restoreSnapshot")
+    const restore = vi.spyOn(Rapier.World, "fromRaw")
     yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()))
     const few = yield* play(8)
     assert.equal(restore.mock.calls.length, 0)

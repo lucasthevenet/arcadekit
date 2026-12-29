@@ -25,7 +25,7 @@ export interface Native<
 > {
   readonly dimension: 2 | 3
   readonly create: (settings: Settings) => W
-  readonly load: (bytes: Uint8Array) => W
+  readonly load: (bytes: Uint8Array) => W | undefined
   readonly queue: () => Q
   readonly step: (world: W, queue: Q) => void
   readonly synchronize: (world: W, previous: readonly Binding<B>[], rows: Rows) => {

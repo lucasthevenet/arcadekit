@@ -785,6 +785,7 @@ const rules: readonly Sabotage[] = [
   { rule: "corners of a hull that nearly coincide are all kept", breaks: "weighs the same with corners that nearly coincide", file: solids3, edits: [["const near = 1e-4 *", "const near = 0 *"]] },
   { rule: "a hull keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["kept.push(plain(p))", "kept.push(p)"]] },
   { rule: "a part of a compound keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["plain(p.position ?? Vec3.zero)", "p.position ?? Vec3.zero"]] },
+  { rule: "a loaded world leaves an object behind", breaks: "does not fill its memory in a world that goes on from its bytes", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
   { rule: "a mesh may name a vertex it lacks", breaks: "breaks one game only when a mesh written by hand", file: mesh, edits: [["index >= count)", "index >= count + 1e9)"]] },
   { rule: "a mesh may have a vertex that is not finite", breaks: "refuses a mesh that is too large", file: mesh, edits: [["!Number.isFinite(n)", "Number.isNaN(n)"]] },
   { rule: "an index of a mesh is rounded", breaks: "refuses a mesh that names half a vertex", file: mesh, edits: [["index !== triangles[i]", "index !== Math.floor(triangles[i]!)"]] },
@@ -834,6 +835,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/rapier/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/rapier/test/mesh.test.ts", "packages/rapier/test/memory.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
