@@ -316,7 +316,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 
 ### What is dropped, and why
 
-- **Sound without a page.** An Effect that has no node cannot play. It could not say whose sound it is, and every example has a page. A page can be one node.
+- **Sound without a page.** An Effect that has no node cannot play. It could not say whose sound it is, and every example has a page. A page can be one node. That holds for clips. Audio nodes that a game makes itself can play without a page, because [their scope says whose they are](../audio-own-nodes/DESIGN.md).
 - **Why a sound ended.** `stolen`, `released` and `closed` were for whoever held a voice. A stolen `Sound` has not ended.
 - **All or none for a group.** It protected the start of layers. A layer without a voice joins later, on the sample, so there is nothing left to protect.
 - **`maxPending`.** A cue loads its clips with its node, and not with each shot.

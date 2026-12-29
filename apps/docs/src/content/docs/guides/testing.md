@@ -130,8 +130,35 @@ Every method returns an Effect here, because a node of a page may start work tha
 | `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. `tell(seat, message)` sends a message for one. |
 | `tap(seat, source)` | Press a physical key or pad button, so it goes through the player's bindings. |
 | `click(Class, input)` | Do what a click in the view of that node would. Give a button, a message, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
+| `show("hidden")` | Put another tab in front of the page, and run the two last ticks that it gets. `"visible"` is another window with the page in view, and `"focused"` brings the player back. `tick` fails while the page is hidden. |
 | `paint(surface)` | What a surface draws now, as data. It needs its layer, such as `Canvas.layer`. |
 | `ui(surface)` | [Its controls](/guides/controls/#test-where-they-are), found by what they are and what they are called. |
+
+A game that [pauses when the player leaves](/guides/page/#pause-when-the-player-leaves) is tested like this:
+
+```ts
+class Watched extends Node.Service<Watched>()("Watched", {
+  make: Effect.gen(function*() {
+    const paused = yield* Node.state(false)
+    yield* Node.connect(Browser.away, () => paused.set(true))
+    yield* Session.add("Match", RaceGame, { props: { runId: "today" }, frozen: paused.get })
+    return { paused: paused.get }
+  })
+}) {}
+
+it.effect("waits for a player who comes back", () => Effect.scoped(Effect.gen(function*() {
+  const story = yield* Story.run(Browser.node(Watched, h => h.main())).pipe(Effect.provide(controls))
+  yield* story.tick(10)
+  const before = yield* story.look(Race, race => race.distance)
+  yield* story.show("hidden")
+  yield* story.show("focused")
+  yield* story.tick(60)
+  expect(yield* story.read(page => page.paused)).toBe(true)
+  expect(yield* story.look(Race, race => race.distance)).toBe(before)
+})))
+```
+
+Playwright says that every page has the focus. To test a leave there, use real tabs of a browser that you join with `chromium.connectOverCDP(url, { noDefaults: true })`.
 
 Provide test layers around the Effect. Work that a node starts with `Node.fork` runs beside the page. If it has to wait for something, give it a turn with `yield* Effect.yieldNow` before you check what it did.
 

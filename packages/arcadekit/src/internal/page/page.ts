@@ -28,6 +28,7 @@ import { inside, route } from "../node/routing.js"
 import { acting } from "../said.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
+import { Attention, type Presence } from "./attention.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
@@ -59,6 +60,8 @@ interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
   /** Hold an action for a player, in the frames that the next beats get. */
   readonly hold: (player: string, action: Holds["action"], value: LevelOf<Action>) => Hold
+  /** Where the page is for its player. Without it, it has the focus. */
+  readonly presence?: () => Presence
 }
 
 export interface Page<E = never, R = never> {
@@ -72,6 +75,8 @@ export interface Page<E = never, R = never> {
   readonly holding: Holding
   /** Where they point. */
   readonly pointing: Pointing
+  /** Whether they are there. */
+  readonly attention: Attention
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
   readonly sessions: ReadonlyMap<string, Driven<E, R>>
@@ -175,10 +180,10 @@ export function page<E = never, R = never>(
     return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
   }
   const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
-  const hands = new Hands(() => tree, players[0]!), pointing = new Pointing()
+  const hands = new Hands(() => tree, players[0]!), pointing = new Pointing(), attention = new Attention(options.presence)
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, hands, holding, pointing, settled, follow: followers.add,
+    fork, act, hands, holding, pointing, attention, settled, follow: followers.add,
     hold: (node, session, live) => held(host, node, session as Opened, live as never)
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
@@ -205,6 +210,12 @@ export function page<E = never, R = never>(
 
   const beat: Page<E, R>["beat"] = sampled => Effect.gen(function*() {
     if (broken) return yield* Effect.fail(failed(broken.cause))
+    // Before the matches are asked whether to stand still, so that one which stops for this does so in this beat.
+    try {
+      tree.now(attention.begin())
+    } catch (cause) {
+      return yield* Effect.fail(failed(cause))
+    }
     // A click joins the raw frame before it is routed, so what holds a key back holds it back too.
     const raw = Object.fromEntries(players.map(player =>
       [player, raise(sampled[player] ?? neutral, ...acted.get(player) ?? [])]))
@@ -247,7 +258,7 @@ export function page<E = never, R = never>(
   const closed = Effect.suspend(() => Effect.forEach(closing.splice(0), one => one, { discard: true }))
 
   return {
-    tree, root, bindings, hands, holding, pointing, seats: stations, sessions: matches.byPath,
+    tree, root, bindings, hands, holding, pointing, attention, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
     read: what => tree.read(root, what as never) as never,
     beat, act,

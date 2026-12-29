@@ -31,7 +31,23 @@ import * as Scalar from "../math/Scalar.js"
 
 /** Not `t ** 3`, which engines round in their own way. A product has the same bits in all of them. */
 const cube = (t: number) => t * t * t
-/** The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. */
+const out = (f: (t: number) => number) => (t: number) => 1 - f(1 - t)
+const inOut = (f: (t: number) => number) => (t: number) => t < .5 ? f(2 * t) / 2 : 1 - f(2 - 2 * t) / 2
+const sine = (t: number) => 1 - Scalar.sin((1 - t) * Math.PI / 2)
+const expo = (t: number) => t === 0 ? 0 : Scalar.exp(10 * (t - 1) * Math.LN2)
+/** Not `(s + 1) * t ** 3 - s * t ** 2`, which rounds to a little less than 1 at its end. */
+const back = (s: number) => (t: number) => cube(t) - s * t * t * (1 - t)
+/** A swing takes `p` tenths of the time. */
+const elastic = (p: number) => (t: number) => t === 0 ? 0 : expo(t) * Scalar.cos(20 * Math.PI / p * (t - 1))
+/** Each hop is twice as long as the one before. They touch down where x is 0, 1, 3 and 7. */
+const bounce = (t: number) => {
+  const x = 11 * t, a = x < 1 ? 0 : x < 3 ? 1 : x < 7 ? 3 : 7
+  return (x - a) * (2 * a + 1 - x) / 16
+}
+/**
+ * The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. The back and elastic ones go
+ * below 0 or above 1 on their way.
+ */
 export const curves = Object.freeze({
   linear: (t: number) => t,
   inQuad: (t: number) => t * t,
@@ -40,6 +56,21 @@ export const curves = Object.freeze({
   inCubic: cube,
   outCubic: (t: number) => 1 - cube(1 - t),
   inOutCubic: (t: number) => t < .5 ? 4 * cube(t) : 1 - 4 * cube(1 - t),
+  inSine: sine,
+  outSine: out(sine),
+  inOutSine: inOut(sine),
+  inExpo: expo,
+  outExpo: out(expo),
+  inOutExpo: inOut(expo),
+  inBack: back(1.70158),
+  outBack: out(back(1.70158)),
+  inOutBack: inOut(back(1.70158 * 1.525)),
+  inElastic: elastic(3),
+  outElastic: out(elastic(3)),
+  inOutElastic: inOut(elastic(4.5)),
+  inBounce: bounce,
+  outBounce: out(bounce),
+  inOutBounce: inOut(bounce),
   smooth: (t: number) => t * t * (3 - 2 * t),
   hold: (t: number) => t < 1 ? 0 : 1
 })

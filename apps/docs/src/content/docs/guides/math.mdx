@@ -20,7 +20,7 @@ if (Option.isSome(inverse)) console.log(Mat4.transformPoint(inverse.value, point
 
 Vectors are frozen records with `x`, `y` and optional third dimension `z`. Use `Vec3.toTuple` for Three.js position props. A vector is plain data, so `Node.state` can hold one as it is. The math types also expose Effect schemas, for example `Vec2.schema`, for a message or for what a game shows. Normalizing a zero vector returns zero. A rotation needs a nonzero axis or quaternion.
 
-Angles are radians. `Scalar.sin`, `Scalar.cos`, `Scalar.atan2` and `Scalar.exp` use the same arithmetic as the rotation helpers to avoid differences in the last bit of the native results during replay. A positive 2D rotation maps +X toward +Y, clockwise on a Y-down canvas. 3D rotations are right-handed. `Quat.fromEuler` uses intrinsic XYZ order and `Quat.slerp` follows the shortest arc.
+Angles are radians. `Scalar.sin`, `Scalar.cos`, `Scalar.atan2` and `Scalar.exp` use the same arithmetic as the rotation helpers to avoid differences in the last bit of the native results during replay. A positive 2D rotation maps +X toward +Y, clockwise on a Y-down canvas. 3D rotations are right-handed. `Quat.slerp` follows the shortest arc.
 
 Matrix values are immutable column-major tuples. `Mat3` acts on 2D points and `Mat4` on 3D points. Compose applies scale, rotation and translation in that order. In `multiply(parent, child)`, the child acts first. Use `transformDirection` to ignore translation and `inverse` to handle singular matrices as `Option.none()`.
 
@@ -150,7 +150,7 @@ Keep the speed of falling out of it. A `Vec3` with that speed in its `y` is brak
 
 ### Move evenly
 
-`moveTowards` goes at an even rate and stops on its target. Its last argument is how far to go now, so a rate is multiplied by `dt`. `Scalar.moveTowardsAngle` goes the short way round.
+`moveTowards` goes at an even rate and stops on its target. Its last argument is how far to go now, so a rate is multiplied by `dt`. `Scalar.moveTowardsAngle` goes the short way round, and [`Quat.rotateTowards`](#aim-and-turn-in-space) does so in space.
 
 ```ts
 import { Scalar, Vec2 } from "arcadekit/math"
@@ -208,6 +208,115 @@ export const steep = (normal: Vec3.Vec3) => Vec3.angleBetween(normal, Vec3.unitY
 ```
 
 A normal can have any length. A ray that starts inside a box finds a normal of zero. Then `reflect` and `projectOnPlane` leave the vector as it is, `project` gives zero, and the angle is π/2, so it never counts as a floor.
+
+## Aim and turn in space
+
+`Quat.lookRotation` is the rotation that looks along a direction. `Quat.rotateTowards` turns to a rotation at an even rate. Together they are a missile that comes after its target:
+
+```ts
+import { Effect, Option } from "effect"
+import { Node, Node3D } from "arcadekit"
+import { Quat, Scalar, Vec3 } from "arcadekit/math"
+
+class Missile extends Node.Service<Missile>()("Missile", {
+  make: Effect.fn(function*({ target }: { readonly target: Node.Reading<Vec3.Vec3> }) {
+    const place = yield* Node3D.place({ x: 0, y: 0, z: 0 })
+    yield* Node.process(Effect.gen(function*() {
+      const dt = yield* Node.delta, to = yield* target
+      yield* place.update(pose => {
+        const aim = Option.getOrElse(Quat.lookRotation(Vec3.subtract(to, pose)), () => pose.rotation)
+        const rotation = Quat.rotateTowards(pose.rotation, aim, Scalar.radians(90) * dt)
+        const { x, y, z } = Vec3.add(pose, Quat.rotate(rotation, Vec3.make(0, 0, -12 * dt)))
+        return { x, y, z, rotation }
+      })
+    }))
+  })
+}) {}
+```
+
+**Ahead is -z**, as for a camera, with x to the right and y up. A glTF model looks along +z, so give the opposite direction for one: `Vec3.subtract(from, to)`.
+
+**No direction, no rotation.** On its target there is no direction left, and `lookRotation` gives `Option.none()`. So the code says what counts then, here the rotation that it has.
+
+**The top** is near to the up of the world. Give another `up` as the second argument for a road that loops or a planet. For what looks straight along `up`, the up of the world counts. What looks straight up or down the world keeps x at its right.
+
+| You want | Write |
+| --- | --- |
+| To turn as one direction turns to another, such as a wheel onto a slope | `Quat.multiply(Quat.fromTo(Vec3.unitY, normal), rotation)` |
+| To know whether it is aimed well enough to fire | `Quat.angleBetween(rotation, aim) < 0.05` |
+| To turn fast first and then slower | `Quat.damp`, as [above](#go-after-a-target) |
+| Only the way it faces | `Quat.fromEuler({ yaw: Quat.toEuler(rotation).yaw })` |
+
+### Yaw, pitch and roll
+
+`Quat.toEuler` reads a rotation as three angles, and `Quat.fromEuler` makes one of them. More `yaw` turns to the left, more `pitch` looks up, and more `roll` leans to the left. An angle that is left out is 0.
+
+A turret turns on its foot and lifts its barrel, so keep its two angles. `rotateTowards` would take the shortest turn, which leans to one side on the way when the pitch changes too.
+
+```ts
+import { Option } from "effect"
+import { Quat, Scalar, Vec3 } from "arcadekit/math"
+
+interface Aim { readonly yaw: number; readonly pitch: number }
+export function turret(aim: Aim, way: Vec3.Vec3, dt: number): Aim {
+  const look = Quat.lookRotation(way)
+  if (Option.isNone(look)) return aim
+  const { yaw, pitch } = Quat.toEuler(look.value)
+  return {
+    yaw: Scalar.moveTowardsAngle(aim.yaw, yaw, 2 * dt),
+    pitch: Scalar.moveTowards(aim.pitch, Scalar.clamp(pitch, -0.2, 1.2), dt)
+  }
+}
+export const rotation = (aim: Aim) => Quat.fromEuler(aim)
+```
+
+Do not add to angles that you read from a rotation on every step. Straight up and down, yaw and roll are the same turn, so all of it is in `yaw` and `roll` is 0.
+
+## Smooth random numbers
+
+Hills, clouds and a camera that shakes need random numbers in which near places are alike. That is noise. `Noise.simplex` takes a seed, a pattern and a place, and gives a number from -1 to 1:
+
+```ts
+import { Effect, Random } from "effect"
+import { Node } from "arcadekit"
+import { Noise } from "arcadekit/math"
+
+// A hilltop about every 200 m, with smaller hills on it.
+const hills: Noise.Pattern = { size: 200, octaves: 5 }
+// From 0 to 40 m high, for a place in metres.
+export const height = (seed: number, x: number, z: number) => 20 + 20 * Noise.simplex(seed, hills, x, z)
+
+class Planet extends Node.Service<Planet>()("Planet", {
+  make: Effect.gen(function*() {
+    const seed = yield* Node.state(yield* Random.nextInt)
+    return { seed: seed.get }
+  })
+}) {}
+```
+
+The same arguments give the same number on every machine. So the planet draws its seed once, and the rules and the page both ask `height` for the ground. Keep the seed in the state and not the heights: a checkpoint then holds one number, and the ground follows from it.
+
+- **`size`** is how far one hilltop is from the next, on average. It is in the units of the place, such as metres, tiles or ticks.
+- **`octaves`** is the number of layers, from 1 to 16. Each one puts hills on the last that are half as wide and half as high, and costs as much as the first. Without it there is one.
+
+Give one coordinate, two or three:
+
+| What you make | What you write |
+| --- | --- |
+| The ground of a game from the side | `Noise.simplex(seed, dunes, x)` |
+| A second map of the same world, such as where it rains | `Noise.simplex(seed + 1, clouds, x, z) > 0.4` |
+| Air in the rock, for caves that are wider than they are high | `Noise.simplex(seed, caves, x, 2 * y, z) > 0.4` |
+| A flag in the wind | `Noise.simplex(5, cloth, x, y, 1.5 * seconds)` |
+
+**Time is a coordinate too.** Multiply the seconds by how many units go by in one of them.
+
+**A seed is any whole number**, and each one is a noise of its own. Two things that must not look alike need two seeds. `Random.next` gives a fraction, which is refused.
+
+**The ends are rare.** About one place in four is above 0.4, and 98 of 100 are between -0.9 and 0.9. So the hills above seldom come near 0 or 40 m. More octaves do not make them flatter, and a limit such as `> 0.4` keeps its meaning.
+
+**Whole numbers need no care.** Some kinds of noise are 0 at every whole place. This one is not, so tiles and ticks go in as they are. Make `size` several tiles, because with a size of 1 one tile has little to do with the next.
+
+`Noise.value` takes the same arguments and looks squarer: its hills lie along the axes. [Shake the camera](/guides/camera/#shake-the-camera) uses noise over time.
 
 ## Parent transforms
 

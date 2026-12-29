@@ -12,6 +12,23 @@ A tween changes a value over time. The easing curve controls how quickly it move
 
 At halfway, `Tween.sample(0, 100, 0.5, "inCubic")` returns `12.5`. Switch to `"outCubic"` and the value is already `87.5`. An ease is the name of a curve in `Tween.curves`, or four cubic Bézier coordinates.
 
+Most curves come in three forms: `in` shapes the start, `out` the end, and `inOut` both.
+
+| Curve | How it moves | Use it for |
+| --- | --- | --- |
+| `linear` | At an even speed | A bar that counts down |
+| `inSine`, `outSine`, `inOutSine` | With the softest start and stop | A platform that goes back and forth |
+| `inQuad`, `outQuad`, `inOutQuad` | A little sharper | The highlight of a menu |
+| `inCubic`, `outCubic`, `inOutCubic` | Sharper still | A drawer or a banner |
+| `inExpo`, `outExpo`, `inOutExpo` | Nearly all at once: `outExpo` is 97% there at halfway | A dash |
+| `inBack`, `outBack`, `inOutBack` | Pulls back first, or goes 10% too far and returns | A button that pops up |
+| `inElastic`, `outElastic`, `inOutElastic` | Swings as a spring does, up to 37% too far | A prize that appears |
+| `inBounce`, `outBounce`, `inOutBounce` | Hops as a ball does | A crate that lands |
+| `smooth` | Much like `inOutSine` | A fade |
+| `hold` | Not at all until the end, when it jumps | A light that goes on |
+
+The back and elastic curves go past the ends of the range on the way, so they do not suit a value that must stay inside it, such as an opacity.
+
 Two tools move values in a node in a set time. Both belong to the node that makes them: they are saved and rolled back with it, and end with it.
 
 | Use | When |
