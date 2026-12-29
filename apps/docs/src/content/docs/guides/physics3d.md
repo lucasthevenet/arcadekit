@@ -83,7 +83,7 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. Parts must be primitives. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. Parts must be primitives. A round body that rolls over the seam between two parts can catch on it, so make a flat floor of one large box. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
 
 ## Hundreds of bodies
 

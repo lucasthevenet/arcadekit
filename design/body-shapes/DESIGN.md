@@ -1,6 +1,6 @@
 # Body shapes: polygons, hulls and meshes
 
-Status: **step 1 is built.** The rest is a design. A prototype of steps 1 to 6 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
+Status: **step 1 is built.** The rest is a design. A prototype of steps 1 to 5 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
 
 A number in this document was measured on the prototype or on Rapier 0.21, unless it says "estimate".
 
@@ -188,22 +188,28 @@ Any large game meets this limit, with or without a mesh, so it should be an item
 | Any other polygon | `Compound` of `Triangle`, with `FIX_INTERNAL_EDGES` | Exact, and without seams |
 | Hull | `ConvexPolyhedron` | |
 | Mesh | `TriMesh` with `FIX_INTERNAL_EDGES_TWO_SIDED` | Without seams, and solid from below |
-| Compound | As today, with `FIX_INTERNAL_EDGES` | Without seams for a ball |
+| Compound, also of hulls | As today, without a flag | The flag makes round bodies sink. See below |
 
 - **The rule of 2°.** Rapier drops a corner that turns by less than about 1.5°. It throws for a regular shape of 240 corners. Triangles are exact, so those outlines are cut.
 - **The cut** is ear clipping in about 25 lines. It uses only `+ - *` and compares, so every engine cuts alike. In 30,000 random outlines none threw, and the mass was the area to within 8e-7.
-- **Seams.** A body that slides over an inner edge can catch on it. The flags prevent that:
+- **Seams.** A body that slides over an inner edge can catch on it. The flags prevent that for cut polygons and meshes:
 
 | Slides on flat ground | Speed at the start | Slowest without the flag | With it |
 | --- | --- | --- | --- |
 | 2D ball on a cut polygon | 8 m/s | 3.1 | 8.0 |
 | 2D ball on a 2D `TriMesh` | 8 m/s | | 3.1 |
 | 3D ball on a mesh | 12 m/s | 6.6 | 12.0 |
-| 3D ball on a compound of boxes | 8 m/s | 3.5 | 8.0 |
 
 - **Two sides.** The one-sided flag costs less, but a body falls through a floor whose triangles face down. A mirrored model does that.
 
-**The flag changes games of today.** A ball that rolls over the seams of a `Shape.compound` now keeps its speed. A recording of such a game can end in another way. So this is a step and a changeset of its own.
+**A 3D compound keeps its seams.** The flag removes them, and a ball at 8 m/s on a row of boxes then keeps its speed. But round bodies sink into a compound of stacked boxes or hulls. A block of 27 boxes, hit by a ball with a radius of 0.5 m:
+
+| | Without the flag | With it |
+| --- | --- | --- |
+| Deepest | 0.08 m | 0.42 m |
+| Longest time deeper than 5 cm | 2 ticks | 14 ticks |
+
+Dumbbells that rolled down stairs came to rest up to 0.19 m deep with the flag, and 0.002 m without it. In the same test, a mesh and a cut polygon with their flags are as good as one solid box. So the ground of a game is one large box or a mesh, and the guide says so.
 
 ## The `Solver` contract and old checkpoints
 
@@ -228,23 +234,20 @@ Two readers are not in this item:
 | | Where | Done when |
 | --- | --- | --- |
 | 1. The bug. **Built** | `rapier/src/internal/runtime.ts`, both `internal/engine.ts`, the docs of `Solver` | A match of dumbbells that rolls back has the checkpoints of one that never did |
-| 2. Seams of compounds | `rapier/src/3d/internal/bodies.ts` | A ball keeps 8 m/s over a row of boxes |
-| 3. Polygon as data | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
-| 4. Polygon in Rapier | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
-| 5. Hull | `physics/3d/Shape.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound |
-| 6. Mesh | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
-| 7. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
-| 8. Guards | `scripts/sabotage-kernel.ts`, `bench/physics3d.ts` | Each test fails when its rule is broken on purpose |
-
-Step 2 also mends what is out already, and can be a pull request before the rest.
+| 2. Polygon as data | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
+| 3. Polygon in Rapier | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
+| 4. Hull | `physics/3d/Shape.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound |
+| 5. Mesh | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
+| 6. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
+| 7. Guards | `scripts/sabotage-kernel.ts`, `bench/physics3d.ts` | Each test fails when its rule is broken on purpose |
 
 ## Decisions
 
 The maintainer agreed to these.
 
-1. **Compounds of today get the flag**, in step 2. Then all shapes follow one rule, but a game with compounds can play out in another way than its old recording. Two of the three designs left it out for that reason.
+1. **A 3D compound does not get the flag against seams.** It was a step of this design until a test showed that round bodies sink.
 2. **A mesh has no limit of triangles.** The guide has the numbers. A limit of 8,192 would tell an author sooner.
-3. **The join limit does not block step 6.** A game that people join can stay below 800 or 4,000 triangles, or raise the limit. Larger starts are an item of their own.
+3. **The join limit does not block step 5.** A game that people join can stay below 800 or 4,000 triangles, or raise the limit. Larger starts are an item of their own.
 
 ## Not taken
 
@@ -274,6 +277,8 @@ Three designs were made apart from each other, each with measurements. All three
 No independent judge compared them, because none from another vendor was available. The combined design was prototyped and tested again instead.
 
 ## What was checked in the prototype
+
+The prototype still had the flag on 3D compounds.
 
 On the combined prototype:
 
