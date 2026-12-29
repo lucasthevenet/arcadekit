@@ -1,0 +1,695 @@
+diff --git a/packages/arcadekit/src/browser/WebAudio.ts b/packages/arcadekit/src/browser/WebAudio.ts
+index 7046448..6df3817 100644
+--- a/packages/arcadekit/src/browser/WebAudio.ts
++++ b/packages/arcadekit/src/browser/WebAudio.ts
+@@ -1,14 +1,18 @@
+ /** The device of a browser, which plays what the nodes of a page say with `arcadekit/audio`. */
++import * as Context from "effect/Context"
+ import * as Effect from "effect/Effect"
+ import * as Layer from "effect/Layer"
++import * as Option from "effect/Option"
++import * as Scope from "effect/Scope"
+ import { Asset } from "../assets/index.js"
+-import { compressing } from "../internal/audio/ask.js"
++import { compressing, guessed } from "../internal/audio/ask.js"
+ import { Desk, Mixer, soft } from "../internal/audio/desk.js"
+ import {
+   AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, restingOf, type Reverb,
+   type Start, type State, type Track, type Voice
+ } from "../internal/audio/device.js"
+ import { type Faded, fader, insert, lowpass } from "../internal/audio/fader.js"
++import { Current, pageOf } from "../internal/node/tree.js"
+ 
+ export interface Settings {
+   /** Sounds at once. 32 by default. */
+@@ -321,9 +325,82 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
+       Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
+     ))
+   }
+-  return driver
++  /** A way of its own into a bus, so nobody can take the bus from the others. */
++  const join = (bus: Bus | Master) => {
++    // Two channels as from a voice. A filter behind it starts over, with a click, when their number changes.
++    const node = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" }), fade = fader(context, node.gain)
++    node.connect(strip(bus).input)
++    return {
++      node,
++      end: () => {
++        // While the clock stands still a fade would wait, and be heard when it goes on.
++        if (!running()) return node.disconnect()
++        // The device says when the fade is played. A timer could cut it, because its clock moves on in large steps.
++        const at = rendered(), last = new ConstantSourceNode(context, { offset: 0 })
++        fade(0, soft * 1000, at)
++        last.connect(node)
++        last.onended = () => node.disconnect()
++        last.start()
++        last.stop(at + soft)
++      }
++    }
++  }
++  return { driver, join }
+ })
+ 
++/**
++ * The device as Web Audio sees it, for a game that has nodes of its own: a synthesiser, a deck that bends its own
++ * `playbackRate`, a voice chat, a library that wants a destination. {@link layer} provides it beside the `Mixer`.
++ * `Audio.silent` has none, because there is no `AudioNode` without a browser. So what asks for it does not compile in a
++ * test without one, and belongs behind a service of the game that the test replaces.
++ *
++ * @example
++ * ```ts
++ * import { Context, Effect, Layer } from "effect"
++ * import { Audio } from "arcadekit/audio"
++ * import { WebAudio } from "arcadekit/browser"
++ *
++ * export const synths = Audio.bus("synths", { gain: 0.6 })
++ *
++ * export class Beeper extends Context.Service<Beeper, { readonly beep: (hertz: number) => Effect.Effect<void> }>()("Beeper") {
++ *   static readonly live = Layer.effect(Beeper)(Effect.gen(function*() {
++ *     const { context, input } = yield* WebAudio.Device, out = yield* input(synths)
++ *     return {
++ *       beep: hertz => Effect.sync(() => {
++ *         const tone = new OscillatorNode(context, { frequency: hertz })
++ *         tone.connect(out)
++ *         tone.start()
++ *         tone.stop(context.currentTime + 0.1)
++ *       })
++ *     }
++ *   }))
++ *   static readonly silent = Layer.succeed(Beeper)({ beep: () => Effect.void })
++ * }
++ * ```
++ *
++ * @category Devices
++ * @since 1.0.0-alpha.3
++ */
++export class Device extends Context.Service<Device, {
++  /**
++   * What every bus is in. Make your nodes with it, and read its clock. It stands still while the device is locked or the
++   * page is hidden, and your nodes with it. Whoever made it closes it, which is the layer unless it was given one.
++   */
++  readonly context: AudioContext
++  /**
++   * A node that plays into a bus, or into `Audio.master`. Connect to it what you would connect to `context.destination`.
++   * What goes in passes the compressor, the reverb, the gain, the filter and the sends of the bus, with what each
++   * `Audio.mix` asks of it, as a `Sound` on that bus does. The bus counts as used from then on.
++   *
++   * Each call gives a node of its own, so nothing that you do to it reaches anybody else. In a `Layer` it lasts as long as
++   * the program, and in a node of the page as long as that node. Then it fades out in 20 ms. Let your sources stop a moment
++   * later, with `source.stop(context.currentTime + 0.1)`, because one that stops at once clicks.
++   *
++   * It takes no voice and has no priority, and no rollback knows of it: what a game node guessed is heard through it.
++   */
++  readonly input: (bus: Bus | Master) => Effect.Effect<AudioNode, never, Scope.Scope>
++}>()("arcadekit/WebAudio/Device") {}
++
+ /**
+  * The device of a browser. It unlocks itself with the first gesture that the browser accepts, and stands still while the
+  * page is hidden.
+@@ -331,7 +408,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
+  * @category Devices
+  * @since 1.0.0-alpha.3
+  */
+-export const layer = (settings: Settings = {}): Layer.Layer<Mixer, AudioError, Asset.Store> => Layer.effect(Mixer)(Effect.gen(function*() {
++export const layer = (settings: Settings = {}): Layer.Layer<Mixer | Device, AudioError, Asset.Store> => Layer.effectContext(Effect.gen(function*() {
+   const store = yield* Asset.Store, { latencyHint = "interactive" } = settings
+   const context = yield* Effect.acquireRelease(
+     Effect.try({
+@@ -344,5 +421,21 @@ export const layer = (settings: Settings = {}): Layer.Layer<Mixer, AudioError, A
+     }),
+     context => settings.context || context.state === "closed" ? Effect.void : Effect.promise(() => context.close())
+   )
+-  return new Desk(yield* device(context, store, settings), settings.maxVoices)
++  const { driver, join } = yield* device(context, store, settings), desk = new Desk(driver, settings.maxVoices)
++  const input = (bus: Bus | Master): Effect.Effect<AudioNode, never, Scope.Scope> => Effect.gen(function*() {
++    const scope = yield* Effect.scope, owner = Option.getOrUndefined(yield* Effect.serviceOption(Current))
++    if (owner) {
++      pageOf(owner)
++      if (owner.guessed) throw guessed(owner)
++    }
++    desk.buses.use(bus)
++    // A `make` and a handler have the scope of the whole page, which outlives the node. So there the node ends it, as it ends a mix.
++    if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {
++      const { node, end } = join(bus)
++      owner.undo.push(end)
++      return node
++    }
++    return (yield* Effect.acquireRelease(Effect.sync(() => join(bus)), ({ end }) => Effect.sync(end))).node
++  })
++  return Context.make(Mixer, desk).pipe(Context.add(Device, { context, input }))
+ }))
+diff --git a/packages/arcadekit/src/internal/audio/device.ts b/packages/arcadekit/src/internal/audio/device.ts
+index acfa436..db4996a 100644
+--- a/packages/arcadekit/src/internal/audio/device.ts
++++ b/packages/arcadekit/src/internal/audio/device.ts
+@@ -75,7 +75,7 @@ export interface Stats {
+   readonly state: State
+   /** How many sounds are heard right now. */
+   readonly voices: number
+-  /** Each bus that a node has used so far, with the gain that it has right now. */
++  /** Each bus that a node or an input of `WebAudio.Device` has used so far, with the gain that it has right now. */
+   readonly buses: Readonly<Record<string, { readonly voices: number; readonly gain: number }>>
+ }
+ 
+diff --git a/packages/arcadekit/test/audio-own.contract.ts b/packages/arcadekit/test/audio-own.contract.ts
+new file mode 100644
+index 0000000..6e4689f
+--- /dev/null
++++ b/packages/arcadekit/test/audio-own.contract.ts
+@@ -0,0 +1,55 @@
++/** What a game may say about Web Audio nodes of its own. A line under `@ts-expect-error` that starts to compile fails the type check. */
++import { Effect, Layer } from "effect"
++import { Node, Session } from "arcadekit"
++import { Asset } from "arcadekit/assets"
++import { Audio } from "arcadekit/audio"
++import { Browser, WebAudio } from "arcadekit/browser"
++import { Story } from "arcadekit/testing"
++import { Deck, Metronome, music, Stage } from "./fixtures/audio/frets.ts"
++
++const run = (page: Effect.Effect<unknown, never>) => page, view = Browser.node(Stage, h => h.main())
++
++// In a browser the layer provides the device as a page sees it and as Web Audio sees it.
++const game = Layer.mergeAll(Deck.live([new Float32Array(1)]), Metronome.live)
++const device = Layer.provide(WebAudio.layer(), Asset.layer())
++run(Browser.run(view, document.body).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(game, device)), Effect.orDie))
++
++// A test has no browser, so it names the silent device and the stand-ins of the game.
++const story = Story.run(view).pipe(Effect.scoped, Effect.orDie)
++run(story.pipe(Effect.provide([Audio.silent(), Deck.silent, Metronome.silent])))
++// @ts-expect-error There is no `WebAudio.Device` without a browser, so the real deck cannot be in such a test.
++run(story.pipe(Effect.provide([Audio.silent(), Deck.live([]), Metronome.silent])))
++// @ts-expect-error Nor can the real metronome.
++run(story.pipe(Effect.provide(Layer.provideMerge(game, Audio.silent()))))
++
++export const own = Effect.gen(function*() {
++  const { context, input } = yield* WebAudio.Device
++  const out: AudioNode = yield* input(music), all = yield* input(Audio.master)
++  new OscillatorNode(context).connect(out).connect(all)
++  // @ts-expect-error A bus is a constant, so its name cannot be misspelt.
++  yield* input("music")
++  // The context is the one of a browser, so a voice chat or a video can be a source.
++  return (stream: MediaStream) => context.createMediaStreamSource(stream).connect(out)
++})
++
++// A node asks for one in what it forks, and has it for as long as it is there.
++class Synth extends Node.Service<Synth>()("Synth", {
++  make: Node.fork(Effect.andThen(Effect.flatMap(WebAudio.Device, ({ input }) => input(music)), Effect.never))
++}) {}
++const synth = Story.run(Browser.node(Synth, h => h.main())).pipe(Effect.scoped, Effect.orDie)
++// @ts-expect-error It needs the device of a browser too, so a test runs it there or behind a service.
++run(synth.pipe(Effect.provide(Audio.silent())))
++
++// In its `make` it has one too. The scope there is the one of the page, and the device ends it with the node.
++class Beeper extends Node.Service<Beeper>()("Beeper", {
++  make: Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, out = yield* input(music)
++    yield* Node.connect(yield* Node.signal<number>(), frequency => Effect.sync(() => new OscillatorNode(context, { frequency }).connect(out)))
++  })
++}) {}
++run(Browser.run(Browser.node(Beeper, h => h.main()), document.body).pipe(Effect.scoped, Effect.provide(device), Effect.orDie))
++
++// A game makes no sound, so a server needs no device.
++class Loud extends Node.Service<Loud>()("Loud", { make: Node.fork(Effect.flatMap(WebAudio.Device, ({ input }) => Effect.scoped(input(music)))) }) {}
++// @ts-expect-error Only a page forks.
++export const loud = Session.run(Node.simulation(Loud))
+diff --git a/packages/arcadekit/test/audio-own.test.ts b/packages/arcadekit/test/audio-own.test.ts
+new file mode 100644
+index 0000000..85c0b0a
+--- /dev/null
++++ b/packages/arcadekit/test/audio-own.test.ts
+@@ -0,0 +1,24 @@
++/** How a game tests a page whose services have Web Audio nodes of their own: with their stand-ins, on the silent device. */
++import { Effect, Layer } from "effect"
++import { expect, it } from "vitest"
++import { Audio } from "arcadekit/audio"
++import { Browser } from "arcadekit/browser"
++import { Story } from "arcadekit/testing"
++import { Deck, Metronome, Stage } from "./fixtures/audio/frets.ts"
++
++it("a page is told apart from the nodes of its game: the test hears what it asks of the deck and of the bus", async () => {
++  const told: string[] = [], heard: Audio.Trace[] = []
++  const deck = Layer.succeed(Deck)({
++    follow: (seconds, rate) => Effect.sync(() => void told.push(`follow ${seconds} at ${rate}`)), hold: Effect.sync(() => void told.push("hold"))
++  })
++  await Effect.runPromise(Effect.gen(function*() {
++    const story = yield* Story.run(Browser.node(Stage, h => h.div()))
++    yield* story.tick(10)
++    expect(told).toEqual([])
++    // The count-in is 300 ms, which is 18 ticks.
++    yield* story.tick(15)
++    expect(told).toEqual(["follow 0 at 1"])
++    // The volume is a mix of the bus, so it needs no deck to be tested.
++    expect(heard).toEqual([{ _tag: "Bus", bus: "music", gain: 0.4, lowpass: undefined, sends: {}, fade: 0 }])
++  }).pipe(Effect.scoped, Effect.provide([Audio.silent({ trace: event => void heard.push(event) }), deck, Metronome.silent])))
++})
+diff --git a/packages/arcadekit/test/browser/audio-own.test.ts b/packages/arcadekit/test/browser/audio-own.test.ts
+new file mode 100644
+index 0000000..a935168
+--- /dev/null
++++ b/packages/arcadekit/test/browser/audio-own.test.ts
+@@ -0,0 +1,345 @@
++/** Web Audio nodes of a game on a bus of the device, heard sample by sample. */
++import { expect, it } from "@effect/vitest"
++import { Cause, Effect, Exit, Layer, Scope } from "effect"
++import { userEvent } from "vitest/browser"
++import { Mode, Node, Session } from "arcadekit"
++import { Asset } from "arcadekit/assets"
++import { Audio } from "arcadekit/audio"
++import { Browser, WebAudio } from "arcadekit/browser"
++import { Deck, Metronome, Stage } from "../fixtures/audio/frets.ts"
++import { noise, recorded, wav } from "../fixtures/audio/recorded.ts"
++
++type Output = Effect.Success<typeof recorded>
++const content = noise(24_000), clip = Asset.sound("/noise.wav"), impulse = Asset.sound("/hall.wav")
++/** One reflection, 100 ms after the sound. */
++const reflection = (rate: number) => {
++  const samples = new Int16Array(rate / 10 + 1)
++  samples[rate / 10] = 32767
++  return samples
++}
++const files: Readonly<Record<string, (rate: number) => Int16Array>> = { "/noise.wav": () => content, "/hall.wav": reflection }
++const box = <A>(value: A) => {
++  const held = { now: value }
++  return Object.assign(held, { get: Effect.sync(() => held.now) })
++}
++const click = Effect.promise(() => userEvent.click(document.body))
++/** Run a page on a device that is recorded, and unlocked unless the test wants to do that itself. */
++const heard = (
++  make: Effect.Effect<unknown, never, any>,
++  test: (output: Output) => Effect.Effect<unknown, never, Audio.Mixer | WebAudio.Device | Scope.Scope>,
++  { locked = false, game = Layer.empty as never, ...settings }: WebAudio.Settings & {
++    readonly locked?: boolean
++    /** The services of a game that have nodes of their own. */
++    readonly game?: Layer.Layer<any, never, WebAudio.Device>
++  } = {}
++) => Effect.gen(function*() {
++  const output = yield* recorded, { context } = output
++  class Page extends Node.Service<Page>()("Page", { make: Effect.asVoid(make) as Effect.Effect<void, never, Audio.Mixer> }) {}
++  // The tests before this one have clicked already, so the browser would let it run.
++  yield* locked ? Effect.promise(() => context.suspend()) : click
++  yield* Effect.gen(function*() {
++    const target = document.body.appendChild(document.createElement("div"))
++    yield* Effect.addFinalizer(() => Effect.sync(() => target.remove()))
++    yield* Effect.forkScoped(Browser.run(Browser.node(Page, h => h.div()), target))
++    yield* test(output)
++  }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(game, Layer.provideMerge(WebAudio.layer({ context, ...settings }), Asset.layer({
++    maxEntries: 0, fetch: async url => new Response(wav(files[String(url)]!(context.sampleRate), context.sampleRate))
++  })))))
++}) as Effect.Effect<void, never, Scope.Scope>
++
++/** What a convolver leaves behind by rounding is far below this, and so is anything that a player could hear. */
++const silent = 1e-6
++const loudest = (side: readonly number[], from = 0, to = side.length) => side.slice(from, to).reduce((most, x) => Math.max(most, Math.abs(x)), 0)
++const first = (side: readonly number[], from = 0) => side.findIndex((x, i) => i >= from && Math.abs(x) > 1e-4)
++const jump = (side: readonly number[]) => side.reduce((most, x, i) => i ? Math.max(most, Math.abs(x - side[i - 1]!)) : 0, 0)
++/** Where the noise of the page, which is on the left, is not the clip sample for sample. */
++const wrong = (left: readonly number[]) => {
++  const start = first(left)
++  return left.slice(start).flatMap((x, i) => Math.abs(x - content[i % content.length]! / 32768) > 1e-3 ? [start + i] : [])
++}
++
++/** What a game makes by itself: a steady 1 on the right, where no sound of the page is. */
++const steady = (context: AudioContext, to: AudioNode) => {
++  const source = new ConstantSourceNode(context), side = new StereoPannerNode(context, { pan: 1 })
++  source.connect(side).connect(to)
++  source.start()
++  return source
++}
++/** A tone of 20 ms that starts and ends at 0. */
++const pip = (context: AudioContext, to: AudioNode) => {
++  const tone = new OscillatorNode(context, { frequency: 1000 })
++  tone.connect(to)
++  tone.start()
++  tone.stop(context.currentTime + 0.02)
++}
++
++it.live("a node of the game on a bus gets the gain of the bus, what a mix asks of it and of the master, and its filter, and one on the master gets its mix", () => {
++  const music = Audio.bus("music", { gain: 0.5 }), gain = box(1), all = box(1), lowpass = box<number | undefined>(undefined)
++  return heard(Effect.gen(function*() {
++    yield* Audio.mix(music, { gain: gain.get, lowpass: lowpass.get })
++    yield* Audio.mix(Audio.master, { gain: all.get })
++  }), ({ right }) => Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, out = yield* input(music), flat = steady(context, out)
++    yield* Effect.sleep(300)
++    expect(right.at(-1)).toBeCloseTo(0.5, 3)
++    gain.now = 0.5
++    yield* Effect.sleep(200)
++    expect(right.at(-1)).toBeCloseTo(0.25, 3)
++    all.now = 0.5
++    yield* Effect.sleep(200)
++    expect(right.at(-1)).toBeCloseTo(0.125, 3)
++    // It takes no voice, and the bus says how it sounds.
++    expect(yield* Audio.stats).toMatchObject({ voices: 0, buses: { music: { voices: 0, gain: 0.25 }, master: { gain: 0.5 } } })
++    // One on the master passes no bus, and gets what is asked of the master.
++    const beside = steady(context, yield* input(Audio.master))
++    yield* Effect.sleep(200)
++    expect(right.at(-1)).toBeCloseTo(0.125 + 0.5, 3)
++    beside.stop()
++    yield* Effect.sleep(100)
++    // A steady value passes any low-pass, so the filter is heard with a high tone.
++    flat.stop()
++    const high = new OscillatorNode(context, { frequency: 8000 })
++    high.connect(out)
++    high.start()
++    yield* Effect.sleep(200)
++    expect(loudest(right, right.length - 4800)).toBeCloseTo(0.125, 2)
++    lowpass.now = 500
++    yield* Effect.sleep(300)
++    expect(loudest(right, right.length - 4800)).toBeLessThan(0.002)
++  }))
++})
++
++it.live("it gets the sends and the echo of a bus that no node has used, and the echo of the bus itself", () => {
++  const hall = Audio.bus("hall", { reverb: { impulse } }), steps = Audio.bus("steps", { sends: [{ to: hall, gain: 1 }] })
++  const room = Audio.bus("room", { reverb: { impulse, wet: 0.5, dry: 1 } })
++  return heard(Effect.void, ({ context, left }) => Effect.gen(function*() {
++    const { input } = yield* WebAudio.Device
++    /** Peak of the sound and of its echo. */
++    const hear = (to: AudioNode) => Effect.gen(function*() {
++      const from = left.length
++      pip(context, to)
++      yield* Effect.sleep(450)
++      const start = left.findIndex((x, i) => i >= from && Math.abs(x) > silent)
++      if (start < 0) return { sound: 0, echo: 0 }
++      const at = (ms: number) => start + Math.round(context.sampleRate * ms / 1000)
++      return { sound: loudest(left, start, at(25)), echo: loudest(left, at(90), at(130)) }
++    })
++    const [out, own] = [yield* input(steps), yield* input(room)]
++    // Both buses count as used, and so does the one that is sent to.
++    expect((yield* Audio.stats).buses).toEqual({ steps: { voices: 0, gain: 1 }, hall: { voices: 0, gain: 1 }, room: { voices: 0, gain: 1 } })
++    // The echoes load.
++    yield* Effect.sleep(300)
++    const sent = yield* hear(out), inside = yield* hear(own)
++    expect(sent.sound).toBeGreaterThan(0.9)
++    expect(sent.echo).toBeGreaterThan(0.01)
++    expect(inside.sound).toBeGreaterThan(0.9)
++    expect(inside.echo / sent.echo).toBeCloseTo(0.5, 1)
++  }))
++})
++
++it.live("its end is a fade, and neither that nor what the game does to its node reaches another sound of the bus", () => {
++  const music = Audio.bus("music")
++  return heard(Audio.Sound.add("Noise", { clip, loop: true, pan: -1, bus: music }), ({ left, right }) => Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, scope = yield* Scope.make()
++    const out = yield* Scope.provide(input(music), scope), other = yield* input(music)
++    steady(context, out)
++    yield* Effect.sleep(400)
++    expect(right.at(-1)).toBeCloseTo(1, 3)
++    // The sound of the page keeps the only voice.
++    expect(yield* Audio.stats).toMatchObject({ voices: 1, buses: { music: { voices: 1 } } })
++    // The worst that a game can do to a node that it was given. A bus that is cut off plays nothing, so nothing is recorded.
++    const before = right.length
++    other.disconnect()
++    ;(other as GainNode).gain.value = 0
++    yield* Effect.sleep(200)
++    expect(right.length - before).toBeGreaterThan(0.1 * context.sampleRate)
++    expect(Math.min(...right.slice(before))).toBeCloseTo(1, 3)
++    const from = right.length
++    yield* Scope.close(scope, Exit.void)
++    yield* Effect.sleep(300)
++    const after = right.slice(from - 480), gone = after.findIndex(x => x === 0)
++    // From 1 to 0 in 20 ms is a thousandth for each sample. Cut off, it would be one step of 1.
++    expect(jump(after)).toBeLessThan(0.005)
++    expect(gone).toBeGreaterThan(480 + 0.015 * context.sampleRate)
++    expect(loudest(after, gone)).toBe(0)
++    expect(left.length - first(left)).toBeGreaterThan(content.length)
++    expect(wrong(left)).toEqual([])
++  }), { maxVoices: 1 })
++})
++
++/** As a metronome of a game opens with its screen. */
++const sounding = (bus: Audio.Bus) => Effect.gen(function*() {
++  const { context, input } = yield* WebAudio.Device
++  steady(context, yield* input(bus))
++})
++for (const [where, declare] of [
++  ["in what it forks", (bus: Audio.Bus) => Node.fork(Effect.andThen(sounding(bus), Effect.never))],
++  ["in its `make`, where the scope is the one of the page", sounding],
++  ["in a handler, which has that scope too", (bus: Audio.Bus) => Effect.suspend(() => {
++    let begun = false
++    return Node.process(Effect.suspend(() => {
++      if (begun) return Effect.void
++      begun = true
++      return sounding(bus)
++    }))
++  })]
++] as const) it.live(`a node has one for as long as it is there, and gets a new one when it comes back: ${where}`, () => {
++  const clicks = Audio.bus("clicks", { gain: 0.5 }), on = box(false)
++  return heard(Effect.gen(function*() {
++    const phase = yield* Mode.make<{ Off: void; On: void }>()("Phase", "Off", () => ({ Off: Effect.void, On: declare(clicks) as Effect.Effect<void> }))
++    yield* Node.process(Effect.flatMap(phase.now, now => now === (on.now ? "On" : "Off") ? Effect.void : phase.go(on.now ? "On" : "Off")))
++  }), ({ right }) => Effect.gen(function*() {
++    for (let round = 0; round < 2; round++) {
++      on.now = true
++      yield* Effect.sleep(300)
++      expect(right.at(-1)).toBeCloseTo(0.5, 3)
++      on.now = false
++      yield* Effect.sleep(300)
++      expect(right.at(-1)).toBe(0)
++    }
++    // The tone of the game begins as a step, which is its own. Its end is ours, and is none.
++    expect(Math.max(...right.map((x, i) => i ? right[i - 1]! - x : 0))).toBeLessThan(0.005)
++  }))
++})
++
++it.live("a scope inside of a `make` ends it before the node does", () => {
++  const music = Audio.bus("music")
++  return heard(Effect.scoped(sounding(music)), ({ context, right }) => Effect.gen(function*() {
++    yield* Effect.sleep(400)
++    // The recorder stops with the last sound, so all that it has is the fade.
++    expect(right.length).toBeGreaterThan(0)
++    expect(right.length).toBeLessThan(0.1 * context.sampleRate)
++    expect(right.at(-1)).toBe(0)
++  }))
++})
++
++it.live("a mono node goes on without a click while stereo sounds come and go on a bus with a filter", () => {
++  const music = Audio.bus("music", { lowpass: 200 }), playing = box(false)
++  return heard(Audio.Sound.add("Beside", { clip, loop: true, pan: 1, bus: music, playing: playing.get }), ({ left }) => Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, source = new ConstantSourceNode(context)
++    source.connect(yield* input(music))
++    source.start()
++    yield* Effect.sleep(300)
++    const from = left.length
++    for (const now of [true, false, true, false]) {
++      playing.now = now
++      yield* Effect.sleep(150)
++    }
++    expect(left.length - from).toBeGreaterThan(4800)
++    expect(jump(left.slice(from - 2400))).toBeLessThan(0.005)
++  }))
++})
++
++it.live("a game is refused, and so is a node of the page that is there because of a guess", () => heard(Effect.void, () => Effect.gen(function*() {
++  const { input } = yield* WebAudio.Device, own = Effect.asVoid(input(Audio.master)) as unknown as Effect.Effect<void>
++  const failing = (page: Effect.Effect<unknown, never, any>) => Effect.gen(function*() {
++    class Wrong extends Node.Service<Wrong>()("Wrong", { make: Effect.asVoid(page) as Effect.Effect<void> }) {}
++    const exit = yield* Effect.exit(Effect.scoped(Browser.run(Browser.node(Wrong, h => h.div()), document.createElement("div"))).pipe(Effect.timeoutOption(3000)))
++    return Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "nothing"
++  })
++  class Loud extends Node.Service<Loud>()("Loud", { make: own }) {}
++  expect(yield* failing(Session.add("Match", Node.simulation(Loud)))).toContain("only a page can do this")
++  class Tank extends Node.Service<Tank>()("Tank", {
++    make: Effect.gen(function*() {
++      const hit = yield* Node.signal<void>()
++      yield* Node.every("100 millis", hit.emit())
++      return { hit }
++    })
++  }) {}
++  class TankView extends Node.Service<TankView>()("TankView", {
++    make: Effect.fn(function*(tank: Node.Observed<typeof Tank>) {
++      const phase = yield* Mode.make<{ Calm: void; Hit: void }>()("Phase", "Calm", () => ({ Calm: Effect.void, Hit: own }))
++      yield* Node.connect(tank.hit, () => phase.go("Hit"))
++    })
++  }) {}
++  expect(yield* failing(Effect.gen(function*() {
++    const match = yield* Session.add("Match", Node.simulation(Tank))
++    yield* Node.follow(Tank, TankView, { in: match })
++  }))).toContain("only predicted")
++})))
++
++const hide = (hidden: boolean) => Effect.sync(() => {
++  if (hidden) Object.defineProperty(document, "hidden", { configurable: true, value: true })
++  else Reflect.deleteProperty(document, "hidden")
++  document.dispatchEvent(new Event("visibilitychange"))
++})
++
++it.live("it stands still with the device: locked until the first gesture, and while the page is hidden", () => {
++  const music = Audio.bus("music")
++  return heard(Effect.void, ({ left }) => Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, scope = yield* Scope.make()
++    const out = yield* Scope.provide(input(music), scope), buffer = context.createBuffer(1, content.length, context.sampleRate)
++    buffer.copyToChannel(Float32Array.from(content, x => x / 32768), 0)
++    const source = new AudioBufferSourceNode(context, { buffer, loop: true })
++    source.connect(out)
++    source.start()
++    const before = context.currentTime
++    yield* Effect.sleep(200)
++    expect(yield* Audio.stats).toMatchObject({ state: "locked" })
++    expect(context.currentTime).toBe(before)
++    expect(left.length).toBe(0)
++    yield* click
++    yield* Effect.sleep(300)
++    // It was started 200 ms before the gesture, and is heard from its first sample.
++    expect(left.length).toBeGreaterThan(4800)
++    expect(left.slice(0, 4)).toEqual(Array.from(content.slice(0, 4), x => Math.fround(x / 32768)))
++    yield* hide(true)
++    yield* Effect.sleep(100)
++    const held = left.length
++    yield* Effect.sleep(200)
++    expect((yield* Audio.stats).state).toBe("hidden")
++    expect(left.length).toBe(held)
++    // No fade waits for the device to go on.
++    yield* Scope.close(scope, Exit.void)
++    yield* hide(false)
++    yield* Effect.sleep(300)
++    expect((yield* Audio.stats).state).toBe("running")
++    expect(left.length).toBe(held)
++    expect(wrong(left)).toEqual([])
++  }).pipe(Effect.ensuring(hide(false))), { locked: true })
++})
++
++it.live("a second bus with the name of one that an input uses is refused, as it is for a sound", () => heard(Effect.void, () => Effect.gen(function*() {
++  const { input } = yield* WebAudio.Device
++  yield* input(Audio.bus("music"))
++  const exit = yield* Effect.exit(input(Audio.bus("music")))
++  expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(TypeError)
++})))
++
++it.live("a deck and a metronome that are services in a Layer play on their buses, for a page that knows no node of them", () =>
++  heard(Stage.add("Stage"), ({ left }) => Effect.gen(function*() {
++    yield* Effect.sleep(200)
++    // The count-in: ticks of 1, on a bus that nothing turns down.
++    expect(loudest(left)).toBeGreaterThan(0.9)
++    expect((yield* Audio.stats).buses).toEqual({ music: { voices: 0, gain: 0.4 }, clicks: { voices: 0, gain: 1 } })
++    yield* Effect.sleep(600)
++    // The song: a stem of 1, on a bus of 0.8 that the page has at half. The metronome went with its mode.
++    const song = left.slice(left.length - 4800)
++    expect(Math.min(...song)).toBeCloseTo(0.4, 3)
++    expect(Math.max(...song)).toBeCloseTo(0.4, 3)
++  }), { game: Layer.mergeAll(Deck.live([new Float32Array(4800).fill(1)]), Metronome.live) }))
++
++it.live("known limit: a sample that is no number, from a node of the game, silences a bus with a filter for good", () => {
++  const music = Audio.bus("music"), plain = Audio.bus("plain"), lowpass = box<number | undefined>(undefined)
++  return heard(Effect.gen(function*() {
++    yield* Audio.Sound.add("Noise", { clip, loop: true, bus: music })
++    yield* Audio.mix(music, { lowpass: lowpass.get })
++  }), ({ left }) => Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device, buffer = context.createBuffer(1, 480, context.sampleRate)
++    buffer.copyToChannel(new Float32Array(480).fill(NaN), 0)
++    const spoil = (to: AudioNode) => Effect.gen(function*() {
++      const source = new AudioBufferSourceNode(context, { buffer })
++      source.connect(to)
++      source.start()
++      yield* Effect.sleep(400)
++      return left.slice(left.length - 4800).filter(x => Number.isNaN(x)).length
++    })
++    // A bus of gains forgets it, as the speakers of a game without buses do.
++    expect(yield* spoil(yield* input(plain))).toBe(0)
++    expect(yield* spoil(yield* input(music))).toBe(0)
++    // A filter keeps it. A clip cannot do this, because a decoder gives numbers.
++    lowpass.now = 5000
++    yield* Effect.sleep(100)
++    expect(yield* spoil(yield* input(music))).toBe(4800)
++  }))
++})
+diff --git a/packages/arcadekit/test/feedback.contract.ts b/packages/arcadekit/test/feedback.contract.ts
+index 65a8a66..d67bded 100644
+--- a/packages/arcadekit/test/feedback.contract.ts
++++ b/packages/arcadekit/test/feedback.contract.ts
+@@ -16,8 +16,9 @@ export type Checks = [
+   // fails only for an asset its store could not load or a surface that could not open, whether or not this page has one.
+   Check<Equal<Effect.Services<typeof opening>, Audio.Mixer | Draw2D.Renderer2D | Scope.Scope>>,
+   Check<Equal<Effect.Error<typeof opening>, Asset.LoadError | Renderer.Unavailable>>,
+-  // The device loads what is played, so the store is a matter of the entry alone.
+-  Check<Equal<typeof device, Layer.Layer<Audio.Mixer, Audio.AudioError, Asset.Store>>>
++  // The device loads what is played, so the store is a matter of the entry alone. A game with Web Audio nodes of its own
++  // finds the buses there too.
++  Check<Equal<typeof device, Layer.Layer<Audio.Mixer | WebAudio.Device, Audio.AudioError, Asset.Store>>>
+ ]
+ // @ts-expect-error no device was supplied
+ Effect.runPromise(Effect.scoped(opening))
+diff --git a/packages/arcadekit/test/fixtures/audio/frets.ts b/packages/arcadekit/test/fixtures/audio/frets.ts
+new file mode 100644
+index 0000000..640bebd
+--- /dev/null
++++ b/packages/arcadekit/test/fixtures/audio/frets.ts
+@@ -0,0 +1,78 @@
++/** A rhythm game with Web Audio nodes of its own: a deck and a metronome, each a service in a Layer, as Feral Frets has them. */
++import { Context, Effect, Layer, type Scope } from "effect"
++import { Mode, Node } from "arcadekit"
++import { Audio } from "arcadekit/audio"
++import { WebAudio } from "arcadekit/browser"
++
++export const music = Audio.bus("music", { gain: 0.8 }), clicks = Audio.bus("clicks")
++
++/** Plays the stems of a song with sources of its own, so that it can bend their speed. It lives as long as the program. */
++export class Deck extends Context.Service<Deck, {
++  /** Play from this second of the song, at this speed. */
++  readonly follow: (seconds: number, rate: number) => Effect.Effect<void>
++  readonly hold: Effect.Effect<void>
++}>()("Deck") {
++  static readonly live = (stems: readonly Float32Array<ArrayBuffer>[]) => Layer.effect(Deck)(Effect.gen(function*() {
++    // It made a `GainNode` for `context.destination`, and had a `volume` because no bus reached that.
++    const { context, input } = yield* WebAudio.Device, out = yield* input(music)
++    const buffers = stems.map(samples => {
++      const buffer = context.createBuffer(1, samples.length, context.sampleRate)
++      buffer.copyToChannel(samples, 0)
++      return buffer
++    })
++    let playing: readonly AudioBufferSourceNode[] = []
++    const hold = Effect.sync(() => {
++      for (const source of playing) source.stop()
++      playing = []
++    })
++    return {
++      hold,
++      follow: (seconds, rate) => Effect.andThen(hold, Effect.sync(() => {
++        playing = buffers.map(buffer => new AudioBufferSourceNode(context, { buffer, loop: true, playbackRate: rate }))
++        for (const source of playing) {
++          source.connect(out)
++          source.start(0, seconds)
++        }
++      }))
++    }
++  }))
++  /** For a test, which has no browser. */
++  static readonly silent = Layer.succeed(Deck)({ follow: () => Effect.void, hold: Effect.void })
++}
++
++/** Ticks eight times a second for as long as the scope that asks for it, which is a screen. */
++export class Metronome extends Context.Service<Metronome, { readonly ticking: Effect.Effect<never, never, Scope.Scope> }>()("Metronome") {
++  static readonly live = Layer.effect(Metronome)(Effect.gen(function*() {
++    const { context, input } = yield* WebAudio.Device
++    return {
++      ticking: Effect.gen(function*() {
++        // It was a `GainNode` in an `Effect.acquireRelease`, which connected it to `context.destination` and took it away.
++        const out = yield* input(clicks)
++        let next = context.currentTime
++        return yield* Effect.forever(Effect.andThen(Effect.sync(() => {
++          // The clock stands still while the device is locked or the page is hidden, and then nothing piles up.
++          for (; next < context.currentTime + 0.1; next += 0.125) {
++            const tone = new OscillatorNode(context, { frequency: 1000 })
++            tone.connect(out)
++            tone.start(next)
++            tone.stop(next + 0.02)
++          }
++        }), Effect.sleep("25 millis")))
++      })
++    }
++  }))
++  static readonly silent = Layer.succeed(Metronome)({ ticking: Effect.never })
++}
++
++/** A screen that counts in for 300 ms and then plays the song. */
++export class Stage extends Node.Service<Stage>()("Stage", {
++  make: Effect.gen(function*() {
++    const deck = yield* Deck, metronome = yield* Metronome
++    // The volume that the player chose. The deck had a method for it.
++    yield* Audio.mix(music, { gain: 0.5 })
++    yield* Mode.make<{ CountIn: void; Song: void }>()("Phase", "CountIn", phase => ({
++      CountIn: Effect.andThen(Node.fork(metronome.ticking), Node.after("300 millis", phase.go("Song"))),
++      Song: Node.fork(deck.follow(0, 1))
++    }))
++  })
++}) {}
