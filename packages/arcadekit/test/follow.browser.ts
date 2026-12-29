@@ -1,5 +1,6 @@
 /** Fingerprints of the arithmetic of what moves a value. Node and the browser both have to find the same ones. */
 import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
+import { Tween } from "arcadekit/timeline"
 
 /** FNV-1a over the bytes of every number. */
 function print() {
@@ -63,6 +64,22 @@ function accelerate() {
   }
   return all.text
 }
+/** Every tick of every length from 1 to 120 ticks. */
+function eased(ease: Tween.Ease) {
+  const all = print(), at = Tween.curve(ease)
+  for (let ticks = 1; ticks <= 120; ticks++) for (let i = 0; i <= ticks; i++) all.add(at(i / ticks))
+  return all.text
+}
+const curves = () => ({
+  ...Object.fromEntries(Object.keys(Tween.curves).map(name => [name, eased(name as keyof typeof Tween.curves)])),
+  bezier: eased([0.25, 0.1, 0.25, 1])
+})
 /** Every engine has to find these. Another number means other bits, which would part an old replay from a new one. */
-export const expected = { exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9" }
-export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate() })
+export const expected = {
+  exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9",
+  curves: {
+    linear: "b3242099", inQuad: "7b40d7fb", outQuad: "cec2ef13", inOutQuad: "6a5997d9", inCubic: "16d1563a", outCubic: "21a0d20e",
+    inOutCubic: "8852f267", smooth: "e603d639", hold: "2ae19645", bezier: "a7a25e68"
+  }
+}
+export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate(), curves: curves() })
