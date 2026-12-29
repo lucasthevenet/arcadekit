@@ -635,6 +635,11 @@ export interface Page {
   readonly cursors: Cursors
   /** Whether they are there. */
   readonly attention: Attention
+  /**
+   * The moment that whoever asks now means, on the clock of the page in milliseconds: the end of the tick that runs, the
+   * displayed frame that is drawn, or the click that is handled. `since` is how many seconds that is after the last tick.
+   */
+  readonly moment: () => { readonly time: number; readonly since: number }
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */

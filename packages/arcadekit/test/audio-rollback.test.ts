@@ -147,6 +147,21 @@ describe("a guess that was right", () => {
     expect(heard[0]!.at).toBe(heard[1]!.at)
   })
 
+  it("is where it would be when the view is made again because of a wrong guess", async () => {
+    const said: { readonly view: number; readonly at: number }[] = []
+    let views = 0
+    await hit({ barrel: () => Effect.gen(function*() {
+      const view = ++views, hum = yield* Audio.Sound.add("Hum", { clip: sound("hum") })
+      yield* Node.process(Effect.flatMap(hum.position(), at => Effect.sync(() => void said.push({ view, at }))))
+    }) }, missed, { length: "10 seconds", latency: 40 })
+    const last = said.findLast(it => it.view === 1)!, next = said.find(it => it.view === 2)!
+    expect(views).toBe(2)
+    expect(last.at).toBeGreaterThan(0)
+    expect(next.at).toBeGreaterThan(last.at)
+    const steps = said.filter(it => it.view === 2).map(it => it.at)
+    for (const [i, at] of steps.entries()) if (i) expect(at - steps[i - 1]!).toBeCloseTo(1 / 60, 9)
+  })
+
   it("ends what its view still plays, although that view goes on with its ending", async () => {
     const { told } = await hit({
       barrel: () => Effect.andThen(Node.ending(Effect.never), humming())

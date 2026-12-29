@@ -94,6 +94,8 @@ export interface Page<E = never, R = never> {
   readonly raise: (raised: Raised, time?: number) => void
   /** What the nodes do before each displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => void
+  /** Draw or show something for this moment, a time of the devices. */
+  readonly showing: <A>(time: number | undefined, show: () => A) => A
   /** The page and all its sessions, for the views. */
   readonly frame: (past?: Commits) => Drawn
   /**
@@ -117,6 +119,8 @@ export function page<E = never, R = never>(
   const caused: Caused = { time: undefined, at: ago => ending === undefined ? undefined : ending - ago * 1000 * dt }
   /** When this beat ends, as a time of the devices. */
   let ending: number | undefined
+  /** The moment of the frame that is drawn. */
+  let shown: number | undefined
   const waiting: (() => void)[] = []
   /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
   const closing: Effect.Effect<unknown>[] = []
@@ -201,6 +205,10 @@ export function page<E = never, R = never>(
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
     fork, act, hands, holding, pointing, attention, cursors, settled, follow: followers.add,
+    moment() {
+      const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
+      return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }
+    },
     hold: (node, session, live) => held(host, node, session as Opened, live as never)
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
@@ -314,6 +322,15 @@ export function page<E = never, R = never>(
           return modal !== undefined && node !== undefined && !inside(node, modal)
         }
       })
+    },
+    showing(time, show) {
+      const before = shown
+      shown = time
+      try {
+        return show()
+      } finally {
+        shown = before
+      }
     },
     watch: timer => join(watchers, timer),
     close: Effect.suspend(() => {

@@ -171,7 +171,7 @@ export class RaceView extends Node.Service<RaceView>()("RaceView", {
 
 A step from one tick to the next does not click. For a glide that you decide on, bind a [`Tween`](/guides/timeline/).
 
-`Audio.Sound.add` returns `ended`, a signal for the end of a sound that does not loop. It is told as well when the clip cannot be loaded, so nobody waits for good. While the device is locked no sound comes to its end, so count the ticks of a splash screen and not its jingle.
+`Audio.Sound.add` returns [`position`](#follow-a-song-or-a-voice) and `ended`, a signal for the end of a sound that does not loop. The signal is told as well when the clip cannot be loaded, so nobody waits for good. While the device is locked no sound comes to its end, so count the ticks of a splash screen and not its jingle.
 
 In a node that follows a node of an online match, a sound starts once every machine agrees that the game node is there. A wrong prediction of its end does not interrupt the sound. `playing` and `gain` are asked of the confirmed tick, and the other props of what the player sees.
 
@@ -273,6 +273,61 @@ export class Page extends Node.Service<Page>()("Page", {
 
 For silence while another window has the focus, add `Audio.mix(Audio.master, { gain: Effect.map(Browser.focused, focused => focused ? 1 : 0) })`. [`Browser.focused`](/guides/page/#pause-when-the-player-leaves) is false in a hidden page as well.
 
+## Follow a song or a voice
+
+`position()` of an `Audio.Sound` is the second of its clip that the player hears, with the delay of the speakers taken off. Draw with it, and the picture goes with the sound:
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+import { UI } from "arcadekit/ui"
+
+const lines = [{ from: 0, text: "" }, { from: 0.4, text: "Who is there?" }, { from: 2.1, text: "Come in." }]
+
+export class Door extends Node.Service<Door>()("Door", {
+  make: Effect.gen(function*() {
+    const open = yield* Node.state(false)
+    const voice = yield* Audio.Sound.add("Voice", { clip: Asset.sound("/door.ogg") })
+    yield* UI.Label.add("Subtitle", { text: Effect.map(voice.position(), at => lines.findLast(({ from }) => from <= at)!.text) })
+    yield* Node.process(Effect.flatMap(voice.position(), at => at >= 2.1 ? open.set(true) : Effect.void))
+    return { open: open.get }
+  })
+}) {}
+```
+
+Give it the `ago` of [a press](/guides/input/#judge-when-a-button-was-pressed), and it says what the player heard at that moment. Do not subtract `ago` yourself, because that is wrong just after a loop, a new `rate` or a pause:
+
+```ts
+const Guitar = Input.actions("Guitar", { Strum: Input.button() })
+const notes = [0.5, 1, 1.5, 2]
+
+export class Highway extends Node.Service<Highway>()("Highway", {
+  make: Effect.gen(function*() {
+    const hits = yield* Node.state(0)
+    const song = yield* Audio.Sound.add("Song", { clip: Asset.sound("/song.ogg"), bus: music })
+    for (const [i, note] of notes.entries()) {
+      yield* Draw2D.Rect.add(`Note${i}`, { x: 0, y: Effect.map(song.position(), at => (at - note) * 400), width: 40, height: 10, fill: "green" })
+    }
+    yield* Node.connect(Seat.anyone.pressed(Guitar.Strum), ({ ago }) => Effect.flatMap(song.position(ago), at =>
+      notes.some(note => Math.abs(note - at) < 0.045) ? hits.update(n => n + 1) : Effect.void))
+    return { hits: hits.get }
+  })
+}) {}
+```
+
+| The sound | `position()` |
+| --- | --- |
+| Loads, waits for the first gesture, or is not heard yet | 0 |
+| Is held with `playing`, or its page is hidden | Stands still where the player heard it stop |
+| Is silent, or has no voice | Goes on, as the sound does |
+| Starts over with `loop` | Goes from 0 to the length of the clip each time |
+| Came to its end | The length of the clip |
+
+- **It answers for whoever asks.** In a drawing on a canvas that is the displayed frame, in a handler the end of the tick, in a click of a view the click, and in a view of HTML now.
+- **It can go back a little**, when the device loses samples or the player puts on headphones. So compare with `>=`, and do not count frames.
+- **A game in a match cannot ask**, because no match knows of sound. Ask on the page, and send what was heard with [a message](/guides/input/#send-what-carries-data).
+- **The delay of the screen is not in it**, and some headphones do not tell theirs. Let the players of a rhythm game set an offset, and add it.
+- **A stream** is right to a few milliseconds, and a clip to a sample. Just after a start or a pause a stream can be up to 40 ms behind for some frames, so give a rhythm game a clip.
+
 ## Keep layers in step
 
 Adaptive music is often a set of loops of one length, which come and go while they play. A few milliseconds between them are audible. `Audio.inStep` gives all sounds below a node one clock:
@@ -349,7 +404,17 @@ These nodes differ from an `Audio.Sound` in a few ways:
 - **A mono clip is louder** than in an `Audio.Sound`, which plays it at 0.71 on each side.
 - **One `NaN` silences a bus with a `lowpass` for good**, and with it all that is heard. An `AudioWorklet` with a bug is enough, so check what yours puts out.
 
-A `compressor` delays its bus by 6 ms for these nodes too. Leave it off the bus of a song that a player has to hit in time.
+To know what the player hears of them, ask `yield* heard()` of the `Device`. It is a second on the clock of `context`, some 30 to 300 ms behind `context.currentTime`. As [`position`](#follow-a-song-or-a-voice) does, it answers for whoever asks, and `heard(ago)` for a press. In a `Layer` it means now. How late a tap was for a beat is then:
+
+```ts
+export const late = (every: number, ago: number) => Effect.gen(function*() {
+  const { heard } = yield* WebAudio.Device
+  const at = yield* heard(ago)
+  return at - Math.round(at / every) * every
+})
+```
+
+A `compressor` delays its bus by 6 ms for these nodes too. `position` knows of that, and `heard` does not. Leave it off the bus of a song that a player has to hit in time.
 
 ## Wait for a clip
 
@@ -389,6 +454,6 @@ export const boosts = Effect.gen(function*() {
 | `End`, `Stop` | It came to its end, or it was stopped before |
 | `Bus`, with `bus`, `gain`, `lowpass`, `sends` and `fade` | A bus sounds different from now on |
 
-Each clip is one second long unless `length` says otherwise. `state` is asked on each tick, so a test can start with a locked device and unlock it.
+Each clip is one second long unless `length` says otherwise. `state` is asked on each tick, so a test can start with a locked device and unlock it. With `latency: "50 millis"` the player hears everything three ticks later, and `position()` says so.
 
 A game, a server and a replay need no device. A sound inside a game does not compile.

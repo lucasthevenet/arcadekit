@@ -154,6 +154,30 @@ it.live("a sound that was silent is on the same sample as one that was not, also
   }))
 })
 
+it.live("a sound is where its rates have taken it, however often they change", () => {
+  const gain = box(1)
+  let ticks = 0
+  // About one time of fifteen is rounded to just after the block that it means, so many of them have to be right.
+  const rate = Effect.sync(() => ticks < 150 ? 1 + ticks % 2 / 2 : 1)
+  return beside({ gain: gain.get, rate }, output => Effect.gen(function*() {
+    const { right } = output
+    gain.now = 0
+    const counting = setInterval(() => { ticks++ }, 1000 / 60)
+    yield* Effect.sleep(2800)
+    clearInterval(counting)
+    expect(ticks).toBeGreaterThan(150)
+    expect(loudest(right.slice(-2400))).toBe(0)
+    // The left one was told each rate. This one starts where they add up to.
+    const from = right.length
+    gain.now = 1
+    yield* Effect.sleep(300)
+    const back = first(right, from)
+    expect(back).toBeGreaterThan(-1)
+    expect(output.left.length - back).toBeGreaterThan(4800)
+    expect(apart(output, back + 1200)).toBe(0)
+  }))
+})
+
 it.live("all sounds of a tick go by one time, however long the tick takes", () => {
   const playing = box(true)
   // The device goes on for some blocks between the left one and the right one.
