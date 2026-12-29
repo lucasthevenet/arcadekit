@@ -16,7 +16,7 @@ import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
-import { areaOf, bend, layerOf, outside, stand, standing, type Standing } from "./standing.js"
+import { areaOf, bend, layerOf, outside, type Spot, spotted, stand, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
 type Painter = By<Drawer<unknown, unknown> & {
@@ -45,10 +45,11 @@ const whole: Seeing = { opacity: 1, fade: (_, __, shape) => shape }
 interface Bent {
   /** From the node to the list. */
   readonly matrix: Mat3.Mat3
-  readonly put: Extract<Drawing, { readonly _tag: "Scale" }>["put"]
-  /** Draw what is seen from the origin of the picture. */
-  readonly back: (key: string, shapes: readonly unknown[]) => readonly unknown[]
+  readonly put: Scaling["put"]
+  /** Where the list is on the page, of which the surface can show a part. */
+  readonly list: () => Spot<unknown> | undefined
 }
+type Scaling = Extract<Drawing, { readonly _tag: "Scale" }>
 /** What is so small that nobody can see it is left out, so that a renderer can turn every matrix around. */
 const nothing = 1e-12
 const sized = (matrix: Mat3.Mat3) => Math.abs(areaOf(matrix)) > nothing
@@ -106,6 +107,18 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
     }
     return seen
   }
+  /** What draws shapes through a matrix, from the nearest node that is scaled. */
+  const putOf = (node: Live): Scaling["put"] => node.drawings.find((drawing): drawing is Scaling =>
+    drawing._tag === "Scale" && drawing.by.renderer.stage.space === space)?.put ?? putOf(node.parent!)
+  /** Take back where a list is, for what stays where it is on the page. That keeps its place among what the others draw. */
+  const staying = (node: Live, shapes: readonly unknown[], list: Spot<unknown> | undefined) => {
+    if (!list) return []
+    const key = `${node.id}/stays`, { here, frame } = list
+    if (!frame) return [stage.place(key, space.relative(here, space.identity), shapes)]
+    // There is no way back out of what has no size, and nothing in it is seen.
+    const matrix = sized(frame.matrix) ? Option.getOrUndefined(Mat3.inverse(frame.matrix)) : undefined
+    return matrix ? drawnBy({ matrix, put: putOf(node) }, key, shapes) : []
+  }
   const said = (node: Live, drawing: Drawing, index: number, picture: Picture, into: unknown[], { opacity, fade }: Seeing, bent: Bent | undefined) => {
     if (drawing.by.renderer.stage !== stage) return
     switch (drawing._tag) {
@@ -115,14 +128,10 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
         const made = ask<Content<unknown> | undefined>(node, drawing.draw)
         const all = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null && one !== undefined)
         const shapes = opacity === 1 ? all : all.map((shape, i) => fade(`${node.id}/item/${index}/${i}`, opacity, shape))
-        if (shapes.length > 0) behind ??= node.id
-        if (bent) into.push(...drawing.stays ? bent.back(`${node.id}/stays`, shapes) : drawnBy(bent, `${node.id}/scaled/${index}`, shapes))
-        else if (!drawing.stays) into.push(...shapes)
-        else if (shapes.length > 0) {
-          // It takes back what carries the node, and keeps its place among what the others draw.
-          const all = standing(space, node, at.alpha)
-          if (all !== undefined) into.push(stage.place(`${node.id}/stays`, space.relative(all, space.identity), shapes))
-        }
+        if (shapes.length === 0) return
+        behind ??= node.id
+        if (drawing.stays) into.push(...staying(node, shapes, bent ? bent.list() : spotted(space, node, at.alpha)))
+        else into.push(...bent ? drawnBy(bent, `${node.id}/scaled/${index}`, shapes) : shapes)
         return
       }
       case "Camera": {
@@ -142,17 +151,8 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
       }
     }
   }
-  /** Begin to scale at a node whose list is where it is itself. */
-  const scaling = (node: Live, matrix: Mat3.Mat3, carried: unknown): Bent => {
-    const { put } = node.drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Scale" }> =>
-      drawing._tag === "Scale" && drawing.by.renderer.stage.space === space)!
-    return { matrix, put, back: (key, shapes) => shapes.length > 0 ? [stage.place(key, space.relative(carried, space.identity), shapes)] : [] }
-  }
-  /** The same in the list of a node that cuts what is in it. What has no size there shows nothing, so nothing has to stay. */
-  const cutting = ({ put }: Bent, matrix: Mat3.Mat3): Bent => {
-    const back = sized(matrix) ? Option.getOrUndefined(Mat3.inverse(matrix)) : undefined
-    return { matrix: Mat3.identity, put, back: (key, shapes) => back ? drawnBy({ matrix: back, put }, key, shapes) : [] }
-  }
+  /** Begin to scale at a node, whose list is where it would be without its own scale. */
+  const scaling = (node: Live, matrix: Mat3.Mat3): Bent => ({ matrix, put: putOf(node), list: () => spotted(space, node, at.alpha)?.carried })
   const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined) => {
     // A control that the layout left out has no place.
     if (node.freed || node.control?.space === space && node.control.at === undefined) return
@@ -160,11 +160,12 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
     if (!own) return
     const { moved, scale } = own, layer = layerOf(space, node)
     const picture = layer ? open(String(node.id), layer.box && ask<Box>(node, () => layer.box)) : outer
-    const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale, own.carried)
+    const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
     if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
     const cut = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
-    const below: unknown[] = cut ? [] : inner, inside = cut && bent ? cutting(bent, own.frame!.matrix) : bent
+    // The list of what is cut is at the node itself, with its scale.
+    const below: unknown[] = cut ? [] : inner, inside = cut && bent ? { ...bent, matrix: Mat3.identity, list: () => spotted(space, node, at.alpha) } : bent
     for (const child of node.children) visit(child, own, picture, below, seen, inside)
     if (cut?._tag === "Around") {
       const shapes = cut.around(`${node.id}/around`, below)

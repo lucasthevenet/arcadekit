@@ -68,7 +68,7 @@ function scaleOf(space: Space<any>, node: Live): Mat3.Mat3 | undefined {
 /** What a node hands to the ones below it. */
 export interface Standing<P> extends Spot<P> {
   /** Where it is before its own scale. */
-  readonly carried: P
+  readonly carried: Spot<P>
   /** Its own scale, which comes after `moved`. */
   readonly scale: Mat3.Mat3 | undefined
   /** Where it is from what carries it. Without this it is at the same place. */
@@ -88,7 +88,7 @@ export const layerOf = (space: Space<any>, node: Live) => node.drawings.find((dr
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({
-    here: identity, frame: undefined, carried: identity, scale: undefined, moved: undefined, stands: identity,
+    here: identity, frame: undefined, carried: { here: identity, frame: undefined }, scale: undefined, moved: undefined, stands: identity,
     origin: { here: identity, frame: undefined }, followed: undefined, arranged: false
   })
 
@@ -120,9 +120,8 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
   const above: Spot<P> = layer ? { here: space.identity, frame: undefined } : around, arranged = control?.arranges ?? (!layer && around.arranged)
   if (layer) moved = undefined
   if (control?.at !== undefined) moved = moved ? space.compose(moved, control.at) : control.at as P
-  const { here: carried, frame } = moved ? through(space, above, moved) : above, scale = scaleOf(space, node)
-  const spot = scale
-    ? framed<P>(Mat3.multiply(frame?.matrix ?? matrixOf(carried), scale), frame?.turn ?? (carried as Node2D.Pose).angle) : { here: carried, frame }
+  const carried = moved ? through(space, above, moved) : above, scale = scaleOf(space, node), { here, frame } = carried
+  const spot = scale ? framed<P>(Mat3.multiply(frame?.matrix ?? matrixOf(here), scale), frame?.turn ?? (here as Node2D.Pose).angle) : { here, frame }
   return { ...spot, carried, scale, moved, stands, origin, followed, arranged }
 }
 
@@ -134,7 +133,7 @@ export function around<P>(space: Space<P>, { parent }: Live, alpha: number): Sta
 }
 
 /** Where a node is in its picture, with everything that carries and scales it, or nothing while it is nowhere. */
-export function spotted<P>(space: Space<P>, node: Live, alpha: number): Spot<P> | undefined {
+export function spotted<P>(space: Space<P>, node: Live, alpha: number): Standing<P> | undefined {
   const above = around(space, node, alpha)
   return above && stand(space, node, above, alpha, false)
 }
