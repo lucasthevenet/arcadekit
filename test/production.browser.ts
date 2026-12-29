@@ -6,6 +6,7 @@ import { count, DominoRunGame, Tabletop } from "../packages/rapier/test/fixtures
 
 export * as saves from "../packages/arcadekit/test/save.browser.ts"
 export { record } from "../packages/arcadekit/test/replay.browser.ts"
+export { crowd } from "../packages/arcadekit/test/avoidance.browser.ts"
 export { found as noise } from "../packages/arcadekit/test/noise.browser.ts"
 
 // The same simulation runs unbundled on Node and in the optimized browser build.
