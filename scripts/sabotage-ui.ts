@@ -175,7 +175,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a field shows what it is for beside what is written in it", breaks: "shows what it is for until something is written in it", file: ui,
     edits: [["current === \"\" && placeholder ?", "current !== undefined && placeholder ?"]] },
   { rule: "a press sends a field", breaks: enters, file: hands,
-    edits: [["if (this.record(node)?.acts?.write) this.focus(node)\n    else this.press(node)", "this.press(node)"]] },
+    edits: [["if (this.record(node)?.acts?.write) this.focus(node)\n    else this.press(node, time)", "this.press(node, time)"]] },
   { rule: "a field takes more letters than it may", breaks: keeps, file: ui, edits: [["to.slice(0, maxLength)", "to.slice(0)"]] },
   { rule: "a field does not show that it has the focus", breaks: "shows what it is for until something is written in it", file: hands,
     edits: [["(this.shows || this.writing === node)", "this.shows"]] },
@@ -185,7 +185,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a fast display takes back what was written", breaks: writes, file: elements, page: true,
     edits: [["composing === element || hands.busy(node)", "composing === element || node.freed"]] },
   { rule: "Enter does not send a field", breaks: writes, file: elements, page: true,
-    edits: [["    hands.press(nodeAt(event.target)!)\n", ""]] },
+    edits: [["    hands.press(nodeAt(event.target)!, event.timeStamp)\n", ""]] },
   { rule: "a field keeps what its state does not", breaks: decides, file: elements, page: true,
     edits: [["    element.value = text\n", "    if (writing) return\n    element.value = text\n"]] },
   { rule: "the caret jumps to the end", breaks: decides, file: elements, page: true,
@@ -279,14 +279,24 @@ const rules: readonly Sabotage[] = [
   { rule: "a drawn button holds while it is disabled", breaks: "a drawn button that is disabled lets go", file: hands, page: true,
     edits: [["    for (const { on, holds } of this.hands.values()) if (holds && on && (this.record(on)?.disabled ?? !this.record(on))) holds.end()\n", ""]] },
   { rule: "keys use a button that holds and do not hold it", breaks: "on a button that holds an action holds it for the player who uses it", file: hands,
-    edits: [["if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player)", ""]] },
+    edits: [["if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player, time)", ""]] },
   { rule: "the first player holds what another one presses with a key", breaks: "on a button that holds an action holds it for the player who uses it",
     file: "internal/page/page.ts", edits: [["whose(node) ?? by }", "whose(node) ?? (by && players[0]!) }"]] },
   { rule: "a press goes on when the window has lost the focus", breaks: "lets go of what is held when the window loses the focus", file: devices,
-    page: true, edits: [["    seats.clear?.()\n", ""]] }
+    page: true, edits: [["    seats.clear?.()\n", ""]] },
+  // When a press was
+  { rule: "a click of a view has no time", breaks: "says when the finger lifted", file: "browser/Browser.ts", page: true,
+    edits: [["answered = true\n          page.raise(raised, win.event?.timeStamp)", "answered = true\n          page.raise(raised)"]] },
+  { rule: "a drawn control has no time", breaks: "says when the finger lifted", file: hands, page: true,
+    edits: [["this.caused.time = time\n", "this.caused.time = time && undefined\n"]] },
+  { rule: "a key that uses a drawn control has no time", breaks: "a drawn control says when its key went down", file: hands, page: true,
+    edits: [["this.caused.at(data) : undefined", "this.caused.at(data) && undefined : undefined"]] },
+  { rule: "a gamepad is read once a displayed frame", breaks: "a pad whose stick always moves says when", file: "browser/devices.ts", page: true,
+    edits: [["read() }, 4)", "read() }, 4000)"]] }
 ]
 
 sabotage({
   name: "ui", rules, suites: ["packages/arcadekit/test/ui-layout.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/ui-scroll.test.ts", "packages/arcadekit/test/ui-field.test.ts"],
-  pages: ["packages/arcadekit/test/browser/ui-input.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/ui-field.test.ts"]
+  pages: ["packages/arcadekit/test/browser/ui-input.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/ui-field.test.ts",
+    "packages/arcadekit/test/browser/press-moment-click.test.ts", "packages/arcadekit/test/browser/press-moment-pad.test.ts"]
 })

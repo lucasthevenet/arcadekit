@@ -39,6 +39,8 @@ const unit = 1_000_000
  *
  * By default each call returns at most five steps and discards any excess. Choose `backlog: "retain"` to catch up later.
  *
+ * `due` is the timestamp at which the first of the steps was due, or the next one when there is none.
+ *
  * @example
  * ```ts
  * import { Tick } from "arcadekit"
@@ -69,15 +71,17 @@ export function driver(clock: Fixed, options: Options = {}) {
       if (!Number.isSafeInteger(now) || now < (previous ?? 0)) {
         throw new RangeError("Expected a monotonic, nonnegative timestamp")
       }
+      // A step that is dropped comes after those that run, so it does not change when the first one was due.
+      const due = ((previous ?? now) + (unit - remainder) / clock.hz) / 1000
       const total = remainder + (now - (previous ?? now)) * clock.hz
       if (!Number.isSafeInteger(total)) throw new RangeError("Clock accumulator overflow")
       previous = now
-      const due = Math.floor(total / unit)
-      const steps = Math.min(limit, due)
-      const pending = due - steps
+      const passed = Math.floor(total / unit)
+      const steps = Math.min(limit, passed)
+      const pending = passed - steps
       const dropped = options.backlog === "retain" ? 0 : pending
       remainder = total - (steps + dropped) * unit
-      return { steps, dropped, backlog: pending - dropped, alpha: Math.min(1, remainder / unit) }
+      return { due, steps, dropped, backlog: pending - dropped, alpha: Math.min(1, remainder / unit) }
     }
   }
 }

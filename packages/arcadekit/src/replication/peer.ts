@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { type Frame, merge, neutral } from "../input/frame.js"
 import { Refused } from "../internal/errors.js"
-import { fit } from "../internal/input.js"
+import { fit, paced } from "../internal/input.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { wishes } from "../server/pause.js"
@@ -82,6 +82,8 @@ export function receive<S, V, O>(
     let sent = 0
     /** What the ticks this peer held for would have sent, and what a wheel turned beyond the step one frame takes. */
     let carried = new Map<string, Frame>()
+    /** How many frames the last tick of the page sent. */
+    let ran = 1
     const wish = wishes(Math.max(1, Math.round(1 / (options.dt ?? 1 / 60))))
 
     /** Keep what is about somebody here. The last view of a machine stays until there is another to show instead. */
@@ -160,11 +162,12 @@ export function receive<S, V, O>(
           if (tick > wish.at) {
             // The match stands still here. What the players do meanwhile must not happen when it goes on.
             carried.clear()
+            ran = 0
             return Effect.void
           }
           const holds = sent !== 0 && sent - known >= lead, later = new Map<string, Frame>(), frames: Record<string, Frame> = {}
           mine.forEach(({ seat, player }) => {
-            const frame = given[seat] ?? neutral
+            const frame = paced(given[seat] ?? neutral, ran, Number(!holds))
             const before = carried.get(player), next = before === undefined ? frame : merge(before, frame)
             if (holds) return void later.set(player, next)
             const [now, left] = fit(next)
@@ -172,6 +175,7 @@ export function receive<S, V, O>(
             if (left !== undefined) later.set(player, left)
           })
           carried = later
+          ran = Number(!holds)
           if (holds) return Effect.void
           sent = tick
           return say(connection, wire.input(match, sent, frames))

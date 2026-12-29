@@ -6,7 +6,7 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
-import { isPress, isTold, level } from "../input.js"
+import { isPress, isTold, level, momentOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
 import { opened, parse, type Run, type Tree, View } from "../node/tree.js"
@@ -92,7 +92,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         for (const { id: player } of players) {
           for (const [action, entry] of Object.entries(frames[player]?.actions ?? {})) {
             if (actions.has(action)) {
-              if (isPress(entry) && entry.pressed) events.push({ player, action })
+              if (isPress(entry) && entry.pressed) events.push({ player, action, ...momentOf(entry) })
               continue
             }
             const message = plays.get(action)

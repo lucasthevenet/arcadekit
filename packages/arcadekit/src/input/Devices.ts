@@ -2,6 +2,8 @@ import * as Context from "effect/Context"
 
 export interface GamepadState {
   readonly connected?: boolean
+  /** When the pad last changed, as `Gamepad.timestamp` has it. */
+  readonly timestamp?: number | undefined
   readonly axes: readonly number[]
   readonly buttons: readonly { readonly pressed: boolean; readonly value: number }[]
 }
@@ -19,11 +21,16 @@ export interface Pointer {
   readonly buttons: number
   readonly dx?: number
   readonly dy?: number
+  /** When it happened, as `Event.timeStamp` has it. */
+  readonly time?: number
 }
 
-/** A mounted reader accepts ordered hardware observations without depending on the DOM. */
+/**
+ * A mounted reader accepts ordered hardware observations without depending on the DOM. The times are those of
+ * `Event.timeStamp`, in milliseconds. A press without one counts as one at the end of its tick.
+ */
 export interface Receiver {
-  readonly key: (code: string, down: boolean) => void
+  readonly key: (code: string, down: boolean, time?: number) => void
   readonly pointer: (event: Pointer) => void
   readonly wheel: (x: number, y: number) => void
   readonly poll: (pads: readonly (GamepadState | null)[]) => void

@@ -131,7 +131,8 @@ const maxHeader = 4096
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
- * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that the game lists.
+ * for an entry of at least 33. And late turns of a wheel, and longer times of late presses, join any frame, but only for the
+ * axes and buttons that the game lists.
  */
 const maxFrame = maxInput + maxInput / 16
 /** What the authority can say in one tick, as JSON. A commit keeps this free, whatever the players of the tick send. */

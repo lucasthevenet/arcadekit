@@ -1,6 +1,6 @@
 # A press says how long ago it was
 
-Status: **a design to decide on, with a prototype that ran.** This is C20 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). [`prototype.patch`](prototype.patch) applies to f245b2fc with `git apply`. "Today" below is that commit.
+Status: **built.** This is C20 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973), and [the guide](../../apps/docs/src/content/docs/guides/input.mdx#judge-when-a-button-was-pressed) teaches it. "Today" below is f245b2fc, the version before it.
 
 ## In short
 
@@ -133,7 +133,7 @@ I ran a copy of that judging with a player who is up to 44 ms off. 45 ms is stil
 - **By a false `ago`:** 8 ticks, 133 ms at 60 Hz. The room cuts the rest.
 - **By holding a frame back:** much more. A room takes a press up to 600 ticks late, and `ago` then says that it was long ago. In a test a press that was held back for 290 ticks, with a false `ago`, was heard as 298 ticks old.
 
-The library cannot tell this from a bad link, so the game sets the limit. A game in which the first press wins must refuse an `ago` above what a fair link needs. The guide has to say so. For a fixed song there is little to gain, because a program can also press in time.
+The library cannot tell this from a bad link, so the game sets the limit. A game in which the first press wins must refuse an `ago` above what a fair link needs. The guide says so. For a fixed song there is little to gain, because a program can also press in time.
 
 ## Limits
 
@@ -191,7 +191,7 @@ Also not taken:
 
 ## What was checked
 
-All of it ran on the patch as it is here.
+[press-moment.test.ts](../../packages/arcadekit/test/press-moment.test.ts) and the files named like it hold these checks. The sizes and times in the tables are from the prototype, before it was built.
 
 - **Displays.** Seven rates from 30 to 144 Hz, and three with late frames, through the real driver, sampler and session. The true moments come from the test.
 - **Real events in Chromium**, with frames made late on purpose. Keys, clicks of a mouse and touches on an element are within 0.13 ms of each other. Without `ago` they spread over 21 to 28 ms.
@@ -201,9 +201,8 @@ All of it ran on the patch as it is here.
 - **Replay.** 123 presses in 600 ticks give the same checkpoint.
 - **Rooms.** 42 predicted presses are the same on both machines. With 68 skipped and 42 doubled ticks, all 420 presses that the room heard are what the player saw.
 - **Presses without a time.** 20,000 ticks give the same bytes as `main` in frames, checkpoints and recording.
-- **The tests notice.** Thirteen changes that each break one part make a test fail.
-- **Everything else.** All 1602 unit tests, the type checks, all 61 e2e tests and the 12 browser files that touch input pass.
+- **The tests notice.** Fourteen new sabotage rules each break one part, and a test fails for each.
 
 Three existing tests changed: the number of the wire, `due` in what the driver returns, and one that looked for the exact text of a press in a packet. No example, adapter or other test needed a change for the new `{ ago }`.
 
-Not checked: a real gamepad, Firefox and Safari, a real network, and Feral Frets itself. The guide and a changeset come with the build. So does an update of 11 sabotage rules, which quote lines that the patch changes. `pnpm run sabotage:check` fails until then.
+Not checked: a real gamepad, a real network, and Feral Frets itself.
