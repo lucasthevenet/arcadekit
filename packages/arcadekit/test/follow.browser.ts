@@ -1,4 +1,4 @@
-/** Fingerprints of the arithmetic of followers. Node and the browser both have to find the same ones. */
+/** Fingerprints of the arithmetic of what moves a value. Node and the browser both have to find the same ones. */
 import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
 
 /** FNV-1a over the bytes of every number. */
@@ -41,6 +41,28 @@ function follow() {
   }
   return all.text
 }
+/** 50,000 ticks of `accelerate`, `moveTowards` and `clampLength`, with ice, dashes and a stick at every tilt. */
+function accelerate() {
+  const all = print()
+  const crisp: Scalar.Handling = { speed: 6, accelerate: 0.2, brake: 0.13, turn: 0.07 }
+  const skid: Scalar.Handling = { speed: 9, accelerate: 0.1, brake: 0.3, turn: 0.5 }
+  let n = 0, m = 0, a = 0, v = Vec2.zero, w = Vec3.zero, at = Vec3.zero
+  for (let i = 0; i < 50_000; i++) {
+    const dt = 1 / 60 * (0.2 + i % 240 / 300), grip = i % 700 < 350 ? 1 : 0.13, k = Math.floor(i / 7), angle = k * 2.4
+    const steer = Vec2.scale(Vec2.fromAngle(angle), k % 5 / 3), how = i % 2000 < 1000 ? crisp : skid
+    // A dash now and then, so that it is also too fast.
+    if (i % 90 === 0) v = Vec2.scale(Vec2.fromAngle(angle / 3), 20), w = Vec3.make(v.x, v.y, -7)
+    n = Scalar.accelerate(n, steer.x, how, dt, grip)
+    m = Scalar.moveTowards(m, k % 11, 0.037)
+    a = Scalar.moveTowardsAngle(a, angle, 0.21)
+    v = Vec2.accelerate(v, steer, how, dt, grip)
+    w = Vec3.accelerate(w, Vec3.make(steer.x, Scalar.sin(angle / 2), steer.y), skid, dt, grip)
+    at = Vec3.moveTowards(at, w, 0.4)
+    const cut = Vec2.clampLength(v, 3.3), cut3 = Vec3.clampLength(w, 2.1)
+    all.add(n, m, a, v.x, v.y, w.x, w.y, w.z, at.x, at.y, at.z, cut.x, cut.y, cut3.x, cut3.y, cut3.z)
+  }
+  return all.text
+}
 /** Every engine has to find these. Another number means other bits, which would part an old replay from a new one. */
-export const expected = { exp: "0655d80d", follow: "1457080b" }
-export const found = () => ({ exp: over(Scalar.exp), follow: follow() })
+export const expected = { exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9" }
+export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate() })

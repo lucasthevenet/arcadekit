@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema"
+import * as drive from "./accelerate.js"
 import * as follow from "./follow.js"
 import { binary, finite, magnitude, unit } from "./internal.js"
 import * as Scalar from "./Scalar.js"
@@ -64,3 +65,25 @@ export const smoothDamp = (state: Motion, target: Vec3, time: number, dt: number
 /** Go after a target as something on a spring does. `was` is that of `Scalar.damp`. */
 export const spring = (state: Motion, target: Vec3, spring: Scalar.Spring, dt: number, was?: Vec3): Motion =>
   follow.swing(space, state, target, spring, dt, was)
+
+/** Go `by` nearer to the target on a straight line, and never past it. */
+export function moveTowards(value: Vec3, target: Vec3, by: number): Vec3 {
+  const x = target.x - value.x, y = target.y - value.y, z = target.z - value.z
+  const far = finite(magnitude(x, y, z)), part = drive.part(far, by)
+  return far === 0 || part === 0 ? value : part === 1 ? make(target.x, target.y, target.z)
+    : make(value.x + x * part, value.y + y * part, value.z + z * part)
+}
+/** The same direction, and no longer than `max`. One that is short enough comes back as it is. */
+export const clampLength = binary((v: Vec3, max: number): Vec3 => {
+  const k = drive.shorten(v.x, v.y, v.z, max)
+  return k === 1 ? v : make(v.x * k, v.y * k, v.z * k)
+})
+/**
+ * The velocity after `dt` seconds of steering. `steer` says where to and how hard. A longer one than 1 counts as 1. `how` and
+ * `grip` are those of `Scalar.accelerate`.
+ */
+export function accelerate(velocity: Vec3, steer: Vec3, how: Scalar.Handling, dt: number, grip = 1): Vec3 {
+  const next = drive.space(velocity.x, velocity.y, velocity.z, steer.x, steer.y, steer.z, how, dt, grip)
+  return !next || next[0] === velocity.x && next[1] === velocity.y && next[2] === velocity.z ? velocity
+    : make(next[0], next[1], next[2])
+}

@@ -26,7 +26,7 @@ Matrix values are immutable column-major tuples. `Mat3` acts on 2D points and `M
 
 ## Go after a target
 
-A speed that builds up, a turret that turns to its target, a car that leans into a curve: each goes to a value that can change at any time. These functions take one step on the way, and they give the same result at 30, 60 or 144 steps per second.
+A light that fades, a turret that turns to its target, a car that leans into a curve: each goes to a value that can change at any time. These functions take one step on the way, and they give the same result at 30, 60 or 144 steps per second.
 
 | | A number | An angle | `Vec2`, `Vec3`, `Quat` |
 | --- | --- | --- | --- |
@@ -96,7 +96,70 @@ With `was`, the tail stays exactly 0.2 seconds behind. Without it, that is about
 
 **Nothing tells you when `was` is wrong.** Set it again on every step, as `last.set(to)` does. With one that stays where it was at first, the value stops about halfway and never arrives. After a teleport, leave it out for that step.
 
-To send a value somewhere in a set time, use a [tween](/guides/timeline/).
+To send a value somewhere in a set time, use a [tween](/guides/timeline/). For a speed that is full after a set time, use [`accelerate`](#speed-up-and-slow-down).
+
+## Speed up and slow down
+
+A hero does not reach full speed at once, and slides a little when the stick is let go. `accelerate` takes the velocity, what the player steers, and a `Handling`, which says how long each change takes:
+
+```ts
+import { Effect } from "effect"
+import { Input, Node } from "arcadekit"
+import { Scalar, Vec2 } from "arcadekit/math"
+
+const Walk = Input.actions("Walk", { Move: Input.vector() })
+const walk: Scalar.Handling = { speed: 6, accelerate: 0.2, brake: 0.1, turn: 0.08 }
+
+class Walker extends Node.Service<Walker>()("Walker", {
+  // The grip of the ground under it, such as that of a tile: 1 on stone, 0.1 on ice.
+  make: Effect.fn(function*({ grip }: { readonly grip: Node.Reading<number> }) {
+    const at = yield* Node.state(Vec2.zero), velocity = yield* Node.state(Vec2.zero)
+    yield* Node.process(Effect.gen(function*() {
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+      const next = Vec2.accelerate(yield* velocity.get, Move, walk, dt, yield* grip)
+      yield* velocity.set(next)
+      yield* at.update(at => Vec2.add(at, Vec2.scale(next, dt)))
+    }))
+    return { at: at.get }
+  })
+}) {}
+```
+
+`Scalar.accelerate` does the same for a number, such as the speed of a hero in a game from the side, and `Vec3.accelerate` for a velocity in space. [Move a character](/guides/constraints/#move-a-character) has a hero that walks, slides on ice and falls.
+
+What the player steers is where to and how hard, up to 1, as `Input.axis` and `Input.vector` give it. A stick that is pressed half way goes to half the speed. A diagonal of two keys is not faster than one key.
+
+The times are in seconds. Each is for the whole of `speed`, so half the speed takes half the time.
+
+| | When it counts |
+| --- | --- |
+| `accelerate` | It is too slow |
+| `brake` | The stick is let go, or it is too fast, such as after a dash |
+| `turn` | It goes against the stick, or to its side. Without it, the shorter of the other two counts |
+
+A time of 0 is at once. `Infinity` is never, which suits a `brake` in the air.
+
+**The grip** is the last argument. 1 is where the times were set, and with 0.1 all of it takes ten times as long. A floor, an area or a tile can say its own.
+
+- **In the air:** a second `Handling`, or a lower grip.
+- **A sprint:** `{ ...walk, speed: 9 }`.
+- **Mud:** a shorter stick, such as `Vec2.scale(Move, 0.5)`.
+- **A dash or a hit:** set the velocity. It comes back to full speed as fast as it brakes.
+
+Keep the speed of falling out of it. A `Vec3` with that speed in its `y` is braked there too.
+
+### Move evenly
+
+`moveTowards` goes at an even rate and stops on its target. Its last argument is how far to go now, so a rate is multiplied by `dt`. `Scalar.moveTowardsAngle` goes the short way round.
+
+```ts
+import { Scalar, Vec2 } from "arcadekit/math"
+
+export const door = (open: number, dt: number) => Scalar.moveTowards(open, 1, 2 * dt)
+export const boat = (at: Vec2.Vec2, pier: Vec2.Vec2, dt: number) => Vec2.moveTowards(at, pier, 3 * dt)
+// No longer than 4, and the same direction.
+export const rope = (from: Vec2.Vec2, to: Vec2.Vec2) => Vec2.clampLength(Vec2.subtract(to, from), 4)
+```
 
 ## Parent transforms
 
