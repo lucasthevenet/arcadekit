@@ -14,7 +14,7 @@ import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
 import {
-  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree
+  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
 } from "../../internal/node/tree.js"
 import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
@@ -176,7 +176,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         const put = (node: Live, at: number, value: object) => {
           if (same(value, node.cells[at] as object)) return
           touch(node)
-          node.cells[at] = Object.freeze(value)
+          write(node, at, Object.freeze(value))
         }
         rows.forEach(({ pose, velocity, pace = 1 }, i) => {
           const node = nodes[i]!, part = partOf(node)!

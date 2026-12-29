@@ -234,6 +234,7 @@ A display often draws more frames than the match runs ticks. `Node.between` give
 | --- | --- |
 | A node that [follows](/api/core/node/#follow) one in the match | `Node.between(sprint.x)` |
 | A node of the page | `Node.between(Effect.map(match.predicted(sprint => sprint.x), Option.getOrElse(() => 0)))` |
+| A node of the page that shows its own state | `Node.between(offset.get)` |
 
 The second also says what to draw while there is no match. It asks `match.predicted`, because `match.read` and `match.model` can move by several ticks at once.
 
@@ -276,6 +277,7 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 - **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
 - **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
 - **A node that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
+- **State of the page that is set between two ticks**, as by a click or in `Node.frame`, is drawn at once.
 
 A teleport is blended like any other movement. Read the value without `Node.between` for a tick in which a thing should jump.
 

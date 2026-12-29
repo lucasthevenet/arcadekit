@@ -2,6 +2,7 @@
 import { type Duration, Effect, Option } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import * as Space from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
@@ -151,3 +152,27 @@ it("leaves a list of nodes out of its questions and out of its way", () => Effec
   expect(story.read(() => Body2D.point(at, { exclude: [one, two] }))).toEqual([])
   expect(story.read(() => Body2D.point(at, { exclude: [] }))).toEqual([two])
 }).pipe(Effect.provide(Rapier2D.layer))))
+
+it("is on its way between two ticks for a body of the page", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const seen: (readonly [y: number, speed: number])[] = []
+  const Stone = only("Stone", Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
+    const all = Effect.all([Node.between(Effect.map(body.pose.get, ({ y }) => y)), Node.between(Effect.map(body.velocity.get, ({ y }) => y))])
+    yield* Canvas.paint(() => Effect.map(all, now => (seen.push(now), null)))
+  }))
+  const view = Browser.surface(Stone, { size: [10, 10] }), story = yield* Story.run(view)
+  const drawn = () => {
+    seen.length = 0
+    for (const alpha of [0, 0.5, 1]) story.paint(view, { alpha })
+    return [...seen]
+  }
+  yield* story.tick(4)
+  const last = drawn()[2]!
+  yield* story.tick()
+  const [from, half, to] = drawn()
+  expect(from).toEqual(last)
+  for (const i of [0, 1] as const) {
+    expect(to![i]).toBeLessThan(from![i])
+    expect(half![i]).toBeCloseTo((from![i] + to![i]) / 2, 9)
+  }
+})).pipe(Effect.provide([Rapier2D.layer, Canvas.layer]))))
