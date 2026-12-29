@@ -1,6 +1,6 @@
 # A shader of your own on a sprite: it makes the picture, and any renderer draws it
 
-Status: **a design, with a prototype that ran in all four renderers.** The prototype is not in the repository. This is U13 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Before" below is fe83f91.
+Status: **built for all four renderers.** This is U13 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Before" below is fe83f91.
 
 ## In short
 
@@ -8,7 +8,7 @@ Status: **a design, with a prototype that ran in all four renderers.** The proto
 2. `Draw2D.Image`, `Draw2D.Sprite` and `Draw2D.AnimatedSprite` take the result as a new prop, `shader`. Like every prop it is fixed or bound, and `undefined` means none.
 3. **A shader does not draw on the surface. It makes a new picture out of the old one.** The core does that on one hidden WebGL 2 canvas, and the renderer draws the result as an ordinary sprite.
 4. So a renderer implements nothing new, and a sprite looks the same with `Canvas.layer`, `Pixi.layer`, `Vgpu.layer`, `Gpu.layer` and one of your own.
-5. The price is a copy. When a number changes, the shaded pictures go from the hidden canvas to the renderer. That is cheap for 20 sprites that flash, and dear for hundreds with WebGPU. **Measure this on a real graphics card before building the rest.** See [the cost](#what-it-costs).
+5. The price is a copy. When a number changes, the shaded pictures go from the hidden canvas to the renderer. On a real graphics card that took about 0.1 ms of the page. In software it is dear with WebGPU. See [the cost](#what-it-costs).
 
 ![Flash, half clear flash, outline, dissolve, opacity, a mirror, two clips that fade and a turn, with each of the four renderers](look.png)
 
@@ -140,7 +140,7 @@ Each renderer smooths a shaded picture, or does not, as it does for every sprite
 
 ## How it works
 
-Each surface has **sheets**, which are canvases that only the core writes. While the nodes say what they draw, a sprite with a shader takes a cell in a sheet, and the renderer is told to draw that cell. Before the renderer runs, the hidden canvas draws all cells of a sheet and hands them over with one `transferToImageBitmap`. When every cell is what it was in the last frame, nothing runs and `Pictures.changes` says no.
+Each surface has **sheets**, which are canvases that only the core writes. While the nodes say what they draw, a sprite with a shader takes a cell in a sheet, and the renderer is told to draw that cell. Before the renderer runs, the hidden canvas draws all cells of a sheet and hands them over with one `transferToImageBitmap`. When every cell is what it was in the last frame, nothing runs and `Pictures.changes` says no. After the number of shaded sprites changed, the next frame can move them to a sheet that fits, which runs them once more.
 
 | State | Owner | Written |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ Surfaces share the context and never a sheet, so two surfaces cannot spoil each 
 4. **`opacity`, a mirror, turns and clips** come after the shader. A mirrored sprite has a mirrored pattern.
 5. **`AnimatedSprite` while two clips fade.** Each clip gets the shader, and then its weight. `at` starts at the frame, so a dissolve stays in place while the frames change. Two outlines are seen during the fade.
 6. **A picture that is loading** is not drawn, as before. The shader compiles meanwhile.
-7. **A shader that does not compile.** `Browser.run` fails with `PaintFailed` before the first picture, also when no node uses that shader yet. The cause is a `ShaderError` with the line of the author's own string:
+7. **A shader that does not compile.** `Browser.run` fails with `PaintFailed` before the first picture, also when no node uses that shader yet. The cause is a `ShaderError` with the line of the author's own string. When a sprite uses the shader, there is a `NodeFailed` between them that names the node:
    ```
    The shader Dissolve does not compile
    line 3: 'gome' : undeclared identifier
@@ -166,24 +166,25 @@ Surfaces share the context and never a sheet, so two surfaces cannot spoil each 
    ```
    One that no sprite uses is reported once. Otherwise a page would stay broken after a hot reload brought the right one, because the wrong one is still defined. A sprite that uses it fails each time.
 8. **Other mistakes** are errors where they are made, without a browser too: a fragment without `vec4 shade(`, a uniform named `size`, a kind that there is not, and a `reach` of -1. A number that is not finite is a `RangeError` with the name of the uniform.
-9. **A lost device.** When the hidden context is lost, sprites are drawn without their shader until there is another one, which took one frame here. The sheets are made again then. When a renderer loses its own device, it uploads the sheet to the next one like any picture.
-10. **No WebGL 2**, or no `OffscreenCanvas` that has it. Sprites are drawn as they are, and the console says so once. A game should not end for want of a flash.
+9. **A lost device.** When the hidden context is lost, the next frame makes another one with all sheets, and sprites are drawn without their shader until the browser gives one. In Chromium no frame was without it. When a renderer loses its own device, it uploads the sheet to the next one like any picture.
+10. **No WebGL 2**, or no `OffscreenCanvas` that has it. Sprites are drawn as they are, and the console says so once. A game should not end for want of a flash. The same goes for a picture with a side over 8192 pixels, or over what the card takes.
 11. **A test without a browser.** `paint` of a surface gives the sprite without its shader. A test can check the numbers in the game.
 12. **Pixel art.** The shader runs for pixels of the picture and not of the screen. A line of 1 is one pixel of the art, however large it is drawn, and it turns with the sprite.
-13. **A picture that changes itself**, such as a video or a canvas, is read again for each frame.
+13. **A picture that changes itself**, such as a video or a canvas, is read again for each frame, and its shader runs in each.
 14. **The same text** is compiled once, however often it is defined.
 
 ## What changes in each file
 
 | File | Change |
 | --- | --- |
-| `internal/page/shading.ts` (new, 274 lines in the prototype) | Definitions, the hidden context, sheets |
+| `internal/page/shading.ts` (new) | Definitions, the hidden context, sheets |
+| `internal/still.ts` (new) | Which sheets did not run, for `Pictures.changes` |
 | `browser/Draw2D.ts` | `shader`, `ShaderError`, the types, and the prop of three nodes |
-| `internal/page/surface.ts` | The nodes are asked while the sheets of the surface are open |
+| `internal/page/surface.ts` | The nodes are asked while the sheets of the surface are open, and the sheets go with it |
 | `browser/pictures.ts` | `changes` says no for a sheet that did not run |
 | `pixi/src/Pixi.ts` | `Pictures.changes` in place of its own copy |
 | `Canvas.ts`, `packages/vgpu`, `packages/gpu`, `internal/page/scene.ts` | None |
-| `test/draw2d-scenes.ts` | Scenes with a shader, so that every renderer is compared with a canvas |
+| `test/draw2d-scenes.ts` | A scene with shaders, so that every renderer is compared with a canvas |
 | `apps/docs`, `guides/renderers.md` and the reference | How to write one, with the three above |
 
 Nothing breaks. The prop is new and optional, and a custom renderer compiles as before.
@@ -196,26 +197,38 @@ These are milliseconds for a frame of 100 sprites of 64 by 64 that all move. Som
 
 | Flashing | Canvas | Pixi | vgpu | gpu |
 | --- | --- | --- | --- | --- |
-| 0 | 8.8 | 12.5 | 25.2 | 54.3 |
-| 5 | 9.5 | 12.9 | 31.4 | 60.7 |
-| 20 | 10.7 | 14.8 | 36.4 | 65.9 |
-| 100 | 15.0 | 21.3 | 63.3 | 97.2 |
+| 0 | 10.9 | 13.7 | 27.7 | 62.1 |
+| 5 | 12.3 | 14.2 | 32.8 | 69.3 |
+| 20 | 12.6 | 16.5 | 40.8 | 73.6 |
+| 100 | 17.2 | 24.4 | 64.8 | 105.8 |
 
 Compare the rows and not the columns. They show what a flash adds, and not how fast a renderer is on a real card.
 
-Most of what WebGPU adds is the copy, which grows with the pixels of the sheet. One copy by itself took 21 ms for 512 by 512, 71 for 1024 and 270 for 2048. On a real card it may stay on the card or go through memory. **Nobody measured that, and it decides whether the first limit below matters.** So the first step of the build is to run that table on a real card with `Vgpu.layer` and `Gpu.layer`.
+Most of what WebGPU adds in software is the copy, which grows with the pixels of the sheet. One copy by itself took 21 ms for 512 by 512, 71 for 1024 and 270 for 2048.
 
-If the copy is dear there too, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer` can learn to run a shader themselves, behind an optional part of the `Vocabulary`. What a game writes stays, plus a WGSL text or a translator for the two that need WGSL.
+**On a real card it does not grow.** This was the open question of the design, so it was measured before the rest was built. The card is an RTX 5090 with Windows and Direct3D 11, in Chrome. Edge gave the same. These are medians of 100 frames, in milliseconds. "Page" is how long the page is busy, and "done" is when the card has finished:
+
+| Sheet, with as many sprites of 64 by 64 as fit | Copy to WebGPU: page | done | Ten copies in one frame: page | done | Upload to WebGL, as for Pixi: page | done |
+| --- | --- | --- | --- | --- | --- | --- |
+| 512 by 512, 49 sprites | 0.07 | 3.5 | 0.16 | 7.1 | 0.05 | 0.5 |
+| 1024 by 1024, 225 sprites | 0.08 | 3.5 | 0.27 | 7.6 | 0.06 | 0.4 |
+| 2048 by 2048, 961 sprites | 0.11 | 3.5 | 0.69 | 8.9 | 0.09 | 0.5 |
+
+One more copy takes 0.4 to 0.6 ms, so about 3 ms of the first one is waiting for the two devices to meet and not work. The time hardly depends on the size, so the picture seems to stay on the card. This was a page made for the question, with the same steps as the core and a white flash as the shader, and not a whole game. A pixel that came out was compared with the right color for each size.
+
+So no renderer runs a shader itself. If a slower card shows that it has to, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer` can learn it behind an optional part of the `Vocabulary`. What a game writes stays, plus a WGSL text or a translator for the two that need WGSL.
 
 ## Limits
 
-- **WebGPU pays for a copy that a shader of its own would not need.** For hundreds of large sprites that all change in each frame, write `Vgpu.paint` or a picture of `Gpu`.
+- **WebGPU pays for a copy that a shader of its own would not need.** Without a graphics card that is slow. For hundreds of large sprites that all change in each frame there, write `Vgpu.paint` or a picture of `Gpu`.
 - **It cannot be finer than the picture.** A dissolve on a small picture that is drawn large has large blocks. A picture of 1024 pixels that is drawn at 64 is still shaded at 1024.
 - **One sprite at a time.** A hero of five sprites gets five outlines. A shader for a whole subtree needs a target in every renderer, and is another item.
 - **Only pictures.** `Rect`, `Circle`, `Text`, `Particles` and what `paint` draws take no shader. A shader cannot read what is behind the sprite.
 - **`picture` is not smoothed** between pixels, and there is no second picture, so noise is computed. A new kind of uniform can add that later.
 - **Colors are sRGB.** With `colorSpace: "display-p3"` a shaded sprite has no colors beyond that.
 - **A picture from another site** without CORS can be drawn by a canvas, and not by a shader, which throws. `Asset.texture` never gives one.
+- **An `ImageBitmap` that was made with `premultiplyAlpha: "none"`** gets wrong colors, because a page cannot tell and WebGL does not multiply it. `Asset.texture` makes none.
+- **An `<img>` with another `src`** keeps its old shaded picture, unless a frame is drawn while it loads.
 - **Every shader that was defined is kept** while the window is open.
 
 ## How it was chosen
@@ -231,7 +244,7 @@ Three designs were made apart from each other, against a rubric that was written
 What was taken from the others:
 
 - **From 2:** uniforms are given by their kind and not by a value, so a number that is left out does not compile, and a picture can become a kind later. And a wrong shader that no sprite uses is reported once.
-- **From 1:** the way to go if the copy is dear on a real card.
+- **From 1:** the way to go if the copy turns out to be dear on some card.
 
 Also considered:
 
@@ -244,13 +257,13 @@ Also considered:
 
 ## What was checked
 
-In Chromium with SwiftShader, with the prototype of the shape above:
+In Chromium with SwiftShader, by tests that stay in the repository:
 
-- **Pictures.** `Pixi`, `vgpu` and `gpu` are each compared with `Canvas` over flash, outline, dissolve, `opacity`, a mirror, a turn and two clips that fade. No pixel is off by the limit of the other scenes. Only the turned sprite has pixels that are more than 2 of 255 apart. In a second scene with 300 small sprites, a scale and a clip, the four are the same in every byte.
-- **Alpha.** A PNG with every alpha from 0 to 255, loaded with `Asset.texture`. Through a shader that changes nothing it is at most 1 of 255 apart from the plain picture, in all four.
-- **Losses.** The hidden context, and then the renderer's own. All four come back with the shader.
-- **Mistakes.** All of 7 and 8, a browser without WebGL 2, and a picture from another site.
+- **Pictures.** A scene with flash, outline, dissolve, `opacity`, a mirror, a turn and two clips that fade runs with `Pixi`, `Vgpu` and `Gpu`, and each is compared with `Canvas` as the other scenes are.
+- **Alpha.** A PNG with every alpha from 0 to 255, loaded with `Asset.texture`, looks the same through a shader that changes nothing, in all four.
+- **Uploads.** Each change of a number is seen, also one from when the sprite was too small to be drawn. A picture that stays is put on the card once.
+- **Losses.** All four have the shader again after the hidden context was lost.
+- **Mistakes.** All of 7 and 8, a browser without WebGL 2, a picture that is too large and one from another site.
 - **Types.** The code above compiles in strict mode, and the wrong calls do not.
-- **The rest.** All 28 tests of `draw2d-gpu.test.ts` pass, and all 211 of `renderers.test.ts` and 21 browser files of the core. All 1726 unit tests pass, one of them only when run by itself. It had timed out at 10 seconds while the type check ran beside it.
 
-Not checked: a real graphics card, Firefox, Safari, a phone, `display-p3`, and how a driver on Windows words a shader error.
+By hand, on a real card: only the copy, as told in [the cost](#what-it-costs). Not checked: Firefox and Safari beyond what the browser jobs of the repository run, a phone, `display-p3`, and how each driver words a shader error.
