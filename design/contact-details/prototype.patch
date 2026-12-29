@@ -1,0 +1,1793 @@
+diff --git a/design/contact-details/check.ts b/design/contact-details/check.ts
+new file mode 100644
+index 0000000..fdfcb78
+--- /dev/null
++++ b/design/contact-details/check.ts
+@@ -0,0 +1,219 @@
++/**
++ * Throws balls and boxes at each other through both solvers, and compares what a hit says with where geometry says it was.
++ *
++ *     node --experimental-strip-types design/contact-details/check.ts [part of a name]
++ */
++import { Effect } from "effect"
++import * as P2 from "arcadekit/physics/2d"
++import * as P3 from "arcadekit/physics/3d"
++import { Rapier2D } from "@arcadekit/rapier/2d"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++
++type V = readonly [number, number, number]
++type Dim = 2 | 3
++interface Spec { readonly at: V; readonly v: V; readonly size: number; readonly mass?: number; readonly box?: V; readonly bounce: number; readonly turn?: number; readonly ccd?: boolean; readonly fixed?: boolean }
++interface Told { readonly tick: number; readonly a: number; readonly b: number; readonly point: V; readonly normal: V; readonly speed: number; readonly impulse: number }
++
++const add = (a: V, b: V, k = 1): V => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
++const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++const length = (a: V) => Math.sqrt(dot(a, a))
++const vec = (p: any): V => [p.x, p.y, p.z ?? 0]
++function random(seed: number) {
++  let s = seed
++  return (low = 0, high = 1) => {
++    s = s + 0x6d2b79f5 >>> 0
++    let t = Math.imul(s ^ s >>> 15, 1 | s)
++    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
++    return low + (high - low) * ((t ^ t >>> 14) >>> 0) / 2 ** 32
++  }
++}
++
++/** A row as a world hands it to a solver, in 32 bits. */
++function rowOf(dim: Dim, index: number, s: Spec) {
++  const Body: any = dim === 2 ? P2.Body : P3.Body, Shape: any = dim === 2 ? P2.Shape : P3.Shape
++  const shape = s.box ? Shape.box(...s.box.slice(0, dim)) : dim === 2 ? Shape.circle(s.size) : Shape.sphere(s.size)
++  const room = s.box ? s.box.slice(0, dim).reduce((a, n) => a * n) : dim === 2 ? Math.PI * s.size ** 2 : 4 / 3 * Math.PI * s.size ** 3
++  const make = s.fixed ? Body.fixed : Body.dynamic
++  const body = make({ shape, restitution: s.bounce, friction: 0, ...!s.fixed && { density: (s.mass ?? 1) / room, ccd: !!s.ccd, canSleep: false } })
++  const turn = s.turn ?? 0, half = turn / 2
++  const { pose, velocity, impulse } = Body.at(body, {
++    x: s.at[0], y: s.at[1], vx: s.v[0], vy: s.v[1], ...dim === 2 ? { angle: turn } : { z: s.at[2], vz: s.v[2], rotation: { x: 0, y: 0, z: Math.sin(half), w: Math.cos(half) } }
++  })
++  const floats = (of: object) => Object.fromEntries(Object.entries(of).map(([k, v]) => [k, Math.fround(v)]))
++  return { entity: { index, generation: 1 }, body, pose: floats(pose) as any, velocity: floats(velocity) as any, impulse: floats(impulse) as any }
++}
++function play(dim: Dim, solver: any, specs: readonly Spec[], o: { substeps: number; ticks: number; gravity?: number; again?: boolean }) {
++  const g = { x: 0, y: o.gravity ?? 0, z: 0 }
++  const made: any = dim === 2 ? P2.Physics2D.define({ gravity: g, substeps: o.substeps }) : P3.Physics3D.define({ gravity: g, substeps: o.substeps })
++  const settings = { gravity: made.gravity, substeps: made.substeps, ...dim === 3 && { lengthUnit: made.lengthUnit } }
++  const rows = specs.map((s, i) => rowOf(dim, i, s)), told: Told[] = [], speeds: V[][] = [rows.map(r => vec(r.velocity))]
++  let live: any, solids = 0, differs = 0
++  for (let tick = 0; tick < o.ticks; tick++) {
++    const copy = o.again && structuredClone(rows), saved = o.again && structuredClone(live)
++    live = solver.step(settings, live, { forEach: (f: any) => rows.forEach(f) }, 1 / 60)
++    // The same tick from a save. The solver has not seen this object, so it has to read the bytes.
++    if (copy) differs += Number(JSON.stringify(solver.step(settings, saved, { forEach: (f: any) => copy.forEach(f) }, 1 / 60).contacts) !== JSON.stringify(live.contacts))
++    speeds.push(rows.map(r => vec(r.velocity)))
++    for (const { phase, a, b, impact: i } of live.contacts) {
++      if (phase === "begin") solids++
++      if (i) told.push({ tick, a: a.index, b: b.index, point: vec(i.point), normal: vec(i.normal), speed: i.speed, impulse: i.impulse })
++    }
++  }
++  return { told, speeds, solids, differs }
++}
++
++/** The errors of each thing, and what the largest was in. */
++class Errors {
++  private readonly all = new Map<string, { error: number; at: string }[]>()
++  count = 0
++  missing: string[] = []
++  add(name: string, error: number, at: string) {
++    this.all.set(name, [...this.all.get(name) ?? [], { error, at }])
++  }
++  print(title: string) {
++    console.log(`${title}: ${this.count} hits${this.missing.length ? `, NOT TOLD ${this.missing.length}: ${this.missing.slice(0, 4).join("; ")}` : ", none left out"}`)
++    const show = (n: number) => (n < 1e-4 ? "0" : n.toPrecision(2)).padStart(8)
++    for (const [name, list] of this.all) {
++      list.sort((a, b) => a.error - b.error)
++      const at = (share: number) => list[Math.floor((list.length - 1) * share)]!
++      console.log(`   ${name.padEnd(28)} half ${show(at(0.5).error)}   19 of 20 ${show(at(0.95).error)}   worst ${show(at(1).error)}  ${at(1).error < 1e-4 ? "" : at(1).at}`)
++    }
++  }
++}
++
++const speeds = [0.02, 0.1, 0.5, 0.9, 2, 5, 10, 30, 80, 200], steps = [1, 2, 4, 8], bounces = [0, 0.3, 0.8, 1]
++
++/** A ball that flies at a floor, straight or at an angle. */
++function floor(dim: Dim, solver: any) {
++  for (const slant of [0, 0.5, 2]) {
++    const errors = new Errors()
++    for (const v of speeds) for (const substeps of steps) for (const bounce of bounces) for (const ccd of [false, true]) for (const mass of [1, 50]) for (const high of [0.03, 0.4]) {
++      // Without `ccd` Rapier lets a fast ball go through, and then there is no hit to tell of.
++      if (dim === 2 && !ccd && v / 60 / substeps > 0.4) continue
++      const name = `${v} m/s, ${substeps} substeps, bounce ${bounce}, ${mass} kg, from ${high}${ccd ? ", ccd" : ""}`
++      const specs: Spec[] = [
++        { at: [0, -5, 0], v: [0, 0, 0], size: 0, box: [4000, 10, 4000], bounce, fixed: true },
++        { at: [0, 0.5 + high, 0], v: [v * slant, -v, 0], size: 0.5, mass, bounce, ccd }
++      ]
++      const { told, speeds: all } = play(dim, solver, specs, { substeps, ticks: Math.ceil(high / v * 60) + 5 })
++      const hit = told[0]
++      if (!hit) { errors.missing.push(name); continue }
++      errors.count++
++      const push = mass * (all.at(-1)![1]![1] + v)
++      errors.add("told more than once", told.length - 1, name)
++      errors.add("point, down (m)", Math.abs(hit.point[1]), name)
++      errors.add("point, along (m)", Math.abs(hit.point[0] - high * slant), name)
++      errors.add("normal", length(add(hit.normal, [0, 1, 0], -1)), name)
++      errors.add("speed, of 1", Math.abs(hit.speed / v - 1), name)
++      errors.add("impulse against push, of 1", Math.abs(hit.impulse / push - 1), name)
++    }
++    errors.print(`${dim}D ball on a floor, ${slant} along for 1 down`)
++  }
++}
++
++/**
++ * Two balls of any size and weight that meet in the air. Rapier finds some only when they are deep in each other or have gone by.
++ * Jolt puts the arm of a fast hit on the second ball from where that was before the step, which turns it and takes from the push.
++ */
++function balls(dim: Dim, solver: any) {
++  const errors = new Errors(), r = random(7)
++  for (let n = 0; n < 4000; n++) {
++    const flat = (v: V): V => dim === 2 ? [v[0], v[1], 0] : v
++    const top = r() < 0.5 ? 3 : 25, substeps = [1, 2, 4][Math.floor(r(0, 3))]!, bounce = r() < 0.3 ? 0 : r()
++    const one = { at: [0, 0, 0] as V, v: flat([r(-top, top), r(-top, top), r(-top, top)]), size: r(0.2, 1), mass: r(0.2, 20) }
++    const two = { at: flat([r(-3, 3), r(-3, 3), r(-3, 3)]), v: flat([r(-top, top), r(-top, top), r(-top, top)]), size: r(0.2, 1), mass: r(0.2, 20) }
++    const d = add(two.at, one.at, -1), v = add(two.v, one.v, -1), reach = one.size + two.size
++    const b = dot(d, v), a = dot(v, v), c = dot(d, d) - reach ** 2, root = b * b - a * c
++    if (c < 0.05 || b >= 0 || root < 0) continue
++    const time = (-b - Math.sqrt(root)) / a
++    if (time > 0.5) continue
++    const normal = add([0, 0, 0], add(d, v, time), 1 / reach), speed = -dot(v, normal), way = length(v) / 60 / substeps
++    // What only grazes, or goes by between two substeps, may be missed. That is the solver's to say, not the hit's.
++    if (speed < 0.3 * length(v)) continue
++    const name = `#${n} at ${speed.toFixed(1)} m/s, ${substeps} substeps, ${way.toFixed(2)} m each`
++    const { told, speeds: all } = play(dim, solver, [{ ...one, bounce, ccd: true }, { ...two, bounce, ccd: true }], { substeps, ticks: Math.ceil(time * 60) + 4 })
++    const hit = told[0], changed = add(all.at(-1)![1]!, two.v, -1), pushed = dot(changed, normal) * two.mass
++    if (!hit) { if (Math.abs(pushed) > 1e-3) errors.missing.push(name); continue }
++    errors.count++
++    const point = add(add(one.at, one.v, time), normal, one.size)
++    errors.add("point (m)", length(add(hit.point, point, -1)), name)
++    errors.add("point / substep way", length(add(hit.point, point, -1)) / way, name)
++    errors.add("normal", length(add(hit.normal, normal, -1)), name)
++    errors.add("speed, of all speed", Math.abs(hit.speed - speed) / length(v), name)
++    if (told.length === 1) errors.add("impulse against push, of 1", Math.abs(hit.impulse / (length(changed) * two.mass) - 1), name)
++  }
++  errors.print(`${dim}D two balls in the air`)
++}
++
++/**
++ * Boxes that land flat or on a corner. Nearly flat is told as flat when both corners land within a substep. The impulse is that of
++ * a box that does not turn, so it is the same for all of them.
++ */
++function boxes(dim: Dim, solver: any) {
++  for (const turn of [0, 0.02, 0.3, Math.PI / 4]) {
++    const errors = new Errors()
++    for (const v of [0.5, 2, 5, 10, 30]) for (const substeps of [1, 4]) for (const wide of [0.4, 1, 3]) {
++      const name = `${v} m/s, ${substeps} substeps, ${wide} m wide`
++      const low = Math.abs(Math.sin(turn)) * wide / 2 + Math.cos(turn) / 2, corner = turn === 0 ? 0 : Math.sin(turn) * 0.5 - Math.cos(turn) * wide / 2
++      const { told } = play(dim, solver, [
++        { at: [0, -5, 0], v: [0, 0, 0], size: 0, box: [100, 10, 100], bounce: 0, fixed: true },
++        { at: [0, low + 0.4, 0], v: [0, -v, 0], size: 0, box: [wide, 1, 1], mass: 2, bounce: 0, turn, ccd: true }
++      ], { substeps, ticks: Math.ceil(0.4 / v * 60) + 3 })
++      const hit = told[0]
++      if (!hit) { errors.missing.push(name); continue }
++      errors.count++
++      errors.add("point, down (m)", Math.abs(hit.point[1]), name)
++      errors.add("point, along (m)", Math.abs(hit.point[0] - corner), name)
++      errors.add("speed, of 1", Math.abs(hit.speed / v - 1), name)
++      errors.add("impulse, of 1", Math.abs(hit.impulse / (2 * v) - 1), name)
++    }
++    errors.print(`${dim}D box that lands ${(turn * 180 / Math.PI).toFixed(0)}° from flat`)
++  }
++}
++
++/** Balls that are dropped, so that they are faster when they land than when the solver first sees the floor. */
++function drop(dim: Dim, solver: any) {
++  const errors = new Errors()
++  for (const high of [0.001, 0.005, 0.015, 0.03, 0.1, 0.3, 1, 3, 10, 40]) for (const substeps of steps) for (const bounce of [0, 0.8]) {
++    const name = `from ${high} m, ${substeps} substeps`, v = Math.sqrt(2 * 9.81 * high)
++    const { told } = play(dim, solver, [
++      { at: [0, -5, 0], v: [0, 0, 0], size: 0, box: [100, 10, 100], bounce, fixed: true }, { at: [0, 0.5 + high, 0], v: [0, 0, 0], size: 0.5, bounce, ccd: true }
++    ], { substeps, ticks: Math.ceil(v / 9.81 * 60) + 3, gravity: -9.81 })
++    const hit = told[0]
++    if (!hit) { errors.missing.push(name); continue }
++    errors.count++
++    errors.add("point, down (m)", Math.abs(hit.point[1]), name)
++    errors.add("speed (m/s)", Math.abs(hit.speed - v), name)
++    errors.add("speed, of 1", Math.abs(hit.speed / v - 1), name)
++  }
++  errors.print(`${dim}D ball that is dropped`)
++}
++
++/** A heap that falls. Every solid that begins to touch has a hit, with numbers that a save keeps. */
++function heap(dim: Dim, solver: any) {
++  let hits = 0, begins = 0, bad = 0, still = 0, other = 0
++  for (let seed = 1; seed <= 20; seed++) {
++    const r = random(seed)
++    const { told, solids, differs } = play(dim, solver, [
++      { at: [0, -5, 0], v: [0, 0, 0], size: 0, box: [100, 10, 100], bounce: 0.2, fixed: true },
++      ...Array.from({ length: 60 }, (_, i): Spec => ({
++        at: [r(-3, 3), 1 + i * 0.3, dim === 2 ? 0 : r(-3, 3)], v: [r(-5, 5), r(-9, 0), 0], size: r(0.2, 0.5), mass: r(0.2, 9), bounce: r(0, 0.6), turn: r(0, 3), ...r() < 0.5 && { box: [r(0.2, 1), r(0.2, 1), r(0.2, 1)] as V }
++      }))
++    ], { substeps: seed % 3 + 1, ticks: 300, gravity: -9.81, again: true })
++    hits += told.length
++    begins += solids
++    other += differs
++    still += told.filter(t => t.speed === 0).length
++    bad += told.filter(t => {
++      const all = [...t.point, ...t.normal, t.speed, t.impulse]
++      return all.some(n => !Number.isFinite(n) || Object.is(n, -0)) || Math.abs(length(t.normal) - 1) > 1e-5 || t.speed < 0 || t.impulse < 0
++    }).length
++  }
++  console.log(`${dim}D heaps: ${begins} touches began, ${hits} have a hit, ${bad} with a number that is wrong or lost in a save, ${still} at speed 0, ${other} of 6000 ticks differ from a save`)
++}
++
++const only = process.argv[2] ?? "", scenes = { floor, drop, balls, boxes, heap }
++await Effect.runPromise(Effect.gen(function*() {
++  const solvers = [[2, yield* P2.Physics2D.Engine], [3, yield* P3.Physics3D.Engine]] as const
++  for (const [name, scene] of Object.entries(scenes)) for (const [dim, solver] of solvers) if (`${name}${dim}`.includes(only)) scene(dim, solver)
++}).pipe(Effect.provide([Rapier2D.layer, Jolt3D.layer])))
+diff --git a/design/contact-details/cost.ts b/design/contact-details/cost.ts
+new file mode 100644
+index 0000000..f18df53
+--- /dev/null
++++ b/design/contact-details/cost.ts
+@@ -0,0 +1,37 @@
++/**
++ * The time of a tick for bodies that all move, in the build of any checkout.
++ *
++ *     node --experimental-strip-types design/contact-details/cost.ts <root of a checkout> [2 or 3]
++ */
++import { Effect } from "effect"
++import { pathToFileURL } from "node:url"
++
++const from = (path: string) => import(pathToFileURL(`${process.argv[2]}/packages/${path}`).href)
++for (const [dim, adapter] of [[2, "rapier"], [3, "jolt"]] as const) {
++  if (process.argv[3] && process.argv[3] !== String(dim)) continue
++  const { Body, Shape, ...physics } = await from(`arcadekit/dist/physics/${dim}d/index.js`), key = `Physics${dim}D`
++  const { layer } = (await from(`${adapter}/dist/${dim}d/index.js`))[dim === 2 ? "Rapier2D" : "Jolt3D"]
++  await Effect.runPromise(Effect.gen(function*() {
++    const solver: any = yield* physics[key].Engine
++    for (const count of [32, 128, 512]) for (const substeps of [1, 4]) {
++      const add = (index: number, body: object, at: object): any => ({ entity: { index, generation: 1 }, body, ...structuredClone(Body.at(body, at)) })
++      const wide = Math.ceil(Math.sqrt(count)), wall = (w: number, h: number) => Body.fixed({ shape: dim === 2 ? Shape.box(w, h) : Shape.box(w, h, 90), restitution: 1 })
++      const ball = Body.dynamic({ shape: dim === 2 ? Shape.circle(0.3) : Shape.sphere(0.3), restitution: 1, friction: 0, canSleep: false })
++      const rows = [
++        add(0, wall(90, 1), { x: 0, y: -1, z: 0 }), add(1, wall(90, 1), { x: 0, y: wide + 1, z: 0 }), add(2, wall(1, 90), { x: -1, y: 0, z: 0 }), add(3, wall(1, 90), { x: wide + 1, y: 0, z: 0 }),
++        ...Array.from({ length: count }, (_, i) => add(i + 4, ball, { x: 0.5 + i % wide, y: 0.5 + Math.floor(i / wide), z: 0, vx: i % 7 - 3, vy: i % 5 - 2 }))
++      ]
++      const times: number[] = []
++      let live: any, begins = 0
++      for (let tick = 0; tick < 900; tick++) {
++        const start = performance.now()
++        live = solver.step({ gravity: { x: 0, y: 0, z: 0 }, substeps, ...dim === 3 && { lengthUnit: 1 } }, live, { forEach: (f: any) => rows.forEach(f) }, 1 / 60)
++        if (tick < 300) continue
++        times.push(performance.now() - start)
++        begins += live.contacts.filter((c: any) => c.phase === "begin").length
++      }
++      times.sort((a, b) => a - b)
++      console.log(`${dim}D ${String(count).padStart(3)} bodies, ${substeps} substeps: ${times[300]!.toFixed(3)} ms, ${(begins / 600).toFixed(1)} begin in a tick`)
++    }
++  }).pipe(Effect.provide(layer)) as any)
++}
+diff --git a/packages/arcadekit/src/physics/2d/Body2D.ts b/packages/arcadekit/src/physics/2d/Body2D.ts
+index c52af0c..492fa64 100644
+--- a/packages/arcadekit/src/physics/2d/Body2D.ts
++++ b/packages/arcadekit/src/physics/2d/Body2D.ts
+@@ -28,6 +28,7 @@ import type * as Effect from "effect/Effect"
+ import type * as Entity from "../../ecs/Entity.js"
+ import type { Ref } from "../../internal/node/cell.js"
+ import type { Making } from "../../internal/node/tree.js"
++import * as Vec2 from "../../math/Vec2.js"
+ import { type At, type Pose, space } from "../../Node2D.js"
+ import * as Nodes from "../internal/nodes.js"
+ import * as Body from "./Body.js"
+@@ -49,6 +50,7 @@ export interface Rigid extends Nodes.Rigid<Body.Definition, Vector, Pose, Veloci
+ /** A shape that notices bodies and stops none. */
+ export interface Area extends Nodes.Area<Pose> {}
+ export type Hit = Nodes.Hit<Vector>
++export type Impact = Nodes.Impact<Vector>
+ export type Slide = Nodes.Slide<Vector>
+ export type SlideOptions = Nodes.SlideOptions<Vector>
+ 
+@@ -56,7 +58,7 @@ const still: Velocity = Object.freeze({ x: 0, y: 0, angular: 0 })
+ const kit = Nodes.bodies<
+   Physics2D.Settings, Body.Definition, Vector, Pose, Shape.Shape, Velocity, Physics2D.Pose, Physics2D.Engine
+ >({
+-  dimension: 2, engine: Physics2D.Engine, settings: Physics2D.settingsOf(), schema: Body.schema, space, still,
++  dimension: 2, engine: Physics2D.Engine, settings: Physics2D.settingsOf(), schema: Body.schema, vector: Vec2.schema, space, still,
+   flat: ({ x, y, angle }) => ({ x, y, angle }),
+   pose: ({ x, y, angle }) => ({ x: x!, y: y!, angle: angle! })
+ })
+diff --git a/packages/arcadekit/src/physics/2d/Physics2D.ts b/packages/arcadekit/src/physics/2d/Physics2D.ts
+index b17df5e..8527056 100644
+--- a/packages/arcadekit/src/physics/2d/Physics2D.ts
++++ b/packages/arcadekit/src/physics/2d/Physics2D.ts
+@@ -3,6 +3,8 @@ import type * as Schema from "effect/Schema"
+ import * as Phase from "../../ecs/Phase.js"
+ import * as Query from "../../ecs/Query.js"
+ import * as System from "../../ecs/System.js"
++import * as Vec2 from "../../math/Vec2.js"
++import * as Message from "../../Message.js"
+ import * as Physics from "../Physics.js"
+ import { validate } from "../internal/definition.js"
+ import { frames, withContacts } from "../internal/frames.js"
+@@ -30,7 +32,8 @@ export interface Settings {
+   readonly substeps: number
+ }
+ 
+-export class Contact extends Physics.Contact {}
++export class Contact extends Message.make("Contact", Physics.contactFields(Vec2.schema)) {}
++export type Impact = Physics.Impact<Vector>
+ export { type Filter } from "../Physics.js"
+ export type Hit = Physics.Hit<Vector>
+ export type Manifold = Physics.Manifold<Vector>
+@@ -47,7 +50,7 @@ const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Que
+ export type Rows = Query.Rows<typeof bodies>
+ export type Row = Query.Row<typeof bodies> & Physics.Paced
+ export type Link = Physics.Link<Body.Definition>
+-export type Snapshot = Physics.Snapshot<Body.Definition>
++export type Snapshot = Physics.Snapshot<Body.Definition, Vector>
+ export type Restored = Physics.Restored<Vector, Pose, Shape.Shape>
+ /** What a 2D solver package implements. */
+ export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Shape>
+@@ -120,7 +123,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Optio
+ export function define(options: Options = {}): Definition {
+   const settings = settingsOf(options)
+   const { frame, step } = frames({
+-    name: "Physics2D.Frame", dimension: 2, engine: Engine, settings, body: Body.schema
++    name: "Physics2D.Frame", dimension: 2, engine: Engine, settings, body: Body.schema, vector: Vec2.schema
+   })
+   const system = System.define("Physics2D", {
+     phase: Phase.physics, query: bodies, write: { frame }
+diff --git a/packages/arcadekit/src/physics/3d/Body3D.ts b/packages/arcadekit/src/physics/3d/Body3D.ts
+index 6a1d4f8..b0c9f82 100644
+--- a/packages/arcadekit/src/physics/3d/Body3D.ts
++++ b/packages/arcadekit/src/physics/3d/Body3D.ts
+@@ -29,6 +29,7 @@ import type * as Entity from "../../ecs/Entity.js"
+ import type { Ref } from "../../internal/node/cell.js"
+ import type { Making } from "../../internal/node/tree.js"
+ import * as Quat from "../../math/Quat.js"
++import * as Vec3 from "../../math/Vec3.js"
+ import { type At, type Pose, space } from "../../Node3D.js"
+ import * as Nodes from "../internal/nodes.js"
+ import * as Body from "./Body.js"
+@@ -53,6 +54,7 @@ export interface Rigid extends Nodes.Rigid<Body.Definition, Vector, Pose, Veloci
+ /** A shape that notices bodies and stops none. */
+ export interface Area extends Nodes.Area<Pose> {}
+ export type Hit = Nodes.Hit<Vector>
++export type Impact = Nodes.Impact<Vector>
+ export type Slide = Nodes.Slide<Vector>
+ export type SlideOptions = Nodes.SlideOptions<Vector>
+ 
+@@ -60,7 +62,7 @@ const still: Velocity = Object.freeze(Body.motion())
+ const kit = Nodes.bodies<
+   Physics3D.Settings, Body.Definition, Vector, Pose, Shape.Solid, Velocity, Physics3D.Pose, Physics3D.Engine
+ >({
+-  dimension: 3, engine: Physics3D.Engine, settings: Physics3D.settingsOf(), schema: Body.schema, space, still,
++  dimension: 3, engine: Physics3D.Engine, settings: Physics3D.settingsOf(), schema: Body.schema, vector: Vec3.schema, space, still,
+   flat: ({ x, y, z, rotation: q }) => ({ x, y, z, qx: q.x, qy: q.y, qz: q.z, qw: q.w }),
+   // The solver's own numbers. Normalizing them again would move a body that sleeps.
+   pose: ({ x, y, z, qx, qy, qz, qw }) => ({ x: x!, y: y!, z: z!, rotation: { x: qx!, y: qy!, z: qz!, w: qw! } })
+diff --git a/packages/arcadekit/src/physics/3d/Physics3D.ts b/packages/arcadekit/src/physics/3d/Physics3D.ts
+index c6f3d31..b276663 100644
+--- a/packages/arcadekit/src/physics/3d/Physics3D.ts
++++ b/packages/arcadekit/src/physics/3d/Physics3D.ts
+@@ -4,7 +4,8 @@ import * as Phase from "../../ecs/Phase.js"
+ import * as Query from "../../ecs/Query.js"
+ import * as System from "../../ecs/System.js"
+ import type * as Quat from "../../math/Quat.js"
+-import type * as Vec3 from "../../math/Vec3.js"
++import * as Vec3 from "../../math/Vec3.js"
++import * as Message from "../../Message.js"
+ import * as Physics from "../Physics.js"
+ import { validate } from "../internal/definition.js"
+ import { frames, withContacts } from "../internal/frames.js"
+@@ -30,7 +31,8 @@ export interface Settings {
+   readonly substeps: number
+ }
+ 
+-export class Contact extends Physics.Contact {}
++export class Contact extends Message.make("Contact", Physics.contactFields(Vec3.schema)) {}
++export type Impact = Physics.Impact<Vector>
+ export { type Filter } from "../Physics.js"
+ export type Hit = Physics.Hit<Vector>
+ export type Manifold = Physics.Manifold<Vector>
+@@ -47,7 +49,7 @@ const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Que
+ export type Rows = Query.Rows<typeof bodies>
+ export type Row = Query.Row<typeof bodies> & Physics.Paced
+ export type Link = Physics.Link<Body.Definition>
+-export type Snapshot = Physics.Snapshot<Body.Definition>
++export type Snapshot = Physics.Snapshot<Body.Definition, Vector>
+ export type Restored = Physics.Restored<Vector, Pose, Shape.Solid>
+ /** What a 3D solver package implements. */
+ export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Solid>
+@@ -125,7 +127,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1,
+ export function define(options: Options = {}): Definition {
+   const settings = settingsOf(options)
+   const { frame, step } = frames({
+-    name: "Physics3D.Frame", dimension: 3, engine: Engine, settings, body: Body.schema
++    name: "Physics3D.Frame", dimension: 3, engine: Engine, settings, body: Body.schema, vector: Vec3.schema
+   })
+   const system = System.define("Physics3D", {
+     phase: Phase.physics, query: bodies, write: { frame }
+diff --git a/packages/arcadekit/src/physics/Physics.ts b/packages/arcadekit/src/physics/Physics.ts
+index bd0f0d6..4e16806 100644
+--- a/packages/arcadekit/src/physics/Physics.ts
++++ b/packages/arcadekit/src/physics/Physics.ts
+@@ -1,6 +1,5 @@
+ import type * as Option from "effect/Option"
+ import * as Schema from "effect/Schema"
+-import * as Message from "../Message.js"
+ import type * as Entity from "../ecs/Entity.js"
+ 
+ export { MissingEngine } from "../internal/errors.js"
+@@ -12,12 +11,40 @@ export const entityRef = Schema.Struct({
+   generation: Schema.Int.check(Schema.isGreaterThan(0))
+ })
+ 
+-/** Stable, portable references. Resolve them against the world for live handles. */
+-export class Contact extends Message.make("Contact", {
++/** How two solid bodies hit each other, at the moment they started to touch. */
++export interface Impact<V> {
++  /** Where they met, in the world. For a side that lands flat, the middle of what met. */
++  readonly point: V
++  /** The direction of the hit, of length 1, square to the surfaces. */
++  readonly normal: V
++  /** How fast they came together along the normal, in metres per second. 0 for bodies that only start to touch. */
++  readonly speed: number
++  /**
++   * The push along the normal that turns them back, in the unit of `push`, if nothing else holds them and neither
++   * turns: `(1 + bounce) * speed / (1 / massA + 1 / massB)`. A body that is hit off its centre turns, and gets less.
++   */
++  readonly impulse: number
++}
++
++/** Two bodies that touch, start to or stop, as plain data. Resolve the references against the world for live handles. */
++export interface Contact<V> {
++  readonly phase: "begin" | "stay" | "end"
++  readonly a: Entity.Ref
++  readonly b: Entity.Ref
++  readonly sensor: boolean
++  /** Which part of the tick it was in, from 0. */
++  readonly substep: number
++  /** On the `begin` of two solids. The normal goes from `a` to `b`. */
++  readonly impact?: Impact<V>
++}
++
++/** The fields of a contact, for the vectors of one dimension. */
++export const contactFields = <V>(vector: Schema.Codec<V>) => ({
+   phase: Schema.Literals(["begin", "stay", "end"]),
+   a: entityRef, b: entityRef, sensor: Schema.Boolean,
+-  substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+-}) {}
++  substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
++  impact: Schema.optionalKey(Schema.Struct({ point: vector, normal: vector, speed: Schema.Finite, impulse: Schema.Finite }))
++})
+ 
+ export interface Filter {
+   readonly groups?: number
+@@ -75,7 +102,7 @@ export interface Queries<V, P, S> {
+ 
+ /** Read-only results from the most recent physics phase. A world that has not ticked yet has no contacts and no hits. */
+ export interface Frame<V, P, S> extends Queries<V, P, S> {
+-  readonly contacts: readonly Contact[]
++  readonly contacts: readonly Contact<V>[]
+ }
+ 
+ /**
+@@ -95,13 +122,13 @@ export interface Link<B> {
+ }
+ 
+ /** A solver's state after one tick, as plain data. It holds everything the next tick depends on. */
+-export interface Snapshot<B> {
++export interface Snapshot<B, V> {
+   /** The `version` of the solver that wrote the bytes, and the only one that reads them. */
+   readonly solver: string
+   readonly bytes: Uint8Array
+   /** One entry per body, in entity order. */
+   readonly links: readonly Link<B>[]
+-  readonly contacts: readonly Contact[]
++  readonly contacts: readonly Contact<V>[]
+ }
+ 
+ /** The queries of one snapshot, with the outline of its colliders for the inspector. */
+@@ -127,9 +154,11 @@ export interface Solver<Settings, B, Rows, V, P, S> {
+    * The bytes of a step depend only on `previous`, the rows and `dt`, and never on whether the world was live or
+    * restored. The pages of a match compare them.
+    *
++   * Every `begin` of two solids has an `impact`, from the velocities before the substep in which they met.
++   *
+    * Throw a `TypeError` for a shape that the solver does not have.
+    */
+-  readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number) => Snapshot<B>
++  readonly step: (settings: Settings, previous: Snapshot<B, V> | undefined, rows: Rows, dt: number) => Snapshot<B, V>
+   /** Check that the bytes and the links fit together, and answer queries about them. Throws when they do not. */
+-  readonly restore: (settings: Settings, snapshot: Snapshot<B>) => Restored<V, P, S>
++  readonly restore: (settings: Settings, snapshot: Snapshot<B, V>) => Restored<V, P, S>
+ }
+diff --git a/packages/arcadekit/src/physics/internal/frames.ts b/packages/arcadekit/src/physics/internal/frames.ts
+index bdec837..163cb34 100644
+--- a/packages/arcadekit/src/physics/internal/frames.ts
++++ b/packages/arcadekit/src/physics/internal/frames.ts
+@@ -9,6 +9,7 @@ import { MissingEngine } from "../../internal/errors.js"
+ import {
+   type ContactSource, type Geometry, type Load, PhysicsContacts, PhysicsDebug, PhysicsLoad, PhysicsServices
+ } from "../../internal/world.js"
++import type * as Message from "../../Message.js"
+ import * as Physics from "../Physics.js"
+ 
+ const nothing: readonly never[] = Object.freeze([])
+@@ -25,16 +26,17 @@ const unstepped = {
+  * solver comes from the program that opened the simulation. A frame before the first tick has neither.
+  */
+ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
+-  name, dimension, engine, settings, body
++  name, dimension, engine, settings, body, vector
+ }: {
+   readonly name: N
+   readonly dimension: 2 | 3
+   readonly engine: Context.Key<Id, Physics.Solver<Settings, B, Rows, V, P, S>>
+   readonly settings: Settings
+   readonly body: Schema.Codec<B>
++  readonly vector: Schema.Codec<V>
+ }) {
+   type Frame = Physics.Frame<V, P, S>
+-  type Snapshot = Physics.Snapshot<B>
++  type Snapshot = Physics.Snapshot<B, V>
+   type Solver = Physics.Solver<Settings, B, Rows, V, P, S>
+   interface Stepped {
+     readonly snapshot: Snapshot
+@@ -82,7 +84,9 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
+   }
+ 
+   const link = Schema.Struct({ entity: Physics.entityRef, config: body, body: Schema.Finite, collider: Schema.Finite })
+-  const metadata = { links: Schema.Array(link), contacts: Schema.Array(Physics.Contact) }
++  // Saves from before hits had a tag on each contact.
++  const contact = Schema.Struct({ _tag: Schema.optionalKey(Schema.Literal("Contact")), ...Physics.contactFields(vector) })
++  const metadata = { links: Schema.Array(link), contacts: Schema.Array(contact) }
+   const encodeMetadata = Schema.encodeSync(Schema.Struct(metadata))
+ 
+   // Detect damaged binary data or entity mappings before deserialization.
+@@ -110,7 +114,7 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
+     if (!data.bytes.length || checksum(data) !== data.checksum) throw new TypeError("Corrupt physics data")
+     const { solver: version, bytes, links, contacts } = data
+     const solver = solverIn(services)
+-    const snapshot: Snapshot = { solver: version, bytes, links: freeze(links), contacts }
++    const snapshot: Snapshot = { solver: version, bytes, links: freeze(links), contacts: freeze(contacts) }
+     check(solver, snapshot)
+     return wrap(solver, snapshot, solver.restore(settings, snapshot))
+   }
+@@ -144,16 +148,22 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
+       const solver = solverIn((system as { readonly [PhysicsServices]: Context.Context<never> })[PhysicsServices])
+       const snapshot = steppedOf(previous)?.snapshot
+       if (snapshot) check(solver, snapshot)
+-      return wrap(solver, solver.step(settings, snapshot, rows, dt))
++      const next = solver.step(settings, snapshot, rows, dt)
++      if (next.contacts.some(({ phase, sensor, impact }) => phase === "begin" && !sensor && !impact)) {
++        throw new TypeError(`The solver ${solver.version} says that two solid bodies touch, but not how they hit each other`)
++      }
++      return wrap(solver, next)
+     }
+   }
+ }
+ 
+ /** Deliver the contacts a step leaves in its frame as messages of this dimension. */
+-export function withContacts<S extends System.System>(system: S, resource: Resource.Any, type: typeof Physics.Contact): S {
++export function withContacts<S extends System.System>(
++  system: S, resource: Resource.Any, type: Message.Any & (new(contact: any) => { readonly _tag: string })
++): S {
+   const source: ContactSource = Object.freeze({
+     resource, type,
+-    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact[] }).contacts.map(contact => new type(contact))
++    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact<unknown>[] }).contacts.map(contact => new type(contact))
+   })
+   return Object.freeze({ ...system, spec: Object.freeze({ ...system.spec, [PhysicsContacts]: source }) })
+ }
+diff --git a/packages/arcadekit/src/physics/internal/nodes.ts b/packages/arcadekit/src/physics/internal/nodes.ts
+index 5ab0a8b..b009894 100644
+--- a/packages/arcadekit/src/physics/internal/nodes.ts
++++ b/packages/arcadekit/src/physics/internal/nodes.ts
+@@ -8,13 +8,14 @@ import * as Effect from "effect/Effect"
+ import * as Option from "effect/Option"
+ import type * as Schema from "effect/Schema"
+ import type * as Entity from "../../ecs/Entity.js"
++import { freeze } from "../../internal/data.js"
+ import { jsonOf } from "../../internal/json.js"
+ import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
+ import { placeOf, poseOf } from "../../internal/node/place.js"
+ import type { Measured } from "../../internal/node/look.js"
+ import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
+ import {
+-  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
++  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Run, type Server, type Space, touch, type Tree, write
+ } from "../../internal/node/tree.js"
+ import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
+ import type * as Physics from "../Physics.js"
+@@ -45,6 +46,12 @@ export interface Queries<V, P, S> {
+   readonly point: (point: V, filter?: Filter) => Effect.Effect<readonly Ref[], never, Current>
+ }
+ 
++/** What another node did to this one by hitting it. */
++export interface Impact<V> extends Physics.Impact<V> {
++  /** The node that it hit, or that hit it. */
++  readonly node: Ref
++}
++
+ /** What every body hears. */
+ export interface Touch {
+   /** Another body starts to touch this one. */
+@@ -70,6 +77,12 @@ export interface Slide<V> {
+ export interface Rigid<B, V, P, M> extends Touch {
+   /** Where the body is. Setting it moves the body there without anything in between. */
+   readonly pose: State<P>
++  /**
++   * Another solid body hits this one, or this one hits it. The normal points out of the other body, and the push went
++   * along it. Speed and push are in the time of this node, as `velocity` and `push` are. It is told right after `entered`.
++   * Areas and sensors stop nobody, so nothing hits them.
++   */
++  readonly hit: Signal<Impact<V>>
+   readonly velocity: State<M>
+   /** What the body is made of. Setting it builds the body anew, for a new shape or other groups. */
+   readonly definition: State<B>
+@@ -98,6 +111,8 @@ interface Part<B, M> {
+   readonly impulse: (State<M> & { readonly at: number }) | undefined
+   readonly entered: Channel
+   readonly exited: Channel
++  /** An area has none. */
++  readonly hit: Channel | undefined
+   readonly time: Time
+ }
+ 
+@@ -106,6 +121,7 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
+   readonly engine: Context.Key<Id, Physics.Solver<Settings, B, any, V, F, S>>
+   readonly settings: Settings
+   readonly schema: Schema.Codec<B>
++  readonly vector: Schema.Codec<V>
+   readonly space: Space<P>
+   /** No motion at all, with every component a motion has. */
+   readonly still: M
+@@ -118,7 +134,7 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
+ export function bodies<Settings, B extends { readonly kind: string }, V extends object, P extends object, S, M extends object, F, Id>(
+   options: Options<Settings, B, V, P, S, M, F, Id>
+ ) {
+-  const { dimension, engine, schema, space, still, flat, pose: posed } = options
++  const { dimension, engine, schema, vector, space, still, flat, pose: posed } = options
+   const key = `Physics${dimension}D`
+   const definitions = jsonOf(schema)
+   type BodyPart = Part<B, M>
+@@ -126,6 +142,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+   /** A motion in the time of the match, for a body that has another one. The solver keeps 32 bits of it. */
+   const paced = (motion: object, pace: number): Record<string, number> => pace === 1 ? { ...motion } as Record<string, number>
+     : Object.fromEntries(Object.entries(motion as Record<string, number>).map(([name, value]) => [name, Math.fround(value * pace)]))
++  /** A hit as one side knows it. Its own time may go slower, and what stands still hears it in the time of the match. */
++  const struck = ({ point, normal, speed, impulse }: Physics.Impact<V>, node: Ref, way: 1 | -1, pace: number): Impact<V> => freeze({
++    node, point, speed: speed / (pace || 1), impulse: impulse / (pace || 1),
++    // From 0, so that no component is -0, which a save does not keep.
++    normal: way === 1 ? normal : Object.fromEntries(Object.entries(normal).map(([name, n]) => [name, 0 - (n as number)])) as V
++  })
+   type Solving = Server & Measured & { settings: Settings }
+ 
+   const same = (a: object, b: object): boolean => Object.entries(a).every(([name, value]) => {
+@@ -135,7 +157,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+   const partOf = (node: Live) => node.parts.get(key) as BodyPart | undefined
+ 
+   const define = (settings: Settings) =>
+-    frames<Settings, B, any, V, F, S, string, Id>({ name: `${key}.Frame`, dimension, engine, settings, body: schema })
++    frames<Settings, B, any, V, F, S, string, Id>({ name: `${key}.Frame`, dimension, engine, settings, body: schema, vector })
+   const defined = new Map<string, ReturnType<typeof define>>()
+   /** Every tree of a game reads the frames of the others, so games with the same settings share a definition. */
+   function definitionOf(settings: Settings) {
+@@ -186,11 +208,19 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+           put(node, part.velocity.at, pace === 1 ? velocity : Object.fromEntries(Object.entries(velocity).map(([name, value]) => [name, value / pace])))
+           put(node, part.impulse!.at, still)
+         })
+-        return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
++        return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b, impact }) => {
+           const one = tree.byId.get(a.index), two = tree.byId.get(b.index)
+-          if (!one || !two || one.freed || two.freed) return Effect.void
+-          const tell = (to: Live, other: Live) => partOf(to)![phase === "begin" ? "entered" : "exited"].tell(refOf(other))
+-          return Effect.andThen(tell(one, two), Effect.suspend(() => one.freed || two.freed ? Effect.void : tell(two, one)))
++          if (!one || !two) return Effect.void
++          // A handler may free either of them, and then neither hears more.
++          const tell = (say: () => Run) => Effect.suspend(() => one.freed || two.freed ? Effect.void : say())
++          const side = (to: Live, other: Live, way: 1 | -1) => {
++            const part = partOf(to)!, node = refOf(other)
++            return Effect.andThen(
++              tell(() => part[phase === "begin" ? "entered" : "exited"].tell(node)),
++              tell(() => impact && part.hit ? part.hit.tell(struck(impact, node, way, part.time.pace)) : Effect.void)
++            )
++          }
++          return Effect.andThen(side(one, two, -1), side(two, one, 1))
+         }, { discard: true })
+       })
+     }
+@@ -241,12 +271,13 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+       const velocity = cellOf<M>(node, { ...still, ...motion }), impulse = cellOf<M>(node, still)
+       const kind = cellOf(node, definition, definitions)
+       const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
++      const hit = new Channel({ node, at: node.signals++ })
+       node.parts.set(key, {
+-        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited, time: timeIn(node)
++        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited, hit, time: timeIn(node)
+       } satisfies BodyPart)
+       const { tree } = node
+       return {
+-        ...touches(node, entered, exited), pose, velocity, definition: kind,
++        ...touches(node, entered, exited), hit: signalOf(hit), pose, velocity, definition: kind,
+         push: by => impulse.update(before => {
+           const sum = { ...before } as Record<string, number>
+           for (const [name, value] of Object.entries(by) as [string, number][]) sum[name] = (sum[name] ?? 0) + value
+@@ -273,7 +304,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends
+     only(node)
+     const pose = placeOf(node, space, at, false)
+     const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
+-    node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited, time: timeIn(node) } satisfies BodyPart)
++    node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited, hit: undefined, time: timeIn(node) } satisfies BodyPart)
+     return { ...touches(node, entered, exited), pose }
+   })
+ 
+diff --git a/packages/jolt/native/jolt.cpp b/packages/jolt/native/jolt.cpp
+index 47a9548..64a279f 100644
+--- a/packages/jolt/native/jolt.cpp
++++ b/packages/jolt/native/jolt.cpp
+@@ -178,6 +178,8 @@ struct World {
+ 	/// The contacts between bodies that sleep, which Jolt forgets.
+ 	std::map<uint64, std::vector<Found>> resting;
+ 	uint32 fresh = 0;
++	/// Which row of this step a body is, by its index.
++	std::vector<uint32> slot;
+ 	float unit = 1;
+ 	BodyInterface &bodies() { return system.GetBodyInterfaceNoLock(); }
+ 	Body &body(uint32 id) { return *system.GetBodyLockInterfaceNoLock().TryGetBody(BodyID(id)); }
+@@ -250,6 +252,7 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
+ 	World *w = new World;
+ 	w->unit = unit;
+ 	w->own.resize(bodies);
++	w->slot.resize(bodies);
+ 	w->system.Init(bodies, 1, contacts, contacts, *broad, *wide, *layers);
+ 	w->system.SetGravity(Vec3(x, y, z));
+ 	PhysicsSettings s;
+@@ -498,12 +501,109 @@ static std::set<uint64> touches(World *w) {
+ 		for (uint32 at = pair->GetValue().mFirstCachedManifold; at != Contacts::ManifoldMap::cInvalidHandle; at = cache.FromHandle(at)->GetValue().mNextWithSameBodyPair)
+ 			if (sensor || touching(w, read(w, cache.FromHandle(at)))) { pairs.insert(pairOf(a, b)); break; }
+ 	}
+-	Array<const Contacts::MKeyValue *> fast;
+-	cache.GetAllCCDManifoldsSorted(fast);
+-	for (const Contacts::MKeyValue *kv : fast) pairs.insert(pairOf(kv->GetKey().GetBody1ID().GetIndexAndSequenceNumber(), kv->GetKey().GetBody2ID().GetIndexAndSequenceNumber()));
++	// Jolt solves what moves fast without a contact in its cache. It may have bounced off already.
++	for (const PhysicsSystem::CCDHit &hit : w->system.mCCDHits) pairs.insert(pairOf(hit.mBody1.GetIndexAndSequenceNumber(), hit.mBody2.GetIndexAndSequenceNumber()));
+ 	return pairs;
+ }
+ 
++// --- Hits ---
++
++/// How a body moved before a substep.
++struct Motion {
++	Vec3 middle, linear, angular;
++	Quat turn;
++	explicit Motion(const Body &body) : middle(body.GetCenterOfMassPosition()), linear(body.GetLinearVelocity()), angular(body.GetAngularVelocity()), turn(body.GetRotation()) {}
++	Vec3 at(Vec3Arg point) const { return linear + angular.Cross(point - middle); }
++};
++/// Where two bodies met or will, on the surface of each. The normal goes from `a` to `b`.
++struct Met {
++	Vec3 a, b, normal;
++	float gap, speed = 0;
++	float when() const { return speed > 0 ? gap / speed : FLT_MAX; }
++};
++/// A speed below 0 is no hit.
++struct Impact { Vec3 point = Vec3::sZero(), normal = Vec3::sZero(); float speed = -1, impulse = 0; };
++
++static float light(const Body &body) { return body.IsDynamic() ? body.GetMotionProperties()->GetInverseMass() : 0; }
++/// The push that turns two bodies back that nothing else holds, if neither turns.
++static float push(World *w, const Body &a, const Body &b, float speed) {
++	float both = light(a) + light(b);
++	float bounce = speed > w->system.GetPhysicsSettings().mMinVelocityForRestitution ? 0.5f * (a.GetRestitution() + b.GetRestitution()) : 0;
++	return both > 0 ? (1 + bounce) * speed / both : 0;
++}
++/// How much more `a` falls than `b`.
++static Vec3 fall(World *w, const Body &a, const Body &b) {
++	auto weight = [](const Body &body) { return body.IsDynamic() ? body.GetMotionProperties()->GetGravityFactor() : 0.0f; };
++	return (weight(a) - weight(b)) * w->system.GetGravity();
++}
++
++/// Take the ones that met first, and of the same side all that would have met within this substep of `dt`.
++static Impact impactOf(World *w, uint32 a, uint32 b, const Motion &from, const Motion &to, std::vector<Met> &met, float dt) {
++	auto closing = [&](Vec3Arg point, Vec3Arg normal) { return (from.at(point) - to.at(point)).Dot(normal); };
++	for (Met &m : met) m.speed = closing(0.5f * (m.a + m.b), m.normal);
++	const Met *first = &met[0];
++	for (const Met &m : met) if (m.when() < first->when() || (m.when() == first->when() && m.gap < first->gap)) first = &m;
++	Impact hit;
++	hit.normal = first->normal;
++	Vec3 onA = Vec3::sZero(), onB = Vec3::sZero();
++	int count = 0;
++	for (const Met &m : met) {
++		if (&m != first && (m.normal.Dot(hit.normal) <= 0.999f || m.when() - first->when() > dt)) continue;
++		onA += m.a;
++		onB += m.b;
++		count++;
++	}
++	onA /= float(count);
++	onB /= float(count);
++	Vec3 centre = 0.5f * (onA + onB);
++	const Body &one = w->body(a), &two = w->body(b);
++	// They may not touch yet, or be in each other already, so go to when they met, as they fall.
++	float now = max(0.0f, closing(centre, hit.normal)), gap = (onB - onA).Dot(hit.normal);
++	hit.speed = sqrt(max(0.0f, now * now + 2 * gap * fall(w, one, two).Dot(hit.normal)));
++	float time = hit.speed > 0 ? Clamp(2 * gap / (now + hit.speed), -dt, dt) : 0;
++
++	hit.impulse = push(w, one, two, hit.speed);
++	// Along the surface, the place goes with the lighter body, such as a ball on a floor. Across it, it is on the surface of `a` as that was then.
++	float both = light(one) + light(two), share = both > 0 ? light(two) / both : 0.5f;
++	Vec3 point = onA + share * (onB - onA) + time * (from.linear + share * (to.linear - from.linear));
++	hit.point = point + (onA + time * from.at(centre) - point).Dot(hit.normal) * hit.normal;
++	return hit;
++}
++
++/// How two solids hit each other that touch since this substep. `a` has the lower index.
++static Impact impact(World *w, uint32 a, uint32 b, const std::vector<Motion> &before, float dt) {
++	auto motion = [&](uint32 id) { return before[w->slot[BodyID(id).GetIndex()]]; };
++	Impact hit;
++	std::vector<Met> met;
++	const Contacts::ManifoldCache &cache = cacheOf(w);
++	BodyPair key(BodyID(min(a, b)), BodyID(max(a, b)));
++	if (const Contacts::BPKeyValue *pair = cache.Find(key, key.GetHash())) {
++		Motion one = motion(min(a, b)), two = motion(max(a, b));
++		Array<const Contacts::MKeyValue *> all;
++		cache.GetAllManifoldsSorted(pair->GetValue(), all);
++		for (const Contacts::MKeyValue *kv : all) {
++			const Contacts::CachedManifold &m = kv->GetValue();
++			Vec3 normal = (two.turn * Vec3::sLoadFloat3Unsafe(m.mContactNormal)).NormalizedOr(Vec3::sAxisY());
++			for (uint32 i = 0; i < m.mNumContactPoints; i++) {
++				Vec3 p = one.middle + one.turn * Vec3::sLoadFloat3Unsafe(m.mContactPoints[i].mPosition1), q = two.middle + two.turn * Vec3::sLoadFloat3Unsafe(m.mContactPoints[i].mPosition2);
++				float gap = (q - p).Dot(normal);
++				met.push_back(a < b ? Met{ p, q, normal, gap } : Met{ q, p, -normal, gap });
++			}
++		}
++		if (!met.empty()) hit = impactOf(w, a, b, motion(a), motion(b), met, dt);
++	}
++	// Jolt solves its cache first, so a fast hit of the same two is a later one.
++	if (hit.speed > 0) return hit;
++	for (const PhysicsSystem::CCDHit &fast : w->system.mCCDHits) {
++		if (pairOf(fast.mBody1.GetIndexAndSequenceNumber(), fast.mBody2.GetIndexAndSequenceNumber()) != pairOf(a, b)) continue;
++		const Body &one = w->body(fast.mBody1.GetIndexAndSequenceNumber()), &two = w->body(fast.mBody2.GetIndexAndSequenceNumber());
++		// Jolt has made them as fast as they are at the end of the substep, and they met before that.
++		float speed = max(0.0f, fast.mSpeed - (1 - fast.mFraction) * dt * fall(w, one, two).Dot(fast.mNormal));
++		return { fast.mPoint, fast.mBody1.GetIndexAndSequenceNumber() == a ? fast.mNormal : -fast.mNormal, speed, push(w, one, two, speed) };
++	}
++	return hit;
++}
++
+ // --- Step ---
+ 
+ static bool finite(Vec3Arg v) { return !v.IsNaN() && v.Abs().ReduceMax() <= FLT_MAX; }
+@@ -521,8 +621,9 @@ static void wakeOther(World *w, const std::set<uint64> &touch, const std::unorde
+ }
+ 
+ /// 21 words for each body (id, pose, velocity, impulse, pace) and then the pairs that touch. Writes 13 words for each body
+-/// (pose, velocity) and then the pairs that began or ended: both ids, 1 or 0, and the substep.
+-/// Returns -1 when there was no room for all contacts, and -2 for a number that is not finite.
++/// (pose, velocity) and then the pairs that began or ended: both ids with the lower index first, 1 or 0, the substep, and
++/// whether a hit follows, which is a point, the normal from the first body to the second, the speed and the impulse.
++/// Returns how many words tell of the pairs, -1 when there was no room for all contacts, and -2 for a number that is not finite.
+ API int step(World *w, int n, int pairs, float dt, int substeps) {
+ 	Reader r;
+ 	BodyInterface &bodies = w->bodies();
+@@ -530,6 +631,7 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
+ 	std::unordered_set<uint32> moved;
+ 	for (int i = 0; i < n; i++) {
+ 		uint32 id = r.u();
++		w->slot[BodyID(id).GetIndex()] = uint32(ids.size());
+ 		ids.push_back(id);
+ 		Body &body = w->body(id);
+ 		const Own &own = w->of(body.GetID());
+@@ -574,11 +676,26 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
+ 	if (w->fresh > 64) w->system.OptimizeBroadPhase();
+ 	w->fresh = 0;
+ 
+-	std::vector<uint32> events;
+-	auto tell = [&](uint64 pair, uint32 begin, int substep) { events.insert(events.end(), { uint32(pair >> 32), uint32(pair), begin, uint32(substep) }); };
++	std::vector<Word> events;
++	std::vector<Motion> before;
++	auto write = [&](std::initializer_list<uint32> words) { for (uint32 u : words) { Word word; word.u = u; events.push_back(word); } };
++	// No -0, which JSON does not keep.
++	auto writeFloats = [&](std::initializer_list<float> numbers) { for (float f : numbers) { Word word; word.f = f + 0.0f; events.push_back(word); } };
++	auto tell = [&](uint64 pair, uint32 begin, int substep) {
++		uint32 a = uint32(pair >> 32), b = uint32(pair);
++		if (BodyID(b).GetIndex() < BodyID(a).GetIndex()) std::swap(a, b);
++		Impact hit;
++		if (begin && !w->body(a).IsSensor() && !w->body(b).IsSensor()) hit = impact(w, a, b, before, dt / substeps);
++		bool known = hit.speed >= 0;
++		write({ a, b, begin, uint32(substep), uint32(known) });
++		if (!known) return;
++		writeFloats({ hit.point.GetX(), hit.point.GetY(), hit.point.GetZ(), hit.normal.GetX(), hit.normal.GetY(), hit.normal.GetZ(), hit.speed, hit.impulse });
++	};
+ 	for (int i = 0; i < substeps; i++) {
+ 		for (uint64 pair : touch)
+ 			if (sleep(w, pair) && !w->resting.count(pair)) w->resting[pair] = between(w, uint32(pair >> 32), uint32(pair));
++		before.clear();
++		for (uint32 id : ids) before.emplace_back(w->body(id));
+ 		if (w->system.Update(dt / substeps, 1, temp, jobs) != EPhysicsUpdateError::None) return -1;
+ 		std::set<uint64> now = touches(w);
+ 		for (auto it = w->resting.begin(); it != w->resting.end();) {
+@@ -598,8 +715,8 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
+ 		put(body.IsStatic() ? Vec3::sZero() : body.GetLinearVelocity());
+ 		put(body.IsStatic() ? Vec3::sZero() : body.GetAngularVelocity());
+ 	}
+-	for (uint32 e : events) put(e);
+-	return int(events.size() / 4);
++	output.insert(output.end(), events.begin(), events.end());
++	return int(events.size());
+ }
+ 
+ // --- Saves ---
+diff --git a/packages/jolt/native/jolt.patch b/packages/jolt/native/jolt.patch
+index 1cd60cf..597b7fa 100644
+--- a/packages/jolt/native/jolt.patch
++++ b/packages/jolt/native/jolt.patch
+@@ -193,7 +193,16 @@
+  			max_lambda = FLT_MAX;
+ --- a/Jolt/Physics/PhysicsSystem.cpp
+ +++ b/Jolt/Physics/PhysicsSystem.cpp
+-@@ -1792,7 +1792,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -182,6 +182,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
++ 	JPH_ASSERT(inCollisionSteps > 0);
++ 	JPH_ASSERT(inDeltaTime >= 0.0f);
++ 
+++	mCCDHits.clear();
+++
++ 	// Sync point for the broadphase. This will allow it to do clean up operations without having any mutexes locked yet.
++ 	mBroadPhase->FrameSync();
++ 
++@@ -1792,7 +1794,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  	// Settings
+  	ShapeCastSettings settings;
+  	settings.mUseShrunkenShapeAndConvexRadius = true;
+@@ -202,7 +211,7 @@
+  	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
+  	settings.mReturnDeepestPoint = true;
+  	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
+-@@ -1854,7 +1854,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -1854,7 +1856,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
+  					{
+  						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
+@@ -213,7 +222,7 @@
+  						{
+  							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
+  
+-@@ -1982,6 +1984,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -1982,6 +1986,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  				if (mBody1.GetID() == inResult.mBodyID)
+  					return;
+  
+@@ -227,7 +236,7 @@
+  				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
+  				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
+  				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
+-@@ -2007,12 +2016,12 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -2007,12 +2018,12 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  				AABox bounds = body2.GetWorldSpaceBounds();
+  				bounds.mMin -= mBody1Extent;
+  				bounds.mMax += mBody1Extent;
+@@ -243,7 +252,7 @@
+  				mCollector.mValidateBodyPair = true;
+  				mCollector.mRejectAll = false;
+  
+-@@ -2026,11 +2035,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -2026,11 +2037,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
+  				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
+  
+@@ -259,3 +268,36 @@
+  			const CCDBody &				mCCDBody;
+  			const Body &				mBody1;
+  			Vec3						mBody1Extent;
++@@ -2289,6 +2302,10 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
++ 						Vec3 relative_velocity = v2 - v1;
++ 						float normal_velocity = relative_velocity.Dot(ccd_body->mContactNormal);
++ 
+++						// A second body that is fast itself has not moved yet, so its arm goes from where it is by then
+++						Vec3 way2 = ccd_body2 != nullptr? ccd_body->mFraction * ccd_body2->mDeltaPosition : Vec3::sZero();
+++						mCCDHits.push_back({ ccd_body->mBodyID1, ccd_body->mBodyID2, Vec3(ccd_body->mContactPointOn2), ccd_body->mContactNormal, ccd_body->mFraction, (v1 - body2.GetPointVelocityCOM(r2 - way2)).Dot(ccd_body->mContactNormal) });
+++
++ 						// Calculate velocity bias due to restitution
++ 						float normal_velocity_bias;
++ 						if (contact_settings.mCombinedRestitution > 0.0f && normal_velocity < -mPhysicsSettings.mMinVelocityForRestitution)
++--- a/Jolt/Physics/PhysicsSystem.h
+++++ b/Jolt/Physics/PhysicsSystem.h
++@@ -224,6 +224,19 @@ public:
++ 	/// Get the maximum amount of bodies that this physics system supports
++ 	uint						GetMaxBodies() const										{ return mBodyManager.GetMaxBodies(); }
++ 
+++	/// A body that continuous collision stopped at another one. These contacts are in no cache, so nothing else tells of them.
+++	struct CCDHit
+++	{
+++		BodyID					mBody1;
+++		BodyID					mBody2;
+++		Vec3					mPoint;														///< Where they met, in world space
+++		Vec3					mNormal;													///< From body 1 to body 2
+++		float					mFraction;													///< The part of the step that had gone by
+++		float					mSpeed;														///< How fast they came together along the normal, right before it was solved
+++	};
+++	/// Those of the last collision step, in the order that they were solved.
+++	Array<CCDHit>				mCCDHits;
+++
++ 	/// Helper struct that counts the number of bodies of each type
++ 	using BodyStats = BodyManager::BodyStats;
++ 
+diff --git a/packages/jolt/src/3d/internal/contacts.ts b/packages/jolt/src/3d/internal/contacts.ts
+index b817933..ecdf459 100644
+--- a/packages/jolt/src/3d/internal/contacts.ts
++++ b/packages/jolt/src/3d/internal/contacts.ts
+@@ -1,12 +1,16 @@
+ import type { Entity } from "arcadekit/ecs"
+-import { Physics } from "arcadekit/physics"
++import type { Physics } from "arcadekit/physics"
++import type { Physics3D } from "arcadekit/physics/3d"
++import { freeze } from "arcadekit/Utils"
++
++export type Contact = Physics.Contact<Physics3D.Vector>
+ 
+ export const compare = (a: Entity.Ref, b: Entity.Ref) => a.index - b.index || a.generation - b.generation
+ export const key = ({ a, b }: { readonly a: Entity.Ref; readonly b: Entity.Ref }) => `${a.index}:${a.generation}/${b.index}:${b.generation}`
+ 
+ /** The pairs that touch after a tick. */
+-export function touching(contacts: readonly Physics.Contact[]) {
+-  const pairs = new Map<string, Physics.Contact>()
++export function touching(contacts: readonly Contact[]) {
++  const pairs = new Map<string, Contact>()
+   for (const contact of contacts) {
+     if (contact.phase === "end") pairs.delete(key(contact))
+     else pairs.set(key(contact), contact)
+@@ -15,10 +19,10 @@ export function touching(contacts: readonly Physics.Contact[]) {
+ }
+ 
+ /** The contacts of a tick, from the pairs that touched before it and what began or ended in it. */
+-export function publish(before: ReadonlyMap<string, Physics.Contact>, changes: readonly Physics.Contact[], last: number) {
++export function publish(before: ReadonlyMap<string, Contact>, changes: readonly Contact[], last: number) {
+   const changed = new Set(changes.map(key)), all = [...changes]
+   for (const [id, { a, b, sensor }] of before) {
+-    if (!changed.has(id)) all.push(new Physics.Contact({ phase: "stay", a, b, sensor, substep: last }))
++    if (!changed.has(id)) all.push({ phase: "stay", a, b, sensor, substep: last })
+   }
+-  return all.sort((x, y) => x.substep - y.substep || compare(x.a, y.a) || compare(x.b, y.b))
++  return freeze(all.sort((x, y) => x.substep - y.substep || compare(x.a, y.a) || compare(x.b, y.b)))
+ }
+diff --git a/packages/jolt/src/3d/internal/engine.ts b/packages/jolt/src/3d/internal/engine.ts
+index a17a7fe..e4ac1de 100644
+--- a/packages/jolt/src/3d/internal/engine.ts
++++ b/packages/jolt/src/3d/internal/engine.ts
+@@ -1,9 +1,8 @@
+ import * as Equal from "effect/Equal"
+ import * as Schema from "effect/Schema"
+ import { Entity } from "arcadekit/ecs"
+-import { Physics } from "arcadekit/physics"
+ import { Body, type Physics3D } from "arcadekit/physics/3d"
+-import { compare, publish, touching } from "./contacts.js"
++import { type Contact, publish, touching } from "./contacts.js"
+ import { native as load, type Native } from "./native.js"
+ import { queries } from "./queries.js"
+ import { Shapes } from "./shapes.js"
+@@ -107,12 +106,12 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
+       step(settings, previous, rows, dt) {
+         alive()
+         const { links, retired } = reconcile(previous?.links ?? [], rows)
+-        const before = touching(previous?.contacts ?? []), changes: Physics.Contact[] = [], woken: number[] = []
++        const before = touching(previous?.contacts ?? []), changes: Contact[] = [], woken: number[] = []
+         for (const [id, { a, b, sensor }] of before) {
+           const first = retired.has(a.index), second = retired.has(b.index)
+           if (!first && !second) continue
+           before.delete(id)
+-          changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
++          changes.push({ phase: "end", a, b, sensor, substep: 0 })
+           if (!first || !second) woken.push(first ? b.index : a.index)
+         }
+         const byIndex = new Map(links.map(l => [l.entity.index, l]))
+@@ -178,13 +177,14 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
+             impulse.x = impulse.y = impulse.z = 0
+             impulse.angularX = impulse.angularY = impulse.angularZ = 0
+           })
+-          const events = native.integers(size + count * 4)
+-          for (; at < events.length; at += 4) {
+-            const [a, b] = [events[at]!, events[at + 1]!].map(id => byIndex.get(id % 0x80_0000)!).sort((x, y) => compare(x.entity, y.entity)) as [Link, Link]
+-            changes.push(new Physics.Contact({
+-              phase: events[at + 2] ? "begin" : "end", a: a.entity, b: b.entity,
+-              sensor: !!(a.config.sensor || b.config.sensor), substep: events[at + 3]!
+-            }))
++          // Five words for each pair that began or ended, and eight more for a hit.
++          const words = native.integers(size + count), numbers = native.floats(size + count)
++          const vector = (): Physics3D.Vector => ({ x: numbers[at++]!, y: numbers[at++]!, z: numbers[at++]! })
++          while (at < words.length) {
++            const a = byIndex.get(words[at++]! % 0x80_0000)!, b = byIndex.get(words[at++]! % 0x80_0000)!
++            const phase = words[at++] ? "begin" : "end", substep = words[at++]!
++            const impact = words[at++] ? { point: vector(), normal: vector(), speed: numbers[at++]!, impulse: numbers[at++]! } : undefined
++            changes.push({ phase, a: a.entity, b: b.entity, sensor: !!(a.config.sensor || b.config.sensor), substep, ...(impact && { impact }) })
+           }
+           return publish(before, changes, settings.substeps - 1)
+         }
+diff --git a/packages/jolt/test/hits.test.ts b/packages/jolt/test/hits.test.ts
+new file mode 100644
+index 0000000..4cc0541
+--- /dev/null
++++ b/packages/jolt/test/hits.test.ts
+@@ -0,0 +1,144 @@
++/** What a body hears of the bodies that hit it, on the real solver. */
++import { Effect } from "effect"
++import { expect, it } from "vitest"
++import { Node } from "arcadekit"
++import { Body, Body3D, Physics3D, Shape } from "arcadekit/physics/3d"
++import { Story } from "arcadekit/testing"
++import { Jolt3D } from "@arcadekit/jolt/3d"
++
++interface Thing {
++  readonly body: Body.Definition
++  readonly at: Parameters<typeof Body3D.make>[1]
++  readonly scale?: number
++  /** Frees itself when it hears this. */
++  readonly leaves?: "entered" | "hit"
++}
++interface Props { readonly one: Thing; readonly two: Thing; readonly substeps?: number; readonly fall?: number }
++class Solid extends Node.Service<Solid>()("Solid", {
++  make: Effect.fnUntraced(function*({ body: definition, at, leaves }: Thing) {
++    const body = yield* Body3D.make(definition, at), self = yield* Node.self
++    const hits = yield* Node.state<readonly Body3D.Impact[]>([]), heard = yield* Node.state<readonly string[]>([])
++    const note = (what: string) => Effect.andThen(heard.update(all => [...all, what]), leaves === what ? Node.free : Effect.void)
++    yield* Node.connect(body.entered, () => note("entered"))
++    yield* Node.connect(body.hit, hit => Effect.andThen(hits.update(all => [...all, hit]), note("hit")))
++    yield* Node.connect(body.exited, () => note("exited"))
++    return { self, hits: hits.get, heard: heard.get, velocity: body.velocity.get, definition: body.definition }
++  })
++}) {}
++/** Two bodies in a room without gravity, unless a test wants some. */
++class Room extends Node.Service<Room>()("Room", {
++  make: Effect.fnUntraced(function*({ one, two, substeps = 1, fall = 0 }: Props) {
++    yield* Body3D.setup({ gravity: { x: 0, y: -fall, z: 0 }, substeps })
++    const add = (name: string, thing: Thing) => Node.box(name, Node.timeScale(Effect.succeed(thing.scale ?? 1)), Solid.add("Solid", thing))
++    return { one: yield* add("One", one), two: yield* add("Two", two) }
++  })
++}) {}
++const open = (props: Props) => Story.simulate(Node.simulation(Room), { props })
++type Open = Effect.Success<ReturnType<typeof open>>
++const see = (story: Open, who: "one" | "two") => story.read(room => Effect.all({ hits: room[who].hits, heard: room[who].heard, velocity: room[who].velocity }))
++const run = <E>(name: string, test: () => Effect.Effect<void, E, Physics3D.Engine>) =>
++  it(name, () => Effect.runPromise(test().pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<void>))
++
++const box = (options?: object) => Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0, ...options })
++const floor = (options?: object) => Body.fixed({ shape: Shape.box(20, 1, 20), friction: 0, ...options })
++const ground = (options?: object): Thing => ({ body: floor(options), at: { x: 0, y: -0.5, z: 0 } })
++const down = (vy: number, options?: object, at?: object): Thing => ({ body: box(options), at: { x: 2, y: 2, z: 1, vy: -vy, ...at } })
++
++for (const substeps of [1, 4]) for (const restitution of [0, 0.8]) for (const speed of [2, 10, 60]) {
++  // Above a few metres per second Jolt stops a body with its sweep, and a hard bounce was not told of at all.
++  run(`says where, which way and how hard, at ${speed} m/s with ${substeps} substeps and a bounce of ${restitution}`, Effect.fnUntraced(function*() {
++    const story = yield* open({ one: ground({ restitution }), two: down(speed, { restitution }), substeps })
++    const { one, two } = story.read(({ one, two }) => Effect.succeed({ one: one.self, two: two.self }))
++    story.tick(60)
++    const { hits, heard } = see(story, "two"), { hits: [other] } = see(story, "one")
++    expect(heard).toEqual(restitution ? ["entered", "hit", "exited"] : ["entered", "hit"])
++    const [hit] = hits
++    expect(hit!.node).toEqual(one)
++    expect(hit!.point.x).toBeCloseTo(2, 4)
++    expect(hit!.point.y).toBeCloseTo(0, 4)
++    expect(hit!.point.z).toBeCloseTo(1, 4)
++    expect(hit!.normal.y).toBeCloseTo(1, 5)
++    expect(hit!.speed).toBeCloseTo(speed, 3)
++    expect(hit!.impulse / (speed * (1 + restitution))).toBeCloseTo(1, 4)
++    expect(other).toEqual({ ...hit, node: two, normal: { x: 0 - hit!.normal.x, y: 0 - hit!.normal.y, z: 0 - hit!.normal.z } })
++  }))
++}
++
++run("is right for a shape of parts and for a mesh", Effect.fnUntraced(function*() {
++  const hammer = Shape.compound([
++    { shape: Shape.box(0.2, 2, 0.2) }, { shape: Shape.sphere(0.4), position: { x: 1, y: -1, z: 0.5 } }
++  ])
++  // A slope that goes up to the right by 45 degrees, of two triangles.
++  const slope = Shape.mesh({ vertices: [-5, -5, -5, 5, 5, -5, 5, 5, 5, -5, -5, 5], triangles: [0, 2, 1, 0, 3, 2] })
++  const parts = yield* open({ one: ground(), two: { body: Body.dynamic({ shape: hammer, friction: 0 }), at: { x: 3, y: 4, z: 0, vy: -5 } } })
++  parts.tick(60)
++  const { hits: [part] } = see(parts, "two")
++  expect(part!.point.x).toBeCloseTo(4, 3)
++  expect(part!.point.y).toBeCloseTo(0, 3)
++  expect(part!.point.z).toBeCloseTo(0.5, 3)
++  expect(part!.speed).toBeCloseTo(5, 3)
++  const hill = yield* open({ one: { body: Body.fixed({ shape: slope, friction: 0 }), at: { x: 0, y: 0, z: 0 } }, two: { body: Body.dynamic({ shape: Shape.sphere(0.5), friction: 0 }), at: { x: 1, y: 4, z: 0.3, vy: -5 } } })
++  hill.tick(60)
++  const { hits: [side] } = see(hill, "two"), half = Math.SQRT1_2
++  expect(side!.normal.x).toBeCloseTo(-half, 3)
++  expect(side!.normal.y).toBeCloseTo(half, 3)
++  // Only the part of the speed that goes into the slope counts.
++  expect(side!.speed).toBeCloseTo(5 * half, 3)
++  expect(side!.point.x).toBeCloseTo(1 + half / 2, 2)
++  expect(side!.point.y).toBeCloseTo(side!.point.x, 3)
++}))
++
++run("says 0 for bodies that only start to touch, and nothing for a sensor", Effect.fnUntraced(function*() {
++  const still = yield* open({ one: ground(), two: down(0, {}, { y: 0.5 }), fall: 9.81 })
++  still.tick(10)
++  expect(see(still, "two").hits).toMatchObject([{ speed: 0, impulse: 0 }])
++  const through = yield* open({ one: ground({ sensor: true }), two: down(6) })
++  through.tick(60)
++  for (const who of ["one", "two"] as const) expect(see(through, who)).toMatchObject({ hits: [], heard: ["entered", "exited"] })
++}))
++
++run("speaks in the time of the node that hears it", Effect.fnUntraced(function*() {
++  const story = yield* open({ one: ground(), two: { ...down(8, {}, { y: 0.8 }), scale: 0.25 } })
++  story.tick(60)
++  expect(see(story, "two").hits[0]!.speed).toBeCloseTo(8, 3)
++  expect(see(story, "one").hits[0]!.speed).toBeCloseTo(2, 3)
++}))
++
++run("a restored match hears the same hits, and a save keeps every digit", Effect.fnUntraced(function*() {
++  const props = { one: ground({ restitution: 0.7 }), two: down(4, { restitution: 0.7 }, { vx: 1, angular: { x: 1, y: 0, z: 3 } }), substeps: 3, fall: 9.81 }
++  const story = yield* open(props), other = yield* open(props)
++  for (let tick = 0; tick < 120; tick++) {
++    story.tick()
++    other.tick()
++    other.restore(other.checkpoint())
++    expect(other.checkpoint()).toBe(story.checkpoint())
++  }
++  expect(see(story, "two").hits.length).toBeGreaterThan(2)
++}))
++
++run("a hit that comes after another one in the same substep says how fast it was", Effect.fnUntraced(function*() {
++  // Above and beside a ball that flies at a wall, another one comes down on it. The wall is made first, and the order counts for Jolt.
++  class Alley extends Node.Service<Alley>()("Alley", {
++    make: Effect.gen(function*() {
++      yield* Body3D.setup({ gravity: { x: 0, y: 0, z: 0 } })
++      const ball = Body.dynamic({ shape: Shape.sphere(0.3), restitution: 0.5, friction: 0 })
++      const wall = yield* Solid.add("Wall", { body: Body.fixed({ shape: Shape.box(1, 40, 40), friction: 0 }), at: { x: 1.7, y: 0, z: 0 } })
++      yield* Solid.add("Above", { body: ball, at: { x: 0.3, y: 1.2, z: 0, vy: -120 } })
++      yield* Solid.add("Beside", { body: ball, at: { x: 0, y: 0, z: 0, vx: 60 } })
++      return { wall }
++    })
++  }) {}
++  const story = yield* Story.simulate(Node.simulation(Alley))
++  story.tick(3)
++  expect(story.read(alley => alley.wall.hits)[0]!.speed).toBeCloseTo(60, 1)
++}))
++
++run("a tilted box says how fast its first corner landed", Effect.fnUntraced(function*() {
++  for (const speed of [4, 10, 30]) for (const tilt of [0.01, 0.05, 0.3]) {
++    const story = yield* open({ one: ground(), two: down(speed, {}, { rotation: { x: 0, y: 0, z: Math.sin(tilt / 2), w: Math.cos(tilt / 2) } }) })
++    story.tick(40)
++    const { hits: [hit] } = see(story, "two")
++    expect(hit!.speed / speed).toBeCloseTo(1, 3)
++    expect(hit!.impulse / speed).toBeCloseTo(1, 3)
++  }
++}))
+diff --git a/packages/jolt/test/matches.json b/packages/jolt/test/matches.json
+index bc4dadf..6ca16e6 100644
+--- a/packages/jolt/test/matches.json
++++ b/packages/jolt/test/matches.json
+@@ -1,22 +1,22 @@
+ [
+-  "6a926623 acfa2d75",
+-  "8a5ee661 db1a1805",
+-  "db999fae eb09cbc1",
+-  "c10abf9d af248cc7",
+-  "54c3f5cb 1c9632a9",
+-  "60d78901 e1c65909",
+-  "8fa428d2 79a35e16",
+-  "b47908de 62844d7e",
+-  "ea0cb463 8e0ddbdc",
+-  "b3a1184b ab2053c2",
+-  "d70aae29 58721548",
+-  "905d35ee dedb1fbf",
+-  "3c0c9d22 ceace9ef",
+-  "6a612fb7 535881c4",
+-  "4ad9f33c 07577c60",
+-  "0d2a1ddb 54eef406",
+-  "6b5ad67c 5b7362f7",
+-  "f403f53a 89d51c8b",
+-  "296e47b0 8ff5569b",
+-  "e3bc94b6 9a8ec7cd"
++  "6a926623 7905f883",
++  "8a5ee661 ba66042b",
++  "db999fae ad84b35d",
++  "c10abf9d 6bb9a801",
++  "54c3f5cb eaf33fc1",
++  "60d78901 cf188141",
++  "8fa428d2 6daa69de",
++  "b47908de 5c9ae54c",
++  "ea0cb463 d4cea15e",
++  "b3a1184b 4a2f86f8",
++  "d70aae29 c7ddfa66",
++  "905d35ee 55fcb0eb",
++  "3c0c9d22 732d2575",
++  "6a612fb7 68743962",
++  "4ad9f33c 88dd7428",
++  "0d2a1ddb 7f01ae1c",
++  "6b5ad67c e908c059",
++  "f403f53a 799c4c4b",
++  "296e47b0 1bb6bae5",
++  "e3bc94b6 687739f3"
+ ]
+diff --git a/packages/jolt/test/rollback.test.ts b/packages/jolt/test/rollback.test.ts
+index 4c5bd0e..0dfdf83 100644
+--- a/packages/jolt/test/rollback.test.ts
++++ b/packages/jolt/test/rollback.test.ts
+@@ -1,13 +1,11 @@
+ import { describe, expect, it } from "vitest"
+-import { Physics } from "arcadekit/physics"
+ import { Body, type Physics3D } from "arcadekit/physics/3d"
+ import { hills, joint, random, rowsOf, Scene, settings, solid, withSolver, type Numbers } from "./scene.ts"
+ 
+ /** What a page has that joins a match: equal bytes and links, and none of the same objects. */
+ const joined = (s: Physics3D.Snapshot): Physics3D.Snapshot => ({
+-  solver: s.solver, bytes: s.bytes.slice(), links: structuredClone(s.links), contacts: s.contacts.map(c => new Physics.Contact(structuredClone({ ...c })))
++  solver: s.solver, bytes: s.bytes.slice(), links: structuredClone(s.links), contacts: structuredClone(s.contacts)
+ })
+-const plain = (contacts: readonly Physics.Contact[]) => contacts.map(({ phase, a, b, sensor, substep }) => ({ phase, a: { ...a }, b: { ...b }, sensor, substep }))
+ 
+ describe("a match with every shape and joint", () => {
+   it.each([1, 2, 3, 4, 5, 6, 7, 8, 1348, 2413, 4323])("goes on from its bytes as it does alive, with seed %d", seed => withSolver(solver => {
+@@ -44,7 +42,7 @@ describe("a match with every shape and joint", () => {
+       const again = solver.step(world, saved, rowsOf(copy), 1 / 60)
+       expect(Buffer.compare(again.bytes, live.bytes), `bytes of tick ${tick}`).toBe(0)
+       expect(copy, `rows of tick ${tick}`).toEqual(scene.rows)
+-      expect(plain(again.contacts)).toEqual(plain(live.contacts))
++      expect(again.contacts).toEqual(live.contacts)
+       met += live.contacts.filter(c => c.phase === "begin").length
+ 
+       if (tick % 10) continue
+diff --git a/packages/rapier/src/2d/internal/engine.ts b/packages/rapier/src/2d/internal/engine.ts
+index d38f381..7a48dc1 100644
+--- a/packages/rapier/src/2d/internal/engine.ts
++++ b/packages/rapier/src/2d/internal/engine.ts
+@@ -3,6 +3,7 @@ import type { Physics2D } from "arcadekit/physics/2d"
+ import { initialize, open } from "../../internal/runtime.js"
+ import { loader } from "../../internal/world.js"
+ import { mixed, publish, synchronize } from "./bodies.js"
++import { impact, motions } from "./impact.js"
+ import { queries } from "./queries.js"
+ 
+ const ready = initialize(R)
+@@ -15,6 +16,6 @@ export async function start(): Promise<{ readonly solver: Physics2D.Solver; read
+     load: loader(R),
+     queue: () => new R.EventQueue(true),
+     step: (world, queue) => world.step(queue),
+-    synchronize, mixed, publish, queries
++    synchronize, motions, impact, mixed, publish, queries
+   })
+ }
+diff --git a/packages/rapier/src/2d/internal/impact.ts b/packages/rapier/src/2d/internal/impact.ts
+new file mode 100644
+index 0000000..3ffa06a
+--- /dev/null
++++ b/packages/rapier/src/2d/internal/impact.ts
+@@ -0,0 +1,88 @@
++import type R from "@dimforge/rapier2d-compat"
++import type { Physics2D } from "arcadekit/physics/2d"
++import type { Binding } from "./bodies.js"
++
++type Vector = Physics2D.Vector
++interface Motion { readonly x: number; readonly y: number; readonly vx: number; readonly vy: number; readonly spin: number }
++/** How the bodies moved before a substep, by the index of their entity. */
++export type Motions = ReadonlyMap<number, Motion>
++interface Met { readonly a: Vector; readonly b: Vector; readonly normal: Vector; readonly gap: number; readonly speed: number }
++
++/** Rapier tells of a hit after it has solved it, so what the bodies did before has to be noted for all of them. */
++export function motions(world: R.World, links: readonly Binding[]): Motions {
++  const all = new Map<number, Motion>()
++  for (const { entity, body, config: { kind, sensor } } of links) {
++    // What is fixed is the same afterwards.
++    if (kind === "fixed" || sensor) continue
++    const rb = world.getRigidBody(body)
++    all.set(entity.index, motion(rb))
++  }
++  return all
++}
++function motion(rb: R.RigidBody): Motion {
++  const { x, y } = rb.translation(), v = rb.linvel()
++  return { x, y, vx: v.x, vy: v.y, spin: rb.angvel() }
++}
++
++/** The place in the world of a point of a body, which was turned as `from` was to become `to`. No engine rounds `Math.cos` like another. */
++function placed(at: Motion, from: Vector, to: Vector, p: Vector): Vector {
++  const cos = from.x * to.x + from.y * to.y, sin = from.x * to.y - from.y * to.x
++  return { x: at.x + cos * p.x - sin * p.y, y: at.y + sin * p.x + cos * p.y }
++}
++const middle = (points: readonly Vector[]): Vector => ({
++  x: points.reduce((sum, p) => sum + p.x, 0) / points.length, y: points.reduce((sum, p) => sum + p.y, 0) / points.length
++})
++
++/** How two solids that touch since this substep of `dt` seconds hit each other. `a` comes before `b`. */
++export function impact(world: R.World, before: Motions, a: Binding, b: Binding, dt: number): Physics2D.Impact | undefined {
++  const one = world.getRigidBody(a.body), two = world.getRigidBody(b.body)
++  const from = before.get(a.entity.index) ?? motion(one), to = before.get(b.entity.index) ?? motion(two)
++  let middleA: Vector = from, middleB: Vector = to
++  /** How fast `b` comes to `a` against the normal. */
++  const closing = ({ x, y }: Vector, n: Vector) =>
++    (from.vx - from.spin * (y - middleA.y) - to.vx + to.spin * (y - middleB.y)) * n.x +
++    (from.vy + from.spin * (x - middleA.x) - to.vy - to.spin * (x - middleB.x)) * n.y
++
++  const met: Met[] = []
++  let bounce = 0
++  world.contactPair(world.getCollider(a.collider), world.getCollider(b.collider), (m, flipped) => {
++    const world = m.normal(), back = { x: -world.x, y: -world.y }, normalA = flipped ? back : world, normalB = flipped ? world : back
++    const ownA = flipped ? m.localNormal2() : m.localNormal1(), ownB = flipped ? m.localNormal1() : m.localNormal2()
++    middleA = placed(from, ownA, normalA, one.localCom())
++    middleB = placed(to, ownB, normalB, two.localCom())
++    bounce = m.restitution()
++    for (let i = 0; i < m.numContacts(); i++) {
++      const p = m.localContactPoint1(i)!, q = m.localContactPoint2(i)!
++      const onA = placed(from, ownA, normalA, flipped ? q : p), onB = placed(to, ownB, normalB, flipped ? p : q)
++      met.push({ a: onA, b: onB, normal: normalA, gap: m.contactDist(i), speed: closing(middle([onA, onB]), normalA) })
++    }
++  })
++  if (met.length === 0) return undefined
++  // What met first, and with it all of the same side that would have met within this substep.
++  const when = ({ gap, speed }: Met) => speed > 0 ? gap / speed : Infinity
++  const first = met.reduce((best, it) => when(it) < when(best) || (when(it) === when(best) && it.gap < best.gap) ? it : best)
++  const { normal: n } = first
++  const side = met.filter(it => it === first || (it.normal.x * n.x + it.normal.y * n.y > 0.999 && when(it) - when(first) <= dt))
++  const onA = middle(side.map(it => it.a)), onB = middle(side.map(it => it.b)), centre = middle([onA, onB])
++  const now = Math.max(0, closing(centre, n)), gap = (onB.x - onA.x) * n.x + (onB.y - onA.y) * n.y
++  // Rapier finds a hit when the bodies are up to 2 cm apart, or in each other already. So go to when they met, as they fall.
++  const fall = (one.isDynamic() ? one.gravityScale() : 0) - (two.isDynamic() ? two.gravityScale() : 0)
++  // In 32 bits, because that is what a restored world has.
++  const pull = Math.fround(world.gravity.x) * n.x + Math.fround(world.gravity.y) * n.y
++  const speed = Math.sqrt(Math.max(0, now * now + 2 * gap * fall * pull))
++  const time = speed > 0 ? Math.max(-dt, Math.min(dt, 2 * gap / (now + speed))) : 0
++
++  const lightA = one.isDynamic() ? one.effectiveInvMass().x : 0, lightB = two.isDynamic() ? two.effectiveInvMass().x : 0
++  // Along the surface, the place goes with the lighter body, such as a ball on a floor.
++  const light = lightA + lightB, share = light > 0 ? lightB / light : 0.5
++  const x = onA.x + (onB.x - onA.x) * share + time * (from.vx + (to.vx - from.vx) * share)
++  const y = onA.y + (onB.y - onA.y) * share + time * (from.vy + (to.vy - from.vy) * share)
++  // Across it, it is on the surface of `a` as that was then.
++  const surface = (onA.x + time * (from.vx - from.spin * (centre.y - middleA.y))) * n.x + (onA.y + time * (from.vy + from.spin * (centre.x - middleA.x))) * n.y
++  const off = surface - x * n.x - y * n.y
++  // No -0, which JSON does not keep.
++  return {
++    point: { x: x + off * n.x + 0, y: y + off * n.y + 0 }, normal: { x: n.x + 0, y: n.y + 0 },
++    speed, impulse: light > 0 ? (1 + bounce) * speed / light : 0
++  }
++}
+diff --git a/packages/rapier/src/internal/contacts.ts b/packages/rapier/src/internal/contacts.ts
+index 8819e2d..c4ea798 100644
+--- a/packages/rapier/src/internal/contacts.ts
++++ b/packages/rapier/src/internal/contacts.ts
+@@ -1,6 +1,7 @@
+ import type { Entity } from "arcadekit/ecs"
+-import { Physics } from "arcadekit/physics"
+-import type { Binding } from "./bodies.js"
++import type { Physics } from "arcadekit/physics"
++import { freeze } from "arcadekit/Utils"
++import type { Binding, Material } from "./bodies.js"
+ 
+ export interface Queue {
+   readonly drainCollisionEvents: (callback: (a: number, b: number, begin: boolean) => void) => void
+@@ -8,13 +9,15 @@ export interface Queue {
+ }
+ 
+ export const compare = (a: Entity.Ref, b: Entity.Ref) => a.index - b.index || a.generation - b.generation
+-const key = ({ a, b }: Physics.Contact) => `${a.index}:${a.generation}/${b.index}:${b.generation}`
+-const pairOrder = (x: Physics.Contact, y: Physics.Contact) => compare(x.a, y.a) || compare(x.b, y.b)
++const key = ({ a, b }: Pick<Physics.Contact<unknown>, "a" | "b">) => `${a.index}:${a.generation}/${b.index}:${b.generation}`
++const pairOrder = (x: Physics.Contact<unknown>, y: Physics.Contact<unknown>) => compare(x.a, y.a) || compare(x.b, y.b)
+ 
+ /** Preserve short-lived pairs within a tick, including a begin and end in different substeps. */
+-export function collect(previous: readonly Physics.Contact[], colliders: ReadonlyMap<number, Binding>, retired: ReadonlySet<number>) {
+-  const active = new Map<string, Physics.Contact>()
+-  const events: Physics.Contact[] = []
++export function collect<V, B extends Material>(
++  previous: readonly Physics.Contact<V>[], colliders: ReadonlyMap<number, Binding<B>>, retired: ReadonlySet<number>
++) {
++  const active = new Map<string, Physics.Contact<V>>()
++  const events: Physics.Contact<V>[] = []
+   const started = new Set<string>()
+   for (const event of previous) {
+     if (event.phase === "end") active.delete(key(event))
+@@ -25,20 +28,22 @@ export function collect(previous: readonly Physics.Contact[], colliders: Readonl
+   for (const [id, { a, b, sensor }] of active) {
+     if (!retired.has(a.index) && !retired.has(b.index)) continue
+     active.delete(id)
+-    events.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
++    events.push({ phase: "end", a, b, sensor, substep: 0 })
+   }
+   return {
+-    drain(queue: Queue, substep: number) {
++    /** `impact` says how two solids hit each other that started to touch. */
++    drain(queue: Queue, substep: number, impact: (a: Binding<B>, b: Binding<B>) => Physics.Impact<V> | undefined) {
+       queue.drainCollisionEvents((left, right, begin) => {
+         const first = colliders.get(left)
+         const second = colliders.get(right)
+         if (!first || !second) return
+-        const [a, b] = compare(first.entity, second.entity) < 0
+-          ? [first.entity, second.entity] : [second.entity, first.entity]
++        const [one, two] = compare(first.entity, second.entity) < 0 ? [first, second] : [second, first]
++        const { entity: a } = one, { entity: b } = two
+         const sensor = !!(first.config.sensor || second.config.sensor)
+-        const event = new Physics.Contact({ phase: begin ? "begin" : "end", a, b, sensor, substep })
+-        const id = key(event)
++        const id = key({ a, b })
+         if (begin === active.has(id)) return
++        const hit = begin && !sensor ? impact(one, two) : undefined
++        const event: Physics.Contact<V> = { phase: begin ? "begin" : "end", a, b, sensor, substep, ...(hit && { impact: hit }) }
+         if (begin) {
+           started.add(id)
+           active.set(id, event)
+@@ -50,9 +55,9 @@ export function collect(previous: readonly Physics.Contact[], colliders: Readonl
+     },
+     finish(last: number) {
+       for (const [id, { a, b, sensor }] of active) {
+-        if (!started.has(id)) events.push(new Physics.Contact({ phase: "stay", a, b, sensor, substep: last }))
++        if (!started.has(id)) events.push({ phase: "stay", a, b, sensor, substep: last })
+       }
+-      return events.sort((a, b) => a.substep - b.substep || pairOrder(a, b))
++      return freeze(events.sort((a, b) => a.substep - b.substep || pairOrder(a, b)))
+     }
+   }
+ }
+diff --git a/packages/rapier/src/internal/runtime.ts b/packages/rapier/src/internal/runtime.ts
+index a04bc5d..bbb0835 100644
+--- a/packages/rapier/src/internal/runtime.ts
++++ b/packages/rapier/src/internal/runtime.ts
+@@ -21,7 +21,7 @@ export function initialize(engine: { init(): Promise<void>; version(): string })
+ 
+ /** What one dimension adds to the shared solver, available once its WASM module has loaded. */
+ export interface Native<
+-  W extends World, Q extends Queue, B extends Material, Settings extends { readonly substeps: number }, Rows, V, P, S
++  W extends World, Q extends Queue, B extends Material, Settings extends { readonly substeps: number }, Rows, V, P, S, M
+ > {
+   readonly dimension: 2 | 3
+   readonly create: (settings: Settings) => W
+@@ -33,6 +33,10 @@ export interface Native<
+     readonly colliders: ReadonlyMap<number, Binding<B>>
+     readonly retired: ReadonlySet<number>
+   }
++  /** What `impact` has to know of the bodies from before a substep. */
++  readonly motions: (world: W, links: readonly Binding<B>[]) => M
++  /** How two solids hit each other that touch since this substep of `dt` seconds. */
++  readonly impact: (world: W, before: M, a: Binding<B>, b: Binding<B>, dt: number) => Physics.Impact<V> | undefined
+   /** Whether a body has a shape of parts. Rapier may write other bytes for its contacts after a restore. */
+   readonly mixed: (link: Binding<B>) => boolean
+   readonly publish: (world: W, links: readonly Binding<B>[], rows: Rows) => void
+@@ -41,12 +45,12 @@ export interface Native<
+ 
+ /** Open one solver for all the worlds of a program. `close` frees what it holds in WASM memory. */
+ export function open<
+-  W extends World, Q extends Queue, B extends Material, Settings extends { readonly substeps: number }, Rows, V, P, S
+->(native: Native<W, Q, B, Settings, Rows, V, P, S>): {
++  W extends World, Q extends Queue, B extends Material, Settings extends { readonly substeps: number }, Rows, V, P, S, M
++>(native: Native<W, Q, B, Settings, Rows, V, P, S, M>): {
+   readonly solver: Physics.Solver<Settings, B, Rows, V, P, S>
+   readonly close: () => void
+ } {
+-  type Snapshot = Physics.Snapshot<B>
++  type Snapshot = Physics.Snapshot<B, V>
+   const version = `rapier${native.dimension}d/${release}/1`
+   const queue = native.queue()
+   // A native world is only a cache of the snapshot it was read from or stepped to, least recently used first. A step
+@@ -87,8 +91,9 @@ export function open<
+           const batch = collect(previous?.contacts ?? [], colliders, retired)
+           world.timestep = dt / substeps
+           for (let i = 0; i < substeps; i++) {
++            const before = native.motions(world, links)
+             native.step(world, queue)
+-            batch.drain(queue, i)
++            batch.drain(queue, i, (a, b) => native.impact(world, before, a, b, dt / substeps))
+           }
+           native.publish(world, links, rows)
+           const contacts = batch.finish(substeps - 1)
+diff --git a/packages/rapier/test/hits.test.ts b/packages/rapier/test/hits.test.ts
+new file mode 100644
+index 0000000..c41c0c8
+--- /dev/null
++++ b/packages/rapier/test/hits.test.ts
+@@ -0,0 +1,217 @@
++/** What a body hears of the bodies that hit it, on the real solver. */
++import { Effect, Layer } from "effect"
++import { expect, expectTypeOf, it } from "vitest"
++import { Node, Session } from "arcadekit"
++import { Browser } from "arcadekit/browser"
++import { World } from "arcadekit/ecs"
++import { Body, Body2D, Physics2D, Shape } from "arcadekit/physics/2d"
++import { Story } from "arcadekit/testing"
++import { Rapier2D } from "@arcadekit/rapier/2d"
++
++interface Thing {
++  readonly body: Body.Definition
++  readonly at: Parameters<typeof Body2D.make>[1]
++  readonly scale?: number
++  /** Frees itself when it hears this. */
++  readonly leaves?: "entered" | "hit"
++}
++interface Props { readonly one: Thing; readonly two: Thing; readonly substeps?: number; readonly fall?: number }
++class Solid extends Node.Service<Solid>()("Solid", {
++  make: Effect.fnUntraced(function*({ body: definition, at, leaves }: Thing) {
++    const body = yield* Body2D.make(definition, at), self = yield* Node.self
++    const hits = yield* Node.state<readonly Body2D.Impact[]>([]), heard = yield* Node.state<readonly string[]>([])
++    const note = (what: string) => Effect.andThen(heard.update(all => [...all, what]), leaves === what ? Node.free : Effect.void)
++    yield* Node.connect(body.entered, () => note("entered"))
++    yield* Node.connect(body.hit, hit => Effect.andThen(hits.update(all => [...all, hit]), note("hit")))
++    yield* Node.connect(body.exited, () => note("exited"))
++    return { self, hit: body.hit, hits: hits.get, heard: heard.get, velocity: body.velocity.get, definition: body.definition }
++  })
++}) {}
++/** Two bodies in a room without gravity, unless a test wants some. */
++class Room extends Node.Service<Room>()("Room", {
++  make: Effect.fnUntraced(function*({ one, two, substeps = 1, fall = 0 }: Props) {
++    yield* Body2D.setup({ gravity: { x: 0, y: -fall }, substeps })
++    const add = (name: string, thing: Thing) => Node.box(name, Node.timeScale(Effect.succeed(thing.scale ?? 1)), Solid.add("Solid", thing))
++    return { one: yield* add("One", one), two: yield* add("Two", two) }
++  })
++}) {}
++const open = (props: Props) => Story.simulate(Node.simulation(Room), { props })
++type Open = Effect.Success<ReturnType<typeof open>>
++const see = (story: Open, who: "one" | "two") => story.read(room => Effect.all({ hits: room[who].hits, heard: room[who].heard, velocity: room[who].velocity }))
++const run = <E>(name: string, test: () => Effect.Effect<void, E, Physics2D.Engine>) =>
++  it(name, () => Effect.runPromise(test().pipe(Effect.provide(Rapier2D.layer)) as Effect.Effect<void>))
++
++const box = (options?: object) => Body.dynamic({ shape: Shape.box(1, 1), friction: 0, ...options })
++const floor = (options?: object) => Body.fixed({ shape: Shape.box(20, 1), friction: 0, ...options })
++const down = (vy: number, thing?: Partial<Thing>): Thing => ({ body: box(), at: { x: 2, y: 2, vy: -vy }, ...thing })
++
++for (const substeps of [1, 4, 8]) for (const restitution of [0, 0.8]) {
++  run(`says where, which way and how hard, with ${substeps} substeps and a bounce of ${restitution}`, Effect.fnUntraced(function*() {
++    const story = yield* open({ one: { body: floor({ restitution }), at: { x: 0, y: -0.5 } }, two: down(6, { body: box({ restitution }) }), substeps })
++    const { one, two } = story.read(({ one, two }) => Effect.succeed({ one: one.self, two: two.self }))
++    story.tick(30)
++    const { hits: [ball], heard } = see(story, "two"), { hits: [ground] } = see(story, "one")
++    expect(heard).toEqual(restitution ? ["entered", "hit", "exited"] : ["entered", "hit"])
++    expect(ball!.node).toEqual(one)
++    expect(ball!.point.x).toBeCloseTo(2, 5)
++    expect(ball!.point.y).toBeCloseTo(0, 5)
++    // Out of the floor, for the box. The floor hears of the same hit from the other side.
++    expect(ball!.normal).toEqual({ x: 0, y: 1 })
++    expect(ball!.speed).toBeCloseTo(6, 4)
++    expect(ball!.impulse).toBeCloseTo(6 * (1 + restitution), 4)
++    expect(ground).toEqual({ ...ball, node: two, normal: { x: 0, y: -1 } })
++  }))
++}
++
++run("a bullet that is stopped between two ticks has hit, too", Effect.fnUntraced(function*() {
++  const story = yield* open({ one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(200, { body: box({ ccd: true }), at: { x: 0, y: 5, vy: -200 } }) })
++  story.tick(5)
++  const { hits } = see(story, "two")
++  expect(hits).toHaveLength(1)
++  expect(hits[0]!.speed).toBeCloseTo(200, 1)
++  expect(hits[0]!.point.y).toBeCloseTo(0, 4)
++}))
++
++const land = Effect.fnUntraced(function*(definition: object, at: object, substeps = 1) {
++  const story = yield* open({ one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(6, { body: box(definition), at: { x: 0, y: 2, vy: -6, ...at } }), substeps })
++  story.tick(30)
++  return see(story, "two").hits[0]!
++})
++run("tells a heavy body from a light one", Effect.fnUntraced(function*() {
++  expect((yield* land({ density: 5 }, {})).impulse).toBeCloseTo(30, 3)
++}))
++
++run("a box that lands almost flat is hit as hard as one that lands flat", Effect.fnUntraced(function*() {
++  for (const substeps of [1, 4]) for (const angle of [0, 0.01, 0.05, 0.3]) {
++    const { point, speed, impulse } = yield* land({}, { angle }, substeps)
++    expect(speed).toBeCloseTo(6, 4)
++    expect(impulse).toBeCloseTo(6, 4)
++    if (angle === 0.3) expect(point.x).toBeCloseTo(Math.sin(0.3) / 2 - Math.cos(0.3) / 2, 4)
++  }
++}))
++
++run("the spin of a disc is no part of how fast it lands", Effect.fnUntraced(function*() {
++  for (const angular of [10, 30, 60]) {
++    const { point, speed } = yield* land({ shape: Shape.circle(0.5) }, { angular })
++    expect(speed).toBeCloseTo(6, 3)
++    expect(point.x).toBeCloseTo(0, 3)
++  }
++}))
++
++run("says 0 for bodies that only start to touch", Effect.fnUntraced(function*() {
++  const story = yield* open({ one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(0, { at: { x: 0, y: 0.5 } }), fall: 9.81 })
++  story.tick(10)
++  expect(see(story, "two").hits).toMatchObject([{ speed: 0, impulse: 0, normal: { x: 0, y: 1 } }])
++}))
++
++run("speaks in the time of the node that hears it", Effect.fnUntraced(function*() {
++  // A quarter of the time, so 2 m/s of its own are 0.5 m/s of the match.
++  const story = yield* open({ one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(2, { at: { x: 0, y: 0.6, vy: -2 }, scale: 0.25 }) })
++  story.tick(60)
++  const { hits: [slow] } = see(story, "two"), { hits: [match] } = see(story, "one")
++  expect(slow!.speed).toBeCloseTo(2, 3)
++  expect(slow!.impulse).toBeCloseTo(2, 3)
++  expect(match!.speed).toBeCloseTo(0.5, 3)
++  expect(match!.impulse).toBeCloseTo(0.5, 3)
++}))
++
++run("a body that stands still hears a hit in the time of the match", Effect.fnUntraced(function*() {
++  const story = yield* open({ one: { body: box(), at: { x: 2, y: -0.5 }, scale: 0 }, two: down(6) })
++  story.tick(30)
++  expect(see(story, "one").hits[0]!.speed).toBeCloseTo(6, 4)
++}))
++
++run("nothing hits a sensor", Effect.fnUntraced(function*() {
++  const story = yield* open({ one: { body: floor({ sensor: true }), at: { x: 0, y: -0.5 } }, two: down(6) })
++  story.tick(60)
++  for (const who of ["one", "two"] as const) expect(see(story, who)).toMatchObject({ hits: [], heard: ["entered", "exited"] })
++  expectTypeOf<Body2D.Rigid>().toHaveProperty("hit")
++  expectTypeOf<Body2D.Area>().not.toHaveProperty("hit")
++}))
++
++for (const leaves of ["entered", "hit"] as const) {
++  run(`a body that is gone when it hears ${leaves} hears no more, and nor does the other`, Effect.fnUntraced(function*() {
++    class Yard extends Node.Service<Yard>()("Yard", {
++      make: Effect.gen(function*() {
++        yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
++        const log = yield* Node.state<readonly string[]>([])
++        const Loud = Node.Service<{ readonly Loud: true }>()("Loud", {
++          make: ({ body: definition, at, leaves: last }: Thing) => Effect.gen(function*() {
++            const body = yield* Body2D.make(definition, at)
++            const note = (what: string) => Effect.andThen(log.update(all => [...all, `${definition.kind} ${what}`]), last === what ? Node.free : Effect.void)
++            yield* Node.connect(body.entered, () => note("entered"))
++            yield* Node.connect(body.hit, () => note("hit"))
++          })
++        })
++        yield* Loud.add("One", { body: floor(), at: { x: 0, y: -0.5 }, leaves })
++        yield* Loud.add("Two", down(6))
++        return { log: log.get }
++      })
++    }) {}
++    const story = yield* Story.simulate(Node.simulation(Yard))
++    story.tick(30)
++    expect(story.read(yard => yard.log)).toEqual(leaves === "hit" ? ["fixed entered", "fixed hit"] : ["fixed entered"])
++  }))
++}
++
++run("a restored match hears the same hits, and a save keeps every digit", Effect.fnUntraced(function*() {
++  const props = { one: { body: floor({ restitution: 0.7 }), at: { x: 0, y: -0.5 } }, two: down(6, { body: box({ restitution: 0.7 }), at: { x: 0.3, y: 2, vx: 1, vy: -6, angle: 0.4, angular: 3 } }), substeps: 3, fall: 9.81 }
++  const story = yield* open(props), other = yield* open(props)
++  for (let tick = 0; tick < 120; tick++) {
++    story.tick()
++    other.tick()
++    other.restore(other.checkpoint())
++    expect(other.checkpoint()).toBe(story.checkpoint())
++  }
++  expect(see(story, "two").hits.length).toBeGreaterThan(2)
++  expect(see(other, "two")).toEqual(see(story, "two"))
++}))
++
++run("a world of entities hears it with the contact, from the first body to the second", Effect.fnUntraced(function*() {
++  const physics = Physics2D.define({ gravity: { x: 0, y: 0 } })
++  class Studio extends Node.Service<Studio>()("Studio", {
++    make: Effect.gen(function*() {
++      const held = yield* World.add("World", World.define(physics), world => {
++        world.spawn(Body.prefab, Body.at(floor(), { x: 0, y: -0.5 }))
++        world.spawn(Body.prefab, Body.at(box(), { x: 0, y: 2, vy: -6 }))
++      })
++      const speeds = yield* Node.state<readonly (number | undefined)[]>([])
++      yield* Node.connect(held.heard(Physics2D.Contact), ({ phase, impact }) => phase === "begin" ? speeds.update(all => [...all, impact?.speed, impact?.normal.y]) : Effect.void)
++      return { speeds: speeds.get }
++    })
++  }) {}
++  const story = yield* Story.simulate(Node.simulation(Studio))
++  story.tick(30)
++  const [speed, up] = story.read(studio => studio.speeds)
++  expect(speed).toBeCloseTo(6, 4)
++  expect(up).toBe(1)
++}))
++
++run("a page that follows the match hears it, once", () => Effect.scoped(Effect.gen(function*() {
++  const heard: Body2D.Impact[] = []
++  class SolidView extends Node.Service<SolidView>()("SolidView", {
++    make: (solid: Node.Observed<typeof Solid>) => Node.connect(solid.hit, hit => Effect.sync(() => { heard.push(hit) }))
++  }) {}
++  class Page extends Node.Service<Page>()("Page", {
++    make: Effect.gen(function*() {
++      const props = { one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(6) }
++      yield* Node.follow(Solid, SolidView, { in: yield* Session.add("Room", Node.simulation(Room), { props }) })
++    })
++  }) {}
++  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }))
++  yield* story.tick(40)
++  expect(heard).toHaveLength(2)
++  for (const { point, speed } of heard) expect([Math.round(point.x), speed]).toEqual([2, 6])
++})))
++
++run("a solver that leaves a hit out is told so", Effect.fnUntraced(function*() {
++  const silent = Layer.effect(Physics2D.Engine)(Effect.map(Physics2D.Engine, solver => ({
++    ...solver,
++    step(...input: Parameters<typeof solver.step>) {
++      const next = solver.step(...input)
++      return { ...next, contacts: next.contacts.map(({ impact: _, ...contact }) => contact) }
++    }
++  })))
++  const story = yield* open({ one: { body: floor(), at: { x: 0, y: -0.5 } }, two: down(6) }).pipe(Effect.provide(silent))
++  expect(() => story.tick(30)).toThrow(/not how they hit each other/)
++}))
