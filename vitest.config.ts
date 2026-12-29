@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { playwright } from "@vitest/browser-playwright"
 import { defineConfig } from "vitest/config"
 import { chromiumPath } from "./packages/arcadekit/test/chromium.ts"
@@ -29,6 +30,9 @@ const card = process.env.CARD === "real" ? [] : [
 /** The packages hold their own tests. The root holds those that compare or combine packages. */
 const tests = (name: string) => [`packages/*/test/${name}`, `test/${name}`]
 
+/** The files with a 3D test. */
+const solids = ["compound", "constraints", "hull", "mesh", "node-bodies", "physics3d", "slide", "surfaces", "time-scale"]
+
 export default defineConfig({
   test: {
     maxWorkers: 4,
@@ -39,6 +43,15 @@ export default defineConfig({
         test: {
           name: "unit", include: tests("*.test.ts"), testTimeout: 10_000,
           isolate: false, maxWorkers: "100%"
+        }
+      },
+      {
+        // The 3D tests of the Rapier package, once more with Jolt. `pnpm test:jolt` leaves out two: one counts the objects of
+        // Rapier's JavaScript, and the other names its version. `adapter.test.ts` has the rest of both.
+        resolve: { alias: { "@arcadekit/rapier/3d": fileURLToPath(new URL("packages/jolt/test/as-rapier.ts", import.meta.url)) } },
+        test: {
+          name: "jolt", testTimeout: 10_000, isolate: false, maxWorkers: "100%",
+          include: ["packages/jolt/test/*.test.ts", `packages/rapier/test/{${solids.join()}}.test.ts`]
         }
       },
       {

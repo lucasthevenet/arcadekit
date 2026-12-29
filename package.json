@@ -58,6 +58,7 @@
     "typecheck:adapters": "tsc -p tsconfig.adapters.test.json",
     "test": "pnpm run build && pnpm run typecheck && pnpm run test:unit && pnpm run sabotage:check",
     "test:unit": "vitest run --project unit",
+    "test:jolt": "vitest run --project jolt -t '^(?!.*(leaves nothing to the garbage collector|corrupt, foreign and incompatible 3D))'",
     "test:affected": "pnpm run build && pnpm run typecheck && pnpm run test:unit:affected",
     "test:unit:affected": "vitest run --project unit --since-last-run && vitest run --project unit packages/arcadekit/test/level.test.ts packages/rapier/test/rapier.test.ts packages/arcadekit/test/skill.test.ts",
     "test:browser": "pnpm run build && vitest run --project 'browser*'",
