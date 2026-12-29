@@ -1,5 +1,6 @@
 /** What a browser makes of CSS colors, fonts and images, for a renderer that has to upload them to a graphics card. */
 import type { Texture } from "../assets/Asset.js"
+import { still } from "../internal/still.js"
 
 /** A CSS color, or a number such as `0xff8800`. */
 export type Color = number | string
@@ -29,13 +30,13 @@ function is<K extends keyof Elements>(kind: K, image: unknown): image is Element
   const type = (globalThis as unknown as Partial<Record<K, new() => Elements[K]>>)[kind]
   return type !== undefined && image instanceof type
 }
-/** Whether its picture can change while it stays the same object. */
-export const changes = (image: Image) =>
-  is("HTMLCanvasElement", image) || is("HTMLVideoElement", image) || is("OffscreenCanvas", image)
+/** Whether it may show something else than in the last frame while it stays the same object, so that it is uploaded again. */
+export const changes = (image: Image) => !still.has(image) &&
+  (is("HTMLCanvasElement", image) || is("HTMLVideoElement", image) || is("OffscreenCanvas", image))
 
 /** Whether it has loaded. A canvas draws nothing before that either. */
 export function here(image: CanvasImageSource): image is Exclude<CanvasImageSource, SVGImageElement> {
-  if (is("SVGImageElement", image)) throw new TypeError("WebGPU cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
+  if (is("SVGImageElement", image)) throw new TypeError("A graphics card cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
   if (is("HTMLImageElement", image)) return image.complete
   return !is("HTMLVideoElement", image) || image.readyState >= image.HAVE_CURRENT_DATA
 }

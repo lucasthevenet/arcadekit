@@ -18,6 +18,7 @@ import { checked, control, failing, opened, Painting, type Shows, surfaced, type
 import { elements, type Mounts } from "./elements.js"
 import type { Settled } from "./layout.js"
 import { controls, type Sheet, sheets } from "./scene.js"
+import { Shading } from "./shading.js"
 import { type Given, type HtmlView, type Labelled, Props, Raised, type Showing, type Shower } from "./screen.js"
 import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
 
@@ -91,9 +92,11 @@ const Surface = Mount.make(
     return surfaced(box, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), { type, size }, ({ registry, sized }) =>
       Effect.gen(function*() {
         let using: ReturnType<typeof elements> | undefined, end = () => {}
+        const shading = new Shading()
         yield* Effect.addFinalizer(() => Effect.sync(() => {
           end()
           stop()
+          shading.close()
         }))
         const canvases = new Map<Sheet["open"], Canvas | "opening">()
         // The devices open later than the page starts to draw this surface, but they close after it stopped.
@@ -138,7 +141,8 @@ const Surface = Mount.make(
           const costs = [...canvases.values()].flatMap(one => one === "opening" ? [] : one.gpuCost() ?? [])
           // The canvases of one surface share the card, so together they took this long.
           const gpuCost = costs.length > 0 ? costs.reduce((all, one) => all + one) : undefined
-          const { ready, sheets, controls, hands } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts, box, held() && using?.element)
+          const { ready, sheets, controls, hands } = shading.during(() =>
+            shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts, box, held() && using?.element))
           for (const sheet of sheets) if (!canvases.has(sheet.open)) add(sheet)
           if (!ready) return
           if (hands && !using && controls.length > 0) {
