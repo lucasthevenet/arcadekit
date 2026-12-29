@@ -228,6 +228,7 @@ Sound is a part of the page, and never of the game. Import `Audio` from `arcadek
 - **Where it is**: `from: Audio.point2D()` or `Audio.point3D({ near, far })` lets a sound come from where its node is. The camera hears. Do not compute a pan or a distance yourself.
 - **Buses** are constants, as `const music = Audio.bus("music", { gain: 0.8 })`, with `compressor`, `reverb` and `sends`. Change one with `Audio.mix(music, { lowpass: 500, fade: "250 millis" })` in the node that wants it, such as a pause menu. It is undone when that node goes. Mute everything with a mix of `Audio.master`.
 - **Layers of adaptive music** go below a node that says `yield* Audio.inStep()`. They start on the same sample and stay there. Fade them with `gain`.
+- **Audio nodes of the game**, such as a synthesiser or a voice chat, go to `yield* input(bus)` of `yield* WebAudio.Device`, and never to `context.destination`. Keep them in a service with a silent stand-in, because `Audio.silent` has no `WebAudio.Device`. Play a clip with `Audio.cue` or `Audio.Sound` instead.
 
 Provide `Layer.provide(WebAudio.layer(), Asset.layer())` at the entry, or `Layer.provideMerge` when nodes load art too. The layer unlocks the device with the first gesture and stands still while the page is hidden, so write no code for that. In a headless test provide `Audio.silent({ trace })`, whose `Start` events say what was heard.
 

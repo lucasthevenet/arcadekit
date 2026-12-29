@@ -829,7 +829,19 @@ const rules: readonly Sabotage[] = [
   { rule: "an echo that could not be loaded is not tried again", breaks: "two buses share one echo", file: web, page: true,
     edits: [["        echo.state = \"empty\"\n", ""]] },
   { rule: "nothing is before the speakers", breaks: "a compressor brings a loud and a quiet sound closer together", file: web, page: true,
-    edits: [["bus : { compressor }", "bus : { compressor: compressor && undefined }"]] }
+    edits: [["bus : { compressor }", "bus : { compressor: compressor && undefined }"]] },
+  { rule: "an input is the node of the bus itself", breaks: "its end is a fade, and neither that nor", file: web, page: true,
+    edits: [["    node.connect(strip(bus).input)\n    return {\n      node,", "    node.connect(strip(bus).input)\n    return {\n      node: strip(bus).input as GainNode,"]] },
+  { rule: "an input ends without a fade", breaks: "its end is a fade, and neither that nor", file: web, page: true,
+    edits: [["        fade(0, soft * 1000, at)\n", "        node.disconnect()\n        void fade\n"]] },
+  { rule: "an input has as many channels as what goes in", breaks: "a mono node goes on without a click", file: web, page: true,
+    edits: [["new GainNode(context, { channelCount: 2, channelCountMode: \"explicit\" }), fade", "new GainNode(context), fade"]] },
+  { rule: "an input of a `make` stays with the page", breaks: "a node has one for as long as it is there", file: web, page: true,
+    edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope === undefined) {"]] },
+  { rule: "an input goes with its node and not with a scope inside of it", breaks: "a scope inside of a `make` ends it", file: web, page: true,
+    edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope) {"]] },
+  { rule: "a game and a guess get an input", breaks: "a game is refused, and so is a node of the page", file: web, page: true,
+    edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] }
 ]
 
 const suites = [
@@ -853,6 +865,7 @@ const pages = [
   "packages/arcadekit/test/browser/node-follow.test.ts",
   "packages/arcadekit/test/browser/audio-sound.test.ts",
   "packages/arcadekit/test/browser/audio-mix.test.ts",
+  "packages/arcadekit/test/browser/audio-own.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
   "packages/arcadekit/test/browser/confirmed.test.ts"
