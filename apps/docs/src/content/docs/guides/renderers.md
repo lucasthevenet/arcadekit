@@ -33,7 +33,7 @@ class Side extends Node.Service<Side>()("Side", {
 class Front extends Node.Service<Front>()("Front", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 180 })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Sphere.add("Skater", {
       position: Effect.map(Node.between(rink.x), x => [x - 160, 0, -10]), scale: 16, color: 0x52dfc4, lit: true
     })
@@ -167,14 +167,14 @@ class Waves extends Node.Service<Waves>()("Waves", {
 `Pixi.paint`, `Three.paint` and `Vgpu.paint` do the same with the shapes of their library, and only the layer of that library can draw them.
 
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` inside containers. Load a bitmap with `const car = yield* Node.load(Asset.texture("/car.png"))`, and ask `yield* car` for it in the paint. The asset store owns the bitmap. A `fill` is a number or a CSS colour, and text takes a CSS `font`. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
-- `Three` draws with one perspective or orthographic camera, defaulting to a perspective camera at `[0, 0, 5]`. What needs another camera goes into [a layer](#put-a-hud-or-a-weapon-over-a-3d-world). For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `Draw3D.Mesh` or `Draw3D.Instances` and dispose them after their last use.
+- `Three` draws with one perspective or orthographic camera, defaulting to a perspective camera at `[0, 0, 5]`. What needs another camera goes into [a layer](#put-a-hud-or-a-weapon-over-a-3d-world). For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. They can [show a picture](#put-a-picture-on-a-shape). Add ambient, directional or point lights as needed. Supply your own geometry and material to `Draw3D.Mesh` or `Draw3D.Instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Give what `Node.load` makes of it to `Draw3D.Model`, which can also [play its clips](#animate-a-model). Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
 - [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame per canvas. It batches adjacent rectangles, circles and sprites sharing an image. A `fill` is a number or a CSS colour. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader, `h.draw(key, options, bindings, call)` for a custom vgpu draw, or `h.frame(key, run)` to [run passes of your own](#run-compute-and-offscreen-passes-in-vgpu) before the canvas is drawn. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
 - For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index. For sparks and smoke, [`Draw2D.Particles` and `Draw3D.Particles`](/guides/particles/) are nodes that do this with every renderer.
 
 **Keys and ownership.** PixiJS and Three.js keep a native tree. A shape that is a node keeps its native object for as long as that node lives, and a rollback does not make it again. In a paint, compatible shapes with the same key retain their objects across frames and sibling reordering. The keys only have to differ within that paint. Changing a shape's kind, removing it or freeing its node retires the object. The vgpu adapter uses a flat draw list with keyed shader bindings.
 
-**Surface lifetime.** One clock drives every surface of the page. `Pixi.configure`, `Three.configure` and `Vgpu.configure` return the `layer` to provide in place of the default one. They accept `pixelRatio` (default 1, or the display's own for a surface that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` in Three.js or `(gpu, surface)` in vgpu. In Three.js it runs once more for every layer, and `scene.name` is the key of that layer. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same on every canvas of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its canvas.
+**Surface lifetime.** One clock drives every surface of the page. `Pixi.configure`, `Three.configure` and `Vgpu.configure` return the `layer` to provide in place of the default one. They accept `pixelRatio` (default 1, or the display's own for a surface that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. In Three.js, `antialias` does not reach what a render graph reads. Give that [`samples`](/guides/lighting/#smooth-the-edges). The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` in Three.js or `(gpu, surface)` in vgpu. In Three.js it runs once more for every layer, and `scene.name` is the key of that layer. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same on every canvas of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its canvas.
 
 WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases.
 
@@ -210,7 +210,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     const x = Node.between(rink.x)
     yield* Eye.add("Eye", { x })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Box.add("Wall", { position: [0, 0.5, 2.5], scale: [8, 2, 0.1], color: 0x2f96a0, lit: true })
     yield* Hand.add("Hand")
     yield* Draw2D.Rect.add("Place", { x: Effect.map(x, x => x - 6), y: 168, width: 12, height: 4, fill: "#fff4cd" })
@@ -231,6 +231,56 @@ Each layer is a render pass of its own, so keep to a few. Buttons and text for a
 Three.js and Canvas have a canvas each here, one over the other in one element of the page. Each opens at the first drawing that needs it. `Pixi.layer` can draw the plane too, as long as it has no `background`. With `Gpu.layer` alone both are on [one canvas](/guides/gpu/#put-a-score-over-the-world). Two renderers for the same space, such as Pixi and Canvas for the plane, stop the page with an error.
 
 A surface shows a picture at once, also one with a model that is still loading. Say what to wait for with `until`, such as `Browser.surface(Page, { size: "fill", until: page => page.ready })`. It is asked until it says yes once, and the renderers open meanwhile.
+
+## Put a picture on a shape
+
+A box, sphere or plane shows a picture that you give it as `map`. `Three.texture` loads one with the asset store, for all shapes that use it:
+
+```ts
+import { Node3D } from "arcadekit"
+
+const paving = Three.texture("/paving.png")
+const rubber = Three.texture("/rubber.png")
+const fence = Three.texture("/fence.png", { pixels: true })
+const flat = [-Math.PI / 2, 0, 0] as const
+
+class Belt extends Node.Service<Belt>()("Belt", {
+  make: Effect.gen(function*() {
+    yield* Node3D.place({ x: 0, y: 0.5, z: 0 })
+    const moved = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => moved.update(at => at + 1.5 * dt)))
+    return { moved: moved.get }
+  })
+}) {}
+class BeltView extends Node.Service<BeltView>()("BeltView", {
+  make: Effect.fn(function*(belt: Node.Observed<typeof Belt>) {
+    yield* Draw3D.Plane.add("Top", {
+      map: yield* Node.load(rubber), tile: 1, scale: [6, 1, 1], rotation: flat, lit: true,
+      scroll: Effect.map(Node.between(belt.moved), x => [x, 0])
+    })
+  })
+}) {}
+class Yard extends Node.Service<Yard>()("Yard", {
+  make: Effect.gen(function*() {
+    const map = yield* Node.load(paving)
+    yield* Draw3D.Plane.add("Floor", { map, tile: 2, scale: 40, rotation: flat, lit: true })
+    yield* Draw3D.Box.add("Step", { map, tile: 2, position: [0, 0.25, -4], scale: [8, 0.5, 3], lit: true })
+    yield* Draw3D.Plane.add("Fence", { map: yield* Node.load(fence), tile: 1, position: [0, 0.5, -8], scale: [12, 1, 1], lit: true })
+    yield* Node.follow(Belt, BeltView)
+  })
+}) {}
+```
+
+- **`tile`** is how large one picture is, in the units of `scale`. So the floor and every side of the step have the same stones. A number is the width and keeps the proportions, and `[width, height]` sets both. Without it, one picture is stretched over each face.
+- **`scroll`** is how far the picture has moved, to the right and up, in the same units. It is a distance and not a speed, so the game counts it, and the belt stops when the match does. What lies on the belt moves by the same number. Let the number grow and do not wrap it. Each face of a box has its own right, so give the top of a belt a plane.
+- **`alpha`** says what clear parts do. They are cut out, so leaves and fences hide each other in any order. `alpha: "blend"` mixes half-clear parts with what is behind them, for a film on a window.
+- **`pixels: true`** keeps pixel art hard. Say it once, with the picture.
+- **While it loads**, a shape is not drawn. If it cannot be loaded, the page stops with the reason, unless the reference has a `fallback`.
+- **A plane has one side.** To see a fence from behind too, add a second one that is turned by `Math.PI`.
+
+The rim of a leaf can look dark if the clear pixels of the file are black. Export it so that they keep the color next to them.
+
+`Asset.texture` loads pictures for `Draw2D` and does not fit here. A texture that you make yourself does, such as a `CanvasTexture` of three.js. It keeps your settings, and you dispose of it. Set its `wrapS` and `wrapT` to `RepeatWrapping` for `tile` and `scroll`.
 
 ## Animate a model
 
@@ -294,8 +344,56 @@ export class HikerView extends Node.Service<HikerView>()("HikerView", {
 - To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the node and give each clip that count times its `duration`.
 - What `Node.load` gives has the `name` and the `duration` of every clip in its `animations`. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.
-- To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
+- To turn a bone yourself, such as a head that follows something, [pose the joints](#pose-the-joints-of-a-model).
 - Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`camera.frustum`](/guides/camera/#look-into-space).
+
+## Pose the joints of a model
+
+`Three.joints(model, clips)` gives the joints of a model in the pose of its clips, or in its own pose without any. Move some of them, and give the result to `Draw3D.Model` as `joints`, in place of `model` and `clips`. This guard walks its round and turns its head to the player. The game says how much, from 0 to 1:
+
+```ts
+import { Option } from "effect"
+import { Quat, Vec3 } from "arcadekit/math"
+
+interface GuardProps {
+  readonly clips: Node.Reading<readonly Three.Clip[]>
+  /** The player, seen from the feet of the guard. */
+  readonly target: Node.Reading<Vec3.Vec3>
+  readonly interest: Node.Reading<number>
+}
+export class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.fn(function*({ clips, target, interest }: GuardProps) {
+    const model = yield* Node.load(Three.gltf("/guard.glb"))
+    yield* Draw3D.Model.add("Body", {
+      joints: Effect.map(Effect.all([model, clips, target, interest]), ([model, clips, target, interest]) => {
+        if (!model) return
+        const walking = Three.joints(model, clips)
+        // A glTF model looks along +z, so this is from the target to the head.
+        const look = Quat.lookRotation(Vec3.subtract(walking.at("Head"), target))
+        if (Option.isNone(look)) return walking
+        return Three.mixJoints(walking, walking.put({ Head: { rotation: look.value } }), interest)
+      })
+    })
+  })
+}) {}
+```
+
+| Call | What it does |
+| --- | --- |
+| `joints.at("Head")` | Where a joint is: `x`, `y`, `z` and `rotation` |
+| `joints.put({ Head: { rotation }, Hips: { y: 0.8 } })` | Puts joints somewhere. What you leave out stays |
+| `joints.turn({ Thumb: bend, Index: bend })` | Turns joints further, each around its own axes |
+| `Three.mixJoints(from, to, t)` | The pose this far from one to another. Limbs keep their length |
+
+- **Joints are a value.** `put` and `turn` give new joints and change nothing. Work them out anew for each frame from what the game shows, and a pause, a replay and a rollback just work. List joints that belong together in one call, because each call copies the pose.
+- **Places are in the space of the model**, so a hand can go to a point on the guitar that a clip moves: ask `at("Guitar")` first. What is below a joint goes along, unless you list it too. The order of the list does not matter.
+- **A rotation counts from the model's own pose.** There it is `Quat.identity` for every joint, whatever axes the file gave it. A grip that an artist turned on purpose is not turned either, so put that turn into what the hand holds.
+- **`stretch`** in `put` squashes a joint along the axes of the model at rest. What is below neither moves nor changes its size.
+- **Names** are those in the file, such as `mixamorig:Head`. An unknown one stops the game with an error that lists the names it has, and so does a name that several joints share.
+- **To put something into a hand**, give `at("Hand.R")` to `Node3D.bind` in another node. Both nodes read the same joints, so they fit in every frame.
+- `morphs` works as it does with `model`, and wins over the clips.
+- Below a node that the file mirrors or scales unevenly, rotations come out wrong. Apply such a scale in the tool that made the model.
+- A game never loads a model, so it cannot ask where a hand is. For a hit on a hand, give the game a body of its own.
 
 ## Run compute and offscreen passes in vgpu
 

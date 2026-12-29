@@ -182,6 +182,8 @@ const playWithKeys = (element: Element) =>
 - **`live: true`** on a label lets a screen reader say it each time it changes.
 - **Cancel is yours.** Connect `Seat.anyone.pressed(UI.Keys.Cancel)` in the menu to close it.
 
+A menu in HTML has the same keys with [`UI.cursor`](/guides/ui/#build-a-menu).
+
 For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
 
 ### Hold an action with a control

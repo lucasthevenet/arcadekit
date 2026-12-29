@@ -79,7 +79,7 @@ export class DominoPage extends Node.Service<DominoPage>()("DominoPage", {
     yield* Eye.add("Eye", { overhead: overhead.get })
     yield* Three.paint(h => [
       h.ambientLight("sky", { intensity: 1.8 }),
-      h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15, castShadow: true, shadowSize: 1024 }),
+      h.directionalLight("sun", { from: [-0.2, 0.4, 0.23], intensity: 2.15, shadow: { reach: 0.34 } }),
       h.box("base", {
         position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true, receiveShadow: true
       }),
@@ -96,13 +96,5 @@ export const boardView = Browser.surface(DominoPage, { size: [1080, 540] })
 
 /** What draws the board. */
 export const renderer = Three.configure({
-  background: 0x113546, antialias: true, shadows: true,
-  beforeRender(stage) {
-    // The props of a light do not say how far its shadow reaches, and the usual reach is far too wide for a small board.
-    const { shadow } = stage.getObjectByName("sun") as T.DirectionalLight
-    if (shadow.normalBias) return
-    shadow.normalBias = 0.0008
-    Object.assign(shadow.camera, { left: -0.34, right: 0.34, top: 0.3, bottom: -0.3, near: 0.03, far: 1.4 })
-    shadow.camera.updateProjectionMatrix()
-  }
+  background: 0x113546, antialias: true
 }).layer

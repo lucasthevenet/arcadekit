@@ -53,7 +53,7 @@ class MillView extends Node.Service<MillView>()("MillView", {
   make: Effect.fn(function*(mill: Node.Observed<typeof Mill>) {
     const angle = Node.between(mill.angle)
     yield* Eye.add("Eye")
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [0, 0, 1], intensity: 3 })
     yield* Draw3D.Plane.add("Back", { scale: 4, color: 0x51dfcc, lit: true })
     yield* Draw3D.Box.add("Sail", {
       position: [0, 0, 1], rotation: Effect.map(angle, angle => [0, 0, angle]), color: 0x51dfcc, lit: true
@@ -106,11 +106,27 @@ const graph = panel.pipe(depthView)
 
 Panel passes start on transparent black. Return premultiplied color and preserve alpha, so the `background` of the canvas shows through. An opaque background of the Three.js scene covers it.
 
+## Smooth the edges
+
+What a graph reads has one sample per pixel, so every edge of a shape is a staircase. Give the panel or the surface `samples: 4`:
+
+```ts
+import { RenderGraph } from "@arcadekit/three"
+
+const world = RenderGraph.panel({ samples: 4 })
+```
+
+- **`antialias` of `Three.configure`** smooths only what is drawn right on the canvas. With a surface nothing is, so leave it off. With a panel, set it as well if a HUD beside the panel needs smooth edges.
+- **The cost** is memory. With 4 samples at 1920 × 1080 the card keeps 66 MB more, or 100 MB with `hdr`. Every camera that is bound to a panel has a source of its own. Each layer of a surface costs one more copy.
+- **A card with fewer samples** uses the most that it has. With `hdr` some cards have none, and then the edges stay as they are.
+- **Depth is not mixed.** On an edge, `panel.depth` is that of one shape, so a line that a shader finds in the depth stays a staircase. If the line is only on the nearer side of a step, as with `max(neighbors) - depth`, a thin rim of mixed color shows beside it. Draw it on both sides of the step to cover the rim.
+- **A texture with an `alphaTest`** is cut inside of a shape, so its edges stay as they are too. Set `alphaToCoverage: true` on the material to smooth them.
+
 ## Share intermediate images
 
 A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per frame of a surface. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
-Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
+Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders, and `samples` only to sources. The final shader writes at full resolution with output color conversion.
 
 ## Process the whole surface
 
@@ -123,7 +139,7 @@ const graph = RenderGraph.shader({
   uniforms: { picture: RenderGraph.surface(), tint: [1, 0.9, 0.8] },
   fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
 })
-const renderer = Three.configure({ graph, shadows: true })
+const renderer = Three.configure({ graph })
 ```
 
 ## Migrate existing graphs
@@ -134,6 +150,27 @@ The host scopes targets, textures and materials to the mounted renderer. Every s
 
 ## Lights and shadows
 
-Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
+Give a light a `shadow`. Set `castShadow` on what stands in its way, and `receiveShadow` and `lit: true` on what the shadow falls on. This is a sun over a world that is larger than its shadows, and a torch in the hand of the player:
+
+```ts
+class HeroView extends Node.Service<HeroView>()("HeroView", {
+  make: Effect.fn(function*(hero: Node.Observed<typeof Hero>) {
+    yield* Draw3D.Box.add("Body", { scale: [0.6, 1.8, 0.4], lit: true, castShadow: true })
+    yield* Draw3D.SpotLight.add("Torch", {
+      position: [0.3, 0.4, -0.3], reach: 25, angle: 0.4, intensity: Effect.map(hero.torch, on => on ? 200 : 0), shadow: {}
+    })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 3, 2], intensity: 3, shadow: { reach: 40, mapSize: 2048 } })
+  })
+}) {}
+```
+
+- **A sun** comes `from` a direction, which is the same everywhere. Its shadows are around its node, at least as far as `reach`. They follow the node in whole pixels of the map, so they do not crawl. When several players have a view, put the sun in a node of its own instead, and let that follow the one who watches with `Node3D.bind`. Two suns are twice as bright.
+- **A lamp** stands at a place and shines as far as `reach`. `SpotLight` shines along -z of its node, or to a point with `lookAt`. It draws one map, and a `PointLight` draws six. A lamp without a `shadow` needs no `reach`.
+- **Fine or soft.** A small `reach` and a large `mapSize` show fine things. `softness` is the width of the edge in units of the world. What is lower than that may throw no shadow.
+- **Off and on.** Set `intensity` to 0. Then the map is not drawn again, and nothing has to be compiled when the light comes back.
+- **Slow cards.** `Three.configure({ shadows: false })` leaves out all shadows.
+- **Lights of your own** that `beforeRender` adds, and those in a glTF model, keep the settings of three.js.
+
+`Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
 
 Run `pnpm run test:lighting` to check the WebGL output, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.
