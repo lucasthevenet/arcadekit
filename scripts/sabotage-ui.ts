@@ -14,6 +14,8 @@ const hands = "internal/page/hands.ts"
 const elements = "internal/page/elements.ts"
 const routing = "internal/node/routing.ts"
 const devices = "browser/surface.ts"
+const cursors = "internal/page/cursors.ts"
+const menus = "browser/cursor.ts"
 
 /** Titles that several rules name. */
 const lies = "fills the surface, or lies in it as it says"
@@ -54,6 +56,14 @@ const tabbed = "goes through its buttons with Tab, and uses them with the keys t
 const dialog = "a menu is a dialog, holds the focus of the browser, and leaves it to what was there before"
 const polite = "takes the focus of the browser from nothing else on the page"
 const own = "knows its size, and gives what lies in it all of its room"
+const gone = "goes to what took the place of an item that is gone, tells it once, and stays there"
+const column = "keeps its column through a shorter row, until it goes somewhere else"
+const speaks = "says whose key chose, and that a click is of its own seat or of the first one"
+const twice = "refuses an item that is there twice"
+const beside = "uses the keys itself, and leaves the drawn controls in its node to pointers"
+const inRow = "the buttons in a row turn it and keep the focus, and the next key is for the cursor"
+const newest = "the newest menu has the keys and the focus, and gives them back"
+const mixed = "controls that are drawn beside a menu get no keys, and a drawn dialog over it has them all"
 
 const rules: readonly Sabotage[] = [
   // Where a control goes
@@ -298,11 +308,66 @@ const rules: readonly Sabotage[] = [
   { rule: "a key that uses a drawn control has no time", breaks: "a drawn control says when its key went down", file: hands, page: true,
     edits: [["this.caused.at(data) : undefined", "this.caused.at(data) && undefined : undefined"]] },
   { rule: "a gamepad is read once a displayed frame", breaks: "a pad whose stick always moves says when", file: "browser/devices.ts", page: true,
-    edits: [["read() }, 4)", "read() }, 4000)"]] }
+    edits: [["read() }, 4)", "read() }, 4000)"]] },
+  // The cursor of a menu in HTML
+  { rule: "a cursor goes back when its item comes again", breaks: gone, file: cursors,
+    edits: [["Effect.andThen(stand.set(at), was &&", "Effect.andThen(was ? Effect.void : stand.set(at), was &&"]] },
+  { rule: "a cursor says nothing when its item is gone", breaks: gone, file: cursors,
+    edits: [["was && was.id !== at.id ? moved.emit(at.id as Id) : Effect.void", "Effect.void"]] },
+  { rule: "a cursor tells where it starts", breaks: gone, file: cursors,
+    edits: [["was && was.id !== at.id ?", "was?.id !== at.id ?"]] },
+  { rule: "a key does not tell that the item of a cursor is gone", breaks: gone, file: cursors,
+    edits: [["const { at, was = at } = yield* now", "const { at: was } = yield* now"]] },
+  { rule: "a cursor loses its column in a shorter row", breaks: column, file: cursors,
+    edits: [["row: next, column }, \"key\")\n  }\n  const along", "row: next, column: near(column, items) }, \"key\")\n  }\n  const along"]] },
+  { rule: "a cursor keeps the column that it had before it went elsewhere", breaks: column, file: cursors,
+    edits: [["column: at === beside ? was.column : at }", "column: was.column }"]] },
+  { rule: "a cursor takes every key for one of the first player", breaks: speaks, file: cursors,
+    edits: [["does(at, rows, by)", "does(at, rows, by && own)"]] },
+  { rule: "a cursor in the branch of a seat takes a click for one of the first player", breaks: speaks, file: cursors,
+    edits: [["(seatOf(node) ?? seats[0])", "(seats[0] ?? seatOf(node))"]] },
+  { rule: "a cursor has an item twice", breaks: twice, file: cursors,
+    edits: [["if (usable.has(id)) throw", "if (usable.has(id) && !id) throw"]] },
+  { rule: "a drawn control has the focus beside a cursor", breaks: beside, file: hands,
+    edits: [["(!taken || one.node === this.writing)", "(!taken || !one.disabled)"]] },
+  { rule: "nobody can write in a drawn field beside a cursor", breaks: beside, file: hands,
+    edits: [["(!this.taken || acts?.write !== undefined)", "(!this.taken || acts === null)"]] },
+  { rule: "Tab stops at a drawn button beside a cursor", breaks: mixed, file: hands, page: true,
+    edits: [["(!this.taken || acts?.write !== undefined)", "(!this.taken || acts !== undefined)"]] },
+  { rule: "a cursor takes the focus from a button in its item", breaks: inRow, file: menus, page: true,
+    edits: [["!want.contains(now)", "want !== now"]] },
+  { rule: "a key leaves the focus in a row of a cursor", breaks: inRow, file: menus, page: true,
+    edits: [["(fresh === \"key\" || !want", "(!want"]] },
+  { rule: "a mouse takes the focus from a field to the cursor", breaks: inRow, file: menus, page: true,
+    edits: [["here && !writes &&", "here && (!writes || fresh === \"element\") &&"]] },
+  { rule: "a gamepad takes the focus from a field to the cursor", breaks: inRow, file: menus, page: true,
+    edits: [["(fresh !== \"key\" || now !== item && !elementOf(now))", "(fresh !== \"key\" && !elementOf(now))"]] },
+  { rule: "a gamepad cannot leave a field that is an item", breaks: "a field that is an item keeps its keys", file: menus, page: true,
+    edits: [["now !== item && !elementOf(now)", "!elementOf(now)"]] },
+  { rule: "a key cannot leave a drawn field beside a cursor", breaks: mixed, file: menus, page: true,
+    edits: [["now !== item && !elementOf(now)", "(now !== item || !elementOf(now))"]] },
+  { rule: "the focus comes to a button in a row without the cursor", breaks: inRow, file: menus, page: true,
+    edits: [["const item = around(target)\n    if (item && !on(item)) use(", "const item = itemOf(target)\n    if (item && !on(item)) use("]] },
+  { rule: "Tab cannot leave a game with a cursor", breaks: "Tab leaves the game after the last item", file: menus, page: true,
+    edits: [[" && doc.hasFocus()", ""]] },
+  { rule: "a game takes the keys from a cursor of another one", breaks: "two games on one page each choose with the keys that they have", file: devices, page: true,
+    edits: [["(item && element.contains(item) ? item : null)", "item"]] },
+  { rule: "the focus stays at a cursor behind a drawn dialog", breaks: mixed, file: menus, page: true,
+    edits: [["if (item && !typing(now)) now!.blur()", ""]] },
+  { rule: "the focus does not come back to a cursor from a drawn dialog", breaks: mixed, file: menus, page: true,
+    edits: [["cursors.fresh = \"game\"", "cursors.fresh = undefined"]] },
+  { rule: "the focus cannot be at a cursor whose keys something drawn has", breaks: mixed, file: menus, page: true,
+    edits: [["if (lost) {", "if (lost || front === undefined) {"]] },
+  { rule: "a player who only used a cursor has not played", breaks: mixed, file: cursors, page: true,
+    edits: [["      pageOf(node).hands.used = true\n", ""]] },
+  { rule: "a click that opens a menu does not give its cursor the focus", breaks: newest, file: menus, page: true,
+    edits: [["    hands.used = true\n", ""]] }
 ]
 
 sabotage({
-  name: "ui", rules, suites: ["packages/arcadekit/test/ui-layout.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/ui-scroll.test.ts", "packages/arcadekit/test/ui-field.test.ts"],
+  name: "ui", rules, suites: ["packages/arcadekit/test/ui-layout.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/ui-scroll.test.ts", "packages/arcadekit/test/ui-field.test.ts",
+    "packages/arcadekit/test/ui-cursor.test.ts"],
   pages: ["packages/arcadekit/test/browser/ui-input.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/ui-field.test.ts",
-    "packages/arcadekit/test/browser/press-moment-click.test.ts", "packages/arcadekit/test/browser/press-moment-pad.test.ts"]
+    "packages/arcadekit/test/browser/press-moment-click.test.ts", "packages/arcadekit/test/browser/press-moment-pad.test.ts",
+    "packages/arcadekit/test/browser/ui-cursor.test.ts"]
 })
