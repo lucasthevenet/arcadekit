@@ -202,12 +202,21 @@ function checked({ radius, groups = Groups.all }: Options) {
  *
  * @example
  * ```ts
- * const place = yield* Node2D.place({ x: 0, y: 0 }), unit = yield* Avoidance.unit({ radius: 0.4 })
- * yield* Node.process(Effect.gen(function*() {
- *   const { x, y } = yield* place.get, delta = yield* Node.delta
- *   const velocity = yield* unit.steer(Steering.arrive({ x, y }, goal, 3, 1), { speed: 3 })
- *   yield* place.set({ x: x + velocity.x * delta, y: y + velocity.y * delta, angle: 0 })
- * }))
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Vec2 } from "arcadekit/math"
+ * import { Avoidance, Steering } from "arcadekit/navigation"
+ *
+ * class Guard extends Node.Service<Guard>()("Guard", {
+ *   make: Effect.fn(function*({ goal }: { readonly goal: Vec2.Vec2 }) {
+ *     const place = yield* Node2D.place(Vec2.zero), unit = yield* Avoidance.unit({ radius: 0.4 })
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const at = yield* place.get, delta = yield* Node.delta
+ *       const velocity = yield* unit.steer(Steering.arrive(at, goal, 3, 1), { speed: 3 })
+ *       yield* place.set({ ...at, x: at.x + velocity.x * delta, y: at.y + velocity.y * delta })
+ *     }))
+ *   })
+ * }) {}
  * ```
  */
 export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Effect.map(Making, (node): Unit => {
