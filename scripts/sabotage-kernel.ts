@@ -1,7 +1,7 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
  * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities, behavior trees and hit
- * stops, which stand on it, of what goes after a target, and of what speeds up and brakes.
+ * stops, which stand on it, of what goes after a target, of what speeds up and brakes, and of what slides over a floor.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -13,6 +13,7 @@ const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
+const character = "./packages/rapier/src/internal/character.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -702,7 +703,16 @@ const rules: readonly Sabotage[] = [
   { rule: "an angle that moves evenly goes the long way", breaks: "turns the short way, and does not wrap", file: scalar,
     edits: [["const way = angleDelta(value, target)\n", "const way = target - value\n"]] },
   { rule: "a far target is too far to step to", breaks: "goes just as far as asked, and stops on the target", file: scalar,
-    edits: [["const way = finite(target) - finite(value)", "const way = finite(finite(target) - finite(value))"]] }
+    edits: [["const way = finite(target) - finite(value)", "const way = finite(finite(target) - finite(value))"]] },
+  // What slides over the floor
+  { rule: "a flat floor is a slope to slip down", breaks: "goes as far as it is told in the plane", file: character, edits: [["const lean = 1e-5", "const lean = 0"]] },
+  { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far in space", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
+  { rule: "a character that may not slide walks on", breaks: "stops at what it meets first when it may not slide", file: character, edits: [["if (!slide || rise > 0", "if (rise > 0"]] },
+  { rule: "a look that something stopped counts as free", breaks: "does not get into a large step", file: character,
+    edits: [["dot(look.movement, way) < (far + offset) * 0.999", "dot(look.movement, way) < 0"]] },
+  { rule: "a second try climbs a step that is too high", breaks: "does not get into a large step", file: character, edits: [["      controller.disableAutostep()\n", ""]] },
+  { rule: "a second try trusts the cast at a large block", breaks: "does not get into a large step", file: character,
+    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] }
 ]
 
 sabotage({
@@ -711,6 +721,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/combat.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
