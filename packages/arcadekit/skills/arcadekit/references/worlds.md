@@ -25,7 +25,7 @@
 
 Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. The nodes name no solver. Provide `Rapier2D.layer` or `Rapier3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile.
 
-Use metres, seconds and radians. `Shape.box` takes full dimensions. Push bodies in `Node.process`. The solver moves them after every node has run, and contacts are heard then. A checkpoint opens only with the same solver version and settings.
+Use metres, seconds and radians. `Shape.box` takes full dimensions. In 2D, `Shape.polygon` takes an outline, which may have notches. In 3D, `Shape.hull` takes 4 to 256 points and fills the notches, and a compound joins hulls and primitives. `Shape.mesh({ vertices, triangles })` is a surface for a fixed or kinematic body only. Keep it below 10,000 triangles, because every checkpoint holds it. Push bodies in `Node.process`. The solver moves them after every node has run, and contacts are heard then. A checkpoint opens only with the same solver version and settings.
 
 The optional dock editor previews how long a ferry takes to reach a pier.
 

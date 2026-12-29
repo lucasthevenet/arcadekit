@@ -67,6 +67,8 @@ it.live("a key, a pointer and an element say when the browser had them", () => E
     yield* touch("touchStart", { id: 1, x: 260, y: 40 })
     yield* Effect.sleep(20 + (i * 29) % 19)
     yield* touch("touchEnd")
+    // The answer to a touch comes with a frame. Without a wait, every press of the mouse falls in the same part of one.
+    yield* Effect.sleep(20 + (i * 23) % 17)
     yield* mouse("mousePressed", 50, 50, 1)
     yield* mouse("mouseReleased", 50, 50)
     yield* Effect.sleep(20 + (i * 31) % 29)

@@ -58,7 +58,7 @@ export type SlideOptions = Nodes.SlideOptions<Vector>
 
 const still: Velocity = Object.freeze(Body.motion())
 const kit = Nodes.bodies<
-  Physics3D.Settings, Body.Definition, Vector, Pose, Shape.Shape, Velocity, Physics3D.Pose, Physics3D.Engine
+  Physics3D.Settings, Body.Definition, Vector, Pose, Shape.Solid, Velocity, Physics3D.Pose, Physics3D.Engine
 >({
   dimension: 3, engine: Physics3D.Engine, settings: Physics3D.settingsOf(), schema: Body.schema, space, still,
   flat: ({ x, y, z, rotation: q }) => ({ x, y, z, qx: q.x, qy: q.y, qz: q.z, qw: q.w }),
@@ -96,7 +96,7 @@ export function make(definition: Body.Definition, at: Body.Initial): Effect.Effe
  * @since 1.0.0-alpha.3
  */
 export const area = (
-  options: { readonly shape: Shape.Shape; readonly groups?: number }, at: At = { x: 0, y: 0, z: 0 }
+  options: { readonly shape: Shape.Solid; readonly groups?: number }, at: At = { x: 0, y: 0, z: 0 }
 ): Effect.Effect<Area, never, Making | Physics3D.Engine> =>
   kit.area(Body.kinematic({ ...options, sensor: true }), { x: at.x, y: at.y, z: at.z, rotation: at.rotation ?? Quat.identity })
 

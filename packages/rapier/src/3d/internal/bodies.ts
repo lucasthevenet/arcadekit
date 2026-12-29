@@ -1,11 +1,23 @@
 import R from "@dimforge/rapier3d-compat"
+import * as Schema from "effect/Schema"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
+import { Body, Groups, type Joint, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { pace as setPace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
 export type Binding = Link<Body.Definition>
+
+/** JSON has no -0, and the bytes of the solver do. A peer that joins would differ. */
+const plain = ({ x, y, z }: Vec3.Vec3) => ({ x: x + 0, y: y + 0, z: z + 0 })
+
+/** Rapier makes wrong faces from points that nearly coincide, so keep one of them. */
+function corners(points: readonly Vec3.Vec3[]) {
+  const size = (axis: "x" | "y" | "z") => Math.max(...points.map(p => p[axis])) - Math.min(...points.map(p => p[axis]))
+  const near = 1e-4 * Math.max(size("x"), size("y"), size("z")), kept: Vec3.Vec3[] = []
+  for (const p of points) if (!kept.some(k => Vec3.distance(k, p) <= near)) kept.push(plain(p))
+  return Float32Array.from(kept.flatMap(p => [p.x, p.y, p.z]))
+}
 
 export function geometry(shape: Shape.Shape): R.Shape {
   switch (shape.kind) {
@@ -14,17 +26,67 @@ export function geometry(shape: Shape.Shape): R.Shape {
     case "capsule": return new R.Capsule(shape.length / 2, shape.radius)
     case "cylinder": return new R.Cylinder(shape.height / 2, shape.radius)
     case "cone": return new R.Cone(shape.height / 2, shape.radius)
+    case "hull": return new R.ConvexPolyhedron(corners(shape.points))
+    case "mesh": {
+      const { vertices, triangles } = Shape.read(shape)
+      // Without the flag, bodies catch on the edges. The one for a single side lets them fall through a floor that faces down.
+      return new R.TriMesh(vertices, triangles, R.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED)
+    }
     case "compound": return new R.Compound(
       shape.parts.map(p => geometry(p.shape)),
-      shape.parts.map(p => p.position ?? Vec3.zero),
-      shape.parts.map(p => p.rotation ?? Quat.identity)
+      shape.parts.map(p => plain(p.position ?? Vec3.zero)),
+      shape.parts.map(({ rotation: q = Quat.identity }) => ({ ...plain(q), w: q.w + 0 }))
     )
   }
 }
 
+/** See `Native.mixed`. A mesh that moves may meet another one. */
+export const mixed = ({ config: { kind, shape } }: Binding) => shape.kind === "compound" || shape.kind === "mesh" && kind === "kinematic"
+
+const partsOf = (shape: Shape.Solid): readonly Shape.Part[] => shape.kind === "compound" ? shape.parts : [{ shape }]
+
+/** Rapier 0.21 finds a thin hull too light. Its faces weigh what they should as a mesh, so weigh those in a world of their own. */
+function weigh(parts: readonly Shape.Part[], density: number) {
+  const world = new R.World(Vec3.zero)
+  try {
+    const body = world.createRigidBody(R.RigidBodyDesc.dynamic())
+    for (const { shape, position: p = Vec3.zero, rotation = Quat.identity } of parts) {
+      let solid = geometry(shape)
+      if (shape.kind === "hull") {
+        const hull = world.createCollider(new R.ColliderDesc(solid))
+        solid = new R.TriMesh(hull.vertices(), hull.indices()!, R.TriMeshFlags.ORIENTED)
+      }
+      world.createCollider(new R.ColliderDesc(solid).setDensity(density).setTranslation(p.x, p.y, p.z).setRotation(rotation), body)
+    }
+    // It also turns a very light or heavy body around the wrong axes. So weigh it again as if its inertia were about 1000.
+    const heaviest = () => {
+      body.recomputeMassPropertiesFromColliders()
+      const { x, y, z } = body.principalInertia()
+      return Math.max(x, y, z)
+    }
+    const by = 1000 / heaviest()
+    for (let i = 0; i < body.numColliders(); i++) body.collider(i).setDensity(density * by)
+    heaviest()
+    return [body.mass() / by, body.localCom(), Vec3.scale(body.principalInertia(), 1 / by), body.principalInertiaLocalFrame()] as const
+  } finally {
+    world.free()
+  }
+}
+
+function colliderOf({ kind, shape, density = 1 }: Body.Definition) {
+  // A body turns around the middle of its mass. A surface has none, so a mesh without a mass turns around its place.
+  if (shape.kind === "mesh") return new R.ColliderDesc(geometry(shape)).setDensity(0)
+  const desc = new R.ColliderDesc(geometry(shape)), parts = kind === "dynamic" ? partsOf(shape) : []
+  return parts.some(p => p.shape.kind === "hull") ? desc.setMassProperties(...weigh(parts, density)) : desc.setDensity(density)
+}
+
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })
 
+/** A node takes any definition, also one that no schema has seen, and Rapier traps on some of them. */
+const check = Schema.decodeUnknownSync(Body.schema)
+
 function create(world: R.World, { entity, body: config, pose, velocity }: Physics3D.Row): Binding {
+  check(config)
   const desc = config.kind === "dynamic" ? R.RigidBodyDesc.dynamic()
     : config.kind === "kinematic" ? R.RigidBodyDesc.kinematicVelocityBased() : R.RigidBodyDesc.fixed()
   desc.setTranslation(pose.x, pose.y, pose.z).setRotation(Body.rotation(pose))
@@ -36,8 +98,7 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   }
   if (config.lockRotation) desc.lockRotations()
   const rb = world.createRigidBody(desc)
-  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape))
-    .setDensity(config.density ?? 1).setSensor(config.sensor ?? false)
+  const collider = world.createCollider(colliderOf(config).setSensor(config.sensor ?? false)
     .setRestitution(config.restitution ?? 0).setFriction(config.friction ?? 0.5)
     .setCollisionGroups(config.groups ?? Groups.all)
     .setActiveCollisionTypes(R.ActiveCollisionTypes.ALL)

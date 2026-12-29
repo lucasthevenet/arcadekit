@@ -18,9 +18,32 @@ export interface World {
   free(): void
 }
 
+interface Raw { free(): void }
+/**
+ * Read worlds from their bytes. `World.restoreSnapshot` does this too, but it leaves two objects in WASM memory for the
+ * garbage collector, which may not run for thousands of ticks.
+ */
+export function loader<T extends Raw, W>(engine: {
+  readonly SerializationPipeline: new() => { readonly raw: { deserializeAll(bytes: Uint8Array): T | undefined }; free(): void }
+  readonly World: { fromRaw(raw: T): W }
+}) {
+  return (bytes: Uint8Array): W | undefined => {
+    const pipeline = new engine.SerializationPipeline()
+    try {
+      const raw = pipeline.raw.deserializeAll(bytes)
+      if (!raw) return undefined
+      const world = engine.World.fromRaw(raw)
+      raw.free()
+      return world
+    } finally {
+      pipeline.free()
+    }
+  }
+}
+
 /** Load a native world and check that the saved links describe the bodies in it. */
 export function restore<W extends World, B extends Material>(
-  { bytes, links }: { readonly bytes: Uint8Array; readonly links: readonly Binding<B>[] }, load: (bytes: Uint8Array) => W
+  { bytes, links }: { readonly bytes: Uint8Array; readonly links: readonly Binding<B>[] }, load: (bytes: Uint8Array) => W | undefined
 ): Live<W, B> {
   const world = load(bytes)
   if (!world) throw new TypeError("Invalid Rapier snapshot")

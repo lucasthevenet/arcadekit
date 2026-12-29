@@ -3,7 +3,7 @@ import { Node } from "arcadekit"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import type { Physics2D } from "arcadekit/physics/2d"
-import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Body, Body3D, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
@@ -74,3 +74,38 @@ System.define("Spin", { query: steer, phase: Phase.motion, read: { last: physics
   // @ts-expect-error the previous frame is read-only
   $.resources.last = frame
 })
+
+const ground = Shape.mesh({ vertices: [0, 0, 0, 1, 0, 0, 0, 0, 1], triangles: new Uint16Array([0, 1, 2]) })
+declare const rock: Shape.Hull
+declare const some: Shape.Shape
+Body.fixed({ shape: ground, friction: 1 })
+Body.kinematic({ shape: some })
+Body.fixed({ shape: rock, sensor: true })
+// @ts-expect-error a mesh has no mass
+Body.dynamic({ shape: ground })
+// @ts-expect-error a mesh notices nothing
+Body.fixed({ shape: ground, sensor: true })
+// @ts-expect-error a mesh has no inside to be in
+Body3D.area({ shape: ground })
+// @ts-expect-error a mesh is no part of a compound
+Shape.compound([{ shape: ground }])
+// @ts-expect-error a question is about a solid
+frame.overlap(ground, Body.pose(Vec3.zero))
+export const swap = Effect.gen(function*() {
+  const body = yield* Body3D.make(Body.dynamic({ shape: rock }), Vec3.zero)
+  yield* body.definition.update(now => ({ ...now, groups: 1 }))
+  yield* body.definition.update(now => ({ ...now, shape: rock }))
+  yield* body.definition.set(Body.fixed({ shape: ground }))
+  // @ts-expect-error the body may be dynamic
+  yield* body.definition.update(now => ({ ...now, shape: ground }))
+})
+
+// What a game with solids only writes goes on to compile.
+const crate = Body.dynamic({ shape: Shape.box(1, 1, 1) }), hero = Body.kinematic({ shape: Shape.capsule(1, 0.4) })
+export const made = (options: Body.Options, more: Partial<Body.Options>) => [
+  Body.dynamic(options), Body.fixed(options), Body.kinematic({ ...options, ...more }), Body.dynamic({ ...crate, density: 5 }), Body.dynamic({ shape: hero.shape })
+]
+export interface Named extends Body.Options { readonly name: string }
+frame.overlap(hero.shape, Body.pose(Vec3.zero))
+Body3D.area({ shape: crate.shape })
+Body.kinematic({ shape: rock, sensor: ref.index > 0 })

@@ -36,7 +36,7 @@ export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
 export type CharacterOptions = Physics.CharacterOptions<Vector>
 export type CharacterMotion = Physics.CharacterMotion<Vector>
-export type Frame = Physics.Frame<Vector, Pose, Shape.Shape>
+export type Frame = Physics.Frame<Vector, Pose, Shape.Solid>
 
 type Parts = typeof Body.parts
 const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Query.make({
@@ -48,9 +48,9 @@ export type Rows = Query.Rows<typeof bodies>
 export type Row = Query.Row<typeof bodies> & Physics.Paced
 export type Link = Physics.Link<Body.Definition>
 export type Snapshot = Physics.Snapshot<Body.Definition>
-export type Restored = Physics.Restored<Vector, Pose, Shape.Shape>
+export type Restored = Physics.Restored<Vector, Pose, Shape.Solid>
 /** What a 3D solver package implements. */
-export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Shape>
+export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Solid>
 
 /**
  * The solver that runs 3D physics. A solver package provides it as a layer, such as `Rapier3D.layer`. One layer serves

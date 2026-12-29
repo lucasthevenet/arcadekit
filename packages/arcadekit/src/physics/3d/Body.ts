@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
@@ -7,9 +8,32 @@ import * as Vec3 from "../../math/Vec3.js"
 import * as Shape from "./Shape.js"
 import * as Joint from "./Joint.js"
 
-export const schema = bodySchema(Shape.schema, Joint.schema)
-export type Definition = typeof schema.Type
-export type Options = Omit<Definition, "kind">
+const fields = bodySchema(Shape.schema, Joint.schema)
+interface Common extends Omit<typeof fields.Type, "kind" | "shape" | "sensor"> {}
+/** A body with an inside, of any kind. */
+export interface Solid extends Common {
+  readonly kind: "dynamic" | "fixed" | "kinematic"
+  readonly shape: Shape.Solid
+  readonly sensor?: boolean
+}
+/** A body that may be a mesh. A mesh has no inside. So it has no mass, and it notices nothing. */
+export interface Surface extends Common {
+  readonly kind: "fixed" | "kinematic"
+  readonly shape: Shape.Shape
+  readonly sensor?: false
+}
+export type Definition = Solid | Surface
+export const schema: Schema.Codec<Definition> = fields.check(Schema.makeFilter(({ kind, shape, sensor }) => {
+  if (shape.kind !== "mesh") return undefined
+  if (kind === "dynamic") return "A mesh is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls"
+  return sensor ? "A mesh is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls" : undefined
+})) as unknown as Schema.Codec<Definition>
+export interface Options extends Omit<Solid, "kind"> {}
+/** Every body with an inside stays one that a query, an area and a dynamic body take the shape of. */
+interface Placed {
+  (options: Options): Solid
+  (options: Options | Omit<Surface, "kind">): Definition
+}
 
 const make = builders(schema)
 /**
@@ -26,21 +50,21 @@ const make = builders(schema)
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export const dynamic: (options: Options) => Definition = make.dynamic
+export const dynamic = make.dynamic as (options: Options) => Solid
 /**
- * Create stationary geometry such as a floor or a wall. Other bodies collide with it without moving it.
+ * Create stationary geometry such as a floor, a wall or the mesh of a level. Other bodies collide with it without moving it.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export const fixed: (options: Options) => Definition = make.fixed
+export const fixed = make.fixed as Placed
 /**
  * Create a velocity-controlled body for moving platforms. Setting its pose directly teleports it.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export const kinematic: (options: Options) => Definition = make.kinematic
+export const kinematic = make.kinematic as Placed
 
 const xyz = { x: Field.f32(), y: Field.f32(), z: Field.f32() }
 const motionFields = { ...xyz, angularX: Field.f32(), angularY: Field.f32(), angularZ: Field.f32() }

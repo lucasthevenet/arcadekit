@@ -102,6 +102,30 @@ class Mine extends Node.Service<Mine>()("Mine", {
 
 A body that is freed does not send `exited`. To count what is on a scale, ask for `touching`.
 
+## Draw a shape of your own
+
+`Shape.polygon` makes a solid from its outline. Use it for a slope, for hills, or for a body with a notch. The points are in metres from the place of the body, and they can go around it either way.
+
+```ts
+class Hill extends Node.Service<Hill>()("Hill", {
+  make: Effect.asVoid(Body2D.make(Body.fixed({
+    shape: Shape.polygon([{ x: -8, y: -2 }, { x: 8, y: -2 }, { x: 8, y: 0 }, { x: 3, y: 0 }, { x: 0, y: 1.5 }, { x: -3, y: 0 }, { x: -8, y: 0 }])
+  }), { x: 0, y: 0 }))
+}) {}
+
+const hook = Body.dynamic({
+  shape: Shape.polygon([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 1, y: 1 }, { x: 1, y: 2 }, { x: 0, y: 2 }])
+})
+```
+
+- An outline has 3 to 1,024 points and does not cross or touch itself. The last point is not the first one again. When an outline is wrong, the error names the points.
+- A body turns around the middle of its mass, wherever its points are. Its `pose` is the place that the points are measured from.
+- Every kind of body can have a polygon, and so can an area, `slide` and the queries below.
+- A convex polygon costs about as much as a box. Rapier cuts any other one into triangles, and then restores the whole world on each tick, so that a match stays in sync. With 50 boxes on hills of 62 points, a tick takes 1.1 ms and not 0.5. With 200 boxes it takes 2.8 ms and not 1.6.
+- Make the ground one polygon, not a row of bodies. A ball that rolls over the seam between two bodies can catch on it. A fixed or kinematic polygon has no seams inside.
+- A dynamic polygon with notches can still catch a ball that rolls over it, and thin tips sink a few centimetres into each other in a pile.
+- Give a character that climbs with the `step` option of `slide` a capsule, a box or a convex polygon. One with notches can stop at a step.
+
 ## Notice what comes near
 
 `Body2D.area` makes a node a shape that notices bodies and stops none of them. It has `entered`, `exited` and `touching` like a body. An area is placed relative to the node above, so the reach of a guard goes where the guard goes.

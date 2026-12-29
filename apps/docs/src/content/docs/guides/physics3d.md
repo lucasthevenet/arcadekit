@@ -83,7 +83,63 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. Parts must be primitives. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. A part is a primitive or a hull. A round body that rolls over the seam between two parts can catch on it, so make the ground of one large box or of a mesh. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+
+### Draw a solid of your own
+
+`Shape.hull(points)` is the smallest convex solid around its points, such as a rock, a wedge or a wing. The points are in metres from the place of the body.
+
+```ts
+const wedge = Body.fixed({ shape: Shape.hull([
+  { x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }, { x: 2, y: 1, z: 0 },
+  { x: 0, y: 0, z: 1 }, { x: 2, y: 0, z: 1 }, { x: 2, y: 1, z: 1 }
+]) })
+```
+
+A hull has no dents, so a hole or a notch between the points is filled. For an axe or a chair, join hulls with `Shape.compound`. Points inside the solid change nothing, but they are saved with the body.
+
+A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long. For a thinner plate use `Shape.box`. Very thin hulls in a heap overlap by some centimetres and take long to rest. A ray can miss a hull that is smaller than about 6 cm, so use a primitive for something that small. Few points are better: each one adds to every checkpoint, and a model with thousands of vertices needs a simpler one for its body.
+
+### Use the triangles of a level
+
+`Shape.mesh` is a surface of triangles, such as a cave, a race track or hills. Bodies slide over its edges without a bump, and it stops them from both sides.
+
+```ts
+const valley = Body.fixed({ shape: Shape.mesh({
+  // x, y and z of each vertex, in metres from the place of the body.
+  vertices: [-5, 2, -5, -5, 2, 5, 0, 0, -5, 0, 0, 5, 5, 2, -5, 5, 2, 5],
+  // Three vertices for each triangle, by their number from 0.
+  triangles: [0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5]
+}) })
+```
+
+These are the arrays of a glTF file and of a Three.js geometry, so pass `geometry.attributes.position.array` and `geometry.index.array`. A server has no geometry, so it needs the same numbers from your code or from a JSON file. `Shape.read(mesh)` gives the numbers back, for example to draw them.
+
+A mesh has no inside, so only a fixed or a kinematic body takes one. The types refuse it for a dynamic body, a sensor, an area, a part of a compound and a query. `slide` walks over a mesh, but it does not move a body that is one. A question such as `overlap` finds a mesh only where its surface is.
+
+Every tick saves the whole mesh, so its triangles cost time and bytes. This is a game with 50 crates on a server CPU:
+
+| Triangles | A tick on a fixed mesh | On a kinematic one | A checkpoint |
+| --- | --- | --- | --- |
+| 2,048 | 0.8 ms | 1.7 ms | 0.8 MB |
+| 10,082 | 1.7 ms | 3.7 ms | 2.7 MB |
+| 49,928 | 6.7 ms | 13.6 ms | 12.2 MB |
+
+- Stay below 10,000 triangles. Make a simpler mesh for the body than the one you draw.
+- A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. The game of the table reaches it at about 2,800 triangles, and a game with little but the mesh at about 3,800. Over WebRTC the limit is 256 KiB, which a mesh of about 800 triangles fills alone.
+- Do not let a kinematic mesh overlap another mesh. Two of 5,000 triangles in the same place make a checkpoint of tens of megabytes.
+- Let `slide` move a capsule or a sphere on a mesh. A box or a cylinder can stick on a slope.
+
+**Some bodies fall through a mesh.** It has no thickness, and Rapier can lose the contact of a flat side that lies on it:
+
+| Body dropped on hills | Fell through |
+| --- | --- |
+| Sphere, box, capsule, a cylinder of 0.5 m, a rock, a hull with at most 6 corners on each flat side | None |
+| Hull with 8 corners on a flat side | 1 in 50 |
+| Hull with 12 or more corners on a flat side | 1 in 5 |
+| Cylinder thinner than 0.1 m, such as a coin | 1 in 50 |
+
+So use `Shape.cylinder` for a barrel, at least 0.12 m high, or give a hull fewer corners. On the ground of a large box, none of them falls.
 
 ## Hundreds of bodies
 

@@ -9,7 +9,7 @@ import { finite, gather, queryTools } from "../../internal/queries.js"
 import { character } from "../../internal/character.js"
 import { geometry, type Binding } from "./bodies.js"
 
-const validShape = Schema.decodeUnknownSync(Shape.schema, { onExcessProperty: "error" })
+const validShape = Schema.decodeUnknownSync(Shape.solid, { onExcessProperty: "error" })
 const { filters, hit, manifolds } = queryTools(vector, R.QueryFilterFlags)
 
 function vector(v: Physics3D.Vector, flipped = false): Physics3D.Vector {
@@ -29,7 +29,7 @@ function rotation(pose: Physics3D.Pose) {
 /** Capture a snapshot key, never an escaping live Rapier object. */
 export function queries(
   read: () => Live<R.World, Binding["config"]>
-): Physics.Queries<Physics3D.Vector, Physics3D.Pose, Shape.Shape> {
+): Physics.Queries<Physics3D.Vector, Physics3D.Pose, Shape.Solid> {
   return {
     moveCharacter: character<Physics3D.Vector, R.Collider, R.World, Binding>(
       read, vector, unit, R.QueryFilterFlags.EXCLUDE_SENSORS, (world, handle, offset, run) => {

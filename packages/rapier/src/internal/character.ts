@@ -60,7 +60,7 @@ const lean = 1e-5
 /** How far a character may rise and still count as one that walks on a flat floor. At each hit, Rapier adds 1e-4. */
 const flat = 2.5e-4
 
-export function character<V extends Vector, C extends Collider<V>, W, B extends Binding<{ kind: string; groups?: number }>>(
+export function character<V extends Vector, C extends Collider<V>, W, B extends Binding<{ kind: string; shape: { kind: string }; groups?: number }>>(
   read: () => { world: W; colliders: ReadonlyMap<number, B> },
   vector: (v: V) => V, unit: (v: V, distance: number) => V, excludeSensors: number,
   use: (world: W, handle: number, offset: number, run: (controller: Controller<V, C>, collider: C) => Physics.CharacterMotion<V>) => Physics.CharacterMotion<V>
@@ -72,6 +72,9 @@ export function character<V extends Vector, C extends Collider<V>, W, B extends 
     const body = byIndex.get(entity.index)
     if (!body || compare(body.entity, entity)) return Option.none()
     if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
+    if (body.config.shape.kind === "mesh") {
+      throw new TypeError("A mesh is a surface without an inside, so it cannot slide. Give the body a hull, or a compound of hulls")
+    }
     const { offset = 0.01, up, slide = true, snap, maxSlope, minSlide, step, groups = body.config.groups, exclude } = options
     if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) {
       throw new RangeError("Invalid character groups")
