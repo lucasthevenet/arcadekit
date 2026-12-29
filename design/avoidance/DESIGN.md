@@ -202,7 +202,7 @@ The judge and the designs are all models of one vendor, so they may share blind 
 - **A player who really crosses.** The first version of the scene let the player pass in front of the walkers. With a real crossing, 41 of 60 runs overlapped, by up to 0.9 of both radii. So units now start sooner for who does not steer, and it is 0 of 60.
 - **Restore.** A session loaded from a third of the way gave the same last 10 frames, in all of those runs. 3000 rollbacks after wrong predictions, with units that join, end and jump, each gave the bytes of a machine that loaded the save.
 - **Units that steer now and then.** In 39800 ticks of units that at times move by themselves, no two that steered came to overlap.
-- **Walls at high speed.** Units at up to 60 per second, with 10 to 144 ticks per second, entered no wall and passed through none.
+- **Walls at high speed.** Units at up to 60 per second, at 10, 20 and 60 ticks per second, entered no wall and passed through none.
 - **Every engine.** A crowd of 24 with a player gives the same checkpoints for 1500 ticks in Node and in Chromium. The compatibility job asks the same of Firefox and WebKit.
 - **A look at it.** Drawn from above, a ring, a door, a corridor and a crossing look sensible. Lanes form, and units take turns at the door.
 
