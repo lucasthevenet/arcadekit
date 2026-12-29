@@ -13,6 +13,7 @@ const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
+const attention = "internal/page/attention.ts"
 const cameras = "internal/page/cameras.ts"
 const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
@@ -236,6 +237,20 @@ const rules: readonly Sabotage[] = [
     edits: [["          if (tick > wish.at) {",
       "          if (tick > Infinity) {"]] },
 
+  // Whether the player is there
+  { rule: "a hidden page gets no last ticks", breaks: "is asked to pause before a hidden page falls silent: menu", file: attention,
+    edits: [["lastBeats = 2", "lastBeats = 0"]] },
+  { rule: "a hidden page gets one last tick", breaks: "is asked to pause before a hidden page falls silent: asks", file: attention,
+    edits: [["lastBeats = 2", "lastBeats = 1"]] },
+  { rule: "a player who is back before the next tick has not left", breaks: "hears of a window that was in front between two ticks",
+    file: attention, edits: [["  begin(): Run {\n", "  begin(): Run {\n    this.left = rank[this.ask()] < rank[this.now]\n"]] },
+  { rule: "only the loss of the focus is a leave", breaks: "hears of the other tab after a pad has gone on without the focus",
+    file: attention, edits: [["if (rank[this.latest] < rank[before])", "if (before === \"focused\" && rank[this.latest] < 2)"]] },
+  { rule: "a match runs once more before it is told to stand still", breaks: "opens once and stays open: hidden", file: page,
+    edits: [["      tree.now(attention.begin())\n", "      attention.notice()\n"],
+      ["const heard: Effect.Effect<void>[] = []", "const heard: Effect.Effect<void>[] = [attention.begin() as Effect.Effect<void>]"]] },
+  { rule: "nobody hears between two frames that the page is hidden", breaks: "the last ticks run inside of the event", file: "browser/Browser.ts", page: true,
+    edits: [["{ disableYield: true }", "{ disableYield: false }"]] },
   // What a node of the page started
   { rule: "what a node started goes on without it", breaks: "lets go of what it holds when it ends", file: page,
     edits: [["        fiber.interruptUnsafe()\n", ""], ["        closing.push(Fiber.await(fiber))\n", "        void Fiber\n"]] },
@@ -845,6 +860,7 @@ const rules: readonly Sabotage[] = [
 ]
 
 const suites = [
+  "packages/arcadekit/test/page-attention.test.ts",
   "packages/arcadekit/test/audio-cue.test.ts",
   "packages/arcadekit/test/audio-mix.test.ts",
   "packages/arcadekit/test/audio-rollback.test.ts",
@@ -862,6 +878,7 @@ const suites = [
 ]
 
 const pages = [
+  "packages/arcadekit/test/browser/attention.test.ts",
   "packages/arcadekit/test/browser/node-follow.test.ts",
   "packages/arcadekit/test/browser/audio-sound.test.ts",
   "packages/arcadekit/test/browser/audio-mix.test.ts",

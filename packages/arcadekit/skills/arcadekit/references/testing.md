@@ -179,6 +179,8 @@ it.effect("the real keys depart, steer, and pause without moving the boat", () =
   }).pipe(Effect.scoped, Effect.provide([Save.memory, Canvas.layer])))
 ```
 
+`story.show("hidden")` puts another tab in front, `"visible"` another window, and `"focused"` brings the player back. Use it to test a pause with `Browser.away`.
+
 A held key across ticks, rebinding and a pad are worth a test each. Test actual focus, touch and pointer capture in a browser.
 
 ## Test outside the game

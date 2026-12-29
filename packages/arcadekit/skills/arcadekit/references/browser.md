@@ -115,6 +115,7 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
 | `Browser.screen` | The `size` of the surface now, and the `cost` and `gpuCost` of an earlier draw in milliseconds. Feed `quality.sample(Math.max(cost, gpuCost ?? 0))` to `Quality.adaptive` in `Node.frame`. |
+| `Browser.visible`, `Browser.focused` | Whether the player sees the page, and whether it has the focus. Only for a node of the page. To pause, use [`Browser.away`](./page.md). |
 
 | In HTML | Use |
 | --- | --- |
