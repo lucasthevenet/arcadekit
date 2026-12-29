@@ -16,6 +16,7 @@ const standing = "internal/page/standing.ts"
 const cameras = "internal/page/cameras.ts"
 const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
+const tree = "internal/node/tree.ts"
 const particles = "internal/page/particles.ts"
 const seats = "internal/page/seats.ts"
 const sound = "internal/audio/sound.ts"
@@ -597,6 +598,27 @@ const rules: readonly Sabotage[] = [
     edits: [["      recall(node, cell.at)\n", "      recall(node, -1)\n"]] },
   { rule: "what a timeline calls is no guess", breaks: "does not pass for confirmed: a call of a timeline", file: "internal/node/playback.ts",
     edits: [["    recall(node, cell.at)\n", "    recall(node, -1)\n"]] },
+  // What a page keeps of the last tick
+  { rule: "the state of a page is not blended", breaks: "is on its way between two ticks, with what is worked out from it", file: tree,
+    edits: [["earlier ? node.before?.get(at) : undefined", "earlier && agreed ? node.before?.get(at) : undefined"]] },
+  { rule: "the state of a page starts from the last change and not from the last tick", breaks: "starts from the last tick when something changes twice", file: tree,
+    edits: [["node.before?.get(at)?.tick !== tick && bornOf", "bornOf"]] },
+  { rule: "what is set between two ticks is on its way", breaks: "is there at once when it is set between two ticks", file: tree,
+    edits: [["if (!tree.beat) node.before?.delete(at)", "if (!tree.beat) node.before?.delete(-1)"]] },
+  { rule: "a new node of a page comes from what it began with", breaks: "does not come from what a new node began with", file: tree,
+    edits: [[" && bornOf(node).tick < tick) {", ") {"]] },
+  { rule: "a node of a page that ended in this tick is not found for the last one", breaks: "still finds the node that a state pointed to at the last tick", file: tree,
+    edits: [["      if (this.page && this.beat) this.ended.set(at.id, at)\n", ""]] },
+  { rule: "a node of a page that a click ended is still found", breaks: "still finds the node that a state pointed to at the last tick", file: tree,
+    edits: [["if (this.page && this.beat) this.ended", "if (this.page) this.ended"]] },
+  { rule: "a confirmed value starts from a guess", breaks: "does not start from a guess when it is asked for what is confirmed", file: tree,
+    edits: [["!(agreed && before.guess)", "!(agreed && !before)"]] },
+  { rule: "a timer of a page jumps from tick to tick", breaks: "counts down a timer on its way", file: tree,
+    edits: [["write(node, cell, { every, left: exact(left - pace) })", "node.cells[cell] = { every, left: exact(left - pace) }"]] },
+  { rule: "a timer of a page jumps to its end", breaks: "counts down a timer on its way", file: tree,
+    edits: [["      write(node, cell, next)\n", "      node.cells[cell] = next\n"]] },
+  { rule: "a world of a page jumps from tick to tick", breaks: "blends a world of entities that the page holds", file: "ecs/internal/node.ts",
+    edits: [["now.reader : valueOf(node, 0) as V", "now.reader : (valueOf(node, -1) ?? node.cells[0]) as V"]] },
   { rule: "what a node begins with is no guess", breaks: "does not pass for confirmed: what a node began with", file: "internal/node/cell.ts",
     edits: [["  mark(node, at)\n", ""]] },
   { rule: "an entity that a prediction added is a fact", breaks: "does not pass for confirmed: a world of entities", file: "ecs/internal/node.ts",

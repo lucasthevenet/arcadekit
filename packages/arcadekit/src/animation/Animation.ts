@@ -91,10 +91,8 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     const { tree } = node, time = timeOf(node), state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
     const signal = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
     const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
-    /** What a page showed at the last tick. A page never goes back, so this need not be a state. */
-    let before = clips.initial
     node.processes.push(paced(node, Effect.gen(function*() {
-      const now = before = yield* state.get, speeds = new Map<K, number>()
+      const now = yield* state.get, speeds = new Map<K, number>()
       for (const { clip } of now) {
         const own = speed(clip)
         speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
@@ -106,8 +104,7 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     })))
     return {
       clip: Effect.map(state.get, ([{ clip }]) => clip),
-      // One that stood still in the last tick is where it was, so nothing lies between.
-      pose: Effect.map(state.get, now => clips.pose(tree.page && tree.earlier && time.pace > 0 ? before : now, tree.dt)),
+      pose: Effect.map(state.get, now => clips.pose(now, tree.dt)),
       play: (clip, options) => state.update(now => clips.play(now, clip, options)),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }

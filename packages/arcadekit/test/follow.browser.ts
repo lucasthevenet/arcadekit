@@ -79,7 +79,10 @@ export const expected = {
   exp: "0655d80d", follow: "1457080b", accelerate: "e066f2d9",
   curves: {
     linear: "b3242099", inQuad: "7b40d7fb", outQuad: "cec2ef13", inOutQuad: "6a5997d9", inCubic: "16d1563a", outCubic: "21a0d20e",
-    inOutCubic: "8852f267", smooth: "e603d639", hold: "2ae19645", bezier: "a7a25e68"
+    inOutCubic: "8852f267", smooth: "e603d639", hold: "2ae19645", bezier: "a7a25e68",
+    inSine: "76fcf246", outSine: "88a94e8b", inOutSine: "41a55127", inExpo: "b2308c5f", outExpo: "62542666", inOutExpo: "f67c8e31",
+    inBack: "84c81bd2", outBack: "ad69a60f", inOutBack: "f23861b6", inElastic: "966ba08b", outElastic: "92209d1f", inOutElastic: "e2f9775d",
+    inBounce: "2f144b26", outBounce: "57c2a96c", inOutBounce: "7ca07adc"
   }
 }
 export const found = () => ({ exp: over(Scalar.exp), follow: follow(), accelerate: accelerate(), curves: curves() })
