@@ -1,6 +1,6 @@
 /** One cursor for the keys, the mouse, a finger, a gamepad and the browser's focus, in menus of HTML. */
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Logger } from "effect"
 import { userEvent } from "vitest/browser"
 import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
@@ -142,6 +142,30 @@ it.live("a field that is an item keeps its keys, and a gamepad leaves it", () =>
   pad.buttons = [13]
   yield* settle
   expect(now()).toEqual(["done", "done"])
+}))
+
+class Short extends Node.Service<Short>()("Short", { make: Effect.map(UI.cursor(["a", "b"]), menu => ({ menu })) }) {}
+const ShortView = (html: boolean) => Browser.node(Short, (h, { menu }) => html ? h.button.attrs(h.item(menu, "a")).children("a") : h.p("Drawn"))
+
+it.live("a menu whose view forgot an item says so once, and one that is all drawn does not", () => Effect.gen(function*() {
+  const beats = (html: boolean) => Effect.scoped(Effect.gen(function*() {
+    const said: string[] = [], logger = Logger.make(({ message }) => { said.push(String(message)) })
+    const handle = yield* Browser.attach(ShortView(html), yield* stage).pipe(Effect.provide([services, Input.layer(UI.DefaultKeys), Logger.layer([logger])]))
+    const tick = Effect.orDie(handle.tick) as Effect.Effect<void>
+    yield* tick
+    for (let round = 0; round < 2; round++) {
+      yield* keyboard("{ArrowDown}")
+      yield* Effect.repeat(tick, { times: 40 })
+      yield* keyboard("{ArrowDown}")
+      yield* tick
+    }
+    yield* Effect.sleep("5 millis")
+    return said
+  }))
+  expect(yield* beats(true)).toEqual([
+    `The cursor of Page/Short is at "b", and no element shows that. Give one \`h.item(menu, "b")\`, or leave it out of the items.`
+  ])
+  expect(yield* beats(false)).toEqual([])
 }))
 
 it.live("Tab leaves the game after the last item, also when nothing comes after it", () => Effect.gen(function*() {

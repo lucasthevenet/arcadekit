@@ -573,7 +573,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
 
-    const menus = cursors(element, page, keys.taken)
+    const menus = cursors(element, page, keys.taken, message => { Effect.runForkWith(services)(Effect.logWarning(message)) })
     yield* Effect.addFinalizer(() => Effect.sync(menus.close))
 
     let latest = page.frame()

@@ -1,6 +1,6 @@
 # One cursor for a menu in HTML
 
-Status: **a design with a prototype.** This is U18 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" is fe83f91. The prototype is on this branch, and [what is missing](#what-the-prototype-leaves-out) is below.
+Status: **built.** This is U18 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" is fe83f91. The guide is [Build a menu](../../apps/docs/src/content/docs/guides/ui.md#build-a-menu).
 
 ## In short
 
@@ -186,26 +186,20 @@ expect(yield* story.look(Title, title => title.menu.at)).toBe("options")
 yield* story.click(Title, title => title.menu.choose("songs"))   // What a click on that element does.
 ```
 
-A story does not draw HTML. So it does not see that a view forgot an item, or named it for the wrong element.
+A story does not draw HTML. So it does not see that a view forgot an item, or named it for the wrong element. The page in a browser sees the first one, and [warns](#limits).
 
 ## `Focus.group`
 
-It should go once this is built. It has the same task, and it knows no bindings, seats, captures or tests. Its only user in the repository is its own fixture. A page without nodes loses it. The prototype leaves it as it is.
+It is gone, and `Focus` of `arcadekit/accessibility` with it. It had the same task, and it knew no bindings, seats, captures or tests. Its only user in the repository was its own fixture, the Bell Garden, which has a cursor now. A page without nodes loses it. So does a player who used `Home` and `End`, which are not among `UI.Keys`.
 
 ## Limits
 
-- **The list and the view can disagree.** The author writes the order twice: in `items`, and in the view. An item without an element can still be reached with a key, and then nothing shows it.
+- **The list and the view can disagree.** The author writes the order twice: in `items`, and in the view. An item without an element can still be reached with a key, and then nothing shows it. When the cursor stays there for 30 ticks, the page logs a warning with the node and the item, once. It says nothing of a menu without any element, because that one can be all drawn.
 - **From right to left** the author turns the rows round, because a node does not know the direction of the page.
 - **A field or a range input as an item** keeps the arrows for itself while it has the focus. Use a row with `turned`, as the volume above.
 - **Drawn controls in the node of a cursor, or below it,** get no keys, and Tab passes them. The cursor has the keys. A mouse and a finger still use the controls, and a player can still write in a drawn field there. A drawn dialog in a node of its own that captures has its keys, as always.
 - **`on("click")` on an item** does not run for a key or a gamepad. Use `chosen`. For the same reason Enter does not follow a link that is an item.
 - **Every item is a stop of Tab**, as each drawn control is. In a list of 200 songs that is long.
-
-## What the prototype leaves out
-
-- The guides, the skill and a changeset.
-- A warning in development for an item without an element, which would answer the first limit.
-- The removal of `Focus.group`.
 
 ## How it was chosen
 
@@ -253,17 +247,18 @@ Smaller choices:
 
 ## What was checked
 
-- **Without a browser:** 11 tests play the menus above, two seats, and items that come and go. The unit suite has 1,737 tests. In the full run one test of a simulation, in `race.test.ts`, passed its limit of 10 seconds while three jobs shared the machine. It passed alone.
-- **In Chromium:** 12 tests with real keys, a real mouse, real touches over CDP and a made-up gamepad. All 213 tests in the browser folder of the package passed, twice. An earlier run, beside a build, failed once in `press-moment-click.test.ts`. It did not fail again in five runs alone, three of them under load.
-- **End to end:** the pages for accessibility, dialogue, input and attention, 8 tests.
-- **The scenarios of the judge** ran again on the final code, all 79. What differs from the base is what this document says.
-- **The tests notice.** `sabotage-ui.ts` has 26 new rules. Each breaks one part of the build, and a test catches each.
+- **Without a browser:** 11 tests play the menus above, two seats, and items that come and go. All 1,737 tests of the unit suite passed.
+- **In Chromium:** 13 tests with real keys, a real mouse, real touches over CDP and a made-up gamepad. All 214 tests in the browser folder of the package passed. An earlier run of the prototype, beside a build, failed once in `press-moment-click.test.ts`. It did not fail again in five runs alone, three of them under load.
+- **End to end:** all 61 tests. The Bell Garden plays its melody with the cursor, also from right to left and with a gamepad.
+- **The scenarios of the judge** ran again on the finished cursor, before the warning came, all 79. What differs from the base is what this document says.
+- **The tests notice.** `sabotage-ui.ts` has 29 new rules. Each breaks one part of the build, and a test catches each.
 - **Tab** also ran in a plain Chromium with real keys and no test driver, because Playwright says that every page has the focus. It leaves the game on a page of its own, in a frame, and in a frame with a button after it.
 - **The cost**, for a menu of 200 items in Chromium: about 0.3 ms for a tick and its drawing, and about 0.2 ms when the view marks nothing. This is one run on software rendering.
+- **The example of the guide** was compiled and played, and gives what the guide says.
 - **Types:** a contract with the three lines that must not compile.
 - **Not tried:** Safari, Firefox, a phone, a real gamepad, a real screen reader, and Feral Frets itself.
 
-## To decide
+## Decided
 
-1. **Does `Focus.group` go?** I say yes, in the change that adds the guide. It has the same task and knows no bindings, seats or tests. Only its own fixture and the accessibility guide use it in this repository.
-2. **Is every item a stop of Tab?** Yes here, as for drawn controls. The other way is one stop for each menu, as ARIA describes it for menus.
+1. **`Focus.group` goes**, in this change and without a time in between. The package is an alpha, and two ways to do one thing would be a question in each menu.
+2. **Every item is a stop of Tab**, as each drawn control is. The other way is one stop for each menu, as ARIA describes it for menus. Nobody has asked for it yet, and `h.item` could do it later without a change for its callers.

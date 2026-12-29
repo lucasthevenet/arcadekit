@@ -18,6 +18,7 @@ const cursors = "internal/page/cursors.ts"
 const menus = "browser/cursor.ts"
 
 /** Titles that several rules name. */
+const forgot = "a menu whose view forgot an item says so once, and one that is all drawn does not"
 const lies = "fills the surface, or lies in it as it says"
 const along = "puts its controls one after the other, with their share of the room"
 const less = "makes less of what can be smaller when there is no room"
@@ -361,7 +362,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a player who only used a cursor has not played", breaks: mixed, file: cursors, page: true,
     edits: [["      pageOf(node).hands.used = true\n", ""]] },
   { rule: "a click that opens a menu does not give its cursor the focus", breaks: newest, file: menus, page: true,
-    edits: [["    hands.used = true\n", ""]] }
+    edits: [["    hands.used = true\n", ""]] },
+  { rule: "nobody hears of an item without an element", breaks: forgot, file: menus, page: true,
+    edits: [["if (!want) return miss(front)", "if (!want) return void miss"]] },
+  { rule: "an item without an element is told each time the cursor comes there", breaks: forgot, file: menus, page: true,
+    edits: [["    told.add(message)\n", ""]] },
+  { rule: "a menu that is all drawn is told to have elements", breaks: forgot, file: menus, page: true,
+    edits: [["=== node)) return", "=== node && false)) return"]] }
 ]
 
 sabotage({
