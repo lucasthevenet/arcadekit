@@ -28,6 +28,7 @@ const shot = "internal/audio/shot.ts"
 const step = "internal/audio/step.ts"
 const buses = "internal/audio/buses.ts"
 const mix = "internal/audio/mix.ts"
+const ear = "internal/audio/ear.ts"
 
 /** Titles that several rules name. */
 const seated = "stays away when it frees itself, and a click in another one is of its own seat"
@@ -718,6 +719,38 @@ const rules: readonly Sabotage[] = [
     edits: [["it.from <= time - memory", "it.from <= time - 0 * memory"]] },
   { rule: "a new rate begins a block late now and then", breaks: "a sound is where its rates have taken it", file: web, page: true,
     edits: [["at - 0.5 / context.sampleRate", "at"]] },
+
+  // Where a sound is as it is heard
+  { rule: "the delay of the speaker does not count", breaks: "is late by the speaker", file: "internal/audio/silent.ts",
+    edits: [["Math.min(0, since)) - late)", "Math.min(0, since)) - 0 * late)"]] },
+  { rule: "a press in slow motion is as long ago as any other", breaks: "is longer ago for a node whose time goes slowly", file: sound,
+    edits: [["pace > 0 ? ago / pace : 0", "pace > 0 ? ago : 0"]] },
+  { rule: "a press goes by the clock of the tick before", breaks: "goes with the ticks from its first sample", file: sound,
+    edits: [["    if (asker.tree.beat) desk.beat(asker.tree)\n", ""]] },
+  { rule: "a sound that is gone goes on", breaks: "of layers in step is one place", file: sound,
+    edits: [["    if (!this.step) this.cursor.hold(this.desk.driver.clock())\n", ""]] },
+  { rule: "one wrong stamp of the browser counts", breaks: "is not moved by a stamp that is wrong", file: ear,
+    edits: [["stamps[stamps.length >> 1]", "stamps[0]"]] },
+  { rule: "a stamp of before a pause counts", breaks: "does not take a stamp of before a pause", file: ear,
+    edits: [["said <= most + ahead", "said <= most + ahead * 1000"]] },
+  { rule: "without stamps the newest step of the clock counts", breaks: "goes by the lowest of what was taken", file: ear,
+    edits: [["Math.min(...this.looks", "Math.max(...this.looks"]] },
+  { rule: "a compressor delays nothing", breaks: "is the sample that the device played, through", file: web, page: true,
+    edits: [["compressor !== undefined)) * lookahead", "compressor !== undefined)) * 0 * lookahead"]] },
+  { rule: "a drawing asks for now and not for its frame", breaks: "says for a press what was heard", file: "browser/Browser.ts", page: true,
+    edits: [["page.showing(time, () => {", "page.showing(undefined, () => {"]] },
+  { rule: "what is heard goes in the steps of the clock", breaks: "goes as evenly as the frames do", file: web, page: true,
+    edits: [["const now = ear.at(time) ?? context.currentTime", "const now = context.currentTime"]] },
+  { rule: "a click asks for the frame or the tick", breaks: "says for a click in a view what was heard", file: page, page: true,
+    edits: [["const time = caused.time ?? shown", "const time = shown"]] },
+  { rule: "what is heard goes on while the device stands still", breaks: "stands still with the device", file: web, page: true,
+    edits: [["running() ? now : Math.min(now, context.currentTime)", "now"]] },
+  { rule: "a stream that goes on is where it was before it was held", breaks: "says where a stream is", file: web, page: true,
+    edits: [["return now >= offset ? Math.max(offset, then) : then", "return then"]] },
+  { rule: "a stream is where a clip would be", breaks: "says where a stream is", file: sound, page: true,
+    edits: [["    if (voice?.stream) own.follow(voice.stream.at)\n", ""]] },
+
+  // Who has a voice
   { rule: "the newest sound gives way", breaks: "go to the newest of equals", file: desk,
     edits: [["if (!last || it.priority < last.priority)", "if (!last || it.priority <= last.priority)"]] },
   { rule: "a sound takes a voice from what matters more", breaks: "go to what matters more", file: desk,
@@ -908,7 +941,9 @@ const suites = [
   "packages/arcadekit/test/page-attention.test.ts",
   "packages/arcadekit/test/audio-cue.test.ts",
   "packages/arcadekit/test/audio-cursor.test.ts",
+  "packages/arcadekit/test/audio-ear.test.ts",
   "packages/arcadekit/test/audio-mix.test.ts",
+  "packages/arcadekit/test/audio-position.test.ts",
   "packages/arcadekit/test/audio-rollback.test.ts",
   "packages/arcadekit/test/audio-sound.test.ts",
   "test/audio-places.test.ts",
@@ -929,6 +964,7 @@ const pages = [
   "packages/arcadekit/test/browser/audio-sound.test.ts",
   "packages/arcadekit/test/browser/audio-mix.test.ts",
   "packages/arcadekit/test/browser/audio-own.test.ts",
+  "packages/arcadekit/test/browser/audio-position.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
   "packages/arcadekit/test/browser/confirmed.test.ts"

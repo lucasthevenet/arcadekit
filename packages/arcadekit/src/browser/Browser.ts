@@ -618,7 +618,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       }
       steps++
       seats.refresh()
-      present()
+      page.showing(end, () => present())
     })
     const tick = beat()
     yield* Effect.orDie(tick)
@@ -660,10 +660,13 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       draw(at, time) {
         const started = watchers.size === 0 ? undefined : performance.now()
         // What moves between two ticks stands still with a stopped clock, and a page that was hidden goes on where it was.
-        if (!paused) page.display(drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000))
+        const seconds = drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000)
         drawnAt = time
-        // Display time goes on while the clock stands still, and a stopped game must not move with it.
-        surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
+        page.showing(time, () => {
+          if (!paused) page.display(seconds)
+          // Display time goes on while the clock stands still, and a stopped game must not move with it.
+          surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
+        })
         if (started !== undefined) {
           const frame: Drawn = {
             tick: page.tick,

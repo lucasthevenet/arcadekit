@@ -8,10 +8,12 @@ import { Asset } from "../assets/index.js"
 import { compressing, guessed } from "../internal/audio/ask.js"
 import { Desk, Mixer, soft } from "../internal/audio/desk.js"
 import {
-  AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, restingOf, type Reverb,
+  AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, type Moment, restingOf, type Reverb,
   type Start, type State, type Track, type Voice
 } from "../internal/audio/device.js"
+import { Ear } from "../internal/audio/ear.js"
 import { type Faded, fader, insert, lowpass } from "../internal/audio/fader.js"
+import { momentOf } from "../internal/audio/sound.js"
 import { Current, pageOf } from "../internal/node/tree.js"
 
 export interface Settings {
@@ -32,6 +34,8 @@ export interface Settings {
 const block = 128
 /** A touch counts when it ends, and a mouse when it begins. */
 const gestures = ["pointerdown", "pointerup", "touchend", "click", "keydown"]
+/** Seconds by which each compressor delays its sound, in every browser that took it from WebKit. */
+const lookahead = 0.006
 /** Seconds in which a voice follows what is bound, so that no step of it is a click. */
 const glide = 0.02
 
@@ -258,6 +262,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
         }
         streams.add(played)
         played.go(false)
+        const place = () => ready ? media.currentTime : offset
         return {
           gain, look, rate, done: played.release,
           stop: seconds => {
@@ -265,11 +270,58 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
             gain(0, seconds)
             setTimeout(played.release, seconds * 1000)
           },
-          stream: { place: () => ready ? media.currentTime : offset, end: () => end }
+          stream: {
+            place, end: () => end,
+            // Its place goes up in the same steps as the clock of the device, so what is between them is steady.
+            at: time => {
+              const now = place(), then = now + (time - context.currentTime) * media.playbackRate
+              // Before it begins to move it is where it was started. One that has started over may be before that.
+              return now >= offset ? Math.max(offset, then) : then
+            }
+          }
         }
       }
     }
   }
+
+  // What is heard -----------------------------------------------------------------------------------------------------
+  const ear = new Ear()
+  /** Where the clock stood when the device last stopped. All before that was heard while it stood. */
+  let stoodAt = 0, heardUpTo = 0, ran = running()
+  /** The state is there a frame before its event, and a clock that stood still is far off until this knows of it. */
+  const turned = () => {
+    if (ran === running()) return
+    ran = running()
+    if (!ran) stoodAt = context.currentTime
+    else {
+      heardUpTo = stoodAt
+      ear.forget()
+    }
+  }
+  const listen = () => {
+    const now = performance.now() / 1000
+    turned()
+    if (!running() || !ear.due(now)) return
+    // Not every browser has these two.
+    const { contextTime, performanceTime } = context.getOutputTimestamp?.() ?? {}, { currentTime, outputLatency, baseLatency } = context
+    ear.listen({
+      now, taken: currentTime, latency: outputLatency || baseLatency || 0,
+      stamp: contextTime === undefined || performanceTime === undefined ? undefined : { heard: contextTime, at: performanceTime / 1000 }
+    })
+  }
+  let newest = -Infinity
+  const heard = ({ time }: Moment) => {
+    // All that is asked for one frame goes by one answer of the browser, however long the frame takes.
+    if (time > newest || ear.at(time) === undefined) {
+      newest = time
+      listen()
+    }
+    const now = ear.at(time) ?? context.currentTime
+    // What the device had taken before it stopped is still heard, and nothing after that.
+    return Math.max(heardUpTo, running() ? now : Math.min(now, context.currentTime))
+  }
+  /** A compressor looks ahead, so what goes through it comes out later. */
+  const late = (bus: Bus | Master) => (Number(bus._tag === "Bus" && bus.compressor !== undefined) + Number(compressor !== undefined)) * lookahead
 
   // The lock ----------------------------------------------------------------------------------------------------------
   /** A browser that does not allow it yet leaves this open, and the next gesture asks again. */
@@ -282,6 +334,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
   }
   const change = () => {
     if (running()) unlocked = true
+    turned()
     for (const { go } of streams) go(false)
   }
   const visibility = () => {
@@ -316,8 +369,9 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
     return next
   }
   const driver: Driver = {
-    state, clock: () => now, soon, ready,
+    state, clock: () => now, soon, ready, heard, late,
     beat: () => {
+      listen()
       now = context.currentTime
       next = 0
     },
@@ -348,7 +402,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
       }
     }
   }
-  return { driver, join }
+  return { driver, join, heard }
 })
 
 /**
@@ -402,6 +456,14 @@ export class Device extends Context.Service<Device, {
    * It takes no voice and has no priority, and no rollback knows of it: what a game node guessed is heard through it.
    */
   readonly input: (bus: Bus | Master) => Effect.Effect<AudioNode, never, Scope.Scope>
+  /**
+   * Which second of `context` the player hears, output latency included. In a drawing and in `Node.frame` that is at the
+   * displayed frame, and in a tick at its end. With the `ago` of a press it is when that went down, as it is for the
+   * `position` of a `Sound`. Outside of a page it is now.
+   *
+   * It is never `context.currentTime`, which is what the device has taken so far, some 30 to 300 ms ahead.
+   */
+  readonly heard: (ago?: number) => Effect.Effect<number>
 }>()("arcadekit/WebAudio/Device") {}
 
 /**
@@ -424,7 +486,7 @@ export const layer = (settings: Settings = {}): Layer.Layer<Mixer | Device, Audi
     }),
     context => settings.context || context.state === "closed" ? Effect.void : Effect.promise(() => context.close())
   )
-  const { driver, join } = yield* device(context, store, settings), desk = new Desk(driver, settings.maxVoices)
+  const { driver, join, heard } = yield* device(context, store, settings), desk = new Desk(driver, settings.maxVoices)
   const input = (bus: Bus | Master): Effect.Effect<AudioNode, never, Scope.Scope> => Effect.gen(function*() {
     const scope = yield* Effect.scope, owner = Option.getOrUndefined(yield* Effect.serviceOption(Current))
     if (owner) {
@@ -440,5 +502,13 @@ export const layer = (settings: Settings = {}): Layer.Layer<Mixer | Device, Audi
     }
     return (yield* Effect.acquireRelease(Effect.sync(() => join(bus)), ({ end }) => Effect.sync(end))).node
   })
-  return Context.make(Mixer, desk).pipe(Context.add(Device, { context, input }))
+  const hearing = (ago = 0) => Effect.map(Effect.serviceOption(Current), found => {
+    const owner = Option.getOrUndefined(found)
+    if (!owner) return heard({ time: performance.now() / 1000 - ago, since: 0 })
+    const moment = momentOf(owner, ago)
+    // From now on it listens on each tick, so the next answer does not go by what the browser says once.
+    desk.tend(owner)
+    return heard(moment)
+  })
+  return Context.make(Mixer, desk).pipe(Context.add(Device, { context, input, heard: hearing }))
 }))

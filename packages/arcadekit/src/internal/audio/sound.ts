@@ -3,7 +3,8 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type { Bound } from "../../browser/Renderer.js"
 import { type Heard, type OnPage, signal } from "../../Node.js"
-import { type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
+import { deltaOf } from "../node/time.js"
+import { Current, type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
 import { reading } from "../page/drawing.js"
 import { followedBy } from "../page/follow.js"
 import { gainOf, guessed, looking, pathIn, secondsOf, surely } from "./ask.js"
@@ -11,7 +12,10 @@ import { Cursor } from "./cursor.js"
 import { type Desk, type Holder, Mixer, soft } from "./desk.js"
 import { type Point, reaching, spotOf } from "./places.js"
 import { type Member, type Step, stepOf } from "./step.js"
-import { type Bus, type Clip, type Look, type Master, master, type Stream, type Track, type Voice } from "./device.js"
+import { type Bus, type Clip, type Look, type Master, master, type Moment, type Stream, type Track, type Voice } from "./device.js"
+
+/** Seconds that a stream may be off before its cursor is put right. */
+const slack = 0.001
 
 /** Load for as long as a node lives. */
 export function loaded(node: Live, load: Effect.Effect<Track, unknown, any>) {
@@ -66,9 +70,16 @@ class Playback implements Holder, Member {
       }
     } else if (!wants) this.cursor.hold(this.desk.driver.clock())
   }
+  /** A stream begins late, and waits when its data does. So the past of the cursor is what the stream says, tick by tick. */
+  follow(at: (time: number) => number) {
+    const { cursor, desk: { driver }, track, loop } = this, now = driver.clock(), place = at(now), seconds = track?.seconds ?? Infinity
+    const off = Math.abs(place - (loop && seconds < Infinity ? cursor.at(now) % seconds : cursor.at(now)))
+    if (Math.min(off, seconds - off) > slack) cursor.put(place, now)
+  }
   /** It is gone. */
   leave(fade: number) {
     this.quiet(fade)
+    if (!this.step) this.cursor.hold(this.desk.driver.clock())
     this.step?.leave(this)
   }
   lose() {
@@ -101,7 +112,18 @@ export interface Playing {
   readonly fade?: Duration.Input
 }
 
-export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<void> }, never, Making | OnPage | Mixer> => Effect.gen(function*() {
+/** The moment that a node means, this many of its seconds ago. Where time goes slowly for it, that is longer ago. */
+export function momentOf(node: Live, ago: number): Moment {
+  if (!Number.isFinite(ago)) throw new RangeError(`\`ago\` is ${ago}, and has to be a number of seconds`)
+  const { time, since } = pageOf(node).moment(), pace = deltaOf(node) / node.tree.dt, real = pace > 0 ? ago / pace : 0
+  return { time: time / 1000 - real, since: since - real }
+}
+
+export interface Sounding {
+  readonly ended: Heard<void>
+  readonly position: (ago?: number) => Effect.Effect<number, never, Current>
+}
+export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making | OnPage | Mixer> => Effect.gen(function*() {
   const desk = yield* Mixer, node: Live = yield* Making, { tree } = node, { driver } = desk
   pageOf(node)
   if (node.guessed) throw guessed(node)
@@ -146,6 +168,8 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
       : got && "error" in got ? got.error : undefined
     if (end !== undefined) {
       told = own.over = true
+      // Its last place is of the tick before.
+      if (end === "ended" && voice?.stream && track) cursor.put(track.seconds, driver.clock())
       voice?.done()
       own.voice = undefined
       desk.give(own)
@@ -153,6 +177,8 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
       if (end !== "ended") yield* desk.report(urlOf(clip), end)
       return yield* ended.emit()
     }
+
+    if (voice?.stream) own.follow(voice.stream.at)
 
     // How it sounds.
     const { rate, ...said } = yield* asked
@@ -190,5 +216,14 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     if (followed?.mayReturn()) desk.keep({ followed, path, held: own, end })
     else end()
   })
-  return { ended }
+  const position = (ago = 0) => Effect.map(Current, asker => {
+    const moment = momentOf(asker, ago), { track, cursor, voice } = own
+    // Nobody has heard anything of it.
+    if (!track) return 0
+    // A press comes before the sounds of its tick, and the device has to know of the tick first.
+    if (asker.tree.beat) desk.beat(asker.tree)
+    const heard = driver.heard(moment) - driver.late(bus), place = Math.max(0, voice?.stream?.at(heard) ?? cursor.at(heard))
+    return loop && track.seconds < Infinity ? place % track.seconds : Math.min(place, track.seconds)
+  })
+  return { ended, position }
 })

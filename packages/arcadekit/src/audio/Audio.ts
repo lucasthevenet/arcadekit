@@ -283,6 +283,14 @@ export class Sound extends Node.Service<Sound>()("Sound", {
   make: (props: SoundProps): Effect.Effect<{
     /** It came to its end, or it cannot be loaded, so nobody waits for good. A loop never ends. */
     readonly ended: Node.Heard<void>
+    /**
+     * Where it is in its clip as the player hears it, in seconds and with the delay of the speaker. It answers for the
+     * moment that asks: the displayed frame in a drawing, the end of the tick in a handler, and the click in a view.
+     * Give it the `ago` of a press, and it says what was heard when that went down.
+     *
+     * It is 0 until the first sample is heard, and stands still while the sound does. A loop starts over at 0.
+     */
+    readonly position: (ago?: number) => Node.Reading<number>
   }, never, Node.Making | Node.OnPage | Mixer> => sounding(props)
 }) {}
 
