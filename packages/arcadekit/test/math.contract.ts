@@ -1,8 +1,9 @@
 import { Effect } from "effect"
 import { Node } from "arcadekit"
-import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
+import { Noise, Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
 
 const sway: Scalar.Spring = { frequency: 2, damping: 0.5 }, run: Scalar.Handling = { speed: 6, accelerate: 0.2, brake: 0.1 }
+const hills: Noise.Pattern = { size: 200, octaves: 5 }
 
 export const kept = Effect.gen(function*() {
   const lean = yield* Node.state<Scalar.Motion>({ value: 0, velocity: 0 }), place = yield* Node.state<Vec2.Motion>({ value: Vec2.zero, velocity: Vec2.zero })
@@ -14,7 +15,7 @@ export const kept = Effect.gen(function*() {
   yield* velocity.update(velocity => Vec2.accelerate(velocity, Vec2.unitX, { ...run, turn: 0.08 }, 0.1, 0.5))
   yield* velocity.update(Vec2.clampLength(3))
 })
-export const refused = () => {
+export const refused = (y: number | undefined) => {
   // @ts-expect-error a number is not a state, so nobody mixes up a velocity and a target
   Scalar.smoothDamp(0, 10, 0.2, 0.1)
   // @ts-expect-error the velocity of a rotation is a `Vec3`, and a `Quat` is not one
@@ -25,4 +26,14 @@ export const refused = () => {
   Scalar.accelerate(0, 1, { accelerate: 0.2, brake: 0.1 }, 0.1)
   // @ts-expect-error a vector is steered with a vector
   Vec2.accelerate(Vec2.zero, 1, run, 0.1)
+  // @ts-expect-error a noise without a size has no scale
+  Noise.simplex(1, { octaves: 5 }, 0)
+  // @ts-expect-error the seed is missing
+  Noise.simplex(hills, 0, 0)
+  // @ts-expect-error the pattern is missing, so a coordinate cannot slip into the seed
+  Noise.simplex(1, 0, 0)
+  // @ts-expect-error a noise is asked at a place
+  Noise.simplex(1, hills)
+  // @ts-expect-error a coordinate that may be missing
+  Noise.simplex(1, hills, 0, y)
 }
