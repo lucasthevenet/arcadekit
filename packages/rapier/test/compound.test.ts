@@ -1,14 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Node, Player, Session } from "arcadekit"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { present } from "../../arcadekit/src/internal/kernel/players.js"
-import { many, shared } from "../../arcadekit/test/hosting.ts"
+import { Hands, rollsBackAlike } from "./rollback.ts"
 
-/** A pile of dumbbells, whose parts touch each other all the time, and a button that throws one of them up. */
-const Hands = Input.actions("Hands", { Toss: Input.button() })
+/** A pile of dumbbells, whose parts touch each other all the time. The button throws one of them up. */
 const dumbbell = Body.dynamic({
   shape: Shape.compound([
     { shape: Shape.cylinder(2, 0.12) },
@@ -33,35 +31,8 @@ class Pile extends Node.Service<Pile>()("Pile", {
 }) {}
 const Game = Node.simulation(Pile, { input: [Hands] })
 
-const thrower = Player.Id.make("thrower")
-const empty: Input.Frame = { actions: {}, groups: [] }
-
 it.effect("a match of compounds that rolls back has the checkpoints of one that never did", () =>
-  Effect.gen(function*() {
-    const open = shared(many(Game, { room: "pile", seats: 1 }))
-    const source = yield* open
-    source.press(thrower, Hands.Toss)
-    const toss = JSON.parse(JSON.stringify(source.outgoing(thrower, empty))) as Input.Frame
-    // Every sixth tick has a toss that the late match could not guess.
-    const frame = (tick: number) => tick % 6 === 1 ? toss : empty
-
-    const clean = yield* open
-    const late = yield* open
-    for (let tick = 1; tick <= 120; tick++) {
-      clean.line.enroll(tick, present([thrower]))
-      clean.line.submit(tick, thrower, frame(tick))
-      clean.line.advance()
-      yield* clean.confirm(tick)
-
-      late.line.enroll(tick, present([thrower]))
-      late.line.advance()
-      if (tick % 3) continue
-      for (const at of [tick - 2, tick - 1, tick]) late.line.submit(at, thrower, frame(at))
-      yield* late.confirm(tick)
-      assert.equal(late.checkpoint(), clean.checkpoint(), `tick ${tick}`)
-    }
-    assert.ok(late.progress().rollbacks >= 20)
-  }).pipe(Effect.provide(Rapier3D.layer)))
+  rollsBackAlike(Game).pipe(Effect.provide(Rapier3D.layer)))
 
 it.effect("a world of compounds restored from a checkpoint keeps simulating the same bytes", () =>
   Effect.gen(function*() {
