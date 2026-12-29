@@ -467,3 +467,82 @@ it.live("the shadow of a ball begins at its foot, and a plane that faces the lig
   draw()
   expect([at(29, 32), at(32, 32), at(28, 52), at(50, 32)].map(bright)).toEqual([false, false, false, true])
 }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a surface does not darken itself without normals, from behind, or in a map with large pixels", () => Effect.gen(function*() {
+  const hills = new T.PlaneGeometry(24, 24, 24, 24), spots = hills.getAttribute("position")
+  for (let i = 0; i < spots.count; i++) spots.setZ(i, Math.sin(spots.getX(i)) / 4)
+  hills.deleteAttribute("normal")
+  const rough = new T.MeshStandardMaterial({ flatShading: true }), leaf = new T.MeshStandardMaterial({ side: T.DoubleSide })
+  const sheet = new T.PlaneGeometry(16, 16)
+  yield* Effect.addFinalizer(() => Effect.sync(() => { for (const own of [hills, sheet, rough, leaf]) own.dispose() }))
+  let shadow: Three.Shadow | undefined
+  class Garden extends Node.Service<Garden>()("Garden", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [
+        h.directionalLight("sun", { from: [1, 0, 1], intensity: 1, shadow: shadow && { reach: 100, ...shadow } }),
+        h.spotLight("spot", { position: [0, 0, 30], reach: 100, angle: 1, intensity: 900, shadow }),
+        h.pointLight("bulb", { position: [0, 0, 30], reach: 100, intensity: 900, shadow }),
+        h.mesh("hills", hills, rough, { position: [-16, 0, 0], castShadow: true, receiveShadow: true }),
+        // It turns its back to the lights, and leans.
+        h.mesh("leaf", sheet, leaf, { position: [16, 0, 0], rotation: [0, Math.PI + 0.5, 0], castShadow: true, receiveShadow: true })
+      ])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Garden, { size }))
+  const see = () => {
+    draw()
+    return Array.from({ length: 48 }, (_, x) => x + 5).filter(x => x < 28 || x > 43).flatMap(x => [27, 32, 37].map(y => at(x, y)[0]!))
+  }
+  const bare = see()
+  expect(Math.min(...bare)).toBeGreaterThan(20)
+  shadow = {}
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a light that the game adds to the scene draws its map as three does", () => Effect.gen(function*() {
+  class Table extends Node.Service<Table>()("Table", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [
+        h.spotLight("lamp", { position: [200, 0, 10], reach: 20, intensity: 1, shadow: {} }),
+        h.sphere("ball", { scale: 40, lit: true, castShadow: true, receiveShadow: true })
+      ])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Table, { size }))
+  const own = new T.DirectionalLight(0xffffff, 1)
+  yield* Effect.addFinalizer(() => Effect.sync(() => own.dispose()))
+  own.position.set(40, 0, 60)
+  Object.assign(own.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 })
+  draw()[0]!.add(own)
+  const see = () => {
+    draw()
+    return Array.from({ length: 28 }, (_, i) => at(18 + i, 32)[0]!)
+  }
+  const bare = see()
+  own.castShadow = true
+  // With both sides in the map and no bias, the ball would have stripes.
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a floor straight below a light does not darken itself by what is lost to rounding", () => Effect.gen(function*() {
+  let shadow: Three.Shadow | undefined
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      // Turned together, so that the numbers are not even.
+      yield* Three.paint(h => h.group("hall", { rotation: [0.4, 0.3, 0] },
+        h.spotLight("lamp", { position: [0, 0, 30], reach: 100, angle: 0.8, intensity: 500, shadow }),
+        h.plane("floor", { scale: 64, lit: true, castShadow: true, receiveShadow: true })))
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Hall, { size }))
+  const see = () => {
+    draw()
+    return Array.from({ length: 400 }, (_, i) => at(12 + i % 20 * 2, 12 + Math.floor(i / 20) * 2)[0]!)
+  }
+  const bare = see()
+  shadow = {}
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
+}).pipe(Effect.scoped, Effect.provide(services)))

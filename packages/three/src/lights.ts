@@ -4,7 +4,7 @@ import type { Vec3 } from "./Three.js"
 interface Light {
   readonly color?: number
   /**
-   * How bright it is. To switch a lamp off, set this to 0. Then its map is not drawn and nothing has to be compiled. A new
+   * How bright it is. To switch a lamp off, set this to 0. Then its map is not drawn again and nothing has to be compiled. A new
    * number of lights, or of lights with a shadow, compiles every lit material once.
    */
   readonly intensity?: number
@@ -24,8 +24,7 @@ export interface Shadow {
   readonly softness?: number
   /**
    * How far a surface is held out of its own shadow, as a multiple of what the pixels of the map and the `softness` call
-   * for. Defaults to 1. Raise it against dark stripes on coarse models. Lower it a little where something thin or low throws
-   * no shadow. At 0.5 things begin to darken themselves.
+   * for. Defaults to 1. Lower it where something thin or low throws no shadow. Below 0.5 things begin to darken themselves.
    */
   readonly bias?: number
 }
@@ -33,8 +32,9 @@ export interface Shadow {
 /** How a sun throws shadows. */
 export interface SunShadow extends Shadow {
   /**
-   * How far around the node of the light there are shadows, in units of the world. Nothing beyond it is dark. The map
-   * covers twice this far, so a small reach shows fine things, and a large one needs a larger `mapSize`.
+   * How far around the node of the light there are shadows for sure, in units of the world. On the ground they go on a bit
+   * further, most of all under a low sun, and end in a hard line. The map covers twice this far, so a small reach shows
+   * fine things, and a large one needs a larger `mapSize`.
    */
   readonly reach: number
 }
@@ -108,6 +108,40 @@ const near = 1 / 500
 /** Three takes 5 samples for an edge. One that reaches over more pixels than this to each side shows grain. */
 const smooth = 4
 
+/** For the camera of a shadow, how far things are held back in its map, in pixels along their slope. */
+const slopes = new WeakMap<T.Camera, number>()
+
+/**
+ * Lets a mesh throw shadows from the lights here. Its map holds both sides of the mesh, as three keeps only the far ones,
+ * which lets light in at the foot of a ball. What keeps the mesh out of its own shadow is that the card holds a slope back
+ * by what it rises within the reach of a sample. That needs no normals, and it does not matter which side the light is on.
+ */
+export function throws<M extends T.Mesh>(mesh: M): M {
+  mesh.onBeforeShadow = (_renderer, _object, _camera, light, _geometry, depth) => {
+    const slope = slopes.get(light)
+    if (slope === undefined) return
+    Object.assign(depth, { side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: slope })
+  }
+  // All meshes share this material, and one of a game or a light of its own keeps what three does.
+  mesh.onAfterShadow = (_renderer, _object, _camera, _light, _geometry, depth) => { depth.polygonOffset = false }
+  return mesh
+}
+
+/**
+ * The camera of a point light. Three compares a sample with how far the lit point is from the light, and not with the
+ * surface, so also a flat one has to be held back. Its map holds all things further away, by a share of their distance.
+ */
+class Bulb extends T.PerspectiveCamera {
+  back?: number
+
+  override updateProjectionMatrix() {
+    super.updateProjectionMatrix()
+    // Depth is a + b / distance, and this is b.
+    this.projectionMatrix.elements[14]! /= 1 + (this.back ?? 0)
+    this.projectionMatrixInverse.copy(this.projectionMatrix).invert()
+  }
+}
+
 /** A sun that shines the same way wherever its node is, and whose map moves with the node in whole pixels. */
 class Sun extends T.DirectionalLight {
   private readonly z = new T.Vector3(0, 1, 0)
@@ -163,7 +197,7 @@ class Spot extends T.SpotLight {
  * that is most, and `radii` what three calls a radius of one pixel.
  */
 function shadows(light: T.DirectionalLight | T.SpotLight | T.PointLight, usual: number, radii: number) {
-  const { shadow } = light
+  const { shadow } = light, camera: T.OrthographicCamera | T.PerspectiveCamera = shadow.camera
   let asked: number | undefined
   return (props: Shadow | undefined, width: number) => {
     light.castShadow = props !== undefined
@@ -184,9 +218,19 @@ function shadows(light: T.DirectionalLight | T.SpotLight | T.PointLight, usual: 
     // Three may have made the map smaller than that, if the card cannot do it.
     const pixels = shadow.mapSize.x
     shadow.radius = radius(pixels) * radii
-    // A sample lies up to `radius` pixels aside, and it reads pixels whose middle is up to a diagonal further. A flat surface
-    // that is lifted by all of that along its normal is clear of itself, however steep it is.
-    shadow.normalBias = atLeast0("bias", props.bias ?? 1) * (radius(pixels) + Math.SQRT2) * width / pixels
+    // A sample lies up to `radius` pixels aside, and it reads pixels whose middle is up to a diagonal further. The card
+    // takes the steeper of the two directions of the map as the slope, which can be a diagonal short.
+    const bias = atLeast0("bias", props.bias ?? 1), slope = bias * Math.SQRT2 * (shadow.radius + Math.SQRT2)
+    slopes.set(camera, slope)
+    // One pixel more for what rounding does to a surface without a slope. The depth of a lamp is not even, so for a lamp that
+    // is where it ends.
+    const { near, far } = camera
+    shadow.bias = -bias * width / pixels * (camera instanceof T.OrthographicCamera ? 1 : near / far) / (far - near)
+    if (camera instanceof Bulb) {
+      shadow.bias = 0
+      camera.back = 2 * slope / pixels
+      camera.updateProjectionMatrix()
+    }
     // Nothing is seen of the shadow of a light that is off, so its map can wait. The first one is drawn, so that nothing has
     // to be compiled when the light goes on.
     shadow.autoUpdate = light.intensity > 0
@@ -203,7 +247,11 @@ export function lightOf(kind: Lit["_tag"]): { readonly light: T.Light; readonly 
   const lamp = (light: T.PointLight | T.SpotLight, { reach, shadow }: PointLight | SpotLight) => {
     // Three takes 0 for a light without an end.
     light.distance = reach === undefined && !shadow ? 0 : positive("reach", reach ?? NaN)
-    light.shadow.camera.near = light.distance * near
+    if (!shadow) return
+    const { camera } = light.shadow
+    camera.near = light.distance * near
+    camera.far = light.distance
+    camera.updateProjectionMatrix()
   }
   switch (kind) {
     case "Ambient": {
@@ -221,7 +269,9 @@ export function lightOf(kind: Lit["_tag"]): { readonly light: T.Light; readonly 
     }
     case "Point": {
       // Its radius is an angle, and a pixel of a cube is twice that wide.
-      const light = new T.PointLight(), cast = shadows(light, 512, 2)
+      const light = new T.PointLight()
+      light.shadow.camera = new Bulb(90)
+      const cast = shadows(light, 512, 2)
       return { light, update(node) {
         if (node._tag !== kind) return
         shine(light, node.props)

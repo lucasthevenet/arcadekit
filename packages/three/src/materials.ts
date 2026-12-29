@@ -17,15 +17,8 @@ export interface Shape extends Transform {
   readonly wireframe?: boolean
 }
 
-/**
- * The sides of a thing that a shadow map holds. Three takes the far ones, because its lights have no bias. Then light gets
- * in below a ball, and a plane that faces the light throws no shadow. Lights here have the bias that both sides need.
- */
-export const shadowSide = T.DoubleSide
-
 export function shapeMaterial(lit: boolean) {
   const material = lit ? new T.MeshStandardMaterial() : new T.MeshBasicMaterial()
-  material.shadowSide = shadowSide
   return {
     material,
     update(props: Shape) {

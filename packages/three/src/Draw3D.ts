@@ -168,7 +168,7 @@ export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
 }) {}
 /**
  * Light like that of the sun. It comes `from` the same direction everywhere, so it does not matter for the light where its
- * node is. Its shadows are around the node, as far as the `reach` of its `shadow`. In a world larger than that, add it to a
+ * node is. Its shadows are around the node, at least as far as the `reach` of its `shadow`. In a world larger than that, add it to a
  * node that goes where the player looks.
  *
  * What throws a shadow has `castShadow`, and what it falls on has `receiveShadow` and is `lit`.

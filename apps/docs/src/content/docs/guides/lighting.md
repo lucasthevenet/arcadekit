@@ -148,13 +148,12 @@ class HeroView extends Node.Service<HeroView>()("HeroView", {
 }) {}
 ```
 
-- **A sun** comes `from` a direction, which is the same everywhere. Its shadows are around its node, as far as `reach`. They follow the node in whole pixels of the map, so they do not crawl. When several players have a view, put the sun in a node of its own instead, and let that follow the one who watches with `Node3D.bind`. Two suns are twice as bright.
+- **A sun** comes `from` a direction, which is the same everywhere. Its shadows are around its node, at least as far as `reach`. They follow the node in whole pixels of the map, so they do not crawl. When several players have a view, put the sun in a node of its own instead, and let that follow the one who watches with `Node3D.bind`. Two suns are twice as bright.
 - **A lamp** stands at a place and shines as far as `reach`. `SpotLight` shines along -z of its node, or to a point with `lookAt`. It draws one map, and a `PointLight` draws six. A lamp without a `shadow` needs no `reach`.
 - **Fine or soft.** A small `reach` and a large `mapSize` show fine things. `softness` is the width of the edge in units of the world. What is lower than that may throw no shadow.
-- **Off and on.** Set `intensity` to 0. Then the map is not drawn, and nothing has to be compiled when the light comes back.
+- **Off and on.** Set `intensity` to 0. Then the map is not drawn again, and nothing has to be compiled when the light comes back.
 - **Slow cards.** `Three.configure({ shadows: false })` leaves out all shadows.
-
-What you draw with a material of your own, as with `h.mesh`, keeps the `shadowSide` of that material. Set it to `THREE.DoubleSide`, as the shapes and models here have it. Otherwise some light gets in at the foot of round things.
+- **Lights of your own** that `beforeRender` adds, and those in a glTF model, keep the settings of three.js.
 
 `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
 

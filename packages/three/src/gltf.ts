@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect"
 import * as T from "three"
 import type { GLTF } from "three/addons/loaders/GLTFLoader.js"
 import { Asset } from "arcadekit/assets"
-import { shadowSide } from "./materials.js"
 
 export type Model = Pick<GLTF, "scene" | "scenes" | "animations">
 
@@ -58,10 +57,6 @@ async function parse(bytes: Uint8Array): Promise<Model> {
   }))
   const { scene, scenes, animations } = await loader.parseAsync(Uint8Array.from(bytes).buffer, "")
   aim(scenes)
-  for (const root of scenes) root.traverse(object => {
-    if (!(object instanceof T.Mesh)) return
-    for (const material of [object.material].flat() as T.Material[]) material.shadowSide = shadowSide
-  })
   return { scene, scenes, animations }
 }
 
