@@ -39,6 +39,15 @@ export interface Shape extends Transform {
    */
   readonly opacity?: number
   readonly wireframe?: boolean
+  /**
+   * For what lies on something else at the same place, such as a mark on the ground: what has more is seen, wherever the
+   * camera is. A whole number of steps from 0 to 8, and 0 is the default. So give the ground nothing, its stripes 1 and the
+   * stains on them 2.
+   *
+   * Only which one is seen changes, and not where a shape is or what shadow it throws. It also shows through what is just in
+   * front of it, so give no more than it needs. It does nothing for a `wireframe`, because WebGL moves no lines.
+   */
+  readonly above?: number
 }
 
 export function shapeMaterial(lit: boolean) {
@@ -73,6 +82,14 @@ export function shapeMaterial(lit: boolean) {
         material.emissive.setHex(props.emissive ?? 0)
       }
       material.wireframe = props.wireframe ?? false
+      const above = props.above ?? 0
+      if (!Number.isInteger(above) || above < 0 || above > 8) {
+        throw new RangeError(`\`above\` counts steps, a whole number from 0 to 8, and this is ${above}. It is no length`)
+      }
+      material.polygonOffset = above !== 0
+      // Below 0 is nearer. The first one is how much the depth changes from pixel to pixel, and the second is for rounding.
+      material.polygonOffsetFactor = -above
+      material.polygonOffsetUnits = -2 * above
     }
   }
 }

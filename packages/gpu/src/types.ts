@@ -296,6 +296,15 @@ export type ThingOptions<L, S, C, B> = {
    * gives.
    */
   readonly blend?: B
+  /**
+   * For what lies on something else at the same place, such as a mark on the ground: what has more is seen, wherever the eye
+   * is. A whole number of steps from 0 to 8, and 0 is the default. So give the ground nothing, its stripes 1 and the stains on
+   * them 2.
+   *
+   * Only which one is seen changes, and not where a thing is, how it is sorted or what shadow it throws. It also shows
+   * through what is in front of it by less than about so many pixels of the image, so give no more than it needs.
+   */
+  readonly above?: number
   /** For what is thin, like a leaf. Its `normal` faces the eye. Otherwise the backs of triangles are left out. */
   readonly sides?: "both"
   /** Returns a `bool`: whether there is a hole in it here, in its shadow too. */

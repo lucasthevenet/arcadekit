@@ -291,6 +291,12 @@ A list inside of `sees` asks for the same. With `camera: [[tracks], [stains], sm
 
 Sorting is work for the page. As soon as an eye sees something with `"over"`, its sparks are sorted too. With very many of them, write `[sparks]`. The graphics card then finds out alone which ones are seen, and they are painted all before or all after the rest.
 
+What lies on something else at the same place needs `above`, or the two of them flicker. Give the ground nothing, its stripes `above: 1` and the stains on them `2`. It works for every kind of thing and moves nothing, also not its shadow. It counts steps and is no length. Give no more than it needs, because a thing with 5 also shows through what is less than about 5 pixels in front of it. What is a little apart needs none: a centimeter is enough at 50 meters, and 30 centimeters are enough at a kilometer.
+
+A ground of one square that is many kilometers wide has rough depths near the camera, because the graphics card works them out from its far corners. Cut it into tiles of up to 200 meters.
+
+A marker that is seen through walls gets an eye of its own that sees nothing else. Give it the look of the camera, and paint its image over that of the camera.
+
 `paint` makes an image out of others. This one puts a sky behind the world:
 
 ```ts

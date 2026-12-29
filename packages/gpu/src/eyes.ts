@@ -15,6 +15,18 @@ function unit([x, y, z]: Vector): Vector {
 }
 
 /**
+ * Every eye has depth 1 where it begins to see and 0 where it ends, a sun too, because what is given for one eye can be a sun
+ * now and a camera later. A float is finest near 0, and there lies all that is far away.
+ */
+const reversed = Mat4.make(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1)
+/**
+ * How much nearer one step of `above` is, on top of what `device.ts` does for things that are seen from the side. It wins over
+ * places that are rounded. With perspective it is a share of how far away something is, and without a share of how far an eye
+ * sees. `depthBias` cannot do it: a card may take it from where the near plane cuts a triangle, and there it is far too large.
+ */
+const lifts = { perspective: 2 ** -14, orthographic: 2 ** -20 }
+
+/**
  * The map of a sun covers a box of four times its reach along the light, so what stands far above still throws a shadow.
  * Its middle moves by whole pixels of the map, along the light too, so nothing changes until the place is a pixel further.
  */
@@ -27,9 +39,9 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
   }
   const right = steps(x, width), up = steps(y, height), along = steps(z, width)
   return [
-    x[0] * near, y[0] * near, -z[0] * far, 0, x[1] * near, y[1] * near, -z[1] * far, 0, x[2] * near, y[2] * near, -z[2] * far, 0,
-    -right * near, -up * near, along * far + 0.5, 1,
-    ...([0, 1, 2] as const).map(i => x[i] * right + y[i] * up + z[i] * (along + 2 * reach)), 0, ...z, 1
+    x[0] * near, y[0] * near, z[0] * far, 0, x[1] * near, y[1] * near, z[1] * far, 0, x[2] * near, y[2] * near, z[2] * far, 0,
+    -right * near, -up * near, 0.5 - along * far, 1,
+    ...([0, 1, 2] as const).map(i => x[i] * right + y[i] * up + z[i] * (along + 2 * reach)), lifts.orthographic, ...z, 1
   ]
 }
 
@@ -40,7 +52,9 @@ function cameraNumbers({ eye, target, up, near, far, projection }: Camera, [widt
   const at = vector(eye), to = vector(target), aspect = width / height
   const lens = projection.kind === "perspective"
     ? Mat4.perspective(projection.fov, aspect, near, far) : Mat4.orthographic(projection.height, aspect, near, far)
-  return [...Mat4.multiply(lens, Mat4.lookAt(at, to, up ? vector(up) : upright(at, to))), at.x, at.y, at.z]
+  const lift = projection.kind === "perspective" ? lifts.perspective * near * far / (far - near) : lifts.orthographic
+  const clip = Mat4.multiply(Mat4.multiply(reversed, lens), Mat4.lookAt(at, to, up ? vector(up) : upright(at, to)))
+  return [...clip, at.x, at.y, at.z, lift]
 }
 
 /** An eye that is not there looks at a place where nothing is. */
@@ -57,11 +71,11 @@ function numbersOf(look: Look | null, size: Size) {
   return numbers
 }
 
-/** The six sides of what a matrix shows, each with how far a point is inside of it. */
+/** The six sides of what a matrix shows, each with how far a point is inside of it. The first is where it begins to see. */
 function planesOf(clip: Float32Array) {
   const row = (i: number) => [clip[i]!, clip[4 + i]!, clip[8 + i]!, clip[12 + i]!]
   const x = row(0), y = row(1), z = row(2), w = row(3)
-  const sides = [[x, 1], [x, -1], [y, 1], [y, -1], [z, -1]] as const
+  const sides = [[z, -1], [x, 1], [x, -1], [y, 1], [y, -1]] as const
   return new Float32Array([...sides.map(([from, sign]) => w.map((n, i) => n + sign * from[i]!)), z].flatMap(plane => {
     const long = Math.hypot(plane[0]!, plane[1]!, plane[2]!) || 1
     return plane.map(n => n / long)
@@ -87,7 +101,7 @@ function backOf(now: Float32Array, was: Float32Array) {
   // Whatever stands still has to have moved by exactly 0.
   const sky = differs(now, was, 16) ? Mat4.multiply(Mat4.multiply(clipOf(was), around), way) : Mat4.identity
   // All that is equally far away has the same depth, so two columns become one.
-  const flat = !now[3] && !now[7] && !now[11], depth = flat ? 1 : -way[15]! / way[11]!
+  const flat = !now[3] && !now[7] && !now[11], depth = flat ? 0 : -way[15]! / way[11]!
   for (const [i, row] of [0, 1, 3].entries()) {
     back[16 + i] = sky[row]!
     back[20 + i] = sky[4 + row]!

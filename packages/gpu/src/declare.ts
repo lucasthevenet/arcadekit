@@ -85,6 +85,7 @@ export interface ThingNode {
   readonly carry: Group
   readonly blend: Blend | undefined
   readonly sides: "both" | undefined
+  readonly above: number
   readonly moves: number | "anywhere"
   readonly corner: Author | undefined
   readonly holes: Author | undefined
@@ -239,8 +240,8 @@ const seenIn = (program: Program, eye: EyeNode, of: "depth" | "behind") => progr
   const way = `${backIn(program, eye)}.way`
   return `fn ${name}(middle: vec2f) -> vec3f {
   let lens = ${lensIn(program, eye)}(middle); let depth = textureLoad(${textureOf(program, eye, of)}, vec2i(middle), 0);
-  if (depth < 1.) { let q = ${way} * vec4f(lens, depth, 1.); return q.xyz / q.w; }
-  let near = ${way} * vec4f(lens, 0., 1.); let far = ${way} * vec4f(lens, 1., 1.);
+  if (depth > 0.) { let q = ${way} * vec4f(lens, depth, 1.); return q.xyz / q.w; }
+  let near = ${way} * vec4f(lens, 1., 1.); let far = ${way} * vec4f(lens, 0., 1.);
   return near.xyz / near.w + 1e9 * normalize(far.xyz * near.w - near.xyz * far.w);
 }`
 })
@@ -303,7 +304,7 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   let at = vec3f(q.xy / q.w * vec2f(.5, -.5) + .5, q.z / q.w);
   if (q.w <= 0. || any(at != saturate(at))) { return 1.; }
   let near = min(
-    textureGatherCompare(${still}, ${compare}, at.xy, at.z - .0005), textureGatherCompare(${moving}, ${compare}, at.xy, at.z - .0005)
+    textureGatherCompare(${still}, ${compare}, at.xy, at.z + .0005), textureGatherCompare(${moving}, ${compare}, at.xy, at.z + .0005)
   );
   let part = fract(at.xy * ${look}.size.xy - .5);
   return mix(mix(near.w, near.z, part.x), mix(near.x, near.y, part.x), part.y);
@@ -529,14 +530,17 @@ function shapeOf(shape: ThingOptions["shape"], each: ThingNode["each"]): Shape {
   if (!shape.data) throw new TypeError("The mesh of a thing has no numbers. Give them to `Gpu.mesh`, or declare it in `given`")
   return { from: "code", corners: shape.corners, data: shape.data }
 }
-export function thing({ each, shape, carry = {}, blend, sides, moves = 0, corner, holes, color }: ThingOptions): ThingNode {
+export function thing({ each, shape, carry = {}, blend, sides, above = 0, moves = 0, corner, holes, color }: ThingOptions): ThingNode {
   if (blend === "over" && each?.kind === "rows") {
     throw new TypeError(`The rows ${JSON.stringify(each.name)} would have to be sorted far to near for "over". Use "add", or a list`)
   }
   if (blend === "over" && typeof shape === "string") {
     throw new TypeError("A thing with \"over\" is painted far to near in one go, so it needs one mesh for all rows")
   }
-  return { each, shape: shapeOf(shape, each), carry, blend, sides, moves, corner, holes, color }
+  if (!Number.isInteger(above) || above < 0 || above > 8) {
+    throw new RangeError(`\`above\` counts steps, a whole number from 0 to 8, and this is ${above}. It is no length`)
+  }
+  return { each, shape: shapeOf(shape, each), carry, blend, sides, above, moves, corner, holes, color }
 }
 
 export const picture = (options: Omit<PictureNode, "given"> & { readonly given: object }): PictureNode =>
