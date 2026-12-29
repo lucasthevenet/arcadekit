@@ -16,7 +16,7 @@ export interface Stage<N, P> {
    * The shapes of one picture, seen through its camera. `view` says what that shows, as a `Renderer.View2D` or a
    * `Renderer.View3D`, and `look` has the props of the camera.
    */
-  readonly camera: (key: string, view: any, look: any, nodes: readonly N[], size: Size) => readonly N[]
+  readonly camera: (key: string, view: any, look: any, nodes: readonly N[]) => readonly N[]
   /** A picture over what comes before it, which shares neither camera nor depth with that. */
   readonly layer: (key: string, nodes: readonly N[]) => N
 }

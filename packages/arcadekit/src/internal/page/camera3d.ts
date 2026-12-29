@@ -49,8 +49,6 @@ export interface Frustum {
 /** What a camera in space shows in one frame. */
 export interface View3D {
   readonly pose: Node3D.Pose
-  /** How far a shake moves the whole picture on the surface, in units of that. */
-  readonly shift: Vec2.Vec2
   readonly worldToScreen: (point: Vec3.Vec3) => Vec2.Vec2 | undefined
   readonly screenToWorld: (point: Vec2.Vec2, distance: number) => Vec3.Vec3
   readonly ray: (point: Vec2.Vec2) => Ray
@@ -113,7 +111,7 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
       ...Vec3.damp(at, goal, lag, dt, was), rotation: Quat.damp(at.rotation, goal.rotation, lag, dt, was.rotation)
     } }
   },
-  view(was, now, alpha, here, look, { width, height }, shift) {
+  view(was, now, alpha, here, look, { width, height }) {
     const { projection = "perspective", fov = 50, near = 0.1, far = 2000, lookAt } = look, flat = projection === "orthographic"
     const at = lagOf(look.smoothing) ? Node3D.lerp(was.at, now.at, alpha) : here, from = Vec3.make(at.x, at.y, at.z)
     const rotation = lookAt ? towards(from, Vec3.make(...lookAt)) : at.rotation, { x = 0, y = 0 } = look.offset ?? {}
@@ -125,25 +123,24 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
     /** The way from the camera to what it shows at a point of the surface at some distance, before it is turned. */
     const way = (point: Vec2.Vec2, distance: number) => {
       const wide = flat ? 1 : distance
-      return Vec3.make((point.x - shift.x - width / 2) / units * wide, (height / 2 + shift.y - point.y) / units * wide, -distance)
+      return Vec3.make((point.x - width / 2) / units * wide, (height / 2 - point.y) / units * wide, -distance)
     }
     const screenToWorld = (point: Vec2.Vec2, distance: number) => Vec3.add(position, Quat.rotate(rotation, way(point, distance)))
     return {
-      pose: { ...position, rotation }, shift, screenToWorld,
+      pose: { ...position, rotation }, screenToWorld,
       worldToScreen(point) {
         const { x, y, z } = Quat.rotate(back, Vec3.subtract(point, position)), distance = -z
         // One without perspective can also show what is behind it, when `near` says so.
         if (flat ? distance < Math.min(near, 0) : distance <= 0) return undefined
         const scale = flat ? units : units / distance
-        return Vec2.make(width / 2 + shift.x + x * scale, height / 2 + shift.y - y * scale)
+        return Vec2.make(width / 2 + x * scale, height / 2 - y * scale)
       },
       ray: point => ({
         origin: screenToWorld(point, near), direction: Quat.rotate(rotation, flat ? ahead : Vec3.normalize(way(point, 1)))
       }),
       frustum() {
-        const moved = Mat4.translation(Vec3.make(2 * shift.x / (width || 1), -2 * shift.y / (height || 1), 0))
         const view = Mat4.lookAt(position, Vec3.add(position, Quat.rotate(rotation, ahead)), Quat.rotate(rotation, Vec3.unitY))
-        return frustumOf(Mat4.multiply(moved, Mat4.multiply(lens, view)))
+        return frustumOf(Mat4.multiply(lens, view))
       }
     }
   },

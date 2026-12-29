@@ -102,12 +102,12 @@ export const optics2D: Optics<Node2D.Pose, Look2D, State, View2D, Answers2D> = {
     const goal = limited(Vec2.add(was.goal, Vec2.rotate(pull, angle)), look, area, zoom, angle)
     return { goal, center: Vec2.damp(was.center, goal, lagOf(look.smoothing), dt, was.goal) }
   },
-  view(was, now, alpha, here, look, area, shift) {
+  view(was, now, alpha, here, look, area) {
     const zoom = zoomOf(look, area), angle = angleOf(look, here), { x, y, width, height } = area
     // One that nothing holds back is exactly where its node is drawn, also when the node jumps.
     const at = look.drag || lagOf(look.smoothing) ? Vec2.lerp(was.center, now.center, alpha) : Vec2.make(here.x, here.y)
     const center = Vec2.add(limited(at, look, area, zoom, angle), Vec2.rotate(look.offset ?? Vec2.zero, angle))
-    const middle = Vec2.make(x + width / 2 + shift.x, y + height / 2 + shift.y)
+    const middle = Vec2.make(x + width / 2, y + height / 2)
     const matrix = Mat3.multiply(Mat3.compose(middle, -angle, Vec2.make(zoom, zoom)), Mat3.translation(Vec2.scale(center, -1)))
     const inverse = Option.getOrThrow(Mat3.inverse(matrix))
     return {

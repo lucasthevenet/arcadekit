@@ -26,8 +26,6 @@ class Page extends Node.Service<Page>()("Page", {
     min.x = 1
     const seen: Vec2.Vec2 = yield* camera.screenToWorld(yield* camera.worldToScreen(Vec2.zero))
     void seen
-    // @ts-expect-error a shake has a strength and a time
-    yield* camera.shake({ amplitude: 4 })
     // @ts-expect-error a point of the plane has no ray
     void camera.ray
 

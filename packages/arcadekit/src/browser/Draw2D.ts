@@ -241,7 +241,7 @@ export class Particles extends Node.Service<Particles>()("Particles", {
 
 /**
  * The props of a {@link Camera}. They work in this order: the node pulls the camera along by its `drag`, the `limits` hold
- * it back, and `smoothing` takes it there. `offset` comes last, and then a shake.
+ * it back, and `smoothing` takes it there. `offset` comes last.
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
@@ -277,7 +277,7 @@ export type CameraProps = Look2D
  *       if (!at) return
  *       const { x, y } = yield* camera.screenToWorld(at)
  *       yield* place.update(pose => ({ ...pose, x, y }))
- *       yield* camera.shake({ amplitude: 6, duration: "300 millis" })
+ *       yield* camera.snap
  *     }))
  *   })
  * }) {}

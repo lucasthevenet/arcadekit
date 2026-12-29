@@ -108,7 +108,7 @@ function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, 
         // Each one is asked, so one that is not current knows what it would show.
         const { view, look } = ask<Sight>(node, drawing.look), chosen = drawing.chosen()
         if (picture.camera && chosen <= picture.camera.chosen) return
-        picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes, at.size) }
+        picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes) }
         return
       }
       case "Around":

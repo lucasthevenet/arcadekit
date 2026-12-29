@@ -51,8 +51,6 @@ export interface Camera extends Transform {
   readonly height?: number
   readonly near?: number
   readonly far?: number
-  /** How far the whole picture is moved to the right and down, as a part of its size. */
-  readonly shift?: readonly [number, number]
 }
 
 export interface Light extends Transform {
@@ -225,8 +223,6 @@ function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Came
     camera.fov = props.fov ?? 50
     camera.aspect = aspect
   }
-  camera.clearViewOffset()
-  if (props.shift?.some(n => n !== 0)) camera.setViewOffset(aspect, 1, -props.shift[0] * aspect, -props.shift[1], aspect, 1)
   camera.updateProjectionMatrix()
   if (!props.position) camera.position.z = 5
 }
@@ -614,8 +610,8 @@ export function configure(settings: Settings = {}): Configured {
       draw, open,
       stage: {
         space: Node3D.space, place: (key, pose, nodes) => draw.group(key, at(pose), ...nodes),
-        camera: (key, { pose, shift }: Renderer.View3D, { lookAt, smoothing, offset, ...lens }: Renderer.Look3D, nodes, [width, height]) =>
-          [draw.camera(key, { ...lens, ...at(pose), shift: [shift.x / width, shift.y / height] }), ...nodes],
+        camera: (key, { pose }: Renderer.View3D, { lookAt, smoothing, offset, ...lens }: Renderer.Look3D, nodes) =>
+          [draw.camera(key, { ...lens, ...at(pose) }), ...nodes],
         layer: (key, nodes) => draw.layer(key, ...nodes)
       }
     })

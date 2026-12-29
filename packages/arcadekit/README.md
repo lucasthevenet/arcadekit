@@ -106,7 +106,7 @@ Both dimensions support constrained bodies through `Joint` and kinematic movemen
 
 Use `Tween.make` from `arcadekit/timeline` for a value that glides to where it is sent, and `Timeline.make` for a sequence that moves values and runs effects.
 
-`Draw2D.Camera` is a node that follows the node it is in, with limits, smoothing, margins and shake. It says which point of the world is under the pointer, and `Draw2D.viewport` splits the screen. See [Cameras](https://arcadekit.dev/guides/camera/).
+`Draw2D.Camera` is a node that follows the node it is in, with limits, smoothing and margins. It says which point of the world is under the pointer, and `Draw2D.viewport` splits the screen. See [Cameras](https://arcadekit.dev/guides/camera/).
 
 `Canvas.draw` supports atlas sprites, bitmap text, nine-slice panels, path masks, filters, parallax and tilemaps from `Level.Grid`.
 

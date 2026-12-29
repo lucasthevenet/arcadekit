@@ -14,8 +14,8 @@ export const parts = {
 }
 
 /** Tap a trail to drive there, or the map to send the selected rover farther away. */
-export const Pad = Input.actions("Trails", { Tap: Input.button(), Split: Input.button(), Shake: Input.button() })
-export const PadKeys = Input.bind(Pad, { Tap: [Input.pointerDown()], Split: [], Shake: [] })
+export const Pad = Input.actions("Trails", { Tap: Input.button(), Split: Input.button() })
+export const PadKeys = Input.bind(Pad, { Tap: [Input.pointerDown()], Split: [] })
 
 /** One rover on its way. */
 export class Rover extends Node.Service<Rover>()("Rover", {

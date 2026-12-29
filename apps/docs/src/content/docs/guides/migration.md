@@ -297,7 +297,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
 | `Camera2D.follow(…, { speed: 5 })` | `smoothing: "200 millis"`, which is 1 divided by the speed |
 | `Camera2D.follow(…, { deadZone })` | `drag`, as a part of the way from the middle to the edge. 24 of 240 units is `0.1` |
 | `Camera2D.minimap(world, viewport)` | `{ limits: world, zoom: "fit" }` |
-| `Camera2D.shake(ticks, …)` added to the center | `camera.shake({ amplitude, duration })` when it happens. `amplitude` is in units of the surface |
+| `Camera2D.shake(ticks, …)` added to the center | The `offset` of the camera. [Shake the camera](/guides/camera/#shake-the-camera) shows how |
 | `camera.visible`, `worldToScreen`, `screenToWorld` | The same on the node, as Effects: `yield* camera.visible` |
 | `Camera3D.make({ eye, target, … })` | A `Draw3D.Camera` in a node with a `Node3D.place`, and `lookAt` |
 | `camera.ray(point)` | `yield* camera.ray(point)`, with `origin` and `direction` |
