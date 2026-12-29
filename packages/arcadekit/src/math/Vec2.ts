@@ -60,6 +60,35 @@ export function normalize(v: Vec2): Vec2 {
   return result ? make(result[0], result[1]) : zero
 }
 
+/** The part of a vector along `onto`, which can have any length. Along zero there is none, so it is zero. */
+export const project = binary((v: Vec2, onto: Vec2) => {
+  const way = normalize(onto)
+  return scale(way, dot(v, way))
+})
+/**
+ * What is left of a vector without its part along `normal`, such as a velocity that slides along a wall. The normal can have
+ * any length and point to either side. One of zero leaves the vector as it is.
+ */
+export const projectOnPlane = binary((v: Vec2, normal: Vec2) => subtract(v, project(v, normal)))
+/**
+ * Bounce a vector off the surface with this normal, at the same speed. The normal is that of `projectOnPlane`. It bounces off
+ * both sides, so ask for `dot(v, normal) < 0` first when a shot may be on its way out already.
+ */
+export const reflect = binary((v: Vec2, normal: Vec2) => {
+  const along = project(v, normal)
+  // Twice `along` can be too large for a number when the result is not.
+  return subtract(subtract(v, along), along)
+})
+/**
+ * The angle between two directions, from 0 to π. With the normal of a surface and your up it is the slope: 0 is a floor, π/2 a
+ * wall and π a ceiling. A zero vector is at π/2 to everything, so a hit without a normal is no floor. For a turn with a
+ * sign, use `Scalar.angleDelta(Vec2.angle(a), Vec2.angle(b))`.
+ */
+export const angleBetween = binary((a: Vec2, b: Vec2) => {
+  const from = normalize(a), to = normalize(b)
+  return from === zero || to === zero ? Math.PI / 2 : Scalar.atan2(Math.abs(cross(from, to)), dot(from, to))
+})
+
 export const lerp = (a: Vec2, b: Vec2, t: number) =>
   make(Scalar.lerp(a.x, b.x, t), Scalar.lerp(a.y, b.y, t))
 

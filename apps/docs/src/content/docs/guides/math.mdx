@@ -161,6 +161,54 @@ export const boat = (at: Vec2.Vec2, pier: Vec2.Vec2, dt: number) => Vec2.moveTow
 export const rope = (from: Vec2.Vec2, to: Vec2.Vec2) => Vec2.clampLength(Vec2.subtract(to, from), 4)
 ```
 
+## Bounce, slide and slopes
+
+A hit of a ray and a collision of `slide` have a `normal`, which points away from the surface. `Vec2` and `Vec3` have the same four functions for it:
+
+| | What you get |
+| --- | --- |
+| `reflect(v, normal)` | The vector after a bounce, at the same speed |
+| `projectOnPlane(v, normal)` | What is left when it slides along the surface |
+| `project(v, onto)` | Its part along another vector |
+| `angleBetween(a, b)` | The angle between two directions, from 0 to π |
+
+This shot bounces around a room:
+
+```ts
+import { Effect, Option } from "effect"
+import { Node } from "arcadekit"
+import { Vec2 } from "arcadekit/math"
+import { Body2D } from "arcadekit/physics/2d"
+
+class Shot extends Node.Service<Shot>()("Shot", {
+  make: Effect.fn(function*({ from, velocity }: { readonly from: Vec2.Vec2; readonly velocity: Vec2.Vec2 }) {
+    const at = yield* Node.state(from), going = yield* Node.state(velocity)
+    yield* Node.process(Effect.gen(function*() {
+      const was = yield* at.get, v = yield* going.get, step = Vec2.scale(v, yield* Node.delta)
+      const hit = Option.getOrUndefined(yield* Body2D.raycast(was, v, Vec2.length(step)))
+      if (hit && Vec2.dot(v, hit.normal) < 0) {
+        yield* going.set(Vec2.reflect(v, hit.normal))
+        // Just off the wall, so that the next ray does not find it again.
+        yield* at.set(Vec2.add(hit.point, Vec2.scale(hit.normal, 0.01)))
+      } else yield* at.set(Vec2.add(was, step))
+    }))
+    return { at: at.get }
+  })
+}) {}
+```
+
+`reflect` and `projectOnPlane` treat both sides of a surface alike. The `dot` is below 0 only for a shot on its way in, so one that already leaves is not turned back.
+
+**The slope** of a surface is the angle between its normal and your up. 0 is a floor, π/2 a wall and π a ceiling. Up is `Vec2.unitY` where gravity pulls to -Y, and `Vec2.make(0, -1)` on a canvas with Y down.
+
+```ts
+import { Scalar, Vec3 } from "arcadekit/math"
+
+export const steep = (normal: Vec3.Vec3) => Vec3.angleBetween(normal, Vec3.unitY) > Scalar.radians(50)
+```
+
+A normal can have any length. A ray that starts inside a box finds a normal of zero. Then `reflect` and `projectOnPlane` leave the vector as it is, `project` gives zero, and the angle is π/2, so it never counts as a floor.
+
 ## Parent transforms
 
 A node already goes where the node above it goes. Put it there with `Node2D.place` or `Node3D.place`, and read where it is in the game with `Node2D.pose` or `Node3D.pose`. Entities of an [ECS world](/guides/ecs/) have no such place. When one entity carries another, give them transforms and link them.

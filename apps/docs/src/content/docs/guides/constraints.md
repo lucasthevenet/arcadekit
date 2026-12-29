@@ -80,6 +80,8 @@ class Hero extends Node.Service<Hero>()("Hero", {
 
 `Input` gives the controls of the player [whose branch](/guides/nodes/#give-each-player-a-branch) the hero is in. A kinematic body feels no gravity, so the hero keeps its own speed of falling in `rise`. Options of `slide` include `offset`, `up`, `step`, `snap`, `slide`, slope limits, `groups` and a node to `exclude`.
 
+`maxSlope` is the steepest slope that the hero climbs. `grounded` is true on a steeper one too. To keep the hero from jumping there, compare the [slope](/guides/math/#bounce-slide-and-slopes) of the `normal` of each collision with a limit of your own.
+
 ### Speed up, slide on ice and fall
 
 This hero speeds up and brakes with [`Scalar.accelerate`](/guides/math/#speed-up-and-slow-down). Each floor has a grip of its own, and in the air it steers with other times.
