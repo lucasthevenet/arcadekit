@@ -20,7 +20,7 @@ Download the **production-validation** artifact of the target from the run. Acti
 
 | Report | Checks and measurements |
 | --- | --- |
-| `compatibility-<target>.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer, match five checkpoint hashes during a 300-tick Rapier 3D run, find the same bits of [noise](/guides/math/#smooth-random-numbers) as Node, and move a [crowd](/guides/navigation/#let-units-steer-around-each-other) by the same bits for 1500 ticks. The match restores at tick 120. |
+| `compatibility-<target>.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer, match five checkpoint hashes during a 300-tick Jolt run, find the same bits of [noise](/guides/math/#smooth-random-numbers) as Node, and move a [crowd](/guides/navigation/#let-units-steer-around-each-other) by the same bits for 1500 ticks. The match restores at tick 120. |
 | `performance-60-<target>.json` or `performance-300-<target>.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
 
 If setup fails before a report exists, inspect the first failed step in the job log. When a target exceeds a timing limit, check the slow windows and reproduce on an idle machine.

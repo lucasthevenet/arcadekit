@@ -1,6 +1,6 @@
 # Arcadekit
 
-Arcadekit is a TypeScript toolkit for web games built on Effect 4. This repository contains the 1.0 alpha. The core, three optional renderers and Rapier physics adapter ship as separate ESM packages.
+Arcadekit is a TypeScript toolkit for web games built on Effect 4. This repository contains the 1.0 alpha. The core, three optional renderers and the physics adapters, Rapier for 2D and Jolt for 3D, ship as separate ESM packages.
 
 For game development, see the [tutorial](apps/docs/src/content/docs/start.mdx) and [guides](apps/docs/src/content/docs/guides/). For upcoming work, see the [roadmap](ROADMAP.md).
 
@@ -36,7 +36,8 @@ pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
 | [packages/devtools](packages/devtools/) | The inspector panel, the profiler and the MCP server for agents |
 | [packages/gpu](packages/gpu/) | Arcadekit's own WebGPU renderer |
-| [packages/rapier](packages/rapier/) | The Rapier solver for 2D and 3D physics, as Effect layers |
+| [packages/rapier](packages/rapier/) | The Rapier solver for 2D physics, as an Effect layer |
+| [packages/jolt](packages/jolt/) | The Jolt solver for 3D physics, as an Effect layer |
 | [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
 | [bench](bench/) | Benchmarks for individual subsystems |
 | [apps/docs](apps/docs/README.md) | Starlight site, guide sources, reference generator and Cloudflare deployment |

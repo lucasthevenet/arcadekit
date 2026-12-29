@@ -53,7 +53,7 @@ export type Restored = Physics.Restored<Vector, Pose, Shape.Solid>
 export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Solid>
 
 /**
- * The solver that runs 3D physics. A solver package provides it as a layer, such as `Rapier3D.layer`. One layer serves
+ * The solver that runs 3D physics. A solver package provides it as a layer, such as `Jolt3D.layer`. One layer serves
  * every game of the program, whatever its settings.
  */
 export class Engine extends Context.Service<Engine, Solver>()("arcadekit/Physics3D/Engine") {}
@@ -102,7 +102,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1,
  * import { Node, Session } from "arcadekit"
  * import { World } from "arcadekit/ecs"
  * import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
- * import { Rapier3D } from "@arcadekit/rapier/3d"
+ * import { Jolt3D } from "@arcadekit/jolt/3d"
  *
  * const physics = Physics3D.define({ gravity: { x: 0, y: -20, z: 0 }, substeps: 2 })
  * const Hail = World.define(physics)
@@ -116,7 +116,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1,
  *   const session = yield* Session.run(Node.simulation(Storm))
  *   yield* session.tick()
  * })
- * export const run = program.pipe(Effect.provide(Rapier3D.layer))
+ * export const run = program.pipe(Effect.provide(Jolt3D.layer))
  * ```
  *
  * @category Constructors

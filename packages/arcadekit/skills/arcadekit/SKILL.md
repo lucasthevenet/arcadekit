@@ -32,7 +32,7 @@ Read only the references relevant to the change. Their TypeScript snippets come 
 
 For more specific requirements, see the following references.
 
-- [Worlds and physics](./references/worlds.md) covers bodies, areas, joints, crowds in an ECS world, maps, pathfinding and Rapier.
+- [Worlds and physics](./references/worlds.md) covers bodies, areas, joints, crowds in an ECS world, maps, pathfinding and the solvers.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
 - [Multiplayer](./references/multiplayer.md) covers local players, prediction, rollback, server and client hosts, and per-player views.
 

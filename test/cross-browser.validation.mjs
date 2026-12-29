@@ -8,6 +8,7 @@ import { crowd } from "../packages/arcadekit/test/avoidance.browser.ts"
 import { expected as noise } from "../packages/arcadekit/test/noise.browser.ts"
 import { tabletop } from "./production.browser.ts"
 import { matrix } from "./production/matrix.mjs"
+import "./production/jolt.mjs"
 
 const expected = await tabletop(), walked = crowd()
 const bundle = await build({
