@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array"
 import * as Option from "effect/Option"
 import type { Entity } from "arcadekit/ecs"
 import type { Physics } from "arcadekit/physics"
@@ -22,6 +23,15 @@ export function finite(n: number): number {
   return n
 }
 
+export function without({ colliders }: Lookup, exclude: Physics.Filter["exclude"] = []) {
+  const refs = Arr.ensure(exclude)
+  if (refs.length === 0) return undefined
+  return ({ handle }: Collider) => {
+    const { entity } = colliders.get(handle)!
+    return !refs.some(ref => compare(ref, entity) === 0)
+  }
+}
+
 export function gather(solver: Lookup, visit: (add: (c: Collider) => boolean) => void) {
   const found: Entity.Ref[] = []
   visit(c => {
@@ -35,14 +45,13 @@ export function queryTools<V>(
   vector: (v: V, flipped?: boolean) => V,
   flags: { readonly EXCLUDE_SOLIDS: number; readonly EXCLUDE_SENSORS: number }
 ) {
-  function filters({ colliders }: Lookup, { exclude, sensors, groups }: Physics.Filter = {}) {
+  function filters(solver: Lookup, { exclude, sensors, groups }: Physics.Filter = {}) {
     if (groups !== undefined && (!Number.isInteger(groups) || groups < 0 || groups > 0xffff_ffff)) {
       throw new RangeError("Invalid collision groups")
     }
     const mask = sensors === "only" ? flags.EXCLUDE_SOLIDS
       : sensors === "exclude" ? flags.EXCLUDE_SENSORS : undefined
-    const include = exclude && ((c: Collider) => compare(colliders.get(c.handle)!.entity, exclude) !== 0)
-    return [mask, groups, undefined, undefined, include] as const
+    return [mask, groups, undefined, undefined, without(solver, exclude)] as const
   }
 
   function hit(solver: Lookup, collider: Collider, distance: number, point: V, normal: V): Option.Option<Physics.Hit<V>> {
