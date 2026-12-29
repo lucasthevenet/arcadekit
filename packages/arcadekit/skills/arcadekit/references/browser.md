@@ -104,7 +104,7 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 
 | In a node that draws | Use |
 | --- | --- |
-| `Node.between(boat.x)` | A number between the last two ticks, for smooth motion. What follows a node with a place moves with it and needs none. |
+| `Node.between(boat.x)` | A number between the last two ticks, for smooth motion. What follows a node with a place moves with it and needs none. It blends the state of a page as well. What a click or `Node.frame` sets between two ticks is there at once. |
 | `Node.between(car.facing, Quat.slerp)` | The same for what is not one number. The function gets the previous value, the value now and the share between them. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. |
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |

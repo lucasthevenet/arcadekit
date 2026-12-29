@@ -108,6 +108,8 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     close(wall.distance, 3)
     assert.ok(Object.isFrozen(wall.point))
     assert.deepEqual(Option.getOrThrow(frame.raycast(Vec3.zero, forward, 10, { exclude: front.entity })), wall)
+    assert.deepEqual(Option.getOrThrow(frame.raycast(Vec3.zero, forward, 10, { exclude: [front.entity] })), wall)
+    assert.ok(Option.isNone(frame.raycast(Vec3.zero, forward, 10, { exclude: [front.entity, wall.entity] })))
     assert.deepEqual(Option.getOrThrow(frame.raycast(Vec3.zero, forward, 10, { groups: Groups.make(1, 1) })), wall)
     assert.ok(Option.isNone(frame.raycast(Vec3.zero, forward, 0.2)))
     const hit = Option.getOrThrow(frame.castShape(Shape.sphere(0.5), Vec3.zero, forward, 6, { sensors: "exclude" }))
