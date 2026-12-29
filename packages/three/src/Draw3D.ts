@@ -73,9 +73,18 @@ export interface InstancesProps extends Three.Transform, Meshed {
   /** Write one transformation per instance, before each displayed frame. The matrix is reused and reset to identity. */
   readonly write: (matrix: T.Matrix4, index: number) => void
 }
+/** A model in its own pose, or in that of its `clips`. */
 export interface ModelProps extends Three.ModelProps {
   /** What `Node.load(Three.gltf(url))` gives. It is drawn once that is there. */
   readonly model: Three.Model | undefined
+  readonly joints?: never
+}
+/** A model with its joints where the page puts them. */
+export interface JointsProps extends Omit<Three.ModelProps, "clips"> {
+  /** What `Three.joints` gives for a model, with its clips. It is drawn once that is there. */
+  readonly joints: Three.Joints | undefined
+  readonly model?: never
+  readonly clips?: never
 }
 
 /** A box that is 1 wide, high and deep. `scale` gives it another size. */
@@ -100,9 +109,16 @@ export class Instances extends Node.Service<Instances>()("Instances", {
   make: nodes.shape<InstancesProps>(({ draw }, key, { geometry, material, count, write, ...props }) =>
     geometry && material ? draw.instances(key, geometry, material, count, write, props) : null)
 }) {}
-/** A glTF model, in the pose that its `clips` give it. */
+/** A glTF model, in the pose that its `clips` or its `joints` give it. */
 export class Model extends Node.Service<Model>()("Model", {
-  make: nodes.shape<ModelProps>(({ draw }, key, { model, ...props }) => model ? draw.model(key, model, props) : null)
+  make: nodes.shape<ModelProps | JointsProps>(({ draw }, key, all) => {
+    if (all.joints) {
+      const { joints, model: _, ...props } = all
+      return draw.model(key, joints, props)
+    }
+    const { model, joints: _, ...props } = all
+    return model ? draw.model(key, model, props) : null
+  })
 }) {}
 
 export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {

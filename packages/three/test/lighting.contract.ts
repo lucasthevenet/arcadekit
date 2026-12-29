@@ -24,6 +24,13 @@ RenderGraph.shader({
   },
   fragment: ""
 })
+RenderGraph.panel({ samples: 4, scale: .5, hdr: true })
+RenderGraph.surface({ samples: 4 })
+// @ts-expect-error A shader fills its whole image, so there is no edge of a shape to smooth.
+RenderGraph.shader({ samples: 4, uniforms: { picture: surface }, fragment: "" })
+const shared: RenderGraph.SourceOptions = { samples: 4, scale: .5 }
+// @ts-expect-error Options that a source shares with a shader do not bring samples along.
+RenderGraph.shader({ ...shared, uniforms: { picture: surface }, fragment: "" })
 // @ts-expect-error A surface exposes color only.
 surface.depth
 // @ts-expect-error A shader output has no depth attachment.
