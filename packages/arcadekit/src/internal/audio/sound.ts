@@ -39,6 +39,8 @@ class Playback implements Holder, Member {
   wants = false
   track: Track | undefined
   voice: Voice | undefined
+  /** Where a stream was told to begin, until it does. Its data takes a moment, and its clip stands still until then. */
+  begins: number | undefined
   /** Something else has the voice that it had. */
   waits = false
   over = false
@@ -72,7 +74,12 @@ class Playback implements Holder, Member {
   }
   /** A stream begins late, and waits when its data does. So the past of the cursor is what the stream says, tick by tick. */
   follow(place: number) {
-    const { cursor, desk: { driver }, track, loop } = this, now = driver.clock(), seconds = track?.seconds ?? Infinity
+    const { cursor, desk: { driver }, track, loop, begins } = this, now = driver.clock(), seconds = track?.seconds ?? Infinity
+    if (begins !== undefined && Math.abs(place - begins) > slack) {
+      this.begins = undefined
+      // How far it has come says when it began.
+      cursor.go(now - Math.max(0, place - begins) / cursor.rate)
+    }
     const off = Math.abs(place - (loop && seconds < Infinity ? cursor.at(now) % seconds : cursor.at(now)))
     if (Math.min(off, seconds - off) > slack) cursor.put(place, now)
   }
@@ -92,7 +99,7 @@ class Playback implements Holder, Member {
     if (!voice) return
     if (voice.stream) cursor.put(voice.stream.place(), desk.driver.clock())
     voice.stop(Math.max(seconds, soft))
-    this.voice = undefined
+    this.voice = this.begins = undefined
     desk.give(this)
   }
 }
@@ -200,8 +207,8 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
     }
     if (!wants) return
     // The place of one that is silent moves on, so it comes back where it would be. Those in step go when all are loaded.
-    if (!shared) cursor.go(at)
-    if (silent || !cursor.runs) return
+    if (!shared && own.begins === undefined) cursor.go(at)
+    if (silent || shared && !cursor.runs) return
     if (own.voice) {
       if (loud !== own.gain) own.voice.gain(loud, Math.max(fade, tree.dt))
       if (next.near !== own.look.near || next.pan !== own.look.pan || next.lowpass !== own.look.lowpass) own.voice.look(next)
@@ -209,6 +216,10 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
       const place = cursor.at(at), offset = loop && track.seconds < Infinity ? place % track.seconds : place
       own.waits = false
       own.voice = track.play({ bus, loop, offset, at, gain: loud, rate: cursor.rate, look: next, fade: Math.max(fade, offset > 0 ? soft : 0) })
+      if (own.voice.stream) {
+        own.begins = offset
+        cursor.hold(driver.clock())
+      }
     } else own.waits = true
     own.gain = loud
     own.look = next

@@ -906,7 +906,7 @@ const rules: readonly Sabotage[] = [
   { rule: "layers start as they are loaded", breaks: "start together once all of them are loaded", file: step,
     edits: [["playing.every(it => it.track)", "playing.length > 0"]] },
   { rule: "a layer starts the clock of all", breaks: "start together once all of them are loaded", file: sound,
-    edits: [["if (!shared) cursor.go(at)", "cursor.go(at)"]] },
+    edits: [["if (!shared && own.begins === undefined) cursor.go(at)", "if (own.begins === undefined) cursor.go(at)"]] },
   { rule: "the clock of layers goes on without one", breaks: "join where the others are", file: step,
     edits: [["if (this.rest && ++this.rest.ticks >= patience)", "if (this.rest && ++this.rest.ticks < -patience)"]] },
   { rule: "the clock of layers stands still between two modes", breaks: "join where the others are", file: step,
