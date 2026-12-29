@@ -81,8 +81,8 @@ export function poseOn<P>(space: Space<P>, node: Live): P {
 export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
   const { tree } = asker, followed = followedBy(asker)
   if (!followed) {
-    const node = tree.byId.get(id)
-    return node && !node.freed ? standing(space, node, tree.alpha) : undefined
+    const node = tree.find(id)
+    return node ? standing(space, node, tree.alpha) : undefined
   }
   const pose = followed.other(space, tree.alpha, id), above = pose && around(space, asker, tree.alpha)
   if (!above) return undefined

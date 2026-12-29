@@ -204,8 +204,8 @@ const rules: readonly Sabotage[] = [
     ["      owner.freed && !aside || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
     ["  if (node.freed) return Effect.void\n  const { tree } = node, { running: before", "  const { tree } = node, { running: before"]
   ] },
-  { rule: "a node that ended is still found", breaks: ends, file: "Node.ts",
-    edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
+  { rule: "a node that ended is still found", breaks: ends, file: tree,
+    edits: [["    return !node.freed || this.earlier && this.ended.has(node.id)\n", "    return !node.freed || node.freed\n"]] },
 
   // Timers
   { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
@@ -456,8 +456,8 @@ const rules: readonly Sabotage[] = [
     edits: [["tree.hears(node, player, action) ? beat.level(player, action) : 0", "beat.level(player, action)"]] },
   { rule: "a commit does not notice that a world has changed", breaks: "is corrected when a late frame contradicts",
     file: world,
-    edits: [["      touch(node)\n      node.cells[0] = within(tx => tx.execute",
-      "      node.cells[0] = within(tx => tx.execute"]] },
+    edits: [["      touch(node)\n      write(node, 0, within(tx => tx.execute",
+      "      write(node, 0, within(tx => tx.execute"]] },
   { rule: "a commit keeps the open world instead of the finished one", breaks: "is saved, restored and replayed with the game",
     file: world, edits: [["        return tx.finish()\n", "        tx.finish()\n        return tx.reader\n"]] },
   { rule: "a node hears nothing of what its systems send", breaks: "runs its systems once per tick", file: world,
@@ -564,8 +564,8 @@ const rules: readonly Sabotage[] = [
     edits: [["inTime(node, apart, effect)", "inTime(node, false && apart, effect)"]] },
   { rule: "what a timeline does goes by the time of whoever plays it", breaks: "tells what a timeline does the seconds", file: time,
     edits: [["if ((before === node) === apart) return run", "if (before === node || !apart) return run"]] },
-  { rule: "a page draws an animation on its way while its time stands still", breaks: "draws what stands still where it is", file: "animation/Animation.ts",
-    edits: [["tree.earlier && time.pace > 0 ? before", "tree.earlier ? before"]] },
+  { rule: "a page draws an animation on its way while its time stands still", breaks: "draws what stands still where it is", file: tree,
+    edits: [["before?.tick === tick && !(agreed", "before && tick >= 0 && !(agreed"]] },
   { rule: "a time scale above 1 goes on past a pause", breaks: "does everything that is due in a fast tick", file: playback,
     edits: [["      if (paused !== undefined && at > paused) return\n", ""]] },
   { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",

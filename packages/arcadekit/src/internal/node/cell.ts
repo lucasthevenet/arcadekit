@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
 import { freeze, freezeState } from "../data.js"
-import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch } from "./tree.js"
+import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch, valueOf, write } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -20,16 +20,19 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
   node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
   const put = (value: A, guess = node.tree.guess) => {
     // A guess that says what was known already changes nothing, and a fact that says what was guessed confirms it.
-    const same = Object.is(value, node.cells[at])
-    if (!same || !guess) mark(node, at, guess)
-    if (same) return
+    if (Object.is(value, node.cells[at])) {
+      if (!guess) mark(node, at, guess)
+      return
+    }
     touch(node)
-    node.cells[at] = kept(value)
+    // It is written first, because that keeps what was there and whether it was a guess.
+    write(node, at, kept(value))
+    mark(node, at, guess)
   }
   const now = () => {
     reach(node)
     recall(node, at)
-    return node.cells[at] as A
+    return valueOf(node, at) as A
   }
   const get = Effect.sync(now)
   node.reads[at] = get
