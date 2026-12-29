@@ -1,6 +1,6 @@
 # Body shapes: polygons, hulls and meshes
 
-Status: **steps 1 to 3 are built**, with their words and guards. The rest is a design. A prototype of steps 1 to 5 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
+Status: **all steps are built**. The numbers below come from a prototype, unless they are about a step that is built. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
 
 A number in this document was measured on the prototype or on Rapier 0.21, unless it says "estimate".
 
@@ -120,7 +120,7 @@ const cave = Body.fixed({ shape: Shape.mesh({ vertices: geometry.vertices, trian
 
 One sentence explains the last column: a mesh has no inside. An open one has a meaningless mass, and `overlap` does not find what is wholly in it. A mesh inside a compound traps the WASM module.
 
-The type refuses the first four. The last needs a `TypeError` in the adapter, because a fixed and a kinematic body share a type. A kinematic mesh that slides to a wall stops 0.33 m short. The prototype does not refuse that yet.
+The type refuses the first four. The last needs a `TypeError` in the adapter, because a fixed and a kinematic body share a type. A kinematic mesh that slides to a wall stops 0.33 m short.
 
 `castShape` with a mesh would work. One rule is easier to remember than one exception.
 
@@ -207,6 +207,16 @@ Any large game meets this limit, with or without a mesh, so it should be an item
 
 - **Two sides.** The one-sided flag costs less, but a body falls through a floor whose triangles face down. A mirrored model does that.
 
+**A hull can fall through a mesh.** This was found when the mesh was built. A body fell on hills and was pushed about for 5 seconds:
+
+| Hull | Fell through, of 425 |
+| --- | --- |
+| 6, 8 or 12 sides | 0 |
+| 16 sides | 1 |
+| 32 sides | 5 |
+
+None of about 23,000 balls, boxes, capsules, cylinders and random rocks fell. The one-sided flag has the same fault, a little less often. A skin, `ccd` and two substeps do not help. Without a flag no hull falls, but then every body jumps at the edges. So the flag stays, and the guide says to use `Shape.cylinder`.
+
 **A 3D compound keeps its seams.** The flag removes them, and a ball at 8 m/s on a row of boxes then keeps its speed. But round bodies sink into a compound of stacked boxes or hulls. A block of 27 boxes, hit by a ball with a radius of 0.5 m:
 
 | | Without the flag | With it |
@@ -242,9 +252,9 @@ Two readers are not in this item:
 | 2. Polygon as data. **Built** | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
 | 3. Polygon in Rapier. **Built** | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
 | 4. Hull. **Built** | `physics/3d/Shape.ts`, a new `physics/internal/hull.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound. A thin hull weighs what it should |
-| 5. Mesh | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
-| 6. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
-| 7. Guards | `scripts/sabotage-kernel.ts`, `bench/physics3d.ts` | Each test fails when its rule is broken on purpose |
+| 5. Mesh. **Built** | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
+| 6. Words. **Built** | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
+| 7. Guards. **Built** | `scripts/sabotage-kernel.ts` | Each test fails when its rule is broken on purpose |
 
 ## Decisions
 

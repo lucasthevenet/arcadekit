@@ -1,35 +1,17 @@
 import { Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { Node, Player, Session } from "arcadekit"
-import { Query, World } from "arcadekit/ecs"
+import { Node, Session } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Body3D, Physics3D, Shape } from "arcadekit/physics/3d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
-import { Hands, rollsBackAlike } from "./rollback.ts"
+import { Body, Body3D, Shape } from "arcadekit/physics/3d"
+import { rollsBackAlike } from "./rollback.ts"
+import { block, earth, play, type Points, run, scene, weightless } from "./solids.ts"
 
-type Points = readonly Vec3.Vec3[]
-const block = (width: number, height: number, depth: number): Points =>
-  [-width / 2, width / 2].flatMap(x => [-height / 2, height / 2].flatMap(y => [-depth / 2, depth / 2].map(z => ({ x, y, z }))))
 const moved = (points: Points, by: Vec3.Vec3) => points.map(p => Vec3.add(p, by))
 /** A slope up along x, 2 long, 1 high and 1 deep. Its place is the low edge. */
 const wedge = [0, 1].flatMap(z => [{ x: 0, y: 0, z }, { x: 2, y: 0, z }, { x: 2, y: 1, z }])
 /** Eight sides around y, 1 high. */
 const drum = [0, 1].flatMap(y => Array.from({ length: 8 }, (_, i) => ({ x: Math.cos(i * Math.PI / 4), y, z: Math.sin(i * Math.PI / 4) })))
 
-const weightless = Physics3D.define({ gravity: { x: 0, y: 0, z: 0 } }), earth = Physics3D.define()
-const inspect = Query.make({ read: Body.parts })
-const run = <A>(effect: Effect.Effect<A, unknown, Physics3D.Engine>) => Effect.runPromise(effect.pipe(Effect.provide(Rapier3D.layer)))
-/** Tick a game that is one world of these bodies. The rows are its bodies, in the order they are given in. */
-const play = Effect.fnUntraced(function*(physics: Physics3D.Definition, ticks: number, ...bodies: readonly ReturnType<typeof Body.at>[]) {
-  const session = yield* Session.run(Node.simulation(Node.Service<{ readonly Arena: true }>()("Arena", {
-    make: () => Effect.map(World.add("World", World.define(physics), world => {
-      for (const body of bodies) world.spawn(Body.prefab, body)
-    }), held => held.view)
-  })))
-  for (let i = 0; i < ticks; i++) yield* session.tick()
-  const world = session.read(view => view)
-  return { rows: world.rows(inspect), frame: world.resource(physics.frame) }
-})
 const floor = Body.at(Body.fixed({ shape: Shape.box(80, 1, 80), friction: 0 }), { x: 0, y: -0.5, z: 0 })
 
 describe("a hull", () => {
@@ -37,7 +19,7 @@ describe("a hull", () => {
     const at = (x: number, y: number, z: number) => ({ x: x * size, y: y * size, z: z * size })
     const solid = (points: Points) => Shape.hull(points.map(p => Vec3.scale(p, size)))
     const corners = block(1, 2, 3), off = { x: 3, y: 1, z: -2 }, quarter = Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2)
-    const shapes: readonly (readonly [Shape.Shape, Vec3.Vec3])[] = [
+    const shapes: readonly (readonly [Shape.Solid, Vec3.Vec3])[] = [
       [Shape.box(size, 2 * size, 3 * size), Vec3.zero],
       [solid(corners), Vec3.zero],
       [solid([...corners, ...block(0.5, 1, 3), ...corners]), Vec3.zero],
@@ -141,23 +123,6 @@ it("walks up a hull with `slide`", () => run(Effect.gen(function*() {
   expect(Math.abs(y - (x + 0.4) / 4)).toBeLessThan(0.03)
 })))
 
-interface Scene { readonly thing: Shape.Shape }
-class Ground extends Node.Service<Ground>()("Ground", {
-  make: Effect.asVoid(Body3D.make(Body.fixed({ shape: Shape.hull(block(50, 5, 50)) }), { x: 0, y: -2.5, z: 0 }))
-}) {}
-class Thing extends Node.Service<Thing>()("Thing", {
-  make: Effect.fnUntraced(function*({ index, thing }: { readonly index: number } & Scene) {
-    const at = { x: index % 4 * 1.2, y: 1 + Math.floor(index / 4) * 1.5, z: 0 }
-    const body = yield* Body3D.make(Body.dynamic({ shape: thing }), { ...at, angular: { x: 1, y: 0, z: 1 } })
-    if (index === 0) yield* Node.connect(Player.anyone.pressed(Hands.Toss), () => body.push({ y: 1 }))
-  })
-}) {}
-const scene = ({ thing }: Scene) => Node.simulation(Node.Service<{ readonly Scene: true }>()("Scene", {
-  make: () => Effect.gen(function*() {
-    yield* Ground.add("Ground")
-    for (let index = 0; index < 12; index++) yield* Thing.add(`Thing${index}`, { index, thing })
-  })
-}), { input: [Hands] })
 it("is the same body after JSON, which has no -0", () => run(Effect.gen(function*() {
   const mirrored = Shape.hull([...block(1, 1, 1), ...wedge].map(({ x, y, z }) => ({ x: -x, y: -y, z: -z })))
   const turned = { shape: mirrored, position: { x: -0, y: -0, z: -0 }, rotation: { x: -0, y: -0, z: -0, w: 1 } }

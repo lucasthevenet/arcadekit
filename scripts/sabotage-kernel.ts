@@ -20,6 +20,7 @@ const outline = "physics/internal/outline.ts"
 const cut = "./packages/rapier/src/2d/internal/outline.ts"
 const solids = "./packages/rapier/src/2d/internal/bodies.ts"
 const hull = "physics/internal/hull.ts"
+const mesh = "physics/internal/mesh.ts"
 const solids3 = "./packages/rapier/src/3d/internal/bodies.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
@@ -784,6 +785,17 @@ const rules: readonly Sabotage[] = [
   { rule: "corners of a hull that nearly coincide are all kept", breaks: "weighs the same with corners that nearly coincide", file: solids3, edits: [["const near = 1e-4 *", "const near = 0 *"]] },
   { rule: "a hull keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["kept.push(plain(p))", "kept.push(p)"]] },
   { rule: "a part of a compound keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["plain(p.position ?? Vec3.zero)", "p.position ?? Vec3.zero"]] },
+  { rule: "a mesh may name a vertex it lacks", breaks: "breaks one game only when a mesh written by hand", file: mesh, edits: [["index >= count)", "index >= count + 1e9)"]] },
+  { rule: "a mesh may have a vertex that is not finite", breaks: "refuses a mesh that is too large", file: mesh, edits: [["!Number.isFinite(n)", "Number.isNaN(n)"]] },
+  { rule: "an index of a mesh is rounded", breaks: "refuses a mesh that names half a vertex", file: mesh, edits: [["index !== triangles[i]", "index !== Math.floor(triangles[i]!)"]] },
+  { rule: "a text of a mesh may end within a triple", breaks: "refuses a literal whose vertices are no such text", file: mesh, edits: [["&& found.byteLength % 12 === 0", "&& found.byteLength % 1 === 0"]] },
+  { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["text(Float32Array.from(vertices))", "text(vertices instanceof Float32Array ? new Float32Array(vertices.buffer) : Float32Array.from(vertices))"]] },
+  { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
+  { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
+  { rule: "a body catches on the edges of a mesh", breaks: "holds every solid when its triangles face up", file: solids3, edits: [["R.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED", "R.TriMeshFlags.MERGE_DUPLICATE_VERTICES"]] },
+  { rule: "a mesh is solid from one side", breaks: "holds every solid when its triangles face down", file: solids3, edits: [["FIX_INTERNAL_EDGES_TWO_SIDED", "FIX_INTERNAL_EDGES"]] },
+  { rule: "a world with a mesh that moves stays live between ticks", breaks: "goes on the same way where two meshes cross", file: solids3, edits: [["\"mesh\" && kind === \"kinematic\"", "\"mesh\" && kind === \"dynamic\""]] },
+  { rule: "a mesh slides", breaks: "does not move a mesh", file: character, edits: [["if (body.config.shape.kind === \"mesh\") {", "if (body.config.shape.kind === \"mesh\" && body.config.groups === 7) {"]] },
   { rule: "a polygon keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids, edits: [["({ x: x + 0, y: y + 0 })", "({ x, y })"]] },
   { rule: "a small hull turns around the wrong axes", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [["const by = 1000 / heaviest()", "const by = heaviest() && 1"]] },
   { rule: "a turned hull in a compound weighs as if it were not turned", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [[".setRotation(rotation), body)", ".setRotation({ ...rotation, x: 0, y: 0, z: 0, w: 1 }), body)"]] },
@@ -822,6 +834,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/rapier/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

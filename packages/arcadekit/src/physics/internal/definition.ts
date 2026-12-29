@@ -23,9 +23,12 @@ export function bodySchema<S extends Schema.Top, J extends Schema.Top>(shape: S,
   })
 }
 
+/** `Omit` for each member of a union. */
+export type Without<B, K extends PropertyKey> = B extends unknown ? Omit<B, K> : never
+
 export function builders<B extends { readonly kind: "dynamic" | "fixed" | "kinematic" }>(schema: Schema.Codec<B>) {
   const check = Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })
-  const define = (kind: B["kind"]) => (options: Omit<B, "kind">): B => freeze(check({ ...options, kind }))
+  const define = (kind: B["kind"]) => (options: Without<B, "kind">): B => freeze(check({ ...options, kind }))
   return { dynamic: define("dynamic"), fixed: define("fixed"), kinematic: define("kinematic") }
 }
 

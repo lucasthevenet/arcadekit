@@ -1,7 +1,7 @@
 import R from "@dimforge/rapier3d-compat"
 import { Entity } from "arcadekit/ecs"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Groups, type Joint, type Physics3D, type Shape } from "arcadekit/physics/3d"
+import { Body, Groups, type Joint, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { pace as setPace, reconcile, type Binding as Link } from "../../internal/bodies.js"
 import { connect } from "../../internal/joints.js"
 
@@ -26,6 +26,11 @@ export function geometry(shape: Shape.Shape): R.Shape {
     case "cylinder": return new R.Cylinder(shape.height / 2, shape.radius)
     case "cone": return new R.Cone(shape.height / 2, shape.radius)
     case "hull": return new R.ConvexPolyhedron(corners(shape.points))
+    case "mesh": {
+      const { vertices, triangles } = Shape.read(shape)
+      // Without the flag, bodies catch on the edges. The one for a single side lets them fall through a floor that faces down.
+      return new R.TriMesh(vertices, triangles, R.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED)
+    }
     case "compound": return new R.Compound(
       shape.parts.map(p => geometry(p.shape)),
       shape.parts.map(p => plain(p.position ?? Vec3.zero)),
@@ -34,7 +39,10 @@ export function geometry(shape: Shape.Shape): R.Shape {
   }
 }
 
-const partsOf = (shape: Shape.Shape): readonly Shape.Part[] => shape.kind === "compound" ? shape.parts : [{ shape }]
+/** See `Native.mixed`. A mesh that moves may meet another one. */
+export const mixed = ({ config: { kind, shape } }: Binding) => shape.kind === "compound" || shape.kind === "mesh" && kind === "kinematic"
+
+const partsOf = (shape: Shape.Solid): readonly Shape.Part[] => shape.kind === "compound" ? shape.parts : [{ shape }]
 
 /** Rapier 0.21 finds a thin hull too light. Its faces weigh what they should as a mesh, so weigh those in a world of their own. */
 function weigh(parts: readonly Shape.Part[], density: number) {
@@ -65,8 +73,8 @@ function weigh(parts: readonly Shape.Part[], density: number) {
 }
 
 function colliderOf({ kind, shape, density = 1 }: Body.Definition) {
-  const desc = new R.ColliderDesc(geometry(shape)), parts = partsOf(shape)
-  return kind === "dynamic" && parts.some(p => p.shape.kind === "hull") ? desc.setMassProperties(...weigh(parts, density)) : desc.setDensity(density)
+  const desc = new R.ColliderDesc(geometry(shape)), parts = kind === "dynamic" ? partsOf(shape) : []
+  return parts.some(p => p.shape.kind === "hull") ? desc.setMassProperties(...weigh(parts, density)) : desc.setDensity(density)
 }
 
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })

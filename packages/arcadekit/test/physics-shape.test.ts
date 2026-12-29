@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import * as Encoding from "effect/encoding/Base64"
 import { describe, expect, it } from "vitest"
 import type { Vec2, Vec3 } from "arcadekit/math"
 import { Body, Shape } from "arcadekit/physics/2d"
@@ -108,5 +109,64 @@ describe("Shape.hull", () => {
 
   it("refuses a point that is not a number in 32 bits", () => {
     for (const x of [NaN, Infinity, 1e39]) expect(() => Space.Shape.hull([...block(1, 1, 1), { x, y: 0, z: 0 }])).toThrow()
+  })
+})
+
+describe("Shape.mesh", () => {
+  const corners = [0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0.1, 1], halves = [0, 2, 1, 1, 2, 3]
+  const mesh = Space.Shape.mesh({ vertices: corners, triangles: halves })
+
+  it("gives back its numbers, of 32 bits, from lists and typed arrays", () => {
+    const { vertices, triangles } = Space.Shape.read(mesh)
+    expect(vertices).toEqual(Float32Array.from(corners))
+    expect(triangles).toEqual(Uint32Array.from(halves))
+    const wide = new Float32Array([9, ...corners])
+    expect(Space.Shape.mesh({ vertices: wide.subarray(1), triangles: Uint16Array.from(halves) })).toEqual(mesh)
+    vertices[0] = 5
+    expect(Space.Shape.read(mesh).vertices[0]).toBe(0)
+    expect(Object.isFrozen(mesh)).toBe(true)
+  })
+
+  it("comes back from JSON, also with a -0", () => {
+    const body = Space.Body.kinematic({ shape: Space.Shape.mesh({ vertices: corners.map(n => -n), triangles: halves }) })
+    expect(Schema.decodeUnknownSync(Space.Body.schema)(JSON.parse(JSON.stringify(body)))).toEqual(body)
+  })
+
+  it.each<[string, readonly number[], readonly number[], string]>([
+    ["has no vertices", [], halves, "A mesh has three numbers for each vertex, and this one has 0 in all"],
+    ["has half a vertex", [...corners, 1], halves, "A mesh has three numbers for each vertex, and this one has 13 in all"],
+    ["has no triangles", corners, [], "A mesh has three indices for each triangle, and this one has 0 in all"],
+    ["has half a triangle", corners, [0, 1], "A mesh has three indices for each triangle, and this one has 2 in all"],
+    ["names a vertex it lacks", corners, [0, 1, 2, 1, 2, 4], "Triangle 1 of the mesh names vertex 4, and there are 4"],
+    ["names no vertex", corners, [0, 1, 2, 1, 2, -1], "Triangle 1 of the mesh names vertex -1, which is no index"],
+    ["names half a vertex", corners, [0, 1.5, 2], "Triangle 0 of the mesh names vertex 1.5, which is no index"],
+    ["has no number", [...corners.slice(0, 11), NaN], halves, "Vertex 3 of the mesh is not finite in 32 bits"],
+    ["is too large", [1e39, ...corners.slice(1)], halves, "Vertex 0 of the mesh is not finite in 32 bits"]
+  ])("refuses a mesh that %s", (_, vertices, triangles, message) => {
+    expect(() => Space.Shape.mesh({ vertices, triangles })).toThrow(message)
+  })
+
+  it.each([
+    ["vertices", { vertices: "no text" }], ["vertices", { vertices: "" }], ["vertices", { vertices: "AAAA" }],
+    ["triangles", { triangles: "no text" }], ["triangles", { triangles: "" }], ["triangles", { triangles: "AAAA" }]
+  ])("refuses a literal whose %s are no such text", (part, wrong) => {
+    const shape = { ...mesh, ...wrong }, message = `The ${part} of the mesh are not the text of three`
+    expect(() => Space.Body.fixed({ shape })).toThrow(message)
+    expect(() => Space.Shape.read(shape)).toThrow(message)
+  })
+
+  it("refuses a literal that names a vertex it lacks, which would trap the solver", () => {
+    const shape = { ...mesh, triangles: Encoding.encode(new Uint8Array(Uint32Array.of(0, 1, 4).buffer)) }
+    expect(() => Space.Body.fixed({ shape })).toThrow("Triangle 0 of the mesh names vertex 4, and there are 4")
+  })
+
+  it("is only for a body that stands or is moved, and notices nothing", () => {
+    const read = Schema.decodeUnknownSync(Space.Body.schema)
+    expect(() => read({ kind: "dynamic", shape: mesh })).toThrow("A mesh is a surface without an inside, so it has no mass")
+    for (const kind of ["fixed", "kinematic"]) {
+      expect(read({ kind, shape: mesh, sensor: false })).toEqual({ kind, shape: mesh, sensor: false })
+      expect(() => read({ kind, shape: mesh, sensor: true })).toThrow("A mesh is a surface without an inside, so nothing can be in it")
+    }
+    expect(() => Schema.decodeUnknownSync(Space.Shape.schema)({ kind: "compound", parts: [{ shape: mesh }] })).toThrow()
   })
 })
