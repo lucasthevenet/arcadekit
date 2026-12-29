@@ -234,6 +234,7 @@ A display often draws more frames than the match runs ticks. `Node.between` give
 | --- | --- |
 | A node that [follows](/api/core/node/#follow) one in the match | `Node.between(sprint.x)` |
 | A node of the page | `Node.between(Effect.map(match.predicted(sprint => sprint.x), Option.getOrElse(() => 0)))` |
+| A node of the page that shows its own state | `Node.between(offset.get)` |
 
 The second also says what to draw while there is no match. It asks `match.predicted`, because `match.read` and `match.model` can move by several ticks at once.
 
@@ -276,6 +277,7 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 - **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
 - **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
 - **A node that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
+- **State of the page that is set between two ticks**, as by a click or in `Node.frame`, is drawn at once.
 
 A teleport is blended like any other movement. Read the value without `Node.between` for a tick in which a thing should jump.
 
@@ -490,7 +492,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 - **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
 - **During a stall** the page sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
 - **When the link improves**, the long round trips leave the window and the lead falls.
-- **In a hidden page** the browser stops the clock. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
+- **In a hidden page** the clock stops after two last ticks. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
 
 ## When the connection exceeds the prediction window
 
@@ -545,6 +547,7 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 - **The allowance belongs to the player.** It runs from the moment the room announces the pause, so a player who pauses again and again uses it up as well. Coming back with the same `key` does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
+- **A player who opens another tab** can pause the match as well. Open the menu with [`Browser.away`](/guides/page/#pause-when-the-player-leaves), or pass `frozen: Effect.map(Browser.visible, visible => !visible)`. Each glance uses up some of their allowance, and `Browser.visible` does not count another window in front.
 - **A lost request is repeated.** A page asks again until the room says that it has heard it. A spectator cannot ask.
 
 Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so everything that moves or counts has to check for the pause itself.

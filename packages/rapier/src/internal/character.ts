@@ -5,7 +5,7 @@ import type { Physics } from "arcadekit/physics"
 import { freeze } from "arcadekit/Utils"
 import type { Binding } from "./bodies.js"
 import { compare } from "./contacts.js"
-import { finite } from "./queries.js"
+import { finite, without } from "./queries.js"
 
 interface Collider<V> {
   readonly handle: number
@@ -86,10 +86,9 @@ export function character<V extends Vector, C extends Collider<V>, W, B extends 
       if (maxSlope !== undefined) controller.setMaxSlopeClimbAngle(slope(maxSlope))
       if (minSlide !== undefined) controller.setMinSlopeSlideAngle(slope(minSlide))
       if (step) controller.enableAutostep(positive(step.height), positive(step.width), step.includeDynamic ?? false)
-      const met = new Set<C>()
+      const met = new Set<C>(), others = without({ colliders }, exclude)
       const go = (wanted: V): Physics.CharacterMotion<V> => {
-        controller.computeColliderMovement(self, wanted, excludeSensors, groups,
-          exclude && (c => compare(colliders.get(c.handle)!.entity, exclude) !== 0))
+        controller.computeColliderMovement(self, wanted, excludeSensors, groups, others)
         const collisions = []
         for (let i = 0; i < controller.numComputedCollisions(); i++) {
           const hit = controller.computedCollision(i)

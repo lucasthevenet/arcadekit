@@ -28,3 +28,9 @@ Nav.update(grid, [Vec2.zero])
 grid.rows[0]![0] = 1
 // @ts-expect-error results have no open search to inspect
 Nav.explored(result)
+const unit: Nav.Unit = { radius: 0.4 }
+Nav.walkable(grid, Vec2.zero, unit)
+Nav.findPath(grid, Vec2.zero, Vec2.one, unit)
+Nav.start(grid, Vec2.zero, Vec2.one, unit)
+// @ts-expect-error the polygons of a mesh leave room for the unit
+Nav.findPath(mesh, Vec2.zero, Vec2.unitX, unit)

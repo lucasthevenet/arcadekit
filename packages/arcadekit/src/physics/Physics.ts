@@ -22,7 +22,8 @@ export class Contact extends Message.make("Contact", {
 export interface Filter {
   readonly groups?: number
   readonly sensors?: "include" | "exclude" | "only"
-  readonly exclude?: Entity.Ref
+  /** The bodies to leave out, one or a list. A reference to an entity that is gone leaves out nothing. */
+  readonly exclude?: Entity.Ref | readonly Entity.Ref[]
 }
 
 export interface Hit<V> {
@@ -51,7 +52,8 @@ export interface CharacterOptions<V> {
   readonly minSlide?: number
   readonly step?: { readonly height: number; readonly width: number; readonly includeDynamic?: boolean }
   readonly groups?: number
-  readonly exclude?: Entity.Ref
+  /** The bodies to go through, one or a list, as in a `Filter`. */
+  readonly exclude?: Entity.Ref | readonly Entity.Ref[]
 }
 
 export interface CharacterMotion<V> {

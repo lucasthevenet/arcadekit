@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
 import * as Vec2 from "../math/Vec2.js"
-import { decode, graph, register, registered } from "./surface.js"
+import { enter, fits, straighten } from "./body.js"
+import { decode, graph, register, registered, type Graph } from "./surface.js"
 
 type Rows = readonly (readonly number[])[]
 export interface Grid {
@@ -25,10 +26,14 @@ function make(rows: Rows, diagonal: boolean): Grid {
   const width = rows[0]!.length, height = rows.length
   const point = (id: number) => Vec2.make(id % width, Math.floor(id / width))
   const visitable = (x: number, y: number) => rows[y]?.[x] ?? 0
-  return register<Grid>({ _tag: "Grid", rows, width, height, diagonal }, {
+  const network = (diagonal: boolean, radius = 0): Graph => ({
     size: width * height,
     point,
-    locate: ({ x, y }) => Number.isInteger(x) && Number.isInteger(y) && visitable(x, y) ? y * width + x : -1,
+    locate(at) {
+      const { x, y } = at
+      if (!Number.isInteger(x) || !Number.isInteger(y) || !visitable(x, y)) return -1
+      return radius > 0.5 && !fits(rows, at, at, radius) ? -1 : y * width + x
+    },
     estimate(id, goal) {
       const dx = Math.abs(id % width - goal % width)
       const dy = Math.abs(Math.floor(id / width) - Math.floor(goal / width))
@@ -42,12 +47,25 @@ function make(rows: Rows, diagonal: boolean): Grid {
           const cost = visitable(x + i, y + j)
           if (!cost) continue
           if (i && j && (!diagonal || !visitable(x + i, y) || !visitable(x, y + j))) continue
+          // A radius up to half a cell fits wherever a point may step.
+          if (radius > 0.5 && !fits(rows, { x, y }, { x: x + i, y: y + j }, radius)) continue
           add(id + j * width + i, cost * (i && j ? 14 : 10))
         }
       }
     },
     route(ids, _, __, cost) {
       return { path: [point(ids[0]!), ...ids.slice(1).map(point)], cost: cost / 10 }
+    }
+  })
+  return register<Grid>({ _tag: "Grid", rows, width, height, diagonal }, {
+    ...network(diagonal),
+    // A unit with a radius moves in any direction, so its search always takes diagonal steps.
+    fit(radius) {
+      return {
+        ...network(true, radius),
+        enter: at => enter(rows, at, radius),
+        route: (ids, from) => straighten(rows, from, ids.map(point), radius)
+      }
     }
   })
 }

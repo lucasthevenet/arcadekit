@@ -179,8 +179,8 @@ Three designs were made apart from each other and built. No second judge compare
 
 - **Pictures.** Four new scenes, with leaning, mirrored, nested and flat nodes, large text and lines, particles, a layer and controls. Pixi, vgpu and gpu draw each as a canvas does, by the same limit as all other scenes (0.05% of the pixels off).
 - **A limit of that check.** Squashed to 0.08 of its height, a scene was off by 0.08 to 0.1% in all three. Several edges lie in one pixel there, and each renderer mixes them in its own way. The scene now uses 0.4.
-- **Unit tests.** All 1535 pass, 17 of them in `node-scale.test.ts`. Among them: the pose in the game is the same while its view is squashed, particles go on at 0, and no matrix without an inverse is drawn.
-- **In a browser.** 578 of 580 tests passed in the last run, and the two others are not about this change. "Gpu measures what a picture costs the card" compares two times, and failed 1 of 4 runs here and 2 of 4 on 821b08b. One test of the audio mix failed once beside another suite, and passed 3 of 3 alone.
+- **Unit tests.** With `main` merged in, all 1616 pass, 17 of them in `node-scale.test.ts`. Among them: the pose in the game is the same while its view is squashed, particles go on at 0, and no matrix without an inverse is drawn.
+- **In a browser.** 594 of 596 tests pass. The two others are one test, "Gpu measures what a picture costs the card", on two kinds of card. It compares two times and is not about this change: alone, it failed 1 of 4 runs here and 2 of 4 on 821b08b.
 - **Types.** `Node.simulation` refuses a node with a scale.
 - **Sabotage.** The new rules break the change on purpose, and each is caught.
 - **Cost without a scale.** `bench:follow` at 3002 nodes: 17.8, 18.7 and 19.7 ms per frame, against 17.4, 18.7 and 21.3 before, run in turns. So no difference can be seen. On the CPU, vgpu takes 0.14 ms for 1000 groups, which was 0.02.
