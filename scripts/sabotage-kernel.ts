@@ -14,6 +14,7 @@ const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
 const character = "./packages/rapier/src/internal/character.ts"
+const solver = "./packages/rapier/src/internal/runtime.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -698,7 +699,9 @@ const rules: readonly Sabotage[] = [
     edits: [["dot(look.movement, way) < (far + offset) * 0.999", "dot(look.movement, way) < 0"]] },
   { rule: "a second try climbs a step that is too high", breaks: "does not get into a large step", file: character, edits: [["      controller.disableAutostep()\n", ""]] },
   { rule: "a second try trusts the cast at a large block", breaks: "does not get into a large step", file: character,
-    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] }
+    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] },
+  { rule: "a world of compounds stays live between ticks", breaks: "a match of compounds that rolls back", file: solver,
+    edits: [["if (links.some(native.mixed)) world.free()\n          else keep", "keep"]] }
 ]
 
 sabotage({
@@ -707,6 +710,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

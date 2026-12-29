@@ -18,6 +18,6 @@ export async function start(): Promise<{ readonly solver: Physics3D.Solver; read
     load: bytes => R.World.restoreSnapshot(bytes),
     queue: () => new R.EventQueue(true),
     step: (world, queue) => world.step(queue),
-    synchronize, publish, queries
+    synchronize, mixed: ({ config }) => config.shape.kind === "compound", publish, queries
   })
 }

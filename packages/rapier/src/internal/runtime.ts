@@ -33,6 +33,8 @@ export interface Native<
     readonly colliders: ReadonlyMap<number, Binding<B>>
     readonly retired: ReadonlySet<number>
   }
+  /** Whether a body has a shape of parts. Rapier may write other bytes for its contacts after a restore. */
+  readonly mixed: (link: Binding<B>) => boolean
   readonly publish: (world: W, links: readonly Binding<B>[], rows: Rows) => void
   readonly queries: (read: () => Live<W, B>) => Physics.Queries<V, P, S>
 }
@@ -91,7 +93,10 @@ export function open<
           native.publish(world, links, rows)
           const contacts = batch.finish(substeps - 1)
           const snapshot: Snapshot = { solver: version, bytes: world.takeSnapshot(), links, contacts }
-          keep(snapshot, { world, colliders })
+          // The bytes of a tick must not tell whether the world was restored on the way, or a match that rolled back looks
+          // like another one. So a world with such a body always goes on from its bytes.
+          if (links.some(native.mixed)) world.free()
+          else keep(snapshot, { world, colliders })
           return snapshot
         } catch (error) {
           world.free()
