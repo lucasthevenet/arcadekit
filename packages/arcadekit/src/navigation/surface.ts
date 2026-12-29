@@ -7,6 +7,8 @@ import type { Vec2 } from "../math/Vec2.js"
 export interface Graph {
   readonly size: number
   readonly locate: (point: Vec2) => number
+  /** Where a unit that stands anywhere begins. `locate` when missing. */
+  readonly enter?: (point: Vec2) => number
   readonly point: (id: number) => Vec2
   readonly visit: (id: number, add: (next: number, cost: number) => void) => void
   readonly estimate: (id: number, goal: number) => number
@@ -14,6 +16,8 @@ export interface Graph {
     readonly path: readonly [Vec2, ...Vec2[]]
     readonly cost: number
   }
+  /** The same map for a unit with a radius. Missing when its author leaves room for the radius. */
+  readonly fit?: (radius: number) => Graph
 }
 
 // Adjacency and lookup functions are derived from the frozen map. Only its source data is saved.
@@ -24,10 +28,13 @@ export function register<A extends object>(surface: A, graph: Graph): A {
   return Object.freeze(surface)
 }
 
-export function graph(surface: object): Graph {
+export function graph(surface: object, unit?: { readonly radius: number }): Graph {
   const network = graphs.get(surface)
   if (!network) throw new TypeError("Expected a navigation surface")
-  return network
+  if (!unit) return network
+  if (!network.fit) throw new RangeError("A mesh takes no unit. Leave room for its radius in the polygons")
+  if (!(unit.radius >= 0 && unit.radius < Infinity)) throw new RangeError("Expected a nonnegative unit radius")
+  return network.fit(unit.radius)
 }
 
 export function decode<A, B>(build: (data: A) => B) {

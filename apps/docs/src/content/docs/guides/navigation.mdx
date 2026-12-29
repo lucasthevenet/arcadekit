@@ -55,11 +55,40 @@ A search is not plain JSON, so its state has a schema. The [rules of nodes](/gui
 
 ## Choose a map
 
-- `Nav.grid(rows)` uses integer cell coordinates `(x, y)` and reads `rows[y][x]`. A zero blocks movement. Positive integers give the cost of entering a cell. Pass `{ diagonal: true }` as the second argument for diagonal movement at 1.4 times the entry cost. Both adjacent side cells must be open. The solver minimizes total cost.
-- `Nav.update(map, [{ x: 2, y: 0, cost: 0 }])` returns a grid that shares untouched rows. An existing search keeps its original map. Start a new search from the agent's current cell after an edit.
-- `Nav.mesh(polygons)` takes strictly convex, non-overlapping 2D faces. Supply each face as an array of `Vec2` vertices in perimeter order, in either direction. A passage requires a complete shared edge with identical endpoints. A* selects a corridor by distances between face centers. The funnel algorithm tightens the path inside that corridor. Its cost is the resulting length in world units. Other corridors may have shorter paths. Allow for agent radius when authoring the mesh because routes treat agents as points.
+- `Nav.grid(rows)` uses integer cell coordinates `(x, y)` and reads `rows[y][x]`. A zero blocks movement. Positive integers give the cost of entering a cell. Pass `{ diagonal: true }` as the second argument for diagonal movement at 1.4 times the entry cost. Both adjacent side cells must be open. The solver minimizes total cost. The path lists every cell, unless you [pass the size of a unit](#give-a-unit-its-size).
+- `Nav.update(map, [{ x: 2, y: 0, cost: 0 }])` returns a grid that shares untouched rows. An existing search keeps its original map. After an edit, start a new search from the agent's current cell, or from its position if you pass a unit.
+- `Nav.mesh(polygons)` takes strictly convex, non-overlapping 2D faces. Supply each face as an array of `Vec2` vertices in perimeter order, in either direction. A passage requires a complete shared edge with identical endpoints. A* selects a corridor by distances between face centers. The funnel algorithm tightens the path inside that corridor. Its cost is the resulting length in world units. Other corridors may have shorter paths. Allow for agent radius when authoring the mesh because routes treat agents as points. A mesh takes no unit.
 
 `Nav.walkable(map, point)` tests whether a point lies on the map and can be occupied. On a mesh boundary shared by multiple faces, the first matching face in input order wins.
+
+## Give a unit its size
+
+A board game needs a path that lists every cell. A guard that walks freely should not turn at each of them. Pass its radius, in cells, as the last argument on a grid. The path is then made of straight lines that a disc of that radius has room for.
+
+```ts
+import { Vec2 } from "arcadekit/math"
+import { Nav } from "arcadekit/navigation"
+
+const map = Nav.grid([
+  [1, 1, 1, 1, 1, 1],
+  [1, 0, 1, 1, 1, 1],
+  [1, 1, 1, 1, 1, 1]
+])
+const from = Vec2.make(0.2, 0.1), to = Vec2.make(5, 2)
+
+const route = Nav.findPath(map, from, to, { radius: 0.4 })
+// The path is (0.2, 0.1), (2, 0), (5, 2). It passes the wall at (1, 1) with room for the guard.
+```
+
+`Nav.start` takes the same argument, and a saved search keeps it. One map serves units of all sizes.
+
+- **Room.** The disc overlaps no blocked cell, but its side may touch a wall. All that is outside the map is a wall. A radius of 0.5 passes a corridor of one cell, and a radius of 1 needs three.
+- **Start.** `from` can be any point in an open cell, so a unit can ask again on its way. If physics pushed it into a wall, it first goes to the center of a cell where it has room. A unit with a radius above 0.5 can get the reason `Start` in a passage that is wide enough for it but where no center has room. Let it keep its old path then.
+- **Goal.** `to` is still the center of a cell, and the whole unit must fit there. Otherwise the reason is `Goal`. Ask `Nav.walkable(map, cell, { radius: 1 })` before you send a large unit.
+- **Terrain.** A line never costs more than the cells it replaces, so it does not cut through a swamp that the search went around.
+- **Cost.** The `cost` of the route is its length times the cost of the ground under it. Without a unit it is the sum of the entry costs.
+
+With a unit the search always takes diagonal steps, so it does not need `{ diagonal: true }`. The next point of a path can be far away. Read the terrain under the unit for its speed, not at the next point.
 
 ## Follow and save a search
 

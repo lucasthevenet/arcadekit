@@ -1,7 +1,8 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
  * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and behavior trees, which
- * stand on it, of what goes after a target, of what speeds up and brakes, of noise, and of what slides over a floor.
+ * stand on it, of what goes after a target, of what speeds up and brakes, of noise, of what slides over a floor, and of
+ * the paths of a unit.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -26,6 +27,8 @@ const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
+const body = "navigation/body.ts"
+const grid = "navigation/grid.ts"
 const noise = "math/Noise.ts"
 const scalar = "math/Scalar.ts"
 const quat = "math/Quat.ts"
@@ -45,6 +48,11 @@ const noFaster = "is never faster than what it steers for, or than it was"
 const fits = "uses the time that fits what the velocity does"
 const anyNumber = "takes extreme numbers, and never ends at NaN"
 const refuses = "they refuse what is no number and what is negative"
+const passes = "a unit goes in straight lines that its radius can pass"
+const slides = "a unit slides along a wall, and a large one that was pushed into it can leave"
+const upright = "a line that is almost upright or almost level"
+const cheaper = "a straight line never costs more than the cells it skips"
+const stands = "a unit starts where it stands, and saves its radius with the search"
 const nothingChanges = "gives back the same object when nothing changes"
 const looksAlong = "keeps the direction however near it is to straight up, down, ahead or back"
 const ownUp = "is level to the world when it looks along its own up"
@@ -745,7 +753,27 @@ const rules: readonly Sabotage[] = [
     edits: [["dot(look.movement, way) < (far + offset) * 0.999", "dot(look.movement, way) < 0"]] },
   { rule: "a second try climbs a step that is too high", breaks: "does not get into a large step", file: character, edits: [["      controller.disableAutostep()\n", ""]] },
   { rule: "a second try trusts the cast at a large block", breaks: "does not get into a large step", file: character,
-    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] }
+    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] },
+  // What a unit has room for on its path
+  { rule: "a unit may clip a wall a little", breaks: passes, file: body, edits: [["square(radius * slack), margin", "square(radius * 0.95), margin"]] },
+  { rule: "a unit that touches a wall is stopped by the last bit", breaks: slides, file: body, edits: [["square(radius * slack), margin", "square(radius * (2 - slack)), margin"]] },
+  { rule: "the outside of the map is open", breaks: passes, file: body, edits: [["edge = radius * slack - 0.5", "edge = -0.5"]] },
+  { rule: "a line only looks at walls near its ends", breaks: passes, file: body, edits: [["< reach * length)", "< 0)"]] },
+  { rule: "a point slips between two walls that touch", breaks: "a point does not slip through a corner", file: body,
+    edits: [["- dy * (x - a.x)) * slack <=", "- dy * (x - a.x)) <"]] },
+  { rule: "a unit clips a wall on the way to its first cell", breaks: "a unit does not clip a wall on the way to its first cell", file: body, edits: [["fits(rows, p, at, free)", "fits(rows, p, at, free * 0)"]] },
+  { rule: "a straight line may cost more than the cells", breaks: cheaper, file: body, edits: [["if (less(Math.abs(walked[to]! - walked[at]!), next))", "if (next === Infinity)"]] },
+  { rule: "a line may cross any dear cell", breaks: "a line enters no cell between its ends", file: body, edits: [["cost > most &&", "cost > most * 99 &&"]] },
+  { rule: "a line that is almost upright has no price", breaks: upright, file: body,
+    edits: [["(x - 0.5 - a.x) / dx, t", "(x - 0.5 - p) / dx, t"]] },
+  { rule: "a line that is almost level looks at no wall", breaks: upright, file: body,
+    edits: [["((Math.max(a.y, y - margin) - a.y) / dy)", "(1 / dy) * (Math.max(a.y, y - margin) - a.y)"]] },
+  { rule: "a large unit looks only one cell far for room", breaks: "a large unit against a wall", file: body, edits: [["Math.ceil(radius - 0.5)", "1"]] },
+  { rule: "a line goes only one cell far", breaks: passes, file: body, edits: [["while (far - near > 1)", "while (far - near > 1e9)"]] },
+  { rule: "a large unit steps where it has no room", breaks: "a large unit goes around a passage", file: grid,
+    edits: [["if (radius > 0.5 && !fits(rows, { x, y }", "if (radius > 1e9 && !fits(rows, { x, y }"]] },
+  { rule: "a search follows the size of its unit", breaks: stands, file: "navigation/Nav.ts",
+    edits: [["Object.freeze({ radius: finite(unit.radius) })", "Object.assign(unit, { radius: finite(unit.radius) })"]] }
 ]
 
 sabotage({
@@ -753,7 +781,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
