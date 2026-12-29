@@ -71,8 +71,8 @@ class Playback implements Holder, Member {
     } else if (!wants) this.cursor.hold(this.desk.driver.clock())
   }
   /** A stream begins late, and waits when its data does. So the past of the cursor is what the stream says, tick by tick. */
-  follow(at: (time: number) => number) {
-    const { cursor, desk: { driver }, track, loop } = this, now = driver.clock(), place = at(now), seconds = track?.seconds ?? Infinity
+  follow(place: number) {
+    const { cursor, desk: { driver }, track, loop } = this, now = driver.clock(), seconds = track?.seconds ?? Infinity
     const off = Math.abs(place - (loop && seconds < Infinity ? cursor.at(now) % seconds : cursor.at(now)))
     if (Math.min(off, seconds - off) > slack) cursor.put(place, now)
   }
@@ -150,8 +150,9 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
   }))
 
   node.processes.push(Effect.gen(function*() {
-    if (told) return
+    // Its end is heard after it, so the device has to go on.
     desk.beat(tree)
+    if (told) return
     // While its game node is only a guess it has not begun, and once every machine agrees on the end it is over.
     if (followed && !followed.isThere()) {
       own.waits = false
@@ -178,7 +179,7 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
       return yield* ended.emit()
     }
 
-    if (voice?.stream) own.follow(voice.stream.at)
+    if (voice?.stream) own.follow(voice.stream.place())
 
     // How it sounds.
     const { rate, ...said } = yield* asked
@@ -187,7 +188,8 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
     if (!track) return
     const at = driver.soon(), shared = own.step !== undefined
     if (!shared && rate !== cursor.rate) {
-      cursor.turn(rate, at)
+      // A stream takes it at once.
+      cursor.turn(rate, voice?.stream ? driver.clock() : at)
       voice?.rate(rate, at)
     }
     // What is held or silent takes no voice, and asks for one as a new sound does.
@@ -217,12 +219,12 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
     else end()
   })
   const position = (ago = 0) => Effect.map(Current, asker => {
-    const moment = momentOf(asker, ago), { track, cursor, voice } = own
+    const moment = momentOf(asker, ago), { track, cursor, step } = own
     // Nobody has heard anything of it.
     if (!track) return 0
     // A press comes before the sounds of its tick, and the device has to know of the tick first.
     if (asker.tree.beat) desk.beat(asker.tree)
-    const heard = driver.heard(moment) - driver.late(bus), place = Math.max(0, voice?.stream?.at(heard) ?? cursor.at(heard))
+    const heard = driver.heard(moment) - driver.late(bus), place = (step ?? cursor).at(heard)
     return loop && track.seconds < Infinity ? place % track.seconds : Math.min(place, track.seconds)
   })
   return { ended, position }

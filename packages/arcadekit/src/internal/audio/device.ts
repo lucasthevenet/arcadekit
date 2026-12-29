@@ -124,8 +124,6 @@ export interface Voice {
   /** Only of a stream. When its data is late it stands still, so nobody else knows where it is. */
   readonly stream?: {
     readonly place: () => number
-    /** Where it was, or will be, at this time of the device. */
-    readonly at: (time: number) => number
     readonly end: () => "ended" | AudioError | undefined
   }
 }

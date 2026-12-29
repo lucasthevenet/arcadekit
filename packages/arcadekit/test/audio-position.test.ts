@@ -87,6 +87,32 @@ describe("where a sound is", () => {
     }), { length: "1 second" })
   })
 
+  it("reaches the end of its clip also when that is heard after `ended`, and no other sound plays", async () => {
+    await run(Audio.Sound.add("Song", { clip }), (story, at) => Effect.gen(function*() {
+      yield* story.tick(63)
+      expect(yield* at).toBeLessThan(1)
+      yield* story.tick(5)
+      expect(yield* at).toBe(1)
+    }), { length: "1 second", latency: "50 millis" })
+  })
+
+  it("does not go back when the last layer in step is held", async () => {
+    const playing = box(true), places: number[] = []
+    await run(Effect.gen(function*() {
+      yield* Audio.inStep()
+      const song = yield* Audio.Sound.add("Band", { clip, loop: true, playing: playing.get })
+      yield* Node.process(Effect.map(song.position(), at => void places.push(at)))
+      return song
+    }), story => Effect.gen(function*() {
+      yield* story.tick(30)
+      playing.now = false
+      yield* story.tick(10)
+      const steps = places.slice(1).map((at, i) => at - places[i]!)
+      expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+      expect(steps.slice(-5)).toEqual([0, 0, 0, 0, 0])
+    }))
+  })
+
   it("is 0 while the device is locked, and stands still while the page is hidden", async () => {
     const state = box<Audio.State>("locked")
     await run(Audio.Sound.add("Song", { clip }), (story, at) => Effect.gen(function*() {

@@ -262,7 +262,6 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
         }
         streams.add(played)
         played.go(false)
-        const place = () => ready ? media.currentTime : offset
         return {
           gain, look, rate, done: played.release,
           stop: seconds => {
@@ -270,15 +269,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
             gain(0, seconds)
             setTimeout(played.release, seconds * 1000)
           },
-          stream: {
-            place, end: () => end,
-            // Its place goes up in the same steps as the clock of the device, so what is between them is steady.
-            at: time => {
-              const now = place(), then = now + (time - context.currentTime) * media.playbackRate
-              // Before it begins to move it is where it was started. One that has started over may be before that.
-              return now >= offset ? Math.max(offset, then) : then
-            }
-          }
+          stream: { place: () => ready ? media.currentTime : offset, end: () => end }
         }
       }
     }
@@ -300,7 +291,6 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
   }
   const listen = () => {
     const now = performance.now() / 1000
-    turned()
     if (!running() || !ear.due(now)) return
     // Not every browser has these two.
     const { contextTime, performanceTime } = context.getOutputTimestamp?.() ?? {}, { currentTime, outputLatency, baseLatency } = context
@@ -311,6 +301,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
   }
   let newest = -Infinity
   const heard = ({ time }: Moment) => {
+    turned()
     // All that is asked for one frame goes by one answer of the browser, however long the frame takes.
     if (time > newest || ear.at(time) === undefined) {
       newest = time
@@ -371,6 +362,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
   const driver: Driver = {
     state, clock: () => now, soon, ready, heard, late,
     beat: () => {
+      turned()
       listen()
       now = context.currentTime
       next = 0

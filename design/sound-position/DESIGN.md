@@ -47,10 +47,10 @@ Both answer for the same moment:
 
 | Who asks | The moment |
 | --- | --- |
-| A drawing, or `Node.frame` | The displayed frame |
+| A drawing on a canvas, or `Node.frame` | The displayed frame |
 | A handler or `Node.process` | The end of the tick |
 | A click in a view | The click |
-| Anybody else, such as a fiber of `Node.fork` or a service in a Layer | Now |
+| Anybody else, such as a view in HTML, a fiber of `Node.fork` or a service in a Layer | Now. What a fiber does before it first waits still belongs to the tick that started it |
 
 `ago` counts back from that moment, in seconds of the node that asks. That is the `ago` of [a press](../press-moment/DESIGN.md), so a handler passes it on as it came. For a node in slow motion at half speed, the same `ago` is twice as long for the player, and the answer goes by that.
 
@@ -112,12 +112,12 @@ yield* Node.process(Effect.flatMap(Effect.zip(second, Node.delta), ([second, dt]
 | Is silent, too far away or without a voice | Goes on, as the sound does |
 | Loops | From 0 to the length of the clip, again and again |
 | Came to its end | The length. `ended` comes when the device has the last sample, so one delay of the speaker earlier |
-| Could not be loaded | 0, and `ended` is told |
+| Could not be loaded | 0, and `ended` is told. A stream that fails later stands still there |
 | Is in step with others | Where all of them are, also for one that does not play |
 | Is a stream | The same, a little less exact. See below |
 | Goes through a compressor | 6 ms less for each one, because a compressor delays its sound by that |
 | Is on a page that is hidden, or a call takes the device | Stands still, and goes on from there |
-| Is of a node that is gone | Stands still |
+| Is of a node that is gone | Stands still. One in step goes on with the others |
 | Is in a view of a match | It is not predicted, as no sound is. When a wrong guess makes the view again, it is where it would have been |
 
 - **It can go back.** A device can lose samples, and a player can put on headphones. Then what is heard is further back, and so is this. So a game compares with `<=` and does not count frames.
@@ -167,7 +167,7 @@ A game in Godot [puts it together](https://docs.godotengine.org/en/stable/tutori
 
 - **The delay of the screen is not in here.** A frame is seen some time after it is drawn, and no browser says how long. A rhythm game keeps its `offset` and its calibration for that.
 - **It is as right as the browser is.** Headphones that lie about their delay make it wrong by as much.
-- **A stream is less exact.** In five runs single frames were up to 9 ms off, and 98 of 100 were within 3 ms. An `<audio>` element says where it is only now and then.
+- **A stream is less exact.** An `<audio>` element says where it is only now and then. Half of all frames were within 0.03 ms in 24 runs, and most others within 6 ms. In the first frames after a start or a hold it was up to 40 ms behind, because the element says late that it moves.
 - **A pause can put it off.** Chromium sometimes loses up to 9 ms of a clip when it stops for a hidden page. One prototype met this in 3 of 60 pauses. The clip is then late for good, and `position` does not know. That fault is there today, and it needs a change of its own.
 - **The first tenth of a second** of a new device is less sure, because the browser has no stamps yet. One prototype saw 10 to 47 ms there.
 - **It moves nothing.** To start in the middle is I29. That moves the `Cursor`, so `position` follows without a change.

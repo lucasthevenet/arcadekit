@@ -77,8 +77,12 @@ const watching = (song: { readonly position: (ago?: number) => Node.Reading<numb
     void into.push({ moment: Number(document.timeline.currentTime), place, second })))
 })
 const click = Effect.promise(() => userEvent.click(document.body))
-/** How far off each answer is, in ms, wherever the tape has the clip at its full loudness. */
-const errors = (on: Taped, asked: readonly Asked[], gain = Math.SQRT1_2) => asked.flatMap(({ place, second }) => {
+/**
+ * How far off each answer is, in ms, wherever the tape has the clip at its full loudness. One that is held stands still at
+ * once, and its last 20 ms fade out after that, so those do not count.
+ */
+const errors = (on: Taped, asked: readonly Asked[], gain = Math.SQRT1_2) => asked.flatMap(({ place, second }, i) => {
+  if (place > 0 && place === asked[i + 1]?.place) return []
   const really = played(on, second, place, gain)
   return really === undefined ? [] : [(place - really) * 1000]
 })
@@ -243,7 +247,10 @@ it.live("stands still with the device, and goes on from there", () => Effect.gen
     const still = asked.slice(from + 10)
     expect(still.length).toBeGreaterThan(10)
     expect(still.every(({ second }) => second === held)).toBe(true)
+    const { heard } = yield* WebAudio.Device
     yield* Effect.promise(() => on.context.resume())
+    // It runs, and its event is not there yet.
+    expect(yield* heard(0.03)).toBeLessThanOrEqual(on.context.currentTime)
     yield* Effect.sleep(700)
   }).pipe(Effect.scoped, Effect.provide(on.device))
   // Chromium loses up to 9 ms as it stops, in about one of twenty pauses. No voice says so.
@@ -289,6 +296,37 @@ it.live("says where a stream is, which begins late, is held and comes to its end
     yield* Effect.sleep(200)
   }).pipe(Effect.scoped, Effect.provide(on.device))
   expect(asked.at(-1)!.place).toBeCloseTo(seconds, 3)
+}))
+
+it.live("says where a stream is that starts over, and that has another speed", () => Effect.gen(function*() {
+  yield* click
+  const on = yield* taped, { sampleRate } = on.context, asked: (Asked & { readonly before: number })[] = []
+  let rate = 0.5
+  const ramp = Int16Array.from(rising(1, sampleRate), it => it * 32767)
+  const url = yield* Effect.acquireRelease(
+    Effect.sync(() => URL.createObjectURL(new Blob([wav(ramp, sampleRate)], { type: "audio/wav" }))), url => Effect.sync(() => URL.revokeObjectURL(url))
+  )
+  yield* Effect.gen(function*() {
+    yield* open(Effect.gen(function*() {
+      const song = yield* Audio.Sound.add("Song", { clip: Audio.stream(url), loop: true, rate: Effect.sync(() => rate) }), { heard } = yield* WebAudio.Device
+      yield* Node.frame(() => Effect.map(Effect.all([song.position(), song.position(0.1), heard()]), ([place, before, second]) =>
+        void asked.push({ moment: 0, place, before, second })))
+    }))
+    yield* Effect.sleep(700)
+    rate = 1
+    yield* Effect.sleep(3000)
+  }).pipe(Effect.scoped, Effect.provide(on.device))
+  // At another speed than 1 a browser stretches a stream, and at a restart it leaves a gap. So this is not to the sample.
+  const really = (second: number) => (on.tape[Math.round(second * sampleRate)] ?? 0) / Math.SQRT1_2
+  const off = (says: (it: typeof asked[number]) => number, ago: number) => asked.flatMap(it => {
+    const place = really(it.second - ago), apart = Math.abs(says(it) - place)
+    return place > 0.02 && it.second > 1 ? [1000 * Math.min(apart, 1 - apart)] : []
+  })
+  expect(off(it => it.place, 0).length).toBeGreaterThan(100)
+  for (const all of [off(it => it.place, 0), off(it => it.before, 0.1)]) {
+    expect(most(all)).toBeLessThan(5)
+    expect(quantile(all, 0.97)).toBeLessThan(30)
+  }
 }))
 
 it.live("says for a click in a view what was heard when it was", () => Effect.gen(function*() {

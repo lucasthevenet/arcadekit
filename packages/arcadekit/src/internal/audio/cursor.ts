@@ -13,7 +13,7 @@ interface Piece {
  * and how fast it went, so no voice has to be asked. In seconds.
  */
 export class Cursor {
-  /** In the order in which they were said. For any time the last one that had begun by then counts. */
+  /** In the order in which they begin. For any time the last one that had begun by then counts. */
   private pieces: readonly Piece[] = [{ from: -Infinity, at: 0, speed: 0 }]
   runs = false
   rate = 1
@@ -23,7 +23,9 @@ export class Cursor {
   }
   private change(time: number, at = this.at(time)) {
     const first = this.pieces.findLastIndex(it => it.from <= time - memory)
-    this.pieces = [...this.pieces.slice(Math.max(0, first)), { from: time, at, speed: this.runs ? this.rate : 0 }]
+    // What was to begin from this time on never does. The clock of a locked device stands still, so there this keeps it short.
+    const before = this.pieces.slice(Math.max(0, first)).filter(it => it.from < time)
+    this.pieces = [...before, { from: time, at, speed: this.runs ? this.rate : 0 }]
   }
   go(time: number) {
     if (this.runs) return

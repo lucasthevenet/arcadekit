@@ -322,11 +322,11 @@ export class Highway extends Node.Service<Highway>()("Highway", {
 | Starts over with `loop` | Goes from 0 to the length of the clip each time |
 | Came to its end | The length of the clip |
 
-- **It answers for whoever asks.** In a drawing that is the displayed frame, in a handler the end of the tick, and in a click of a view the click.
+- **It answers for whoever asks.** In a drawing on a canvas that is the displayed frame, in a handler the end of the tick, in a click of a view the click, and in a view of HTML now.
 - **It can go back a little**, when the device loses samples or the player puts on headphones. So compare with `>=`, and do not count frames.
 - **A game in a match cannot ask**, because no match knows of sound. Ask on the page, and send what was heard with [a message](/guides/input/#send-what-carries-data).
 - **The delay of the screen is not in it**, and some headphones do not tell theirs. Let the players of a rhythm game set an offset, and add it.
-- **A stream** is right to a few milliseconds, and a clip to a sample.
+- **A stream** is right to a few milliseconds, and a clip to a sample. Just after a start or a pause a stream can be up to 40 ms behind for some frames, so give a rhythm game a clip.
 
 ## Keep layers in step
 

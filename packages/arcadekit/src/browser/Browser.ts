@@ -623,7 +623,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       }
       steps++
       seats.refresh()
-      page.showing(end, () => present())
+      present()
     })
     const tick = beat()
     yield* Effect.orDie(tick)
