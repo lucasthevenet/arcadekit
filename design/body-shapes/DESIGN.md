@@ -1,6 +1,6 @@
 # Body shapes: polygons, hulls and meshes
 
-Status: **design.** A prototype of steps 1 to 6 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
+Status: **step 1 is built.** The rest is a design. A prototype of steps 1 to 6 runs, and it is not in this branch. This is C30 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 821b08b8.
 
 A number in this document was measured on the prototype or on Rapier 0.21, unless it says "estimate".
 
@@ -10,16 +10,16 @@ A number in this document was measured on the prototype or on Rapier 0.21, unles
 2. A polygon may be concave. The Rapier package cuts it into triangles, and a game never sees them.
 3. A mesh is a surface without an inside. Only fixed and kinematic bodies take one, and the types say so.
 4. A mesh is held as text, so a checkpoint stays a plain value.
-5. **A bug comes first.** Today a match with `Shape.compound` bodies can end as `desynced` when nothing went wrong. The new shapes would make that common.
+5. **A bug came first.** A match with `Shape.compound` bodies could end as `desynced` when nothing went wrong. The new shapes would make that common. Step 1 fixed it.
 6. A mesh costs time and bytes in every tick. A player cannot join over the default limits when the mesh has more than about 4,000 triangles, or about 800 over WebRTC.
 
-## The bug that comes first
+## The bug that came first
 
 A match compares a hash of the whole checkpoint every 60 ticks (`internal/kernel/timeline.ts:374`). The checkpoint holds the bytes of the solver.
 
 When a body made of parts touches something, Rapier can write other bytes after a restore. The motion is the same, but the hash is not. A client that rolls back restores its world. The host never does.
 
-This happens on `main`, without any new shape:
+This happened without any new shape:
 
 | Match of two pages, 3 ticks of latency | Result |
 | --- | --- |
@@ -40,9 +40,19 @@ if (links.some(native.mixed)) world.free()
 else keep(snapshot, { world, colliders })   // as today
 ```
 
-`mixed` is true for the second row of the table. With the fix, all five matches stay live through 32 rollbacks: boxes, dumbbells, hulls on a mesh, dumbbells on a mesh, and notched polygons on hills.
+`mixed` is true for the second row of the table. Of that row, only compounds exist today. With the fix, all five matches stay live through 32 rollbacks: boxes, dumbbells, hulls on a mesh, dumbbells on a mesh, and notched polygons on hills.
 
 The price is one restore per tick, only in such a world. With 50 compounds on 10,000 triangles, a tick takes 3.6 ms and not 2.2. A level of one fixed mesh with plain bodies pays nothing.
+
+The step that is built, with dumbbells on a slab and no mesh. Median of 600 ticks, and the middle one of three runs:
+
+| Dumbbells | Before | Now |
+| --- | --- | --- |
+| 12 | 0.22 ms | 0.47 ms |
+| 50 | 1.00 ms | 1.47 ms |
+| 200 | 4.46 ms | 6.00 ms |
+
+An older recording with compounds holds hashes of the old bytes. `Replay.run` names each of its checkpoints as `diverged`, although the bodies move the same.
 
 A narrower rule was tried: only when two bodies of parts can touch. It is not enough. One compound among plain boxes on a slab differed in 3 of 150 scenes.
 
@@ -217,7 +227,7 @@ Two readers are not in this item:
 
 | | Where | Done when |
 | --- | --- | --- |
-| 1. The bug | `rapier/src/internal/runtime.ts`, both `internal/{bodies,engine}.ts`, the docs of `Solver` | A match of dumbbells stays live through its rollbacks. It fails today |
+| 1. The bug. **Built** | `rapier/src/internal/runtime.ts`, both `internal/engine.ts`, the docs of `Solver` | A match of dumbbells that rolls back has the checkpoints of one that never did |
 | 2. Seams of compounds | `rapier/src/3d/internal/bodies.ts` | A ball keeps 8 m/s over a row of boxes |
 | 3. Polygon as data | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
 | 4. Polygon in Rapier | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
@@ -226,13 +236,15 @@ Two readers are not in this item:
 | 7. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
 | 8. Guards | `scripts/sabotage-kernel.ts`, `bench/physics3d.ts` | Each test fails when its rule is broken on purpose |
 
-Steps 1 and 2 mend what is out already. Each can be a pull request before the rest.
+Step 2 also mends what is out already, and can be a pull request before the rest.
 
-## Decisions for the maintainer
+## Decisions
 
-1. **Do compounds of today get the flag?** The design says yes, in step 2. Then all shapes follow one rule, but old recordings with compounds can change. Two of the three designs left it out for that reason.
-2. **Does a mesh get a limit of triangles?** The design says no, and puts the numbers in the guide. A limit of 8,192 would tell an author sooner.
-3. **Does the join limit block step 6?** The design says no. A game that people join can stay below 800 or 4,000 triangles, or raise the limit.
+The maintainer agreed to these.
+
+1. **Compounds of today get the flag**, in step 2. Then all shapes follow one rule, but a game with compounds can play out in another way than its old recording. Two of the three designs left it out for that reason.
+2. **A mesh has no limit of triangles.** The guide has the numbers. A limit of 8,192 would tell an author sooner.
+3. **The join limit does not block step 6.** A game that people join can stay below 800 or 4,000 triangles, or raise the limit. Larger starts are an item of their own.
 
 ## Not taken
 
@@ -261,7 +273,7 @@ Three designs were made apart from each other, each with measurements. All three
 
 No independent judge compared them, because none from another vendor was available. The combined design was prototyped and tested again instead.
 
-## What was checked
+## What was checked in the prototype
 
 On the combined prototype:
 
