@@ -162,7 +162,7 @@ Also not taken:
 | --- | --- |
 | New tests in `gpu-mixed.test.ts`, 12 | All pass, also on a card with low limits. On the old code all 12 fail, some of them only because it takes no list in `sees` |
 | Thirteen rules broken on purpose | Each is caught by at least one of the new tests |
-| All of `browser-gpu` and `browser-gpu-weak` | All pass but one, on some runs. "Gpu measures what a picture costs the card" failed here in most runs, with this change and without it. It passes in CI |
+| All of `browser-gpu` and `browser-gpu-weak` | All pass. "Gpu measures what a picture costs the card" failed on slow machines, also without this change, because it read the cost before the card was done. It now waits for the card |
 | `renderers`, `gpu-cost` and `fill` in all browser projects | 92 of 92 pass |
 | Unit tests of the package, types, docs build, `sabotage:check` | Pass |
 
