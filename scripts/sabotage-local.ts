@@ -550,7 +550,7 @@ const rules: readonly Sabotage[] = [
     file: "browser/surface.ts",
     edits: [["target.closest<HTMLElement>(\"[data-arcadekit-surface]\") : null",
       "target.closest<HTMLElement>(\"[data-arcadekit-surface]:not(:has(canvas + canvas))\") : null"]] },
-  { rule: "the game hears a pointer that the page has", breaks: "a click on a button that boosts is heard once", page: true,
+  { rule: "the game hears a pointer that the page has", breaks: "a drag stays with what it began on", page: true,
     file: "browser/surface.ts", edits: [["if (owner === null) return void resting.delete(id)", ""]] },
   { rule: "a press beside the page is the game's once it comes in", breaks: "a press that begins beside the page", page: true,
     file: "browser/surface.ts", edits: [["type === \"up\" || event.buttons !== 0)", "type === \"up\")"]] },
