@@ -211,6 +211,8 @@ describe("a tween", () => {
       yield* Node.connect(Input.pressed(Pad.B), () => height.to(0, ticks(2)))
       yield* Node.connect(Input.pressed(Pad.C), () => height.set(8))
       yield* Node.connect(Input.pressed(Pad.D), () => spot.to(Vec2.make(4, 8), ticks(2), "inQuad"))
+      yield* Node.connect(Input.pressed(Pad.E), () => height.to(1, ticks(4), "outBack"))
+      yield* Node.connect(Input.pressed(Pad.F), () => height.to(0, ticks(4), "outElastic"))
       return { height: height.get, spot: spot.get, arrivals: arrivals.get }
     })
   }) {}
@@ -229,13 +231,37 @@ describe("a tween", () => {
     expect(seen).toEqual([{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 4, y: 8 }])
   })
 
+  it("goes past where it is sent with back and elastic, and arrives exactly there", () => {
+    const script = [does(Pad.E), ...quiet(4), does(Pad.F), ...quiet(4)]
+    const seen = through(LiftGame, Lift, script, lift => Effect.all(lift))
+    expect(seen.map(it => Math.round(it.height * 100))).toEqual([0, 82, 109, 106, 100, 100, 9, -2, -1, 0])
+    expect([seen[4]!.height, seen[9]!.height]).toEqual([1, 0])
+    expect(seen.at(-1)!.arrivals).toBe(2)
+    everywhere(LiftGame, script)
+  })
+
   it("eases between its ends", () => {
     for (const name of Object.keys(Tween.curves) as Array<keyof typeof Tween.curves>) {
+      expect([Tween.curves[name](0), Tween.curves[name](1)]).toEqual([0, 1])
       expect(Tween.sample(1, 10, -.5, name)).toBe(1)
       expect(Tween.sample(1, 10, 2, name)).toBe(10)
     }
     expect(Tween.sample(0, 1, .25, [0, 0, .5, .5])).toBeCloseTo(.25, 8)
     expect(() => Tween.sample(0, 1, .5, [1.1, 0, .5, .5])).toThrow(/Bézier/)
+  })
+
+  it("eases as the published curves do", () => {
+    // What the formulas of easings.net give after 20% and after 70% of the time.
+    for (const [name, at20, at70] of [
+      ["inSine", 4.8943, 54.601], ["outSine", 30.9017, 89.1007], ["inOutSine", 9.5492, 79.3893],
+      ["inExpo", .3906, 12.5], ["outExpo", 75, 99.2188], ["inOutExpo", .7813, 96.875],
+      ["inBack", -4.6451, 9.2868], ["outBack", 70.5802, 108.02], ["inOutBack", -9.2556, 107.8833],
+      ["inElastic", -.1953, 12.5], ["outElastic", 112.5, 100.3906], ["inOutElastic", -.3906, 97.6061],
+      ["inBounce", 6, 31.9375], ["outBounce", 30.25, 93.0625], ["inOutBounce", 11.375, 95.5]
+    ] as const) {
+      expect(Tween.sample(0, 100, .2, name), name).toBeCloseTo(at20, 3)
+      expect(Tween.sample(0, 100, .7, name), name).toBeCloseTo(at70, 3)
+    }
   })
 })
 
