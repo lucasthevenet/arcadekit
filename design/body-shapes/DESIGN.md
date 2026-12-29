@@ -134,13 +134,15 @@ The checks are in the schemas. They run in the constructor, in `Body.*`, and whe
 | An outline that is closed by hand | `Points 3 and 0 of the polygon are the same. Leave one out` |
 | Fewer than 3 or more than 1,024 points in a polygon | `A polygon has at most 1,024 points, and this one has 1500. Cut it into several bodies` |
 | Fewer than 4 or more than 256 points in a hull | `A hull has at most 256 points, and this one has 300. Take them from a simpler model` |
-| A hull thinner than 1/25 of its length | `A hull is at least 1/25 as thick as it is long, and this one is thinner. For a plate or a beam use Shape.box` |
+| A hull thinner than 1/100 of its length | `A hull is at least 1/100 as thick as it is long, and this one is thinner. For a plate or a beam use Shape.box` |
 | An index without a vertex | `Triangle 0 of the mesh names vertex 3, and there are 3` |
 | A dynamic mesh | `A mesh is a surface without an inside, so it has no mass. Give a dynamic body a hull, or a compound of hulls` |
 | A mesh as a sensor | `A mesh is a surface without an inside, so nothing can be in it. Give an area or a sensor a hull, or a compound of hulls` |
 
 - **`Shape.read` checks the mesh again.** A game can pass a literal to `Body3D.make`, or set `definition`, and no schema sees that today. A wrong index would trap the WASM module and every world in it. With the check, the tick fails with the sentence above, and the next game runs.
-- **The limit of 1/25 is a compromise.** Rapier can give a thin hull a wrong mass and say nothing. Of random hulls between 0.04 and 0.08 thick, half are off by less than 1%, and the worst by 27%. Between 0.08 and 0.15 the worst is 8%. The guide has to say this.
+- **The limit of 1/100 keeps the faces right.** The prototype had 1/25, because Rapier finds a thin hull too light, by up to 30% at that limit. But its faces are right, down to about 1/300. So the package weighs the faces as a mesh, and the limit can be lower. The check estimates the length, so it refuses every hull below 1/200 and takes every one from 1/100 on.
+- **Rapier needs help with a hull.** It makes wrong faces from points that nearly coincide, so the package keeps one of them. It turns small and very large compounds around the wrong axes, so the package weighs a hull as if it were of a middle size. With both, 64 of 1,065,487 random hulls differ from the volume of Three.js by more than 1%, and the worst by 30%. Most of those have points on a tilted grid.
+- **A -0 is a 0.** JSON has no -0, and the bytes of the solver do. So a peer that joins would differ, and the package drops the sign from polygons, hulls and the parts of a compound.
 - **The limits of points are about bytes.** A hull costs about 220 bytes per point and body in every tick.
 - **A limit can go up later.** It cannot come down without breaking a game.
 
@@ -239,7 +241,7 @@ Two readers are not in this item:
 | 1. The bug. **Built** | `rapier/src/internal/runtime.ts`, both `internal/engine.ts`, the docs of `Solver` | A match of dumbbells that rolls back has the checkpoints of one that never did |
 | 2. Polygon as data. **Built** | `physics/2d/Shape.ts`, a new `physics/internal/outline.ts` | Each refusal has its sentence |
 | 3. Polygon in Rapier. **Built** | `rapier/src/2d/internal/bodies.ts` and a new `outline.ts` | Mass is area for 1,000 random outlines. A ball keeps its speed. The notch of an L is empty. A match of stars on hills stays live |
-| 4. Hull | `physics/3d/Shape.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound |
+| 4. Hull. **Built** | `physics/3d/Shape.ts`, a new `physics/internal/hull.ts`, `rapier/src/3d/internal/bodies.ts` | A cube of 8 points weighs and rests like the box, alone and in a compound. A thin hull weighs what it should |
 | 5. Mesh | `physics/3d/{Shape,Body,Body3D,Physics3D}.ts`, `rapier/src/3d/internal/{bodies,queries}.ts`, `internal/character.ts` | The type contract holds. A floor that faces down holds a body. A bad index fails one game only. `slide` of a mesh is refused |
 | 6. Words | `physics2d.md`, `physics3d.md`, changesets | The docs build and their examples compile |
 | 7. Guards | `scripts/sabotage-kernel.ts`, `bench/physics3d.ts` | Each test fails when its rule is broken on purpose |
@@ -274,7 +276,7 @@ Three designs were made apart from each other, each with measurements. All three
 | Design | Verdict |
 | --- | --- |
 | 3 | **The base.** It had a working prototype, and the only rule for the restore that held in every test |
-| 1 | From it come the two members of `Definition`, the check in `read`, the limit of 1/25 and the refusal of `slide` |
+| 1 | From it come the two members of `Definition`, the check in `read`, the limit of the thickness of a hull and the refusal of `slide` |
 | 2 | From it come the numbers about joining, the limit of 1,024 points and the sentence for `Solver` |
 
 No independent judge compared them, because none from another vendor was available. The combined design was prototyped and tested again instead.

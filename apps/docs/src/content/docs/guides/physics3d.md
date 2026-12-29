@@ -83,7 +83,22 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. Parts must be primitives. A round body that rolls over the seam between two parts can catch on it, so make a flat floor of one large box. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. A part is a primitive or a hull. A round body that rolls over the seam between two parts can catch on it, so make a flat floor of one large box. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+
+### Draw a solid of your own
+
+`Shape.hull(points)` is the smallest convex solid around its points, such as a rock, a wedge or a wing. The points are in metres from the place of the body.
+
+```ts
+const wedge = Body.fixed({ shape: Shape.hull([
+  { x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }, { x: 2, y: 1, z: 0 },
+  { x: 0, y: 0, z: 1 }, { x: 2, y: 0, z: 1 }, { x: 2, y: 1, z: 1 }
+]) })
+```
+
+A hull has no dents, so a hole or a notch between the points is filled. For an axe or a chair, join hulls with `Shape.compound`. Points inside the solid change nothing, but they are saved with the body.
+
+A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long. For a thinner plate use `Shape.box`. Very thin hulls in a heap overlap by some centimetres and take long to rest. A ray can miss a hull that is smaller than about 6 cm, so use a primitive for something that small. Few points are better: each one adds to every checkpoint, and a model with thousands of vertices needs a simpler one for its body.
 
 ## Hundreds of bodies
 

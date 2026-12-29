@@ -219,3 +219,18 @@ describe("a match that rolled back has the checkpoints of one that never did", (
   it("with boxes on hills", () => run(rollsBackAlike(scene({ ground: hills, thing: Shape.box(1, 1) }))))
   it("with stars on a box", () => run(rollsBackAlike(scene({ ground: Shape.box(60, 1), thing: star }))))
 })
+
+it("is the same body after JSON, which has no -0", () => run(Effect.gen(function*() {
+  const box = [{ x: -0, y: -0 }, { x: 2, y: -0 }, { x: 2, y: 1 }, { x: -0, y: 1 }]
+  for (const points of [box, [...box.slice(0, 3), { x: 1, y: 1 }, { x: 1, y: 0.5 }, { x: -0, y: 0.5 }]]) {
+    const shape = Shape.polygon(points)
+    const [live, read] = yield* Effect.forEach([shape, JSON.parse(JSON.stringify(shape)) as typeof shape], shape => Effect.gen(function*() {
+      const session = yield* Session.run(Node.simulation(Node.Service<{ readonly Lone: true }>()("Lone", {
+        make: () => Effect.asVoid(Body2D.make(Body.dynamic({ shape }), { x: 0, y: 0 }))
+      })))
+      for (let i = 0; i < 5; i++) yield* session.tick()
+      return session.checkpoint()
+    }))
+    expect(live === read).toBe(true)
+  }
+})))

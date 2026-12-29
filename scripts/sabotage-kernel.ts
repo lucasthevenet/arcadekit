@@ -19,6 +19,8 @@ const solver = "./packages/rapier/src/internal/runtime.ts"
 const outline = "physics/internal/outline.ts"
 const cut = "./packages/rapier/src/2d/internal/outline.ts"
 const solids = "./packages/rapier/src/2d/internal/bodies.ts"
+const hull = "physics/internal/hull.ts"
+const solids3 = "./packages/rapier/src/3d/internal/bodies.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -776,6 +778,18 @@ const rules: readonly Sabotage[] = [
   { rule: "a body that moves hides the edges in it", breaks: "slides on a floor without a jump", file: solids, edits: [["geometry(shape, true)", "geometry(shape, false)"]] },
   { rule: "a cut polygon turns as Rapier says", breaks: "turns around the middle of its mass", file: solids, edits: [[".setMassProperties(area * density, centre, inertia * density)", ".setDensity(density + 0 * (area + centre.x + inertia))"]] },
   { rule: "a small convex polygon loses its short sides", breaks: "weighs its area", file: cut, edits: [["const short = 1e-6", "const short = 0"]] },
+  { rule: "a hull is checked in 64 bits", breaks: "refuses a hull that is flat in 32 bits", file: hull, edits: [["points.map(p => ({ x: Math.fround(p.x), y: Math.fround(p.y), z: Math.fround(p.z) }))", "points"]] },
+  { rule: "a hull is measured from its first point", breaks: "is thick enough or not", file: hull, edits: [["from(longest(near)[0], near)", "near"]] },
+  { rule: "a hull may be too thin", breaks: "is thick enough or not", file: hull, edits: [["* 100 >", "* 250 >"]] },
+  { rule: "corners of a hull that nearly coincide are all kept", breaks: "weighs the same with corners that nearly coincide", file: solids3, edits: [["const near = 1e-4 *", "const near = 0 *"]] },
+  { rule: "a hull keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["kept.push(plain(p))", "kept.push(p)"]] },
+  { rule: "a part of a compound keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["plain(p.position ?? Vec3.zero)", "p.position ?? Vec3.zero"]] },
+  { rule: "a polygon keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids, edits: [["({ x: x + 0, y: y + 0 })", "({ x, y })"]] },
+  { rule: "a small hull turns around the wrong axes", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [["const by = 1000 / heaviest()", "const by = heaviest() && 1"]] },
+  { rule: "a turned hull in a compound weighs as if it were not turned", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [[".setRotation(rotation), body)", ".setRotation({ ...rotation, x: 0, y: 0, z: 0, w: 1 }), body)"]] },
+  { rule: "a hull turns around its place", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [["body.localCom(),", "Vec3.scale(body.localCom(), 0),"]] },
+  { rule: "a thin hull weighs what Rapier says", breaks: "weighs right when it is thin", file: solids3, edits: [["if (shape.kind === \"hull\") {", "if (shape.kind === \"hull\" && density < 0) {"]] },
+  { rule: "a hull in a compound weighs as if it were at the middle", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [[".setTranslation(p.x, p.y, p.z).setRotation(rotation), body)", ".setTranslation(p.x * 0, 0, 0).setRotation(rotation), body)"]] },
   { rule: "a world with a cut ground stays live between ticks", breaks: "with boxes on hills", file: solids,
     edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind === \"dynamic\" &&"]] },
   { rule: "a world with cut bodies stays live between ticks", breaks: "with stars on a box", file: solids,
@@ -808,6 +822,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

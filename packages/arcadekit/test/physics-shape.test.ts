@@ -1,7 +1,8 @@
 import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import type { Vec2 } from "arcadekit/math"
+import type { Vec2, Vec3 } from "arcadekit/math"
 import { Body, Shape } from "arcadekit/physics/2d"
+import * as Space from "arcadekit/physics/3d"
 
 const outline = (...points: readonly (readonly [number, number])[]): readonly Vec2.Vec2[] => points.map(([x, y]) => ({ x, y }))
 const corner = outline([0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2])
@@ -51,5 +52,61 @@ describe("Shape.polygon", () => {
 
   it("refuses a point that is not a number in 32 bits", () => {
     for (const x of [NaN, Infinity, 1e39]) expect(() => Shape.polygon([{ x, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }])).toThrow()
+  })
+})
+
+const block = (width: number, height: number, depth: number): readonly Vec3.Vec3[] =>
+  [0, width].flatMap(x => [0, height].flatMap(y => [0, depth].map(z => ({ x, y, z }))))
+
+describe("Shape.hull", () => {
+  it("keeps the points as they are, frozen, also those inside", () => {
+    const points = [...block(1, 1, 1), { x: 0.5, y: 0.5, z: 0.5 }]
+    const shape = Space.Shape.hull(points)
+    expect(shape).toEqual({ kind: "hull", points })
+    expect(Object.isFrozen(shape.points) && Object.isFrozen(shape.points[0])).toBe(true)
+    expect(Object.isFrozen(points)).toBe(false)
+  })
+
+  it("comes back from JSON, in a body and in a compound", () => {
+    const hull = Space.Shape.hull(block(1, 2, 3))
+    for (const shape of [hull, Space.Shape.compound([{ shape: hull, position: { x: 1, y: 0, z: 0 } }, { shape: Space.Shape.sphere(1) }])]) {
+      const body = Space.Body.dynamic({ shape, density: 2 })
+      expect(Schema.decodeUnknownSync(Space.Body.schema)(JSON.parse(JSON.stringify(body)))).toEqual(body)
+    }
+  })
+
+  it("is thick enough or not, whatever its size and the order of its points are", () => {
+    const disc = Array.from({ length: 32 }, (_, i) => ({ x: Math.cos(i * Math.PI / 16), y: 0, z: Math.sin(i * Math.PI / 16) }))
+    const cone = (height: number) => [{ x: 0, y: height, z: 0 }, ...disc], half = Math.SQRT1_2
+    const tilted = (points: readonly Vec3.Vec3[]) => points.map(({ x, y, z }) => ({ x: (x - y) * half + 3, y: (x + y) * half, z }))
+    for (const size of [1e-3, 1, 1e4]) for (const lay of [(p: readonly Vec3.Vec3[]) => p, tilted]) {
+      const hull = (points: readonly Vec3.Vec3[]) => Space.Shape.hull(lay(points).map(({ x, y, z }) => ({ x: x * size, y: y * size, z: z * size })))
+      // Each is refused below 1/200 of its length, and taken from 1/100 on.
+      for (const [thin, thick] of [[cone(0.0099), cone(0.021)], [block(1, 0.007, 1), block(1, 0.0142, 1)], [block(1, 0.0049, 0.0049), block(1, 0.0101, 0.0101)]] as const) {
+        for (let from = 0; from < thin.length; from++) {
+          const turned = (points: readonly Vec3.Vec3[]) => [...points.slice(from), ...points.slice(0, from)]
+          expect(() => hull(turned(thin)), `from ${from}`).toThrow("A hull is at least 1/100 as thick as it is long")
+          hull(turned(thick))
+        }
+      }
+    }
+  })
+
+  it.each<[string, readonly Vec3.Vec3[], string]>([
+    ["has too few points", block(1, 1, 1).slice(0, 3), "A hull has at least 4 points, and this one has 3"],
+    ["has too many points", Array.from({ length: 300 }, (_, i) => ({ x: i, y: i * i, z: i % 7 })),
+      "A hull has at most 256 points, and this one has 300. Take them from a simpler model"],
+    ["is flat", block(1, 0, 1), "this one is thinner. For a plate or a beam use Shape.box"],
+    ["is a line", [0, 1, 2, 3].map(x => ({ x, y: x, z: x })), "this one is thinner"],
+    ["is one point", [0, 0, 0, 0].map(x => ({ x, y: 0, z: 0 })), "this one is thinner"],
+    ["is flat in 32 bits", block(1e-6, 1e-6, 1e-6).map(({ x, y, z }) => ({ x, y: y + 1000, z })), "this one is thinner"]
+  ])("refuses a hull that %s", (_, points, message) => {
+    expect(() => Space.Shape.hull(points)).toThrow(message)
+    expect(() => Space.Body.fixed({ shape: { kind: "hull", points } })).toThrow(message)
+    expect(() => Space.Shape.compound([{ shape: { kind: "hull", points } }])).toThrow(message)
+  })
+
+  it("refuses a point that is not a number in 32 bits", () => {
+    for (const x of [NaN, Infinity, 1e39]) expect(() => Space.Shape.hull([...block(1, 1, 1), { x, y: 0, z: 0 }])).toThrow()
   })
 })

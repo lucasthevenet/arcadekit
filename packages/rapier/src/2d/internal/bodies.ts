@@ -18,8 +18,10 @@ export function geometry(shape: Shape.Shape, moves = false): R.Shape {
     case "box": return new R.Cuboid(shape.width / 2, shape.height / 2)
     case "capsule": return new R.Capsule(shape.length / 2, shape.radius)
     case "polygon": {
-      if (convex(shape.points)) return new R.ConvexPolygon(Float32Array.from(shape.points.flatMap(p => [p.x, p.y])), false)
-      const parts = triangles(shape.points).map(([a, b, c]) => new R.Triangle(a, b, c))
+      // JSON has no -0, and the bytes of the solver do. A peer that joins would differ.
+      const points = shape.points.map(({ x, y }) => ({ x: x + 0, y: y + 0 }))
+      if (convex(points)) return new R.ConvexPolygon(Float32Array.from(points.flatMap(p => [p.x, p.y])), false)
+      const parts = triangles(points).map(([a, b, c]) => new R.Triangle(a, b, c))
       return new R.Compound(parts, parts.map(() => Vec2.zero), parts.map(() => 0), moves ? undefined : R.CompoundFlags.FIX_INTERNAL_EDGES)
     }
   }
