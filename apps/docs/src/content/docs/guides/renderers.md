@@ -33,7 +33,7 @@ class Side extends Node.Service<Side>()("Side", {
 class Front extends Node.Service<Front>()("Front", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 180 })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Sphere.add("Skater", {
       position: Effect.map(Node.between(rink.x), x => [x - 160, 0, -10]), scale: 16, color: 0x52dfc4, lit: true
     })
@@ -210,7 +210,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     const x = Node.between(rink.x)
     yield* Eye.add("Eye", { x })
-    yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Box.add("Wall", { position: [0, 0.5, 2.5], scale: [8, 2, 0.1], color: 0x2f96a0, lit: true })
     yield* Hand.add("Hand")
     yield* Draw2D.Rect.add("Place", { x: Effect.map(x, x => x - 6), y: 168, width: 12, height: 4, fill: "#fff4cd" })

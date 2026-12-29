@@ -29,7 +29,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
         h.box(key, { color, position, scale, lit: true })
       return h.group("circuit",
         h.ambientLight("sky", { intensity: 1.6 }),
-        h.directionalLight("sun", { position: [4, 8, 2], intensity: 2.5 }),
+        h.directionalLight("sun", { from: [4, 8, 2], intensity: 2.5 }),
         box("water", 0x31959e, [0, -0.5, 0], [12, 0.1, 12]),
         box("pier", 0x293e5b, [0, -0.4, -2.4], [12, 0.3, 0.9]),
         box("road", 0x364764, [0, -0.24, 0.7], [11, 0.48, 2.6]),

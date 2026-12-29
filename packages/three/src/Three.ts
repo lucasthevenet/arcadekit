@@ -10,20 +10,21 @@ import * as Passes from "./passes.js"
 import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
 import { instancedMesh, type Write } from "./instances.js"
-import { lightOf, type Light } from "./lights.js"
+import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight } from "./lights.js"
 import { shapeMaterial, type Material, type Shape } from "./materials.js"
 import { modelCopy, type ModelProps } from "./models.js"
 
 export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
-export type { Light } from "./lights.js"
+export type { AmbientLight, DirectionalLight, PointLight, Shadow, SpotLight, SunShadow } from "./lights.js"
 export type { Shape } from "./materials.js"
 export type { ModelProps } from "./models.js"
 
 export interface Settings extends WebGL.Options {
   /** Final color image for the surface, or for the camera bound to its source panel. */
   readonly graph?: RenderGraph.Color
+  /** With `false` no light throws a shadow, whatever its node says. Give this to a slow card. Defaults to true. */
   readonly shadows?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
@@ -94,7 +95,7 @@ type Face = (out: Particles3D.Billboard, index: number) => void
 export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
-  | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
+  | Lit
   | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
@@ -117,9 +118,10 @@ export interface Draw {
    */
   readonly layer: (key: string, ...children: readonly Node[]) => Node
   readonly camera: (key: string, props?: Camera) => Node
-  readonly ambientLight: (key: string, props?: Light) => Node
-  readonly directionalLight: (key: string, props?: Light) => Node
-  readonly pointLight: (key: string, props?: Light) => Node
+  readonly ambientLight: (key: string, props?: AmbientLight) => Node
+  readonly directionalLight: (key: string, props: DirectionalLight) => Node
+  readonly pointLight: (key: string, props?: PointLight) => Node
+  readonly spotLight: (key: string, props?: SpotLight) => Node
   /** Fog in the whole picture, wherever it is in the list. The first one is used. A layer has its own, or none. */
   readonly fog: (key: string, props: Fog) => Node
   readonly box: (key: string, props?: Shape) => Node
@@ -142,8 +144,9 @@ const draw: Draw = {
   layer: (key, ...children) => ({ _tag: "Layer", key, children }),
   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
-  directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
+  directionalLight: (key, props) => ({ _tag: "Directional", key, props }),
   pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
+  spotLight: (key, props = {}) => ({ _tag: "Spot", key, props }),
   fog: (key, props) => ({ _tag: "Fog", key, props }),
   box: (key, props = {}) => ({ _tag: "Box", key, props }),
   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
@@ -236,13 +239,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     }
     case "Ambient":
     case "Directional":
-    case "Point": {
-      const lamp = lightOf(node._tag)
-      object = lamp.light
+    case "Point":
+    case "Spot": {
+      const { light, update: shine } = lightOf(node._tag)
+      object = light
       update = next => {
-        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point") lamp.update(next.props)
+        if (next._tag === "Ambient" || next._tag === "Directional" || next._tag === "Point" || next._tag === "Spot") shine(next)
       }
-      release = lamp.dispose
+      release = () => light.dispose()
       break
     }
     case "Fog": {
@@ -321,7 +325,8 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   return {
     object, ...(compatible && { compatible }),
     update(next) {
-      if (next._tag !== "Layer" && next._tag !== "Fog") transform(object, next.props)
+      // These four are at no place of their own.
+      if (next._tag !== "Layer" && next._tag !== "Fog" && next._tag !== "Ambient" && next._tag !== "Directional") transform(object, next.props)
       update?.(next)
     },
     destroy() {
@@ -422,13 +427,13 @@ interface Configured {
 }
 
 /**
- * Draw with other settings than those of {@link layer}. Enable shadows here before configuring lights and meshes that cast them.
+ * Draw with other settings than those of {@link layer}.
  *
  * @example
  * ```ts
  * import { Three } from "@arcadekit/three"
  *
- * export const renderer = Three.configure({ shadows: true })
+ * export const renderer = Three.configure({ background: 0x9ad1d4, antialias: true })
  * ```
  *
  * @category Constructors
@@ -454,7 +459,7 @@ export function configure(settings: Settings = {}): Configured {
         device.autoClear = false
         device.setClearColor(settings.background ?? 0)
         fit(device)
-        device.shadowMap.enabled = settings.shadows ?? false
+        device.shadowMap.enabled = settings.shadows ?? true
         if (plan?.source.scope === "surface") surface = Passes.open(plan)
         return device
       } catch (cause) {

@@ -1,6 +1,6 @@
 # Shadows and spot lights in Three: a light says what its shadow is for
 
-Status: **proposed, with a prototype that works.** This is C15 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is fe83f91. [The prototype](prototype.patch) is a patch with tests, guide and changeset. Nothing in `packages/` changes yet.
+Status: **built.** This is C15 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Before" below is fe83f91.
 
 A number is measured in Chromium with a software renderer, unless it says "estimate", or "read", which means read in the source of three 0.187.
 
@@ -17,11 +17,11 @@ A number is measured in Chromium with a software renderer, unless it says "estim
 
 ## The cause
 
-One type, `Light`, serves three kinds of light, and three has settings that no prop reaches.
+One type, `Light`, served three kinds of light, and three has settings that no prop reached.
 
-- **A place stands for a direction.** The sun shines from its position to the origin. In the node of a player, it turns as the player walks: (0, -.71, -.71) at x = 0 and (-.99, -.1, -.1) at x = 100. So no new prop could let the shadow follow.
-- **The size of the area is a secret.** It is 10 by 10 units around the origin. A post at x = 6 throws nothing, and nothing says why. The dominoes reach through `beforeRender` by the name of an object to change it.
-- **The settings hang together, and each is alone.** three takes its normal bias in units of the world and its blur in pixels. After a change of the area, the map or the blur, the bias is wrong.
+- **A place stood for a direction.** The sun shone from its position to the origin. In the node of a player, it turned as the player walked: (0, -.71, -.71) at x = 0 and (-.99, -.1, -.1) at x = 100. So no new prop could let the shadow follow.
+- **The size of the area was a secret.** It was 10 by 10 units around the origin. A post at x = 6 threw nothing, and nothing said why. The dominoes reached through `beforeRender` by the name of an object to change it.
+- **The settings hang together, and each was alone.** three takes its normal bias in units of the world and its blur in pixels. After a change of the area, the map or the blur, the bias was wrong.
 
 ## The API
 
@@ -68,7 +68,7 @@ readonly spotLight: (key: string, props?: SpotLight) => Node
 readonly shadows?: boolean    // Now true by default. With false no light throws a shadow, for a slow card
 ```
 
-`Three` exports each type that says `export`. `Three.Light` goes away. `reach` is the word that `@arcadekit/gpu` has for how far the shadows of its sun go. `shadows` stays because `Quality.presets` turns it off for slow cards.
+`Three` exports each type that says `export`. `Three.Light` is gone. `reach` is the word that `@arcadekit/gpu` has for how far the shadows of its sun go. `shadows` stays because `Quality.presets` turns it off for slow cards.
 
 ## What a game writes
 
@@ -91,7 +91,7 @@ yield* Draw3D.SpotLight.add("Lamp", { position: [0, 3.8, 0], lookAt: [0, 0, 0], 
 yield* Draw3D.DirectionalLight.add("Haze", { from: [1, 3, 2], shadow: { reach: 15, softness: 0.6 } })
 ```
 
-**The one trap.** With several players, a sun in the view of each is as many suns. Then the sun gets a node of its own, which follows the player who watches with `Node3D.bind`. The guide and the JSDoc in the patch say so.
+**The one trap.** With several players, a sun in the view of each is as many suns. Then the sun gets a node of its own, which follows the player who watches with `Node3D.bind`. The guide says so.
 
 ## How it works
 
@@ -110,7 +110,7 @@ yield* Draw3D.DirectionalLight.add("Haze", { from: [1, 3, 2], shadow: { reach: 1
 
 ## How callers move
 
-| Today | Then |
+| Before | After |
 | --- | --- |
 | A sun with `position: [1, 2, 3]` | `from: [1, 2, 3]` |
 | The same with `castShadow: true` | `shadow: { reach: 5 }` covers the same area |
@@ -121,7 +121,7 @@ yield* Draw3D.DirectionalLight.add("Haze", { from: [1, 3, 2], shadow: { reach: 1
 | `Three.configure({ shadows: true })` | Nothing. It is the default |
 | `beforeRender` that sets the shadow camera | Nothing. It would be written over |
 
-The patch moves every caller in this repository. The dominoes lose their `beforeRender`.
+Every caller in this repository has moved. The dominoes lost their `beforeRender`.
 
 ## Limits
 
@@ -149,7 +149,7 @@ The patch moves every caller in this repository. The dominoes lose their `before
 | **Use `SunLight` of three** | It fits its maps to the camera, so the game cannot say how far. On the board a pixel was 0.13 units wide, against 0.00066 |
 | **A bias in pixels** | Built twice. A value that was right went wrong when only the map got larger: 73% and 82% of the surface was dark at 2048 pixels. As a multiple, 0.8 to 1 stayed at 0.00% up to 4096 |
 | **`from` is optional**, straight above | Built twice. An old `{ position, intensity }` that comes from a variable then compiles, and the sun is in another place |
-| **Every lamp has to say its `reach`** | Built once. Today's lamps without a shadow need no change this way |
+| **Every lamp has to say its `reach`** | Built once. Lamps without a shadow need no change this way |
 | **`size` for the map** | Beside `reach`, it reads as the size of the area |
 | **Only the far sides in the map**, as three does | Built in all three. Light got in at the foot of round things |
 
@@ -165,6 +165,6 @@ Three designs were made apart from each other and built. All three came to `from
 | Both sides | Balls, boxes, cylinders and plates darken 0 pixels on themselves in 25 cases, and let in no more light than with the far sides |
 | Off and on | A light that starts off compiles nothing when it goes on. Without its `shadow` it gives the map back |
 | Wrong numbers | Each is a `RangeError` that names the prop. A map that the card cannot make gets smaller, once |
-| Tests | In the patch: 1,726 of 1,726 unit tests, 106 of 106 browser tests of three and of the renderers, the lighting and 3D physics runs, both type checks and the docs build. Six browser cases are new. The one for the foot of a ball fails when the map holds only the far sides |
+| Tests | 1,726 of 1,726 unit tests, 106 of 106 browser tests of three and of the renderers, the lighting and 3D physics runs, both type checks and the docs build. Six browser cases are new. The one for the foot of a ball fails when the map holds only the far sides |
 
 Not checked: a real graphics card, how long a frame takes, Firefox and Safari, and a game played by a person.
