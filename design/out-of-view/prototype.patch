@@ -1,0 +1,1506 @@
+diff --git a/bench/offscreen.ts b/bench/offscreen.ts
+new file mode 100644
+index 0000000..c7bb1a7
+--- /dev/null
++++ b/bench/offscreen.ts
+@@ -0,0 +1,72 @@
++// What units that nobody sees cost a page, and how much existing pieces save.
++import { performance } from "node:perf_hooks"
++import { Effect } from "effect"
++import { Node, Node2D, Session } from "arcadekit"
++import { Animation } from "arcadekit/animation"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { Bounds2, Vec2 } from "arcadekit/math"
++import { Story } from "arcadekit/testing"
++
++const Walk = Animation.sprites({ sheet: Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 }), initial: "Go", clips: { Go: { frames: [0, 1, 2, 3], ticks: 6 } } })
++class Unit extends Node.Service<Unit>()("Unit", {
++  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
++    const place = yield* Node2D.place({ x, y: 0 })
++    yield* Node.process(place.update(p => ({ ...p, y: p.y + 0.001 })))
++  })
++}) {}
++class Field extends Node.Service<Field>()("Field", {
++  make: Effect.fnUntraced(function*({ units }: { readonly units: number }) {
++    const all = yield* Node.group("Units", Unit)
++    // One in ten is in front of the camera.
++    for (let i = 0; i < units; i++) yield* all.spawn({ x: has("cut") || i % 10 === 0 ? (i % 600) - 300 : 1e4 + i })
++  })
++}) {}
++const Game = Node.simulation(Field)
++const mode = process.argv[2] ?? "none", has = (what: string) => mode.split("+").includes(what)
++const rounds = Number(process.argv[4] ?? 100)
++let camera!: typeof Draw2D.Camera.Service
++const image = {} as CanvasImageSource
++const near = Effect.gen(function*() {
++  const { x, y } = yield* Node2D.pose
++  return Bounds2.intersects(yield* camera.visible, Bounds2.make(Vec2.make(x - 16, y - 16), Vec2.make(x + 16, y + 16)))
++})
++class UnitView extends Node.Service<UnitView>()("UnitView", {
++  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Unit>) {
++    if (has("reach")) yield* Draw2D.reach(16)
++    if (has("stop")) yield* Node.timeScale(Effect.map(near, on => on ? 1 : 0))
++    if (has("hide")) yield* Draw2D.item({ visible: near })
++    if (has("anim")) {
++      const { pose } = yield* Animation.add("Walk", Walk)
++      yield* Draw2D.AnimatedSprite.add("Body", { image, pose, x: -8, y: -8, width: 16, height: 16 })
++    }
++    if (has("rect")) yield* Draw2D.Rect.add("Bar", { x: -8, y: -12, width: 16, height: 2, fill: "lime" })
++    if (has("dust")) yield* Draw2D.Particles.add("Dust", { capacity: 40, rate: 0.5, lifetime: [20, 40], speed: [0.2, 1], size: [1, 2], colors: [0x888888] })
++  })
++}) {}
++class Page extends Node.Service<Page>()("Page", {
++  make: Effect.fnUntraced(function*({ units }: { readonly units: number }) {
++    // For "cut" the camera looks elsewhere until the last three rounds (with "again" it came by every 50 before), and all units are in front of it then.
++    const eye = Draw2D.Camera.add("Camera", {})
++    camera = yield* has("cut")
++      ? Node.box("Eye", Node2D.bind(Effect.map(Node.tick, tick => ({ x: tick > rounds - 3 || has("again") && tick % 50 < 3 ? 0 : 1e6, y: 0 }))), eye)
++      : eye
++    const match = yield* Session.add("Match", Game, { props: { units } })
++    if (mode !== "none") yield* Node.follow(Unit, UnitView, { in: match })
++  })
++}) {}
++const View = Browser.surface(Page, { size: [640, 360] })
++const median = (t: number[]) => t.sort((a, b) => a - b)[t.length >> 1]!
++const measure = (units: number) => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  const story = yield* Story.run(View, { props: { units } }) as any
++  const ticks: number[] = [], frames: number[] = []
++  let shapes = 0
++  for (let i = 0; i < rounds; i++) {
++    const a = performance.now(); yield* (story as any).tick(); const b = performance.now()
++    const out = (story as any).paint(View, { alpha: 0.3 }); const c = performance.now()
++    if (i >= rounds - 60) ticks.push(b - a), frames.push(c - b)
++    shapes = JSON.stringify(out, (k, v) => k === "image" ? undefined : typeof v === "function" ? undefined : v)?.length ?? 0
++  }
++  if (has("cut")) return `last ticks ${ticks.slice(-7).map(n => n.toFixed(1)).join(" ")}\tlast frames ${frames.slice(-7).map(n => n.toFixed(1)).join(" ")}`
++  return `${median(ticks).toFixed(2)}\t${median(frames).toFixed(2)}\t${shapes}`
++}) as any).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<string>)
++console.log(`${mode}\t${await measure(Number(process.argv[3] ?? 1000))}`)
+diff --git a/packages/arcadekit/src/animation/Animation.ts b/packages/arcadekit/src/animation/Animation.ts
+index a31a1bc..5477969 100644
+--- a/packages/arcadekit/src/animation/Animation.ts
++++ b/packages/arcadekit/src/animation/Animation.ts
+@@ -46,8 +46,9 @@
+ import * as Effect from "effect/Effect"
+ import { jsonOf } from "../internal/json.js"
+ import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
+-import { paced, timeOf } from "../internal/node/time.js"
+-import { adopt, Channel, type Current, Making } from "../internal/node/tree.js"
++import { Resting } from "../internal/node/sight.js"
++import { exact, timeOf } from "../internal/node/time.js"
++import { adopt, Channel, type Current, Making, mark, type Run, write } from "../internal/node/tree.js"
+ import type { Deferred } from "../Node.js"
+ import type { Definition, Layer, PlayOptions, Pose, State } from "./clips.js"
+ 
+@@ -91,21 +92,57 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R =
+     const { tree } = node, time = timeOf(node), state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
+     const signal = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
+     const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
+-    node.processes.push(paced(node, Effect.gen(function*() {
+-      const now = yield* state.get, speeds = new Map<K, number>()
++    /** Do something with how fast the clips go now. Most have a speed that nobody has to be asked for. */
++    const paced = (now: State<K>, then: (speeds: (clip: K) => number) => Run): Run => {
++      const speeds = new Map<K, number>(), asked: Effect.Effect<unknown, never, R>[] = []
+       for (const { clip } of now) {
+         const own = speed(clip)
+-        speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
++        if (Effect.isEffect(own)) asked.push(Effect.map(own as Effect.Effect<number, never, R>, one => speeds.set(clip, one)))
++        else speeds.set(clip, own)
+       }
+-      const next = clips.step(now, clip => speeds.get(clip)!, time.pace)
+-      yield* state.set(next.state)
+-      for (const mark of next.markers) yield* markers.get(mark)!.emit()
+-      if (next.ended !== null) yield* ended.emit(next.ended)
+-    })))
++      const speedOf = (clip: K) => speeds.get(clip)!
++      return asked.length === 0 ? then(speedOf) : Effect.flatMap(Effect.all(asked, { discard: true }), () => then(speedOf))
++    }
++    const step: Run = Effect.flatMap(state.get, now => paced(now, speeds => {
++      const next = clips.step(now, speeds, time.pace)
++      return Effect.andThen(state.set(next.state), next.markers.length === 0 && next.ended === null ? Effect.void : Effect.gen(function*() {
++        for (const mark of next.markers) yield* markers.get(mark)!.emit()
++        if (next.ended !== null) yield* ended.emit(next.ended)
++      }))
++    }))
++    /** Go on by some ticks at once, after it has rested. Nobody listened meanwhile. */
++    const skip = (ticks: number): Run => ticks <= 0 ? Effect.void : Effect.suspend(() => {
++      const now = node.cells[state.at] as State<K>
++      return paced(now, speeds => {
++        const next = clips.step(now, speeds, ticks), [{ clip, time: from }] = now
++        mark(node, state.at)
++        write(node, state.at, next.state)
++        // What follows a clip begins where that one ended.
++        return next.ended !== null && next.state[0].time === 0 ? skip(exact(ticks - (clips.duration(clip) - from) / speeds(clip))) : Effect.void
++      })
++    })
++    const heard = [...markers.values(), ended].map(it => it["~arcadekit/Node/Signal"] as Channel)
++    // Who listens hears each marker in its tick, so it goes on for them.
++    const resting: Resting | undefined = tree.page && new Resting(node, time, () => heard.some(it => it.heard), Effect.suspend(() => {
++      const by = resting!.go(), { pace } = time
++      return by === 0 ? Effect.void : by > pace ? Effect.andThen(skip(exact(by - pace)), step) : step
++    }))
++    if (!resting) node.processes.push(Effect.suspend(() => time.pace === 0 ? Effect.void : step))
++    const settle = () => {
++      if (resting && resting.behind > 0) tree.read(node, () => skip(resting.go()))
++    }
++    const settled = <A>(then: (now: State<K>) => A) => Effect.map(state.get, now => {
++      if (!resting || resting.behind === 0) return then(now)
++      settle()
++      return then(node.cells[state.at] as State<K>)
++    })
+     return {
+-      clip: Effect.map(state.get, ([{ clip }]) => clip),
+-      pose: Effect.map(state.get, now => clips.pose(now, tree.dt)),
+-      play: (clip, options) => state.update(now => clips.play(now, clip, options)),
++      clip: settled(([{ clip }]) => clip),
++      pose: settled(now => clips.pose(now, tree.dt)),
++      play: (clip, options) => Effect.suspend(() => {
++        settle()
++        return state.update(now => clips.play(now, clip, options))
++      }),
+       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
+     }
+   })
+diff --git a/packages/arcadekit/src/browser/Draw2D.ts b/packages/arcadekit/src/browser/Draw2D.ts
+index 4afabc5..e5cab5b 100644
+--- a/packages/arcadekit/src/browser/Draw2D.ts
++++ b/packages/arcadekit/src/browser/Draw2D.ts
+@@ -140,6 +140,41 @@ const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: st
+ const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
+   shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P))
+ 
++/**
++ * Say how far what this node and all below it draw reaches from it, at most. While no camera shows any of that, its shapes
++ * are not asked for, and its animations and particles rest. When it comes back they are where they would be now, so nobody
++ * can tell the difference.
++ *
++ * It is a radius in units of the node, so the `scale` of an `item` makes it larger too. Say too much rather than too
++ * little: what reaches further goes and comes in one piece at the edge. Particles need no room in it, because they are drawn
++ * until they have left the picture themselves.
++ * In a `Node.box`, say it in the first effect, as an `item`. In the second it is about the node around the box.
++ *
++ * What the game or the page does goes on: handlers, timers, tweens, sounds, and every `Node.process` and `Node.frame`.
++ *
++ * It gives whether some of it was in the last picture, on any surface, and says yes before the first one. Ask that in work of
++ * your own that only moves what is seen.
++ *
++ * @example
++ * ```ts
++ * import { Effect } from "effect"
++ * import { Node, Node2D } from "arcadekit"
++ * import { Draw2D } from "arcadekit/browser"
++ *
++ * class Sheep extends Node.Service<Sheep>()("Sheep", { make: Node2D.place({ x: 0, y: 0 }) }) {}
++ *
++ * export class SheepView extends Node.Service<SheepView>()("SheepView", {
++ *   make: Effect.fn(function*(_: Node.Observed<typeof Sheep>) {
++ *     yield* Draw2D.reach(12)
++ *     yield* Draw2D.Rect.add("Wool", { x: -8, y: -8, width: 16, height: 16, fill: "white", radius: 6 })
++ *   })
++ * }) {}
++ * ```
++ *
++ * @category Nodes
++ */
++export const reach = nodes.reach
++
+ /** A filled circle. */
+ export class Circle extends Node.Service<Circle>()("Circle", {
+   make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
+diff --git a/packages/arcadekit/src/internal/node/sight.ts b/packages/arcadekit/src/internal/node/sight.ts
+new file mode 100644
+index 0000000..a8a8c04
+--- /dev/null
++++ b/packages/arcadekit/src/internal/node/sight.ts
+@@ -0,0 +1,62 @@
++/** Whether a node of a page is in the picture. A surface marks what it shows, and a tick only compares two numbers. */
++import { exact, type Time } from "./time.js"
++import type { Beat, Live, Run } from "./tree.js"
++
++/** The nearest node, from this one up, that says how far it reaches. */
++function holderOf(node: Live): Live | undefined {
++  let at: Live | undefined = node
++  while (at && !at.drawings.some(({ _tag }) => _tag === "Reach")) at = at.parent
++  return at
++}
++
++/** Whether some of what is around a node was in the last picture. What nothing is known of counts as seen. */
++export function sightOf(node: Live): () => boolean {
++  const { tree } = node
++  let holder: Live | null | undefined
++  return () => {
++    const { drawn } = tree
++    if (!tree.reaches || drawn === undefined) return true
++    if (holder === undefined) {
++      const found = holderOf(node) ?? null
++      if (tree.making > 0) return true
++      holder = found
++    }
++    return holder === null || holder.seen >= drawn || node.seen >= drawn
++  }
++}
++
++/**
++ * The time of something that is only there to be seen. It rests while its node is out of sight, and goes on to now at once
++ * when somebody asks.
++ */
++export class Resting {
++  /** The moment of its node that it stands at. Nothing, before its first tick. */
++  private at: number | undefined
++  /** The tick in which it has had its turn. */
++  private turn: Beat | undefined
++  private readonly inSight: () => boolean
++  /** `busy` says why it has to go on although nobody sees it. */
++  constructor(private readonly node: Live, private readonly time: Time, busy: () => boolean, run: Run) {
++    this.inSight = sightOf(node)
++    node.processes.push(run)
++    node.rests ??= new Map()
++    node.rests.set(run, () => {
++      this.turn = node.tree.beat
++      return this.at !== undefined && !this.inSight() && !busy()
++    })
++  }
++  /** How many ticks it has to go on for whoever asks now. Before its turn in a tick, that tick does not count. */
++  get behind(): number {
++    const { at } = this
++    if (at === undefined) return 0
++    const { turn, time, node: { tree: { beat } } } = this
++    return Math.max(0, exact(time.now - (beat && turn !== beat ? time.pace : 0) - at))
++  }
++  /** Say that it has gone on, and by how many ticks. */
++  go(): number {
++    const { behind, time, at, turn, node: { tree: { beat, reaches } } } = this
++    if (!reaches) return time.pace
++    this.at = exact(time.now - (beat && turn !== beat ? time.pace : 0))
++    return at === undefined ? time.pace : behind
++  }
++}
+diff --git a/packages/arcadekit/src/internal/node/tree.ts b/packages/arcadekit/src/internal/node/tree.ts
+index 9765dc8..6f3b63a 100644
+--- a/packages/arcadekit/src/internal/node/tree.ts
++++ b/packages/arcadekit/src/internal/node/tree.ts
+@@ -278,6 +278,11 @@ export class Live {
+   place: Place | undefined
+   control: Control | undefined
+   readonly processes: Run[] = []
++  /**
++   * For each of its processes that is only there to be seen: whether this tick can go without it. Nobody can tell then,
++   * because it catches up before anybody sees or asks.
++   */
++  rests: Map<Run, () => boolean> | undefined
+   readonly timers: Clocked[] = []
+   readonly captures: Capture[] = []
+   /** What it does with the controls of a player. */
+@@ -288,6 +293,10 @@ export class Live {
+   signals = 0
+   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
+   readonly drawings: Drawing[] = []
++  /** The tick of the newest picture that showed something of it. Only what says how far it reaches is looked at. */
++  seen = -1
++  /** How many cameras, pictures of their own and shapes that linger are at this node or below it. */
++  holds = 0
+   /** What runs before each displayed frame, with the seconds since the last one. */
+   readonly frames: ((seconds: number) => Run)[] = []
+   /** What a node that follows another one still plays when that one is gone. */
+@@ -334,7 +343,9 @@ export type Drawing = { readonly by: By } & (
+   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
+   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
+   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
+-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
++  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown; readonly lingers?: Lingers | undefined }
++  /** How far what the node and all below it draw reaches from it. */
++  | { readonly _tag: "Reach"; readonly radius: number }
+   /**
+    * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
+    * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
+@@ -352,6 +363,10 @@ export type Drawing = { readonly by: By } & (
+    */
+   | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
+ )
++/** Whether some of what lies this far around a point is in a picture. */
++export type Sees = (at: { readonly x: number; readonly y: number; readonly z?: number }, radius: number) => boolean
++/** Whether some of what a node draws may be in a picture, although the `radius` around a point that has the node is not. */
++export type Lingers = (sees: Sees, at: Parameters<Sees>[0], radius: number) => boolean
+ /** Show only what lies in the box. */
+ export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown
+ /** The renderer that a node draws with, and the name that a program provides it under. */
+@@ -394,6 +409,12 @@ export interface Server {
+   readonly step: Run
+ }
+ 
++/** Say that a node holds something that is looked at although the node is out of the picture. */
++export function hold(node: Live) {
++  for (let at: Live | undefined = node; at; at = at.parent) at.holds++
++  node.undo.push(() => { for (let at: Live | undefined = node; at; at = at.parent) at.holds-- })
++}
++
+ /** The node whose code is running. */
+ export class Current extends Context.Service<Current, Live>()("arcadekit/Node/Current") {}
+ 
+@@ -691,6 +712,10 @@ export class Tree {
+   seq = 0
+   /** Whether any node ever was a control, so that there is something to lay out. */
+   controls = false
++  /** The tick of the last picture that was drawn of this page. Nothing, before the first one. */
++  drawn: number | undefined
++  /** Whether any node ever said how far it reaches, so that there is something to leave out. */
++  reaches = false
+   focus: Focus | undefined
+   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
+   restoring = false
+@@ -1083,7 +1108,9 @@ export class Tree {
+         for (const node of there) {
+           if (node.processes.length === 0) continue
+           const started = timer?.now()
+-          for (const process of node.processes) yield* within(node, () => process)
++          // Without any reach nothing rests. The node is not entered to find out.
++          const rests = this.reaches ? node.rests : undefined
++          for (const process of node.processes) if (!rests?.get(process)?.()) yield* within(node, () => process)
+           timer?.system(node.kind.key, "process", started!, timer.now())
+         }
+         for (const [name, { step }] of this.serving()) {
+diff --git a/packages/arcadekit/src/internal/page/camera2d.ts b/packages/arcadekit/src/internal/page/camera2d.ts
+index a01c88e..ff7cfa7 100644
+--- a/packages/arcadekit/src/internal/page/camera2d.ts
++++ b/packages/arcadekit/src/internal/page/camera2d.ts
+@@ -117,6 +117,7 @@ export const optics2D: Optics<Node2D.Pose, Look2D, State, View2D, Answers2D> = {
+       worldToScreen: point => Mat3.transformPoint(matrix, point), screenToWorld: point => Mat3.transformPoint(inverse, point)
+     }
+   },
++  sees: ({ visible }) => ({ x, y }, radius) => Bounds2.distance(visible, Vec2.make(x, y)) <= radius,
+   answers: view => ({
+     worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
+     screenToWorld: point => Effect.map(view, view => view.screenToWorld(point)),
+diff --git a/packages/arcadekit/src/internal/page/camera3d.ts b/packages/arcadekit/src/internal/page/camera3d.ts
+index 6e83cca..ba25d51 100644
+--- a/packages/arcadekit/src/internal/page/camera3d.ts
++++ b/packages/arcadekit/src/internal/page/camera3d.ts
+@@ -133,6 +133,10 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
+       }
+     }
+   },
++  sees(view) {
++    const { sphere } = view.frustum()
++    return ({ x, y, z = 0 }, radius) => sphere(Vec3.make(x, y, z), radius)
++  },
+   answers: view => ({
+     worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
+     screenToWorld: (point, distance) => Effect.map(view, view => view.screenToWorld(point, distance)),
+diff --git a/packages/arcadekit/src/internal/page/cameras.ts b/packages/arcadekit/src/internal/page/cameras.ts
+index 950a996..e7f0938 100644
+--- a/packages/arcadekit/src/internal/page/cameras.ts
++++ b/packages/arcadekit/src/internal/page/cameras.ts
+@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect"
+ import type { Box } from "../../browser/Canvas.js"
+ import type { Props } from "../../browser/Renderer.js"
+ import type { OnPage, Reading } from "../../Node.js"
+-import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
++import { type Drawing, hold, type Live, Making, pageOf, type Run, type Seen, type Sees, type Space, touch } from "../node/tree.js"
+ import { type Drawer, reading } from "./drawing.js"
+ import { layerOf, standing, viewpoint } from "./standing.js"
+ 
+@@ -37,12 +37,14 @@ export interface Optics<P, Look extends object, State, View extends { readonly p
+   readonly step: (was: State, goal: P, look: Look, area: Box, dt: number) => State
+   /** What it shows between two ticks. `here` is where its node is drawn. */
+   readonly view: (was: State, now: State, alpha: number, here: P, look: Look, area: Box) => View
++  /** Whether some of what lies around a point may be in that view. */
++  readonly sees: (view: View) => Sees
+   /** What it answers beside what every camera does. */
+   readonly answers: (view: Reading<View>) => Answers
+ }
+ 
+ /** What the drawing of a camera gives for one frame: the view, and the props it comes from. */
+-export interface Sight<View = unknown> { readonly view: View; readonly look: object }
++export interface Sight<View = unknown> { readonly view: View; readonly look: object; readonly sees: () => Sees }
+ 
+ /** The part of the surface that the picture of a node fills. */
+ function areaOf(space: Space<any>, node: Live, [width, height]: Seen["size"]): Run<Box> {
+@@ -66,15 +68,15 @@ export const partOf = (space: Space<any>, picture: Live): Run<Box> => {
+ 
+ type Eye = Extract<Drawing, { readonly _tag: "Camera" }>
+ /** The camera of a picture that was made current last, or the first one when none was. */
+-export function cameraIn(space: Space<any>, picture: Live): { readonly node: Live; readonly pose: Run<unknown> } | undefined {
+-  let found: { readonly node: Live; readonly pose: Eye["pose"] } | undefined, last = -1
++export function cameraIn(space: Space<any>, picture: Live): { readonly node: Live; readonly pose: Run<unknown>; readonly drawing: Eye } | undefined {
++  let found: { readonly node: Live; readonly pose: Eye["pose"]; readonly drawing: Eye } | undefined, last = -1
+   const visit = (node: Live) => {
+     if (node.freed || node !== picture && layerOf(space, node)) return
+     for (const drawing of node.drawings) {
+       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space || drawing.chosen() <= last) continue
+       if (!standing(space, node, node.tree.alpha)) continue
+       last = drawing.chosen()
+-      found = { node, pose: drawing.pose }
++      found = { node, pose: drawing.pose, drawing }
+     }
+     node.children.forEach(visit)
+   }
+@@ -118,9 +120,11 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
+       return Effect.ensuring(Effect.zipWith(asked(all), areaOf(space, node, size), (look, area) => {
+         const here = viewpoint(space, node, alpha) ?? space.identity
+         const still = now ?? optics.begin(viewpoint(space, node, 1) ?? here, look, area)
+-        return { look, view: optics.view(was ?? still, still, alpha, here, look, area) }
++        const view = optics.view(was ?? still, still, alpha, here, look, area)
++        return { look, view, sees: () => optics.sees(view) }
+       }), Effect.sync(() => { asking = false }))
+     })
++    hold(node)
+     node.drawings.push({
+       _tag: "Camera", by: { name: service.key, renderer }, chosen: () => chosen,
+       look: moment => Effect.map(sight(moment), sight => {
+diff --git a/packages/arcadekit/src/internal/page/drawing.ts b/packages/arcadekit/src/internal/page/drawing.ts
+index 29d0a29..7318512 100644
+--- a/packages/arcadekit/src/internal/page/drawing.ts
++++ b/packages/arcadekit/src/internal/page/drawing.ts
+@@ -5,7 +5,7 @@ import type * as Scope from "effect/Scope"
+ import type { Content, Device, Props, Size } from "../../browser/Renderer.js"
+ import type { Deferred, OnPage } from "../../Node.js"
+ import type { Unavailable } from "../errors.js"
+-import { type By, Making, pageOf, type Seen, type Space } from "../node/tree.js"
++import { type By, hold, Making, pageOf, type Lingers, type Seen, type Space } from "../node/tree.js"
+ 
+ /** How a renderer puts shapes somewhere. */
+ export interface Stage<N, P> {
+@@ -50,11 +50,12 @@ export function reading<P extends object>(props: Props<P>): () => P | Effect.Eff
+  * Draw something for the node that is being made. `make` runs before each displayed frame. `key` is a name that nothing
+  * else on the surface has. What `stays` is drawn from the origin of the picture, whatever carries the node.
+  */
+-export const drawing = <I, S>(service: Context.Service<I, S>, stays = false) => <N, R = never>(
++export const drawing = <I, S>(service: Context.Service<I, S>, stays = false, lingers?: Lingers) => <N, R = never>(
+   make: (renderer: S, key: string, at: Seen) => Content<N> | Effect.Effect<Content<N>, never, R>
+ ): Effect.Effect<void, never, Making | OnPage | I | Deferred<R>> => Effect.gen(function*() {
+   const renderer = yield* service, node = yield* Making, by: By = { name: service.key, renderer }
+   pageOf(node)
+   const key = `${node.id}/${node.drawings.length}`
+-  node.drawings.push({ _tag: "Shapes", by, stays, draw: at => make(renderer, key, at) })
++  if (lingers) hold(node)
++  node.drawings.push({ _tag: "Shapes", by, stays, lingers, draw: at => make(renderer, key, at) })
+ }) as never
+diff --git a/packages/arcadekit/src/internal/page/particles.ts b/packages/arcadekit/src/internal/page/particles.ts
+index 370bb20..cff7247 100644
+--- a/packages/arcadekit/src/internal/page/particles.ts
++++ b/packages/arcadekit/src/internal/page/particles.ts
+@@ -6,8 +6,9 @@ import * as Context from "effect/Context"
+ import * as Effect from "effect/Effect"
+ import type { Bound, Content } from "../../browser/Renderer.js"
+ import type { OnPage, Reading } from "../../Node.js"
+-import { type Live, Making, pageOf, type Run, type Seen, touch } from "../node/tree.js"
+-import { timeIn } from "../node/time.js"
++import { Resting } from "../node/sight.js"
++import { type Live, Making, pageOf, type Run, type Lingers, type Seen, touch } from "../node/tree.js"
++import { exact, timeIn } from "../node/time.js"
+ import { type Drawer, drawing, reading } from "./drawing.js"
+ import { leaving, spotted } from "./standing.js"
+ 
+@@ -29,11 +30,14 @@ export interface Emitter<in P> {
+   readonly count: number
+   readonly burst: (at: P, amount: number) => number
+   readonly step: (at?: P, rate?: number, by?: number) => void
++  readonly far: number
++  readonly extent: () => { readonly x: number; readonly y: number; readonly z: number; readonly radius: number } | undefined
+ }
+ 
+ /** Something that emits, as far as a node decides about it. Its `rate` is asked for on each tick. */
+ export interface Flow {
+   readonly rate?: Bound<number>
++  readonly lifetime: readonly [min: number, max: number]
+ }
+ /** Props of which each has the value of the moment, and where the display is between two ticks. */
+ export type Now<C> = { readonly [K in keyof C]: Exclude<C[K], Reading<any>> } & Seen
+@@ -45,7 +49,7 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+   ) => ({ rate = 0, ...props }: C): Effect.Effect<Emitting<At>, never, Making | OnPage | I> => Effect.gen(function*() {
+     const renderer = yield* service, node: Live = yield* Making, { space } = renderer.stage, time = timeIn(node)
+     pageOf(node)
+-    const emitter = make(props), look = reading<object>(props)
++    const emitter = make(props), look = reading<object>(props), [, longest] = props.lifetime
+     // Only the plane has scales, and a direction is an angle there.
+     const { direction } = props as { readonly direction?: unknown }, toward = typeof direction === "number" ? direction : 0
+     let bursts: { readonly amount: number; readonly at: At | undefined }[] = []
+@@ -55,12 +59,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+     const over = () => emitter.count === 0 && bursts.length === 0
+     const step: Run = Effect.map(Effect.isEffect(rate) ? rate as Effect.Effect<number> : Effect.succeed(rate as number), rate => {
+       // Nothing is on its way while time stands still, and bursts wait until it goes on.
+-      if (time.pace === 0) return emitter.step(undefined, 0, 0)
+-      const now = bursts, flows = rate !== 0 && !drained && waiting.size === 0
+-      bursts = []
++      const { pace } = time, by = resting.go()
++      if (by === 0) return emitter.step(undefined, 0, 0)
++      const due = pace > 0 && node.tree.beat !== undefined, now = due ? bursts : [], flows = rate !== 0 && !drained && waiting.size === 0
++      if (due) bursts = []
+       const spot = flows || now.length > 0 ? spotted<P>(space, node, 1) : undefined
+       const from = spot && ((at = space.identity) => leaving(space, spot, at, toward))
+-      emitter.step(flows ? from?.() : undefined, rate, time.pace)
++      const source = flows ? from?.() : undefined
++      if (by <= pace) emitter.step(source, rate, by)
++      else {
++        // It has rested. What was there before the longest life is gone, and what came since is born where the node is now.
++        const last = Math.min(by, longest)
++        if (by > last) emitter.step(undefined, 0, by - last)
++        for (let left = last; left > 0; left = exact(left - 1)) emitter.step(source, rate, Math.min(1, left))
++      }
+       if (from) for (const { at, amount } of now) emitter.burst(from(at && whole(at)), amount)
+       if (waiting.size > 0 && over()) {
+         drained = true
+@@ -68,10 +80,20 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+         waiting.clear()
+       }
+     })
+-    node.processes.push(step)
+-    yield* drawing(service, true)<N>((renderer, key, seen) => {
+-      const now = look(), shown = (look: object) => draw(renderer, key, emitter, { ...look, ...seen } as never)
+-      return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<object>, shown) : shown(now)
++    // Who waits until it is empty hears of that, and a burst begins where its node is then.
++    const resting: Resting = new Resting(node, time, () => waiting.size > 0 || bursts.length > 0, step)
++    // It rests once nothing of it can be in the picture. Until then it is drawn, also when its node is not.
++    const lingers: Lingers = (sees, at, radius) => {
++      if (rate !== 0 && !drained && sees(at, radius + emitter.far)) return true
++      const { behind } = resting, all = behind < longest ? emitter.extent() : undefined
++      return all !== undefined && sees(all, all.radius + (behind > 0 ? emitter.far : 0))
++    }
++    yield* drawing(service, true, lingers)<N>((renderer, key, seen) => {
++      const shown = (look: object) => draw(renderer, key, emitter, { ...look, ...seen } as never)
++      const now = look(), made = Effect.isEffect(now) ? Effect.map(now as Effect.Effect<object>, shown) : undefined
++      // It comes back into the picture.
++      if (resting.behind > 0) return Effect.andThen(step as Effect.Effect<void>, made ?? Effect.sync(() => shown(now)))
++      return made ?? shown(now)
+     })
+     return {
+       burst: (amount, at) => Effect.sync(() => {
+@@ -87,6 +109,9 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+         waiting.add(done)
+         return Effect.sync(() => { waiting.delete(done) })
+       }),
+-      count: Effect.sync(() => emitter.count)
++      count: Effect.sync(() => {
++        if (resting.behind > 0) node.tree.read(node, () => step)
++        return emitter.count
++      })
+     } satisfies Emitting<At>
+   }) as never
+diff --git a/packages/arcadekit/src/internal/page/scene.ts b/packages/arcadekit/src/internal/page/scene.ts
+index 3458cca..e33ae75 100644
+--- a/packages/arcadekit/src/internal/page/scene.ts
++++ b/packages/arcadekit/src/internal/page/scene.ts
+@@ -10,9 +10,10 @@ import * as Vec2 from "../../math/Vec2.js"
+ import * as Node2D from "../../Node2D.js"
+ import type { Box } from "../../browser/Canvas.js"
+ import type { Bound, Content, Props } from "../../browser/Renderer.js"
+-import type { Deferred, OnPage } from "../../Node.js"
+-import { answering, type By, type Clip, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+-import { cameras, type Sight } from "./cameras.js"
++import type { Deferred, OnPage, Reading } from "../../Node.js"
++import { sightOf } from "../node/sight.js"
++import { answering, type By, type Clip, type Drawing, hold, type Live, Making, pageOf, type Screen, type Seen, type Sees, type Tree } from "../node/tree.js"
++import { cameraIn, cameras, type Sight } from "./cameras.js"
+ import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
+ import { lay, type Settled, settled } from "./layout.js"
+ import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
+@@ -29,6 +30,10 @@ interface Picture {
+   camera?: { readonly chosen: number; readonly look: (nodes: readonly unknown[]) => readonly unknown[] }
+   /** The part of the surface that it fills, when that is not all of it, and what cuts it to that. */
+   readonly part: { readonly box: Box; readonly clip: Clip } | undefined
++  /** The node that it belongs to. */
++  readonly of: Live
++  /** What of it is seen, once something says how far it reaches. */
++  sees?: Sees
+ }
+ 
+ /** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
+@@ -50,6 +55,12 @@ interface Bent {
+   readonly list: () => Spot<unknown> | undefined
+ }
+ type Scaling = Extract<Drawing, { readonly _tag: "Scale" }>
++/** What is out of sight, and what says so. */
++interface Hidden { readonly sees: Sees; readonly at: Node2D.Pose; readonly radius: number }
++/** How many times as long a line can be after a matrix. */
++function stretchOf(m: Mat3.Mat3) {
++  return (Math.hypot(m[0] + m[4], m[1] - m[3]) + Math.hypot(m[0] - m[4], m[1] + m[3])) / 2
++}
+ /** What is so small that nobody can see it is left out, so that a renderer can turn every matrix around. */
+ const nothing = 1e-12
+ const sized = (matrix: Mat3.Mat3) => Math.abs(areaOf(matrix)) > nothing
+@@ -91,12 +102,39 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
+ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
+   const { tree } = root, { space } = stage, pictures: Picture[] = []
+   let behind: number | undefined
+-  const open = (key: string, part?: Picture["part"]) => {
+-    const picture: Picture = { key, nodes: [], part }
++  const open = (key: string, of: Live, part?: Picture["part"]) => {
++    const picture: Picture = { key, nodes: [], part, of }
+     pictures.push(picture)
+     return picture
+   }
+-  const ask = asking(tree, at)
++  const ask = asking(tree, at), sights = new Map<Drawing, Sight>()
++  /** What a camera shows, asked once for each frame. */
++  const viewOf = (node: Live, drawing: Extract<Drawing, { readonly _tag: "Camera" }>) => {
++    const found = sights.get(drawing) ?? ask<Sight>(node, drawing.look)
++    sights.set(drawing, found)
++    return found
++  }
++  /** The camera can come after what it looks at, so it is looked for as soon as somebody wants to know. */
++  const seesOf = (picture: Picture): Sees => {
++    const [width, height] = picture.part ? [picture.part.box.width, picture.part.box.height] : at.size
++    // A test can draw without a size.
++    if (width === 0 || height === 0) return () => true
++    const eye = cameraIn(space, picture.of)
++    if (eye) return viewOf(eye.node, eye.drawing).sees()
++    return space !== Node2D.space ? () => true
++      : ({ x, y }, radius) => x + radius >= 0 && y + radius >= 0 && x - radius <= width && y - radius <= height
++  }
++  /** How far a node reaches that is drawn at a spot, if it is out of sight with all below it. */
++  const unseen = (node: Live, { here, frame }: Spot<unknown>, picture: Picture): Hidden | undefined => {
++    if (!tree.reaches) return undefined
++    for (const drawing of node.drawings) {
++      if (drawing._tag !== "Reach" || drawing.by.renderer.stage !== stage) continue
++      const sees = picture.sees ??= seesOf(picture), at = here as Node2D.Pose
++      const radius = drawing.radius * (frame ? stretchOf(frame.matrix) : 1)
++      if (!sees(at, radius)) return { sees, at, radius }
++    }
++    return undefined
++  }
+   /** What a node says of itself multiplies with what is said around it. */
+   const seeing = (node: Live, around: Seeing) => {
+     let seen = around
+@@ -136,7 +174,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+       }
+       case "Camera": {
+         // Each one is asked, so one that is not current knows what it would show.
+-        const { view, look } = ask<Sight>(node, drawing.look), chosen = drawing.chosen()
++        const { view, look } = viewOf(node, drawing), chosen = drawing.chosen()
+         if (picture.camera && chosen <= picture.camera.chosen) return
+         picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes) }
+         return
+@@ -144,7 +182,8 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+       case "Around":
+       case "Layer":
+       case "Scale":
+-      case "Item": return
++      case "Item":
++      case "Reach": return
+       default: {
+         const unknown: never = drawing
+         throw new TypeError(`Unknown drawing ${String(unknown)}`)
+@@ -153,28 +192,56 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+   }
+   /** Begin to scale at a node, whose list is where it would be without its own scale. */
+   const scaling = (node: Live, matrix: Mat3.Mat3): Bent => ({ matrix, put: putOf(node), list: () => spotted(space, node, at.alpha)?.carried })
+-  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined) => {
++  /** The first node that has shapes. It is still what is drawn first while it is out of sight, so no crossfade begins when it leaves. */
++  const firstOf = (node: Live): number | undefined => {
++    if (node.freed) return undefined
++    if (node.drawings.some(({ _tag, by }) => _tag === "Shapes" && by.renderer.stage === stage)) return node.id
++    for (const child of node.children) {
++      const found = firstOf(child)
++      if (found !== undefined) return found
++    }
++    return undefined
++  }
++  /** Whether a drawing goes on out of sight: a camera looks, a light shines, and smoke can still be in the picture. */
++  const lasts = (drawing: Drawing, { sees, at, radius }: Hidden) => drawing.by.renderer.stage === stage
++    && (drawing._tag === "Camera" || drawing._tag === "Shapes" && drawing.lingers !== undefined && drawing.lingers(sees, at, radius))
++  const goesOn = (node: Live, hidden: Hidden): boolean => node.holds > 0 && !node.freed
++    && (layerOf(space, node) !== undefined || node.drawings.some(drawing => lasts(drawing, hidden)) || node.children.some(child => goesOn(child, hidden)))
++  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined, hidden: Hidden | undefined) => {
+     // A control that the layout left out has no place.
+     if (node.freed || node.control?.space === space && node.control.at === undefined) return
+     const own = stand(space, node, above, at.alpha, node === root)
+     if (!own) return
+     const { moved, scale } = own, layer = layerOf(space, node)
+-    const picture = layer ? open(String(node.id), layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
++    const picture = layer ? open(String(node.id), node, layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
++    // What is around a picture of its own says nothing about what that shows.
++    const away = (layer ? undefined : hidden) ?? unseen(node, own, picture)
++    if (away && away !== hidden) {
++      behind ??= firstOf(node)
++      if (!node.drawings.some(drawing => lasts(drawing, away)) && !node.children.some(child => goesOn(child, away))) return
++    }
+     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
+     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
+-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
++    if (!away && seen.opacity !== undefined) node.seen = tree.tick
++    if (!node.control?.away) node.drawings.forEach((drawing, i) => {
++      if (away) {
++        if (!lasts(drawing, away)) return
++        node.seen = tree.tick
++      }
++      said(node, drawing, i, picture, inner, seen, bent)
++    })
+     const cut = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
+     // The list of what is cut is at the node itself, with its scale.
+     const below: unknown[] = cut ? [] : inner, inside = cut && bent ? { ...bent, matrix: Mat3.identity, list: () => spotted(space, node, at.alpha) } : bent
+-    for (const child of node.children) visit(child, own, picture, below, seen, inside)
+-    if (cut?._tag === "Around") {
++    for (const child of node.children) if (!away || goesOn(child, away)) visit(child, own, picture, below, seen, inside, away)
++    if (cut?._tag === "Around" && !(away && below.length === 0)) {
+       const shapes = cut.around(`${node.id}/around`, below)
+       inner.push(...bent ? drawnBy(bent, `${node.id}/around/scaled`, shapes) : shapes)
+     }
+     if (moved && !around && inner.length > 0) base.push(stage.place(String(node.id), moved, inner))
+   }
+-  const base = open("")
+-  visit(root, outside(space), base, base.nodes, whole, undefined)
++  const base = open("", root)
++  visit(root, outside(space), base, base.nodes, whole, undefined, undefined)
+   const nodes = pictures.flatMap(picture => {
+     const { part, camera } = picture
+     let { nodes } = picture as { readonly nodes: readonly unknown[] }
+@@ -221,6 +288,7 @@ export function sheets(
+           `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
+         )
+       }
++      if (ready) root.tree.drawn = root.tree.tick
+       const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
+       if (over) made[0] = { open, flat: false, holds: holds || below!.holds, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
+       else made.push({ open, flat: flat(painter), holds, nodes, behind })
+@@ -278,7 +346,7 @@ export interface Nodes<I, S extends Drawer<any, any>> {
+     view: (h: H & Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
+   ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
+   /** The `make` of a node that is one shape. Its props may be bound. */
+-  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>) =>
++  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>, options?: ShapeOptions) =>
+     (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
+   /**
+    * The `make` of a node that emits particles. `make` gives the emitter for its props, `whole` completes a place that a
+@@ -293,11 +361,22 @@ export interface Nodes<I, S extends Drawer<any, any>> {
+   readonly camera: ReturnType<typeof cameras<I, S>>
+   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
+   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
++  /**
++   * Say how far what this node and those below it draw reaches from it, so that it is left out while no camera sees any of
++   * that. It gives whether some of it was in the last picture.
++   */
++  readonly reach: (radius: number) => Effect.Effect<Reading<boolean>, never, Making | OnPage | I>
+   /** Say how much is seen of this node and those below it: a part of 1, or nothing to hide them. */
+   readonly item: <P extends object>(
+     opacity: (props: P) => number | undefined, fade: (renderer: S) => (key: string, opacity: number, shape: ShapeOf<S>) => ShapeOf<S>
+   ) => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
+ }
++/** What a renderer says of a kind of shape. */
++export interface ShapeOptions {
++  /** It changes the picture from anywhere, as a light does, so it is drawn wherever its node is. */
++  readonly everywhere?: boolean
++}
++const always = () => true
+ type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
+ 
+ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) => Drawing) => Effect.gen(function*() {
+@@ -308,10 +387,10 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
+ 
+ /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
+ export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: Clip } }>(service: Context.Service<I, S>) =>
+-  (box: Bound<Box>) => declaring(service)(by => ({
++  (box: Bound<Box>) => Effect.andThen(declaring(service)(by => ({
+     _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box),
+     clip: (key, box, shapes) => (by.renderer as S).draw.clip(key, box, shapes)
+-  }))
++  })), Effect.map(Making, hold))
+ 
+ /** How large a node is drawn, with all below it. */
+ export interface Scaled {
+@@ -339,20 +418,27 @@ export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
+ })
+ 
+ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
+-  const declare = declaring(service), draw = drawing(service)
++  const declare = declaring(service), draw = drawing(service), far = drawing(service, false, always)
+   return {
+     draw,
+     paint: painting(service),
+-    shape: make => props => {
++    shape: (make, { everywhere = false } = {}) => props => {
+       const read = reading(props)
+-      return draw((renderer, key) => {
++      return (everywhere ? far : draw)((renderer, key) => {
+         const now = read()
+         return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<never>, props => make(renderer, key, props)) : make(renderer, key, now)
+       })
+     },
+     particles: particles(service) as Nodes<I, S>["particles"],
+     camera: cameras(service),
+-    layer: declare(by => ({ _tag: "Layer", by })),
++    layer: Effect.andThen(declare(by => ({ _tag: "Layer", by })), Effect.map(Making, hold)),
++    reach: radius => {
++      if (!(radius >= 0 && radius < Infinity)) throw new RangeError(`Invalid reach ${radius}`)
++      return Effect.andThen(declare(by => ({ _tag: "Reach", by, radius })), Effect.map(Making, node => {
++        node.tree.reaches = true
++        return Effect.sync(sightOf(node))
++      }))
++    },
+     item: (opacity, fade) => props => declare(by => {
+       const read = reading(props)
+       return {
+diff --git a/packages/arcadekit/src/particles/Particles.ts b/packages/arcadekit/src/particles/Particles.ts
+index 15a0236..625d063 100644
+--- a/packages/arcadekit/src/particles/Particles.ts
++++ b/packages/arcadekit/src/particles/Particles.ts
+@@ -67,6 +67,10 @@ export function make(config: Config) {
+     id: pool.id,
+     /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
+     step: pool.step,
++    /** A circle around all there are, in the last tick and in this one. Nothing, while there are none. */
++    extent: pool.extent,
++    /** How far one of them can get from where it is born. */
++    far: pool.far,
+     write, sprite,
+     reset: pool.reset
+   }
+diff --git a/packages/arcadekit/src/particles/Particles3D.ts b/packages/arcadekit/src/particles/Particles3D.ts
+index 1b5a9f3..f69efff 100644
+--- a/packages/arcadekit/src/particles/Particles3D.ts
++++ b/packages/arcadekit/src/particles/Particles3D.ts
+@@ -51,6 +51,10 @@ export function make(config: Config) {
+     id: pool.id,
+     /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
+     step: pool.step,
++    /** A ball around all there are, in the last tick and in this one. Nothing, while there are none. */
++    extent: pool.extent,
++    /** How far one of them can get from where it is born. */
++    far: pool.far,
+     /** Write one particle. `alpha` is how far the display is from the last tick to this one. */
+     write(out: Billboard, index: number, alpha = 1) {
+       const left = pool.look(out, index, alpha)
+diff --git a/packages/arcadekit/src/particles/pool.ts b/packages/arcadekit/src/particles/pool.ts
+index 128cfdf..757db5b 100644
+--- a/packages/arcadekit/src/particles/pool.ts
++++ b/packages/arcadekit/src/particles/pool.ts
+@@ -147,6 +147,25 @@ export function pool<At>(
+       out.tint = tint[index]!
+       return born ? left : 0
+     },
++    /** How far one can get from where it is born, with its corners. */
++    far: fast * (drag > 0 ? (1 - (1 - drag) ** long) / drag : long) + Math.hypot(...gravity) * long * (long + 1) / 2 + Math.max(small, large) * Math.SQRT1_2,
++    /** The middle of all there are now, with their way in the last tick, and how far they are from it. Nothing, while there are none. */
++    extent() {
++      if (count === 0) return undefined
++      let far = 0
++      const [x, y, z = 0] = place.map((p, axis) => {
++        let min = Infinity, max = -Infinity
++        for (let i = 0; i < count; i++) {
++          const to = p[i]!, from = to - velocity[axis]![i]! * went
++          min = Math.min(min, to, from)
++          max = Math.max(max, to, from)
++        }
++        far = Math.hypot(far, (max - min) / 2)
++        return (min + max) / 2
++      }) as [number, number, number?]
++      // A square reaches furthest with its corners.
++      return { x, y, z, radius: far + Math.max(small, large) * Math.SQRT1_2 }
++    },
+     reset() { count = dropped = credit = 0; went = 1; state = seed >>> 0 }
+   }
+ }
+diff --git a/packages/arcadekit/test/node-reach.contract.ts b/packages/arcadekit/test/node-reach.contract.ts
+new file mode 100644
+index 0000000..d14e5e6
+--- /dev/null
++++ b/packages/arcadekit/test/node-reach.contract.ts
+@@ -0,0 +1,19 @@
++/** What the types refuse about `Draw2D.reach`. Checking the types is the test. */
++import { Effect } from "effect"
++import { Node, Session } from "arcadekit"
++import { Canvas, Draw2D } from "arcadekit/browser"
++import { Story } from "arcadekit/testing"
++
++class InGame extends Node.Service<InGame>()("InGame", { make: () => Draw2D.reach(4) }) {}
++// @ts-expect-error a game draws nothing
++export const drawn = Session.run(Session.run(Node.simulation(InGame))).pipe(Effect.provide(Canvas.layer), Effect.runPromise)
++// @ts-expect-error a game draws nothing
++export const told = Story.simulate(Node.simulation(InGame)).pipe(Effect.scoped, Effect.provide(Canvas.layer), Effect.runPromise)
++class Asks extends Node.Service<Asks>()("Asks", { make: () => Effect.flatMap(Draw2D.reach(4), inView => Node.process(inView)) }) {}
++// @ts-expect-error nor does it hear what is in view, because only a reach says that
++export const asked = Story.simulate(Node.simulation(Asks)).pipe(Effect.scoped, Effect.provide(Canvas.layer), Effect.runPromise)
++class Sized extends Node.Service<Sized>()("Sized", {
++  // @ts-expect-error it is one number, so that nothing has to be asked to find out what need not be asked
++  make: () => Draw2D.reach(Effect.succeed(4))
++}) {}
++export const sized = Sized
+diff --git a/packages/arcadekit/test/node-reach.test.ts b/packages/arcadekit/test/node-reach.test.ts
+new file mode 100644
+index 0000000..5405bd0
+--- /dev/null
++++ b/packages/arcadekit/test/node-reach.test.ts
+@@ -0,0 +1,444 @@
++/** What `Draw2D.reach` leaves out: nothing that anybody could see or hear. */
++import { Effect, Option } from "effect"
++import { describe, expect, it } from "vitest"
++import { Input, Node, Node2D, Player, Session } from "arcadekit"
++import { Animation } from "arcadekit/animation"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { Mat3, Vec2 } from "arcadekit/math"
++import { Room } from "arcadekit/server"
++import { Story, TestNetwork } from "arcadekit/testing"
++import { UI } from "arcadekit/ui"
++
++const run = <A>(test: Effect.Effect<A, any, any>) =>
++  Effect.runPromise(Effect.scoped(test).pipe(Effect.provide([Canvas.layer, Input.layer()])) as Effect.Effect<A>)
++const size = [200, 100] as const
++
++/** Everything that is painted, as four corners on the surface with its look, and whether some of it is on the surface. */
++interface Mark { readonly name: string; readonly look: unknown; readonly corners: readonly number[]; readonly seen: boolean }
++function marks(nodes: readonly Canvas.Node[], above: Mat3.Mat3 = Mat3.identity, opacity = 1): readonly Mark[] {
++  const mark = (name: string, look: unknown, m: Mat3.Mat3, x: number, y: number, width: number, height: number): Mark => {
++    const all = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]].map(([x, y]) => Mat3.transformPoint(m, Vec2.make(x!, y!)))
++    const xs = all.map(p => p.x), ys = all.map(p => p.y)
++    return {
++      name, look, corners: all.flatMap(p => [p.x, p.y].map(n => Math.round(n * 1e6) / 1e6 + 0)),
++      seen: Math.max(...xs) > 0 && Math.max(...ys) > 0 && Math.min(...xs) < size[0] && Math.min(...ys) < size[1]
++    }
++  }
++  return nodes.flatMap(node => {
++    switch (node._tag) {
++      case "Group": return marks(node.children, node.transform ? Mat3.multiply(above, node.transform) : above, opacity * (node.opacity ?? 1))
++      case "Rect": return [mark(node.key, [node.fill, opacity], above, node.x, node.y, node.width, node.height)]
++      case "Sprite": return [mark(node.key, [node.region, opacity], above, node.x, node.y, node.width, node.height)]
++      case "Paint": {
++        const made: Mark[] = []
++        let now = above
++        const ctx = {
++          globalAlpha: opacity, fillStyle: "",
++          getTransform: () => ({ a: above[0], b: above[1], c: above[3], d: above[4], e: above[6], f: above[7] }),
++          setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) => { now = Mat3.make(a, b, 0, c, d, 0, e, f, 1) },
++          fillRect(x: number, y: number, width: number, height: number) {
++            made.push(mark(node.key, [ctx.fillStyle, Math.round(ctx.globalAlpha * 1e6)], now, x, y, width, height))
++          }
++        }
++        node.paint(ctx as never)
++        return made
++      }
++      default: throw new Error(node._tag)
++    }
++  })
++}
++const image = {} as CanvasImageSource
++const Body = Animation.sprites({
++  sheet: Animation.sheet({ width: 16, height: 16, columns: 8, rows: 2 }), initial: "Walk", clips: {
++    Walk: { frames: [0, 1, 2, 3], ticks: 5, markers: { Step: 6 } },
++    Strike: { frames: [4, 5, 6], ticks: 4, blend: 3, next: "Rest" },
++    Rest: { frames: [7, 8], ticks: 9, next: "Walk" }
++  }
++})
++
++/** Walks around a square that is much larger than the picture, and strikes now and then. */
++class Walker extends Node.Service<Walker>()("Walker", {
++  make: Effect.fnUntraced(function*({ nth }: { readonly nth: number }) {
++    const at = (tick: number) => ({ x: 400 * Math.cos(nth + tick / 90), y: 300 * Math.sin(nth * 2 + tick / 70), angle: tick / 50 })
++    const place = yield* Node2D.place(at(0)), struck = yield* Node.signal()
++    yield* Node.process(Effect.gen(function*() {
++      const tick = yield* Node.tick
++      yield* place.set(at(tick))
++      if ((tick + nth * 7) % 45 === 0) yield* struck.emit()
++    }))
++    return { struck }
++  })
++}) {}
++class Field extends Node.Service<Field>()("Field", {
++  make: Effect.gen(function*() {
++    const all = yield* Node.group("Walkers", Walker)
++    for (let nth = 0; nth < 12; nth++) yield* all.spawn({ nth })
++  })
++}) {}
++
++/** The same page twice. In one its walkers say how far they reach. */
++const twin = (reaches: boolean) => Effect.gen(function*() {
++  let steps = 0, asked = 0
++  class WalkerView extends Node.Service<WalkerView>()("WalkerView", {
++    make: Effect.fnUntraced(function*(walker: Node.Observed<typeof Walker>) {
++      if (reaches) yield* Draw2D.reach(15)
++      yield* Draw2D.item({ scale: { x: -1, y: 1.5 } })
++      yield* Node.box("Slow", Node.timeScale(0.5), Effect.gen(function*() {
++        const body = yield* Animation.add("Body", Body)
++        yield* Draw2D.AnimatedSprite.add("Sprite", {
++          image, x: -8, y: -8, width: 16, height: 16, pose: Effect.map(body.pose, pose => (asked++, pose))
++        })
++        yield* Node.connect(walker.struck, () => body.play("Strike"))
++      }))
++      const loud = yield* Animation.add("Loud", Body)
++      yield* Node.connect(loud.markers.Step, () => Effect.sync(() => { steps++ }))
++      const dust = yield* Draw2D.Particles.add("Dust", { capacity: 60, lifetime: [20, 60], speed: [1, 3], drag: 0.02, spin: [0, 1], size: [4, 1] })
++      yield* Node.connect(walker.struck, () => dust.burst(8))
++    })
++  }) {}
++  class Page extends Node.Service<Page>()("Page", {
++    make: Effect.gen(function*() {
++      const match = yield* Session.add("Match", Node.simulation(Field))
++      yield* Node.follow(Walker, WalkerView, { in: match })
++      // It comes after what it looks at, and jumps.
++      yield* Node.box("Eye", Node2D.bind(Effect.map(Node.tick, tick => ({ x: 250 * Math.sin(tick / 40), y: tick % 200 < 100 ? 0 : 200 }))),
++        Draw2D.Camera.add("Camera", { zoom: 1.3 }))
++    })
++  }) {}
++  const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
++  return { story, paint: (alpha: number) => marks(story.paint(view, { alpha }) as readonly Canvas.Node[]), count: () => ({ steps, asked }) }
++})
++
++describe("how far a node reaches", () => {
++  it("changes nothing that is seen or heard, and asks for much less", () => run(Effect.gen(function*() {
++    const all = yield* twin(false), some = yield* twin(true)
++    let seen = 0, drawn = 0, whole = 0
++    for (let frame = 0; frame < 500; frame++) {
++      // Some frames come late, and some come twice.
++      const ticks = frame % 7 === 0 ? 3 : frame % 5 === 0 ? 0 : 1, alpha = (frame % 4) / 4
++      if (ticks > 0) for (const { story } of [all, some]) yield* story.tick(ticks)
++      const a = all.paint(alpha), b = some.paint(alpha), inA = a.filter(it => it.seen)
++      expect(b.filter(it => it.seen)).toEqual(inA)
++      seen += inA.length
++      drawn += b.length
++      whole += a.length
++    }
++    expect(seen).toBeGreaterThan(500)
++    expect(drawn).toBeLessThan(whole / 2)
++    expect(some.count().steps).toBe(all.count().steps)
++    expect(some.count().asked).toBeLessThan(all.count().asked / 2)
++  })), 60_000)
++
++  const still = (radius: number, make: Effect.Effect<unknown, never, any>, extra: Effect.Effect<unknown, never, any> = Effect.void) => Effect.gen(function*() {
++    let x = 0
++    class Thing extends Node.Service<Thing>()("Thing", {
++      make: Effect.gen(function*() {
++        yield* Node2D.bind(Effect.sync(() => ({ x, y: 50 })))
++        const inView = yield* Draw2D.reach(radius)
++        const made = (yield* make) as Record<string, never>
++        return { ...made, inView }
++      }) as Effect.Effect<Record<string, any>, never, Node.Making>
++    }) {}
++    class Page extends Node.Service<Page>()("Page", {
++      make: Effect.andThen(extra, Thing.add("Thing")) as Effect.Effect<any, never, Node.Making>
++    }) {}
++    const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
++    return {
++      story, to: (at: number) => { x = at },
++      paint: (alpha = 1) => marks(story.paint(view, { alpha }) as readonly Canvas.Node[]),
++      ask: (what: (thing: any) => unknown) => story.look(Thing, what as never) as Effect.Effect<any>
++    }
++  })
++  const rect = Draw2D.Rect.add("Rect", { x: -5, y: -5, width: 10, height: 10, fill: "red" })
++  const smoke = { capacity: 200, rate: 1, lifetime: [30, 30], speed: [1, 1], direction: 0, spread: 0, size: [2, 2] } as const
++
++  it("is right in the first picture, after a jump, without a camera and to the pixel", () => run(Effect.gen(function*() {
++    const { story, to, paint, ask } = yield* still(5, rect)
++    to(-6)
++    expect(yield* ask(thing => thing.inView)).toBe(true)
++    expect(paint()).toEqual([])
++    expect(yield* ask(thing => thing.inView)).toBe(false)
++    to(-4)
++    expect(paint().length).toBe(1)
++    expect(yield* ask(thing => thing.inView)).toBe(true)
++    to(500)
++    yield* story.tick(3)
++    // It goes by the last picture.
++    expect(yield* ask(thing => thing.inView)).toBe(true)
++    expect(paint()).toEqual([])
++  })))
++
++  it("keeps smoke until that has left as well, and has it there when the node comes back", () => run(Effect.gen(function*() {
++    const { story, to, paint, ask } = yield* still(5, Effect.gen(function*() {
++      yield* rect
++      const { count } = yield* Draw2D.Particles.add("Smoke", smoke)
++      return { count }
++    }))
++    to(100)
++    yield* story.tick(40)
++    const steady = paint().length
++    expect(steady).toBe(1 + 30)
++    // The node leaves on the right, further than its smoke goes, and what it left behind goes on until it is over.
++    to(240)
++    yield* story.tick()
++    expect(paint().length).toBe(29 + 1)
++    for (let i = 0; i < 10; i++) {
++      yield* story.tick()
++      paint()
++    }
++    expect(paint().filter(it => it.seen).length).toBe(19)
++    for (let i = 0; i < 40; i++) {
++      yield* story.tick()
++      paint()
++    }
++    expect(paint()).toEqual([])
++    yield* story.tick(1000)
++    to(100)
++    const back = paint()
++    expect(back.length).toBe(steady)
++    // The oldest is as far away as it always was.
++    expect(Math.max(...back.map(it => it.corners[2]!))).toBeCloseTo(100 + 29 + 1, 5)
++    expect(yield* ask(thing => thing.count)).toBe(30)
++  })))
++
++  it("lets a dead node go after its last smoke, when nobody sees that", () => run(Effect.gen(function*() {
++    let drained = false
++    const { story, to, paint } = yield* still(5, Effect.gen(function*() {
++      const { burst, drain } = yield* Draw2D.Particles.add("Smoke", { ...smoke, rate: 0 })
++      yield* Node.after("0.1 seconds", Effect.andThen(burst(5), Node.fork(Effect.andThen(drain, Effect.sync(() => { drained = true })))))
++    }))
++    to(900)
++    paint()
++    yield* story.tick(10)
++    paint()
++    expect(drained).toBe(false)
++    yield* story.tick(40)
++    yield* Effect.yieldNow
++    expect(drained).toBe(true)
++  })))
++
++  it("goes on with a layer, a camera and what a node does itself", () => run(Effect.gen(function*() {
++    let ran = 0
++    class Hud extends Node.Service<Hud>()("Hud", {
++      make: () => Effect.andThen(Draw2D.layer, Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 10, height: 2, fill: "lime" }))
++    }) {}
++    const { story, to, paint } = yield* still(5, Effect.gen(function*() {
++      yield* rect
++      yield* Hud.add("Hud")
++      yield* Node.process(Effect.sync(() => { ran++ }))
++    }))
++    to(900)
++    expect(paint().map(it => it.look)).toEqual([["lime", 1]])
++    yield* story.tick(5)
++    expect(ran).toBe(5)
++  })))
++
++  it("still looks through a camera below a node that nobody sees", () => run(Effect.gen(function*() {
++    const { to, paint } = yield* still(5, Effect.gen(function*() {
++      yield* rect
++      yield* Node.box("Eye", Node2D.bind(Effect.succeed({ x: -900, y: 0 })), Draw2D.Camera.add("Camera", {}))
++    }), Node.box("Post", Node2D.bind(Effect.succeed({ x: 0, y: 50 })), Draw2D.Rect.add("Post", { x: -1, y: -1, width: 2, height: 2, fill: "blue" })))
++    to(900)
++    // The camera is at 0, 50, which is the middle of the surface.
++    expect(paint().map(({ look, corners }) => [look, corners.slice(0, 2)])).toEqual([[["blue", 1], [99, 49]]])
++  })))
++
++  it("goes by the picture that a node is in, and by its scale", () => run(Effect.gen(function*() {
++    const { to, paint } = yield* still(5, Effect.all([Draw2D.item({ scale: { x: -3, y: 1 } }), rect]), Effect.andThen(Draw2D.viewport({ x: 100, y: 0, width: 100, height: 100 }), Effect.void))
++    // Below a viewport the part begins at 0, and three times as large it reaches 15.
++    to(-14)
++    expect(paint().length).toBe(1)
++    to(-16)
++    expect(paint().length).toBe(0)
++    to(114)
++    expect(paint().length).toBe(1)
++    to(116)
++    expect(paint().length).toBe(0)
++  })))
++
++  it("is in view on any of two surfaces, and plays the right clip however long nobody looked", () => run(Effect.gen(function*() {
++    class Page extends Node.Service<Page>()("Page", {
++      make: Effect.gen(function*() {
++        yield* Node2D.place({ x: 250, y: 50 })
++        const inView = yield* Draw2D.reach(8)
++        const body = yield* Animation.add("Body", Body)
++        yield* Draw2D.AnimatedSprite.add("Sprite", { image, x: -8, y: -8, width: 16, height: 16, pose: body.pose })
++        return { inView, clip: body.clip, strike: body.play("Strike") }
++      })
++    }) {}
++    const small = Browser.surface(Page, { size: [200, 100] }), large = Browser.surface(Page, { size: [300, 100] })
++    const story = yield* Story.run(small)
++    for (const order of [[small, large], [large, small]]) {
++      yield* story.tick()
++      for (const view of order) story.paint(view)
++      expect(yield* story.read(page => page.inView)).toBe(true)
++    }
++    yield* story.tick()
++    story.paint(small)
++    expect(yield* story.read(page => page.inView)).toBe(false)
++    // 12 ticks of Strike, 18 of Rest, and then it walks.
++    yield* story.click(Page, page => page.strike)
++    yield* story.tick(11)
++    expect(yield* story.read(page => page.clip)).toBe("Strike")
++    yield* story.tick(18)
++    expect(yield* story.read(page => page.clip)).toBe("Rest")
++    yield* story.tick(1)
++    expect(yield* story.read(page => page.clip)).toBe("Walk")
++    yield* story.click(Page, page => page.strike)
++    yield* story.tick(1000)
++    expect(yield* story.read(page => page.clip)).toBe("Walk")
++  })))
++
++  it("goes by where a list has scrolled to, though not by what the list cuts off", () => run(Effect.gen(function*() {
++    const asked = new Set<number>()
++    class Page extends Node.Service<Page>()("Page", {
++      make: () => UI.Scroll.add("List", { label: "List", padding: 0, maxHeight: 60 }, UI.Column.add("Rows", { gap: 0 }, Effect.forEach([...Array(20).keys()], i =>
++        Node.box(`Row ${i}`, Effect.all([UI.stack({ minHeight: 30, maxHeight: 30, padding: 0 }), Draw2D.reach(5)]),
++          Draw2D.Rect.add("Mark", { x: 0, y: 0, width: 1, height: 1, fill: Effect.sync(() => (asked.add(i), "red")) })), { discard: true })) as Effect.Effect<any, never, Node.Making>)
++    }) {}
++    const view = Browser.surface(Page, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(UI.DefaultKeys))), ui = story.ui(view)
++    const drawn = () => {
++      asked.clear()
++      story.paint(view)
++      return [...asked]
++    }
++    const top = drawn()
++    expect(top[0]).toBe(0)
++    expect(top.length).toBeLessThan(6)
++    yield* (yield* ui.find("group", "List")).wheel({ y: 300 })
++    const later = drawn()
++    expect(later[0]).toBeGreaterThan(7)
++    expect(later.length).toBeLessThan(6)
++  })))
++
++  it("rests while it is hidden or its time stands still, and is right after that", () => run(Effect.gen(function*() {
++    let visible = true, pace = 1
++    class Page extends Node.Service<Page>()("Page", {
++      make: Effect.gen(function*() {
++        yield* Node2D.place({ x: 50, y: 50 })
++        const inView = yield* Draw2D.reach(8)
++        yield* Draw2D.item({ visible: Effect.sync(() => visible) })
++        yield* Node.timeScale(Effect.sync(() => pace))
++        const body = yield* Animation.add("Body", Body)
++        const { burst, count } = yield* Draw2D.Particles.add("Smoke", { ...smoke, rate: 0 })
++        yield* Draw2D.AnimatedSprite.add("Sprite", { image, x: -8, y: -8, width: 16, height: 16, pose: body.pose })
++        return { clip: body.clip, strike: body.play("Strike"), burst: burst(4), count, inView }
++      })
++    }) {}
++    const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
++    const paint = () => marks(story.paint(view) as readonly Canvas.Node[])
++    yield* story.tick()
++    expect(paint().length).toBe(1)
++    visible = false
++    yield* story.tick()
++    expect(paint()).toEqual([])
++    expect(yield* story.read(page => page.inView)).toBe(false)
++    yield* story.click(Page, page => page.strike)
++    yield* story.click(Page, page => page.burst)
++    yield* story.tick(5)
++    visible = true
++    expect(paint().length).toBe(5)
++    expect(yield* story.read(page => page.clip)).toBe("Strike")
++    // Nothing goes on while time stands still, seen or not. A burst waits for it.
++    pace = 0
++    yield* story.click(Page, page => page.burst)
++    visible = false
++    for (let i = 0; i < 100; i++) {
++      yield* story.tick()
++      paint()
++    }
++    visible = true
++    expect(yield* story.read(page => page.clip)).toBe("Strike")
++    expect(paint().length).toBe(5)
++    pace = 1
++    yield* story.tick()
++    expect(paint().length).toBe(9)
++  })))
++
++  it("refuses a reach that says nothing, and a game", () => run(Effect.gen(function*() {
++    expect(() => Draw2D.reach(NaN)).toThrow("Invalid reach NaN")
++    expect(() => Draw2D.reach(-1)).toThrow("Invalid reach -1")
++    // Without the types, that is. They refuse it, which the contract next to this says.
++    class InGame extends Node.Service<InGame>()("InGame", { make: () => Draw2D.reach(4) as unknown as Effect.Effect<void> }) {}
++    const inGame = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(InGame))))
++    expect(String(inGame)).toContain("only a page can do this")
++  })))
++
++  it("rests through corrections of a match in a room, and is where one is that never rested", () => run(Effect.gen(function*() {
++    const Pad = Input.actions("Race", { Dash: Input.button() })
++    class Car extends Node.Service<Car>()("Car", {
++      make: Effect.gen(function*() {
++        const place = yield* Node2D.place({ x: 0, y: 0 }), dashed = yield* Node.signal()
++        yield* Node.connect(Input.pressed(Pad.Dash), () => Effect.andThen(place.update(at => ({ ...at, x: at.x + 6 })), dashed.emit()))
++        return { dashed }
++      })
++    }) {}
++    class Track extends Node.Service<Track>()("Track", { make: Effect.asVoid(Player.each("Cars", Car)) }) {}
++    const Game = Node.simulation(Track, { input: [Pad] })
++    interface Asked { readonly inView: Node.Reading<boolean>; readonly pose: Node.Reading<unknown>; readonly count: Node.Reading<number> }
++    /** The followers of each page, in the order they were made. */
++    const made = { here: { Rests: [] as Asked[], Twin: [] as Asked[] }, there: { Rests: [] as Asked[], Twin: [] as Asked[] } }
++    let eye = 0, who: keyof typeof made = "here"
++    const views = <const K extends "Rests" | "Twin">(name: K, rests: boolean) => {
++      class CarView extends Node.Service<CarView>()(name, {
++        make: Effect.fnUntraced(function*(car: Node.Observed<typeof Car>) {
++          const inView = rests ? yield* Draw2D.reach(5) : Effect.succeed(true)
++          const body = yield* Animation.add("Body", Body)
++          const dust = yield* Draw2D.Particles.add("Dust", { ...smoke, rate: 0 })
++          yield* Node.connect(car.dashed, () => Effect.andThen(body.play("Strike"), dust.burst(3)))
++          made[who][name].push({ inView, pose: body.pose, count: dust.count })
++        })
++      }) {}
++      return CarView
++    }
++    const Rests = views("Rests", true), Twin = views("Twin", false)
++    class Page extends Node.Service<Page>()("Page", {
++      make: Effect.gen(function*() {
++        const match = yield* Session.add("Match", Game, { at: Session.room("race") })
++        yield* Node.follow(Car, Rests, { in: match })
++        yield* Node.follow(Car, Twin, { in: match })
++        yield* Node.box("Eye", Node2D.bind(Effect.sync(() => ({ x: eye, y: 0 }))), Draw2D.Camera.add("Camera", {}))
++        return { progress: match.progress }
++      })
++    }) {}
++    const view = Browser.surface(Page, { size }), room = yield* Room.open(Game, { name: "race" }), links: TestNetwork.Link[] = []
++    const connect = () => Effect.gen(function*() {
++      const link = yield* TestNetwork.pair({ latency: 4 })
++      links.push(link)
++      yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
++      return link.client
++    })
++    const open = Story.run(view).pipe(
++      Effect.provide(Input.layer(Input.bind(Pad, { Dash: [Input.key("Space")] }))), Effect.provideService(Session.Transport, { connect })
++    )
++    const here = yield* open, there = yield* open
++    let rested = 0, compared = 0
++    for (let tick = 0; tick < 400; tick++) {
++      eye = tick % 90 < 60 ? 9000 : 0
++      if (tick % 23 === 0) yield* there.press(0, Pad.Dash)
++      if (tick % 37 === 0) yield* here.press(0, Pad.Dash)
++      for (const [name, story] of [["here", here], ["there", there]] as const) {
++        who = name
++        yield* story.tick()
++      }
++      for (const link of links) link.advance()
++      yield* Effect.yieldNow
++      yield* room.advance
++      yield* Effect.yieldNow
++      here.paint(view)
++      const { Rests: some, Twin: all } = made.here
++      expect(some.length).toBe(all.length)
++      if (some.length === 2 && !(yield* here.read(() => some[1]!.inView))) rested++
++      // Asking brings it up to date, so it is asked now and then only.
++      if (tick % 17 !== 0) continue
++      for (const [i, one] of some.entries()) {
++        expect(yield* here.read(() => one.pose), `tick ${tick}`).toEqual(yield* here.read(() => all[i]!.pose))
++        expect(yield* here.read(() => one.count), `tick ${tick}`).toBe(yield* here.read(() => all[i]!.count))
++        compared++
++      }
++    }
++    expect((Option.getOrThrow(yield* here.read(page => page.progress))).rollbacks).toBeGreaterThan(5)
++    expect(rested).toBeGreaterThan(200)
++    expect(compared).toBeGreaterThan(30)
++  })), 60_000)
++})
+diff --git a/packages/three/src/Draw3D.ts b/packages/three/src/Draw3D.ts
+index b568289..4a511cf 100644
+--- a/packages/three/src/Draw3D.ts
++++ b/packages/three/src/Draw3D.ts
+@@ -78,6 +78,14 @@ export interface ModelProps extends Three.ModelProps {
+   readonly model: Three.Model | undefined
+ }
+ 
++/**
++ * Say how far what this node and all below it draw reaches from it, at most, as `Draw2D.reach` does in the plane. Lights
++ * and fog are always there. What throws a shadow reaches as far as that falls.
++ *
++ * @category Nodes
++ */
++export const reach = nodes.reach
++
+ /** A box that is 1 wide, high and deep. `scale` gives it another size. */
+ export class Box extends Node.Service<Box>()("Box", {
+   make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.box(key, props))
+@@ -164,22 +172,22 @@ export class Particles extends Node.Service<Particles>()("Particles", {
+ 
+ /** Light from everywhere. */
+ export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.ambientLight(key, props))
++  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.ambientLight(key, props), { everywhere: true })
+ }) {}
+ /** Light like that of the sun. It shines from its `position` towards the origin of the picture, wherever its node is. */
+ export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.directionalLight(key, props))
++  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.directionalLight(key, props), { everywhere: true })
+ }) {}
+ /** Light from one point into all directions. */
+ export class PointLight extends Node.Service<PointLight>()("PointLight", {
+-  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props))
++  make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props), { everywhere: true })
+ }) {}
+ /**
+  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
+  * picture is used, and the next one when that is gone. A {@link layer} has its own, or none.
+  */
+ export class Fog extends Node.Service<Fog>()("Fog", {
+-  make: nodes.shape<Three.Fog>(({ draw }, key, props) => draw.fog(key, props))
++  make: nodes.shape<Three.Fog>(({ draw }, key, props) => draw.fog(key, props), { everywhere: true })
+ }) {}
+ 
+ /** How a camera sees. Where it is and which way it looks is up to the node that adds it. */
+diff --git a/packages/three/test/reach3d.test.ts b/packages/three/test/reach3d.test.ts
+new file mode 100644
+index 0000000..04ef9e3
+--- /dev/null
++++ b/packages/three/test/reach3d.test.ts
+@@ -0,0 +1,88 @@
++/** `Draw3D.reach` in space, by the same rules as in the plane. */
++import { Effect } from "effect"
++import { expect, it } from "vitest"
++import { Input, Node, Node3D } from "arcadekit"
++import { Browser } from "arcadekit/browser"
++import { Story } from "arcadekit/testing"
++import { Draw3D, Three } from "@arcadekit/three"
++
++const names = (nodes: readonly Three.Node[]): readonly string[] => nodes.flatMap(node =>
++  node._tag === "Group" ? names(node.children) : [node._tag === "Billboards" ? `Billboards ${node.count}` : node._tag])
++
++it("leaves out what no camera in space sees, and brings its particles back as they would be", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  let z = 0
++  class Orb extends Node.Service<Orb>()("Orb", {
++    make: Effect.gen(function*() {
++      yield* Node3D.bind(Effect.sync(() => ({ x: 0, y: 0, z })))
++      const inView = yield* Draw3D.reach(1)
++      yield* Draw3D.Sphere.add("Body", { scale: 2 })
++      yield* Draw3D.PointLight.add("Glow", {})
++      yield* Draw3D.Particles.add("Sparks", { capacity: 50, rate: 1, lifetime: [10, 10], speed: [0.1, 0.1], size: [0.1, 0.1] })
++      return { inView }
++    })
++  }) {}
++  class Page extends Node.Service<Page>()("Page", {
++    make: Effect.gen(function*() {
++      yield* Orb.add("Orb")
++      yield* Draw3D.Camera.add("Camera", { fov: 60, near: 0.1, far: 100 })
++    })
++  }) {}
++  const view = Browser.surface(Page, { size: [400, 300] }), story = yield* Story.run(view)
++  const paint = () => names(story.paint(view) as readonly Three.Node[])
++  z = -10
++  yield* story.tick(30)
++  expect(new Set(paint())).toEqual(new Set(["Camera", "Sphere", "Point", "Billboards 10"]))
++  // Behind the camera, further than its sparks go.
++  z = 3
++  yield* story.tick(1)
++  // The old sparks are still in the picture.
++  expect(paint().filter(name => name !== "Camera")).toEqual(["Point", "Billboards 10"])
++  for (let i = 0; i < 12; i++) {
++    yield* story.tick(1)
++    paint()
++  }
++  expect(paint()).toEqual(["Camera", "Point"])
++  expect(yield* story.look(Orb, orb => orb.inView)).toBe(false)
++  yield* story.tick(500)
++  z = -99
++  expect(paint()).toContain("Billboards 10")
++  z = -102
++  yield* story.tick(1)
++  expect(paint()).not.toContain("Sphere")
++}).pipe(Effect.provide([Three.layer, Input.layer()]))) as Effect.Effect<void>))
++
++it("keeps lights and fog that are below what nobody sees, and lights from where they are", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
++  class Lamp extends Node.Service<Lamp>()("Lamp", {
++    make: Effect.gen(function*() {
++      yield* Node3D.place({ x: 0, y: 7, z: 0 })
++      yield* Draw3D.PointLight.add("Glow", {})
++      yield* Draw3D.Sphere.add("Bulb", {})
++    })
++  }) {}
++  class Post extends Node.Service<Post>()("Post", {
++    make: Effect.gen(function*() {
++      yield* Node3D.place({ x: 0, y: 0, z: 50 })
++      yield* Draw3D.reach(1)
++      yield* Draw3D.AmbientLight.add("Sky", {})
++      yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3] })
++      yield* Draw3D.Fog.add("Fog", { color: 0, near: 1, far: 9 })
++      yield* Lamp.add("Lamp")
++    })
++  }) {}
++  class Page extends Node.Service<Page>()("Page", {
++    make: Effect.gen(function*() {
++      yield* Post.add("Post")
++      yield* Draw3D.Camera.add("Camera", { fov: 60, near: 0.1, far: 100 })
++    })
++  }) {}
++  const view = Browser.surface(Page, { size: [400, 300] }), story = yield* Story.run(view)
++  const nodes = story.paint(view) as readonly Three.Node[]
++  expect(new Set(names(nodes))).toEqual(new Set(["Camera", "Ambient", "Directional", "Fog", "Point"]))
++  const at = (nodes: readonly Three.Node[], y: number, z: number): readonly (readonly number[])[] => nodes.flatMap(node => {
++    if (node._tag === "Point") return [[y, z]]
++    if (node._tag !== "Group") return []
++    const [, up = 0, back = 0] = node.props.position ?? []
++    return at(node.children, y + up, z + back)
++  })
++  expect(at(nodes, 0, 0)).toEqual([[7, 50]])
++}).pipe(Effect.provide([Three.layer, Input.layer()]))) as Effect.Effect<void>))
