@@ -433,7 +433,7 @@ const play = Browser.run(PracticeView, element).pipe(
 
 ## Physics
 
-A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and the solver is a layer that the program provides once: Rapier in 2D and Jolt in 3D.
+A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and the solver is a layer that the program provides once: Rapier or Jolt in 2D, and Jolt in 3D.
 
 ```ts
 import { Effect } from "effect"
@@ -470,7 +470,7 @@ The same steps apply to 3D, with `Jolt3D.layer` from `@arcadekit/jolt/3d` in pla
 | --- | --- |
 | `Physics2D.Integration` | `Physics2D.Definition` |
 | `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
-| A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
+| A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#write-a-solver) |
 | `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` of `Session.run` and `Session.here`. |
 | `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
 | `messages` on an ECS system | `sends` |

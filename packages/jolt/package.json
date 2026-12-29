@@ -1,7 +1,7 @@
 {
   "name": "@arcadekit/jolt",
   "version": "1.0.0-alpha.2",
-  "description": "Jolt physics layer for 3D Arcadekit games",
+  "description": "Jolt physics layers for 2D and 3D Arcadekit games",
   "type": "module",
   "license": "MIT",
   "repository": {

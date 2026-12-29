@@ -14,7 +14,7 @@
 
 | Dimension | Import | Solver layer and its peer |
 | --- | --- | --- |
-| 2D | `Body`, `Body2D`, `Shape`, `Joint` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
+| 2D | `Body`, `Body2D`, `Shape`, `Joint` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat`, or `Jolt2D.layer` from `@arcadekit/jolt/2d` without a peer |
 | 3D | `Body`, `Body3D`, `Shape`, `Joint` from `arcadekit/physics/3d` | `Jolt3D.layer` from `@arcadekit/jolt/3d`, without a peer of its own |
 
 - `yield* Body2D.make(definition, { x, y })` in `make` turns this node into a body. It returns `pose`, a way to push or move it, and the signals `entered` and `exited`, which say what it touches.
@@ -23,7 +23,7 @@
 - `Body2D.raycast`, `castShape`, `overlap` and `point` ask questions in a handler.
 - `Node.part(other, Health)` finds out what was hit.
 
-Install the adapter of your dimension at the core version. `@arcadekit/rapier` also needs its solver peer. Check the required version in the adapter manifest. The nodes name no solver. Provide `Rapier2D.layer` or `Jolt3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile.
+Install the adapter of your dimension at the core version. `@arcadekit/rapier` also needs its solver peer. Check the required version in the adapter manifest. The nodes name no solver. Provide one layer per dimension once, where the program runs. The layers take no options. A program without the layer does not compile.
 
 Use metres, seconds and radians. `Shape.box` takes full dimensions. In 2D, `Shape.polygon` takes an outline, which may have notches. In 3D, `Shape.hull` takes 4 to 256 points and fills the notches, and a compound joins hulls and primitives. `Shape.mesh({ vertices, triangles })` is a surface for a fixed or kinematic body only. Keep it below 10,000 triangles, because every checkpoint holds it. Push bodies in `Node.process`. The solver moves them after every node has run, and contacts are heard then. A checkpoint opens only with the same solver version and settings.
 

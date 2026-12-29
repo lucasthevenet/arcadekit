@@ -31,7 +31,7 @@ async function initial(entry: string) {
   return [...reached]
 }
 
-const layers = { "@arcadekit/rapier/2d": "@dimforge/rapier2d-compat", "@arcadekit/jolt/3d": "packages/jolt/wasm/jolt.js" }
+const layers = { "@arcadekit/rapier/2d": "@dimforge/rapier2d-compat", "@arcadekit/jolt/2d": "packages/jolt/wasm/jolt.js", "@arcadekit/jolt/3d": "packages/jolt/wasm/jolt.js" }
 
 it("core physics entry points are independent of both solvers", async () => {
   for (const entry of ["arcadekit/physics", "arcadekit/physics/2d", "arcadekit/physics/3d"]) {
@@ -46,7 +46,7 @@ it("each layer only needs its own solver", async () => {
 it("importing a layer leaves its solver for the program to load", async () => {
   for (const entry of Object.keys(layers)) {
     const modules = await initial(entry)
-    assert.ok(modules.some(path => /\/(Rapier2D|Jolt3D)\.js$/.test(path)), "follows the entry point")
+    assert.ok(modules.some(path => /\/(Rapier2D|Jolt2D|Jolt3D)\.js$/.test(path)), "follows the entry point")
     assert.deepEqual(modules.filter(isSolver), [], entry)
   }
 })

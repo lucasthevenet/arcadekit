@@ -1,9 +1,9 @@
 ---
 title: "2D physics and collisions"
-topics: [physics/2d, rapier/2d, physics]
+topics: [physics/2d, rapier/2d, jolt/2d, physics]
 ---
 
-Define bodies and shapes with `arcadekit/physics/2d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
+Define bodies and shapes with `arcadekit/physics/2d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit. [Jolt](#choose-a-solver) runs the same games.
 
 Add the 2D solver to your project.
 
@@ -58,6 +58,30 @@ await Effect.runPromise(run.pipe(Effect.provide(Rapier2D.layer)))
 A body names no solver, so you can declare the nodes and the views at the top of a module. A game with a body requires the service `Physics2D.Engine`, which the layer provides. `Session.run`, `Browser.run`, `Story.simulate` and `Replay.run` pass that requirement on to your program. If you forget the layer, the program does not compile.
 
 The layer takes no options. One layer serves every game of the program, and each game keeps its own gravity and substeps. Only the root of a game calls `Body2D.setup`, before it adds a body. Without it, gravity is 9.81 downwards and each tick is one step of the solver. On a canvas `y` grows downwards, so use a positive gravity there or flip the drawing.
+
+## Choose a solver
+
+Two layers run the same games in 2D. To use Jolt, install [`@arcadekit/jolt`](../../../../../../packages/jolt/README.md), which has no peer, and replace the layer.
+
+```ts
+import { Jolt2D } from "@arcadekit/jolt/2d"
+
+await Effect.runPromise(run.pipe(Effect.provide(Jolt2D.layer)))
+```
+
+| | `Rapier2D.layer` | `Jolt2D.layer` |
+| --- | --- | --- |
+| Boxes that slide over a floor of tiles | Catch on the seams and stop or tumble | Slide on |
+| Planks of 2 cm dropped on a polygon of hills | 61 of 300 fall through | None falls through |
+| `slide` with steps of at most 30 cm | A capsule can stop at 20 cm, and climbs 31 cm when it is fast | Climbs 29 cm and stops at 31 cm |
+| Bytes of the solver in each saved tick, for 500 boxes | 514 kB | 131 kB |
+| A box under one that weighs 100 times as much | Sinks 0.9 cm | Sinks 1.2 cm |
+| A tick with 500 balls | 1.9 ms | 3.3 ms |
+| A tick with 500 boxes | 2.0 ms | 2.4 ms |
+| A tick with 500 bodies that have a notch | 8.0 ms | 6.3 ms |
+| Download, compressed | 1.3 MB | 0.5 MB, shared with 3D |
+
+The times were measured in Node on one machine, with one substep. Bodies fall, slide and stack a little differently with each, so play the game again after a change. A save, a checkpoint or a replay opens only with the solver that wrote it. All pages of a match need the same one.
 
 ## Move a body
 
@@ -121,8 +145,8 @@ const hook = Body.dynamic({
 - An outline has 3 to 1,024 points and does not cross or touch itself. The last point is not the first one again. When an outline is wrong, the error names the points.
 - A body turns around the middle of its mass, wherever its points are. Its `pose` is the place that the points are measured from.
 - Every kind of body can have a polygon, and so can an area, `slide` and the queries below.
-- A convex polygon costs about as much as a box. Rapier cuts any other one into triangles, and then restores the whole world on each tick, so that a match stays in sync. With 50 boxes on hills of 62 points, a tick takes 1.1 ms and not 0.5. With 200 boxes it takes 2.8 ms and not 1.6.
-- Make the ground one polygon, not a row of bodies. A ball that rolls over the seam between two bodies can catch on it. A fixed or kinematic polygon has no seams inside.
+- A convex polygon costs about as much as a box. With Rapier, any other one costs more. It cuts it into triangles, and then restores the whole world on each tick, so that a match stays in sync. With 50 boxes on hills of 62 points, a tick takes 1.1 ms and not 0.5. With 200 boxes it takes 2.8 ms and not 1.6.
+- With Rapier, make the ground one polygon, not a row of bodies. A body that slides over the seam between two bodies can catch on it. A fixed or kinematic polygon has no seams inside.
 - A dynamic polygon with notches can still catch a ball that rolls over it, and thin tips sink a few centimetres into each other in a pile.
 - Give a character that climbs with the `step` option of `slide` a capsule, a box or a convex polygon. One with notches can stop at a step.
 
@@ -250,15 +274,15 @@ const level = World.define({
 
 ## Checkpoints and lifetime
 
-Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 Rapier worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.here` or `Session.run` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
+Each tick with bodies leaves an immutable binary snapshot of the solver. Each adapter keeps the 32 worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.here` or `Session.run` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
 
 Before the first tick, a checkpoint holds only the settings of the physics.
 
 A session uses the solver of the program that opened it. When that program ends, the solver is freed. `session.checkpoint()` still works, but ticks and queries throw. To continue, open the checkpoint in a program that has the layer. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay from a checkpoint. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
 
-## Use another solver
+## Write a solver
 
-`Physics2D.Engine` is an Effect service, and `Rapier2D.layer` is one layer that provides it. Your own layer needs three members.
+`Physics2D.Engine` is an Effect service, and `Rapier2D.layer` and `Jolt2D.layer` provide it. Your own layer needs three members.
 
 | Member | What it does |
 | --- | --- |

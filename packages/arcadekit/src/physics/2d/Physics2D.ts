@@ -53,8 +53,8 @@ export type Restored = Physics.Restored<Vector, Pose, Shape.Shape>
 export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Shape>
 
 /**
- * The solver that runs 2D physics. A solver package provides it as a layer, such as `Rapier2D.layer`. One layer serves
- * every game of the program, whatever its settings.
+ * The solver that runs 2D physics. A solver package provides it as a layer, such as `Rapier2D.layer`
+ * or `Jolt2D.layer`. One layer serves every game of the program, whatever its settings.
  */
 export class Engine extends Context.Service<Engine, Solver>()("arcadekit/Physics2D/Engine") {}
 

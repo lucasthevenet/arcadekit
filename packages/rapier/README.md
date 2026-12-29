@@ -10,7 +10,7 @@ Use matching versions of `arcadekit` and `@arcadekit/rapier` with `effect@^4.2.1
 pnpm add @arcadekit/rapier @dimforge/rapier2d-compat@0.21.0
 ```
 
-For 3D, use [`@arcadekit/jolt`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/jolt).
+For 3D, use [`@arcadekit/jolt`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/jolt). It has a layer for 2D too. [Choose a solver](https://arcadekit.dev/guides/physics2d/#choose-a-solver) compares them.
 
 ## Provide the layer
 
