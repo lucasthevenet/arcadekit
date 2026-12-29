@@ -57,6 +57,8 @@ const Keep = 0.4
 /** Who is met sooner than this is in the way already. If it does not steer, waiting for it to go away costs this much. */
 const Soon = 0.3
 const Wait = 1
+/** Who moves and does not steer counts as this much sooner, because nobody else gets out of its way. */
+const Stern = 6
 /** A unit takes this many seconds to change from standing to its speed, while others are around. */
 const Smooth = 0.1
 /** Units that overlap would be apart after this many seconds, if nothing else was in the way. */
@@ -146,7 +148,7 @@ function between(a: number, b: number): Vec2 {
   return d === 0 ? { x: a < b ? 1 : -1, y: 0 } : { x: x / d, y: y / d }
 }
 
-/** Where a unit may go in this tick for the sake of another one. If they overlap, also where it should go. */
+/** Where a unit may go in this tick for the sake of another one. If they overlap or are about to, also where it should go. */
 function limits(me: Mover, other: Mover, dt: number, hard: Plane[], soft: Plane[]) {
   const px = other.x - me.x, py = other.y - me.y, d = magnitude(px, py), both = me.radius + other.radius
   const n = d === 0 ? between(me.id, other.id) : { x: px / d, y: py / d }, half = Math.max(0, d - both) / (2 * dt)
@@ -158,8 +160,9 @@ function limits(me: Mover, other: Mover, dt: number, hard: Plane[], soft: Plane[
       // The others do not know yet that this one steers. They count on it to go on as it did.
       : other.steers ? Math.max(0, mine) : half
   })
-  if (d >= both) return
-  soft.push({ ...n, most: (d - both) * (other.steers ? 0.5 : 1) / Apart })
+  // Who does not steer will not stop either, so a unit goes back as fast as that one comes.
+  const apart = Math.min(0, d - both) * (other.steers ? 0.5 : 1) / Apart, most = other.steers ? apart : Math.min(apart, 2 * half + its)
+  if (most < 0) soft.push({ ...n, most })
 }
 
 /** Seconds until a unit with this velocity meets another one, that is at (px, py) from it. */
@@ -215,7 +218,7 @@ function choose(me: Mover, others: readonly Mover[], { wanted, speed, rows, left
     const x = o.x - me.x, y = o.y - me.y
     // Of two that both steer, each does half of what it takes.
     const solid = !o.steers || rests(o), shared = !solid && me.steers
-    return [{ x, y, both: me.radius + o.radius, by: shared ? 2 : 1, solid,
+    return [{ x, y, both: me.radius + o.radius, by: shared ? 2 : 1, solid, stern: solid && magnitude(o.vx, o.vy) > speed / 10 ? Stern : 1,
       vx: shared ? me.vx + o.vx : o.vx, vy: shared ? me.vy + o.vy : o.vy }]
   })
   if (length === 0 && met.length === 0) return wanted
@@ -227,7 +230,7 @@ function choose(me: Mover, others: readonly Mover[], { wanted, speed, rows, left
     // The wanted way was found on the map.
     if (!first) for (const wall of walls) time = Math.min(time, strikes(wall.x - me.x, wall.y - me.y, x, y, me.radius * 0.999))
     for (const o of met) {
-      const t = meets(o.x, o.y, o.both, o.by * x - o.vx, o.by * y - o.vy)
+      const t = meets(o.x, o.y, o.both, o.by * x - o.vx, o.by * y - o.vy) / o.stern
       if (t < time) time = t
       if (first && o.solid && t < Soon) wait = Wait
     }

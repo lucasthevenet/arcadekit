@@ -48,7 +48,7 @@ const large: Record<string, () => [Unit[], number, number[][]?]> = {
     }
     return [units, 60, g]
   },
-  "player through 30 walkers": () => [[u(-10, 0.3, 10, 0, { stubborn: true, speed: 3 }), ...Array.from({ length: 30 }, (_, i) => u(i % 5 * 1.2 - 2.4, -8 - Math.floor(i / 5) * 1.2, (i % 5) * 1.6 - 3.2, 18 - Math.floor(i / 5) * 1.6))], 25],
+  "player through 30 walkers": () => [[u(-16.5, 0.3, 12, 0, { stubborn: true, speed: 3 }), ...Array.from({ length: 30 }, (_, i) => u(i % 5 * 1.2 - 2.4, -8 - Math.floor(i / 5) * 1.2, (i % 5) * 1.6 - 3.2, 18 - Math.floor(i / 5) * 1.6))], 25],
   "player through 25 that stand": () => [[u(-6, 0, 6, 0, { stubborn: true, speed: 3 }), ...Array.from({ length: 25 }, (_, i) => u(i % 5 - 2, Math.floor(i / 5) - 2, i % 5 - 2.001, Math.floor(i / 5) - 2))], 15],
   "door of 1, 20 one way": () => [Array.from({ length: 20 }, (_, i) => u(1 + i % 4, 1 + Math.floor(i / 4) * 1.5, 12 + 2 * (i % 4), 1 + 2 * Math.floor(i / 4))), 40, wall([5])],
   "door of 1, 12 both ways": () => [Array.from({ length: 12 }, (_, i) => i % 2 ? u(2 + i % 4, 2 + Math.floor(i / 4) * 2, 18 - 2 * (i % 4), 2 + Math.floor(i / 4) * 3) : u(18 - i % 4, 2 + Math.floor(i / 4) * 2, 2 + 2 * (i % 4), 2 + Math.floor(i / 4) * 3)), 60, wall([5], 20)],
