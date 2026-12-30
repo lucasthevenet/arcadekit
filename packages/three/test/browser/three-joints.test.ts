@@ -1,4 +1,4 @@
-/** Joints of a glTF model that a page poses, seen in what a real WebGL surface draws. The jobs are those of the design. */
+/** Joints of a glTF model that a page poses, seen in what a real WebGL surface draws. */
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as T from "three"
