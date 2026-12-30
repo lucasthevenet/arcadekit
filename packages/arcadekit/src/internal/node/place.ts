@@ -45,7 +45,9 @@ export function poseOf<P>(node: Live | undefined, space: Space<P>): P {
   const own = place.own() as P | undefined
   if (own !== undefined && place.free) return own
   const above = poseOf(node.parent, space)
-  return own === undefined ? above : space.compose(above, own)
+  if (own === undefined) return above
+  // Most nodes of a game are in nothing that has a place, and then where they are is what they say.
+  return above === space.identity && place.cell !== undefined ? own : space.compose(above, own)
 }
 
 /** Where a node stood at the last commit. Nothing, if neither it nor a node above has a place of this dimension. */

@@ -205,7 +205,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     let news: readonly Confirmed[] = [], last: State | undefined
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
-      ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction }),
+      ...rest, role: "authority", waits: tells, ...(maxPrediction !== undefined && { maxPrediction }),
       // A peer that does not run the game gets none of what the authority tells it.
       ...(replication === undefined && !tells && { maxTold }),
       ...(tells && {
@@ -245,7 +245,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     const there = new Map<string, number>()
     /** The next number to name somebody by. It only goes up, so nobody is ever taken for a player who left. */
     let unused = saved.next
-    const claim = (player: string) => void there.set(player, session.state.tick)
+    const claim = (player: string) => void there.set(player, session.progress().predicted)
     const born = () => {
       const player = String(unused++)
       claim(player)
@@ -324,7 +324,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const player = back?.player ?? free()
         if (player === undefined) continue
         // Somebody who comes back is still in the ticks that are open, so what they send for those counts.
-        const since = back === undefined ? session.state.tick : Math.max(session.confirmed.tick, there.get(player) ?? 0)
+        const since = back === undefined ? session.progress().predicted : Math.max(session.confirmed.tick, there.get(player) ?? 0)
         came.push({ seat, player, since, from: undefined, ticks: new Set(), late: [] })
       }
       for (const { player } of others) release(player)
@@ -417,7 +417,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
       // room for one late frame a tick, so only the axes that the game lists may add up like this.
       const turned = turnedIn(frame, listed)
-      if (turned !== undefined) session.line.add(session.state.tick + 1, from, turned)
+      if (turned !== undefined) session.line.add(session.progress().predicted + 1, from, turned)
     }
 
     /** Whether a link speaks for this member. */

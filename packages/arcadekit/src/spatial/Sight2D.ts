@@ -32,6 +32,7 @@
  */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import { quickly } from "../internal/node/known.js"
 import { poseOf } from "../internal/node/place.js"
 import { Current, Making, pathOf, rest, type Tree, type View, within } from "../internal/node/tree.js"
 import * as Known from "../Known.js"
@@ -39,6 +40,7 @@ import type { Deferred, InMatch, InTick, Owned } from "../Node.js"
 import { type Pose, space } from "../Node2D.js"
 import * as Body2D from "../physics/2d/Body2D.js"
 import type { Id } from "../Player.js"
+import { type Leaf, pointed } from "./search.js"
 
 export interface EyeOptions<R = never> {
   /** How far it reaches from the place of the node, in world units. */
@@ -70,20 +72,39 @@ interface Looking {
   readonly range: number
   readonly at: Pose
   readonly players: Effect.Effect<Known.Players, never, any>
+  /** What `players` gave, in a commit. */
+  known: Known.Players | undefined
 }
-const looking = new WeakMap<View<unknown>, readonly Looking[]>()
+/** The eyes that reach a place, each with how far it is from there. */
+type Eyes = (place: Pose) => readonly { readonly eye: Looking; readonly distance: number }[]
+
+const looking = new WeakMap<View<unknown>, Eyes>()
 /** Every eye of the game. In a commit nothing moves, so each says only once where it is and whose it is. */
-function eyesOf(tree: Tree): readonly Looking[] {
+function eyesOf(tree: Tree): Eyes {
   const known = tree.at && looking.get(tree.at)
   if (known) return known
   const eyes = tree.nodes().filter(it => it.parts.has(name)).map((from): Looking => {
-    const { range, who } = from.parts.get(name) as Eye
-    let players: Known.Players | undefined
-    const ask = Effect.map(within(from, () => who as Known.Who), those => players = those ?? [])
-    return { range, at: poseOf(from, space), players: tree.at ? Effect.suspend(() => players ? Effect.succeed(players) : ask) : ask }
+    const { range, who } = from.parts.get(name) as Eye, { at } = tree
+    const ask = Effect.map(within(from, () => who as Known.Who), those => those ?? [])
+    const looking: Looking = {
+      range, at: poseOf(from, space), known: undefined,
+      players: at ? Effect.suspend(() => looking.known ? Effect.succeed(looking.known) : Effect.map(ask, those => looking.known = those)) : ask
+    }
+    return looking
   })
-  if (tree.at) looking.set(tree.at, eyes)
-  return eyes
+  // Every hidden node of the game asks, and most eyes are far from it.
+  const boxes = eyes.map(({ range, at: { x, y } }, at): Leaf => ({ at, min: [x - range, y - range, 0], max: [x + range, y + range, 0] }))
+  const ranges = eyes.map(({ range }) => range).sort((a, b) => a - b), around = pointed(boxes, ranges[ranges.length >> 1] || 1)
+  const near: Eyes = ({ x, y }) => {
+    const all: { readonly eye: Looking; readonly distance: number }[] = []
+    for (const { at } of around(x, y)) {
+      const eye = eyes[at]!, distance = Math.hypot(eye.at.x - x, eye.at.y - y)
+      if (distance <= eye.range) all.push({ eye, distance })
+    }
+    return all
+  }
+  if (tree.at) looking.set(tree.at, near)
+  return near
 }
 
 /** The players whose eyes reach this node, as far as `clear` lets them. */
@@ -91,13 +112,11 @@ const reached = (
   clear: (from: Pose, to: Pose, distance: number) => Effect.Effect<boolean, never, any>
 ): Effect.Effect<Known.Players, never, any> =>
   Effect.gen(function*() {
-    const node = yield* Current, { x, y, angle } = poseOf(node, space), seen = new Set<Id>()
-    for (const { range, at, players: asked } of eyesOf(rest(node))) {
-      const distance = Math.hypot(at.x - x, at.y - y)
-      if (distance > range) continue
+    const node = yield* Current, place = poseOf(node, space), seen = new Set<Id>()
+    for (const { eye: { at, players: asked }, distance } of eyesOf(rest(node))(place)) {
       const players = yield* asked
       if (players !== "everybody" && Array.from(players).every(id => seen.has(id))) continue
-      if (!(yield* clear({ x, y, angle }, at, distance))) continue
+      if (!(yield* clear(place, at, distance))) continue
       if (players === "everybody") return players
       for (const id of players) seen.add(id)
     }
@@ -110,7 +129,15 @@ const reached = (
  * @category Sight
  * @since 1.0.0-alpha.3
  */
-export const near: Known.Who<Current | InMatch | InTick> = reached(() => Effect.succeed(true))
+export const near: Known.Who<Current | InMatch | InTick> = quickly(reached(() => Effect.succeed(true)), node => {
+  const { tree } = node, seen = new Set<Id>()
+  for (const { eye } of eyesOf(tree)(poseOf(node, space))) {
+    const players = eye.known ?? tree.now(tree.asking(eye.players as Effect.Effect<Known.Players>))
+    if (players === "everybody") return players
+    for (const id of players) seen.add(id)
+  }
+  return seen
+})
 
 /**
  * The players with an {@link eye} that reaches this node and has no body in the way. `past` says as which groups the look

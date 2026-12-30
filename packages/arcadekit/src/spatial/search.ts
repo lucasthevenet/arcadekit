@@ -17,7 +17,12 @@ export type Search<out L extends Leaf = Leaf> = (
   visit: (leaf: L, distance: number) => number
 ) => void
 
-function cells(box: Box, size: number, limit: number, visit: (key: string) => void) {
+/** So many cells to each side of the middle have a number for a key, which is found faster than a text. */
+const side = 2 ** 16
+const keyOf = (i: number, j: number, k: number) => Math.max(Math.abs(i), Math.abs(j), Math.abs(k)) < side
+  ? ((i + side) * 2 * side + j + side) * 2 * side + k + side : `${i},${j},${k}`
+
+function cells(box: Box, size: number, limit: number, visit: (key: number | string) => void) {
   const [x, y, z] = box.min.map(v => Math.floor(v / size)) as [number, number, number]
   const [u, v, w] = box.max.map(v => Math.floor(v / size)) as [number, number, number]
   if (![x, y, z, u, v, w].every(Number.isSafeInteger) || (u - x + 1) * (v - y + 1) * (w - z + 1) > limit) {
@@ -25,16 +30,17 @@ function cells(box: Box, size: number, limit: number, visit: (key: string) => vo
   }
   for (let i = x; i <= u; i++) {
     for (let j = y; j <= v; j++) {
-      for (let k = z; k <= w; k++) visit(`${i},${j},${k}`)
+      for (let k = z; k <= w; k++) visit(keyOf(i, j, k))
     }
   }
   return true
 }
 
-export function grid(leaves: readonly Leaf[], size: number): Search {
+/** The leaves in each cell of a grid, and those that are too large for one. */
+function bucketed<L extends Leaf>(leaves: readonly L[], size: number) {
   if (!Number.isFinite(size) || size <= 0) throw new RangeError("Expected a positive cell size")
-  const buckets = new Map<string, Leaf[]>()
-  const large: Leaf[] = []
+  const buckets = new Map<number | string, L[]>()
+  const large: L[] = []
   // A giant object never allocates an unbounded number of buckets.
   for (const leaf of leaves) {
     if (!cells(leaf, size, 256, key => {
@@ -43,7 +49,20 @@ export function grid(leaves: readonly Leaf[], size: number): Search {
       else buckets.set(key, [leaf])
     })) large.push(leaf)
   }
+  return { buckets, large }
+}
 
+/** Gives the leaves that can have a point of the plane in them, which are those in its cell. */
+export function pointed<L extends Leaf>(leaves: readonly L[], size: number): (x: number, y: number) => readonly L[] {
+  const { buckets, large } = bucketed(leaves, size), none: readonly L[] = []
+  return (x, y) => {
+    const here = buckets.get(keyOf(Math.floor(x / size), Math.floor(y / size), 0)) ?? none
+    return large.length === 0 ? here : here.concat(large)
+  }
+}
+
+export function grid(leaves: readonly Leaf[], size: number): Search {
+  const { buckets, large } = bucketed(leaves, size)
   return (region, distance, limit, visit) => {
     function check(leaf: Leaf) {
       const d = distance(leaf)

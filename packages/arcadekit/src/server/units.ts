@@ -19,6 +19,7 @@ export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, stee
 
 /** The nodes of a unit, each before those below it. */
 export function nodesOf<N extends { readonly children: readonly N[]; readonly born?: unknown }>(top: N): readonly N[] {
+  if (top.children.length === 0) return [top]
   const all: N[] = []
   const visit = (node: N) => {
     all.push(node)
@@ -31,6 +32,10 @@ export function nodesOf<N extends { readonly children: readonly N[]; readonly bo
 /** The countdown of a timer, with its fields in one order. */
 export const countdown = (now: unknown) => typeof now === "object" && now !== null && "left" in now
   ? { left: now.left, every: (now as NonNullable<Countdown>).every } : now
+
+/** Whether two countdowns are the same. */
+export const together = (a: unknown, b: unknown) => a === b || typeof a === "object" && a !== null && "left" in a &&
+  typeof b === "object" && b !== null && "left" in b && a.left === b.left && (a as NonNullable<Countdown>).every === (b as NonNullable<Countdown>).every
 
 /** How fast the timer with this cell goes. One of a node that has ended stands still. */
 export const paceOf = (node: Live, cell: number) => node.freed ? 0 : node.timers.find(timer => timer.cell === cell)!.time.pace
