@@ -58,7 +58,7 @@ A match without a page has the same two ends. Open it with `const session = yiel
 
 - `resume` is read once, when the match opens. To load another save, free the node that holds the match and spawn another.
 - The seed, the players and the tick come from the checkpoint. Every node is made again and then gets its saved states and timers.
-- The props of the game are not in the checkpoint. Pass the ones the match was saved with, because `make` uses them again.
+- The props of the game are in the checkpoint too, and `make` gets those again. The ones you pass beside `resume` do not change the match. A game with required props still needs them there, because the types ask for them with or without a checkpoint.
 - Input that waits for the next tick and a policy that still waits for its answer are not in a checkpoint. Let them finish before you save if you need them.
 - A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"refused"`, with the reason `"checkpoint"`. Without a page, `Session.run` fails with `InvalidCheckpoint`.
 - A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
