@@ -16,7 +16,8 @@ const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
 const telling = "server/telling.ts", showing = "server/showing.ts", bytes = "internal/kernel/bytes.ts"
-const attend = "server/attend.ts", drives = "internal/page/driver.ts", matches = "internal/page/match.ts"
+const slip = "internal/page/slip.ts"
+const guess = "server/guess.ts", attend = "server/attend.ts", drives = "internal/page/driver.ts", matches = "internal/page/match.ts"
 const jolt = "./packages/jolt/src/internal/engine.ts"
 const joltWorld = "./packages/jolt/src/internal/world.ts"
 const joltSpace = "./packages/jolt/src/3d/internal/engine.ts"
@@ -72,6 +73,7 @@ const joined = "keeps the order in which its nodes joined"
 const whole = "has every value that a player may know as it is"
 const noWay = "has no way to a node that it does not know"
 const lastWords = "hears a node as it ends, and none that has just gone"
+const noTrace = "leaves no trace of a rule that it took back"
 const asksFor = "goes with whoever is asked for"
 const saysUnknown = "gives those it knows, and says that all of them are unknown"
 const ownHand = "shows each seat its own hand"
@@ -282,8 +284,8 @@ const rules: readonly Sabotage[] = [
     edits: [["route(this, sent, this.spent, this.globals)",
       "route(this, { ...sent, ...beat.frames }, this.spent, this.globals)"]] },
   { rule: "somebody who is not in the match presses buttons", breaks: member, file: program,
-    edits: [["        for (const { id: player } of players) {\n          for (const [action",
-      "        for (const player of Object.keys(frames)) {\n          for (const [action"]],
+    edits: [["    for (const { id: player } of players) {\n      for (const [action",
+      "    for (const player of new Set([...players.map(({ id }) => id), ...Object.keys(frames)])) {\n      for (const [action"]],
     also: { file: tree, edits: [["const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))",
       "const sent = beat.frames"]] } },
   { rule: "a player who left goes without a word", breaks: each, file: tree,
@@ -291,8 +293,8 @@ const rules: readonly Sabotage[] = [
   { rule: "whoever comes later joins without a word", breaks: each, file: tree,
     edits: [["came = missing(players, before)", "came = before.length > 0 ? [] : missing(players, before)"]] },
   { rule: "messages come in another order than the slots", breaks: messages, file: program,
-    edits: [["        for (const { id: player } of players) {\n          for (const [action",
-      "        for (const { id: player } of players.toReversed()) {\n          for (const [action"]] },
+    edits: [["    for (const { id: player } of players) {\n      for (const [action",
+      "    for (const { id: player } of players.toReversed()) {\n      for (const [action"]] },
   { rule: "a tick hears one message of each kind", breaks: messages, file: program,
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
@@ -510,11 +512,10 @@ const rules: readonly Sabotage[] = [
   { rule: "every system sees only the first member's input", breaks: "gives every system the routed actions of each member",
     file: world, edits: [["tree.players.map(({ id: player, slot }) => {", "tree.players.slice(0, 1).map(({ id: player, slot }) => {"]] },
   { rule: "a world hears what another node holds back", breaks: "gets no action that another node holds back", file: world,
-    edits: [["tree.hears(node, player, action) ? beat.level(player, action) : 0", "beat.level(player, action)"]] },
+    edits: [["tree.level(node, player, action)", "beat.level(player, action)"]] },
   { rule: "a commit does not notice that a world has changed", breaks: "is corrected when a late frame contradicts",
     file: world,
-    edits: [["      touch(node)\n      write(node, 0, within(tx => tx.execute",
-      "      write(node, 0, within(tx => tx.execute"]] },
+    edits: [["      touch(node)\n      undone = false\n", "      undone = false\n"]] },
   { rule: "a commit keeps the open world instead of the finished one", breaks: "is saved, restored and replayed with the game",
     file: world, edits: [["        return tx.finish()\n", "        tx.finish()\n        return tx.reader\n"]] },
   { rule: "a node hears nothing of what its systems send", breaks: "runs its systems once per tick", file: world,
@@ -643,14 +644,12 @@ const rules: readonly Sabotage[] = [
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
     edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],
-      ["          const frames = yield* this.think(sent)\n", "          const frames = yield* this.think(sent)\n          this.players = now\n"]] },
+      ["          const thought = yield* this.think(sent, beat)\n", "          const thought = yield* this.think(sent, beat)\n          this.players = now\n"]] },
   { rule: "a bot presses for as long as it holds the button", breaks: "presses a button when it goes down", file: bots,
     edits: [["pressed: value && !was.includes(action)", "pressed: value && was.length >= 0"]] },
-  { rule: "what a bot holds down is not in the commit", breaks: "presses a button when it goes down", file: tree,
-    edits: [["now.some((action, at) => action !== was[at]))) yield* cell.set(now)",
-      "now.some((action, at) => action !== was[at]))) {\n          (node.drives[0] as any).was = now\n          if (now === was) yield* cell.set(now)\n        }"],
-      ["        const was = node.cells[down.at] as readonly string[]\n",
-        "        const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
+  { rule: "what a bot holds down is not in the commit", breaks: "plays the same in any order of arrival and from any checkpoint", file: tree,
+    edits: [["        if (hidden) {", "        if (hidden || this.tick > 0) {"],
+      ["const was = cell !== unseen ? cell as readonly string[] : ", "const was = "]] },
   { rule: "a bot that says nothing of an action leaves it to the player", breaks: "takes the whole group", file: bots,
     edits: [["Object.entries(group).flatMap(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).flatMap(([name"]] },
   { rule: "a button of the bot is still one press with another of the player", breaks: "is not held back by a key of its player", file: bots,
@@ -695,8 +694,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a bot may send what the game does not take", breaks: "is stopped with its name", file: bots,
     edits: [["if (!sent) throw new TypeError(`The bot sends ${id}, which the game does not list in accepts`)", "if (!sent) continue"]] },
   { rule: "nothing holds a bot back", breaks: "is held back by what holds back its player", file: tree,
-    edits: [["          routing = this.routing = route(this, frames, this.spent, this.globals)\n",
-      "          routing = this.routing = { ...route(this, frames, this.spent, this.globals), hears: () => true }\n"]] },
+    edits: [["          routing = this.routing = route(this, thought.frames, this.spent, this.globals)\n",
+      "          routing = this.routing = { ...route(this, thought.frames, this.spent, this.globals), hears: () => true }\n"]] },
   { rule: "a bot plays for somebody who has left", breaks: "is not asked for a player who has left", file: tree,
     edits: [["if (player === undefined || !this.players.some(({ id }) => id === player)) continue", "if (player === undefined) continue"]] },
   { rule: "a tool is shown what the devices do and not the bot", breaks: "shows a tool what it presses", file: tree,
@@ -1081,7 +1080,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a room gives a page of a game with secrets a checkpoint", breaks: eachHand, file: authority,
     edits: [["if (projection === undefined && !tells) {", "if (projection === undefined) {"]] },
   { rule: "a page whose clock stands still falls behind until its link breaks", breaks: "goes on with the room while its page stands still", file: attend,
-    edits: [["return ++unattended > rate / 2 ? settle : Effect.void", "return ++unattended > Infinity ? settle : Effect.void"]] },
+    edits: [["if (++unattended <= rate / 2) return Effect.void", "if (++unattended <= Infinity * rate) return Effect.void"]] },
   { rule: "nodes with no number left between them keep the old ones", breaks: "has nodes in their order that come into sight later than younger ones", file: showing,
     edits: [["    if (room) return\n", "    if (room || !room) return\n"]] },
   { rule: "a node that `make` made again here goes to the end of its group", breaks: "has the members of a group in their order when `make` gives one of them a random prop", file: showing,
@@ -1107,14 +1106,88 @@ const rules: readonly Sabotage[] = [
   { rule: "a page makes the mode that a node was in before", breaks: "knows what its player may know, whatever comes", file: mode,
     edits: [["type?.slice(key.length + 1) ??", "type?.slice(type.length) ||"]] },
   { rule: "a number that a node had is still good once it is gone", breaks: "names a node by a number that is never given to another one", file: telling,
-    edits: [["      nodes.forEach((_, node) => this.numbers.delete(number + node))\n", "      void number\n"]] }
+    edits: [["      nodes.forEach((_, node) => this.numbers.delete(number + node))\n", "      void number\n"]] },
+
+  // Running ahead of the room
+  { rule: "a rule that was taken back leaves what it wrote", breaks: noTrace, file: tree,
+    edits: [["tree.journal?.push(() => { node.cells[at] = was })", "tree.journal?.push(() => { void was })"]] },
+  { rule: "a rule that was taken back leaves what it made", breaks: noTrace, file: tree,
+    edits: [["this.journal?.push(() => this.end(node, true))", "this.journal?.push(() => {})"]] },
+  { rule: "a rule that was taken back leaves nodes ended", breaks: noTrace, file: tree,
+    edits: [["for (const at of ended) at.freed = false\n", "void ended\n"]] },
+  { rule: "a rule that was taken back leaves what it said", breaks: "takes back all of a rule that asks for something", file: tree,
+    edits: [["      this.echoes.length = said\n", "      void said\n"]] },
+  { rule: "a page keeps what a rule did until it asked", breaks: "takes back all of a rule that asks for something", file: tree,
+    edits: [["for (const undo of journal.splice(from).reverse()) undo()", "journal.splice(from)"]] },
+  { rule: "a part in Known.wait takes all of its rule back", breaks: "does the rest of a rule when `Known.wait` is around", file: known,
+    edits: [["Option.isSome(node) ? wholly(node.value, rule) : rule", "Option.isSome(node) ? Effect.andThen(wholly(node.value, Effect.void), rule) : rule"]] },
+  { rule: "a page runs what is the server's", breaks: "leaves to the room what is the server's", file: known,
+    edits: [["return node.tree.told ? Effect.void : Effect.asVoid(rule)", "return node.freed ? Effect.void : Effect.asVoid(rule)"]] },
+  { rule: "a page draws numbers of its own", breaks: "leaves to the room what is the server's", file: tree,
+    edits: [["if (this.journal && this.making === 0) throw unknown", "if (this.journal && this.making < 0) throw unknown"]] },
+  { rule: "a page lets others stand still whom it knows nothing of", breaks: "leaves them where the room told, without `shares`", file: program,
+    edits: [["if (!works(player) && !(frames[player] && sharing.has(action))) throw unknown", "if (!works(player) && sharing.has(action) && !frames[player]) throw unknown"]] },
+  { rule: "a page works the bots of others", breaks: "works the bots of its own players", file: tree,
+    edits: [["if (works?.(player) === false) continue", "if (works?.(player) === null) continue"]] },
+  { rule: "a page runs every tick again", breaks: "shows what its player does at once", file: showing,
+    edits: [["if (guess && this.known && right(sure, guess.view) &&", "if (guess && this.known && right(sure, guess.view) && tick < 0 &&"]] },
+  { rule: "a page keeps a guess that was wrong", breaks: "does the rest of a rule when `Known.wait` is around", file: showing,
+    edits: [["this.known && right(sure, guess.view) &&", "this.known && (right(sure, guess.view) || tick > 0) &&"]] },
+  { rule: "a page keeps ticks in which others steered as before", breaks: "runs its ticks again when somebody turns", file: showing,
+    edits: [["later.every(({ steers }) => steers === this.steers)", "later.every(({ steers }) => steers !== undefined)"]] },
+  { rule: "a node that a page saw coming is another one once it comes", breaks: "knows a node that it saw coming", file: showing,
+    edits: [["const expected = guess && foreseen(", "const expected = guess && tree.tick > 0 ? undefined : guess && foreseen("]] },
+  { rule: "a room tells how somebody steers of whom a part is hidden", breaks: "leaves them where the room told, without `shares`", file: part,
+    edits: [["whole.get(player) !== false && has(node)", "whole.get(player) === true || has(node)"]] },
+  { rule: "a room tells how everybody steers", breaks: "say nothing of tanks that drive and shoot out of sight", file: part,
+    edits: [["whole.get(player) !== false && by.every(has) && !own", "whole.size >= 0 && by.length >= 0 && !own"]] },
+  { rule: "a room tells how somebody steers what is out of sight below their branch", breaks: "does not tell how somebody steers what is out of sight", file: part,
+    edits: [["whole.get(player) !== false && by.every(has) && !own", "whole.get(player) !== false && by.length > 0 && !own"]] },
+  { rule: "a room tells how somebody steers what is not theirs", breaks: "does not tell how somebody steers what is out of sight, or what is not theirs", file: tree,
+    edits: [["node.kind.key === worldKey || whose(node) === player)", "node.kind.key === worldKey || whose(node) !== undefined || !node.freed)"]] },
+  { rule: "a room tells what a menu holds back", breaks: "tells of nothing that a menu holds back", file: program,
+    edits: [["hears ? holds(frames[id], action.id) : 0", "hears || !hears ? holds(frames[id], action.id) : 0"]] },
+  { rule: "somebody in the place of another steers as that one did", breaks: "tells how somebody steers who came back in another place", file: telling,
+    edits: [["stays = (id: string) => slotOf.get(id) === slotWas.get(id)", "stays = (id: string) => slotOf.get(id) === slotWas.get(id) || slotOf.has(id)"]] },
+  { rule: "what waited is lost when a rule is taken back", breaks: "lets work that waited for a node be done", file: tree,
+    edits: [["this.waiting.splice(0, this.waiting.length, ...waiting)", "this.waiting.length = waiting.length"]] },
+  { rule: "a page forgets which presses a menu took", breaks: "leaves a press with the menu that took it", file: tree,
+    edits: [["this.spent = guessed?.spent ?? nobody", "this.spent = (knows ? guessed?.spent : undefined) ?? nobody"]] },
+  { rule: "a rule that fails on a page ends its match", breaks: "goes on when a rule fails there", file: tree,
+    edits: [["if (!back) return blame(node, cause)", "if (!back || !isUnknown(Cause.squash(cause))) return blame(node, cause)"]] },
+  { rule: "a page thinks that it knows what it wrote to a secret", breaks: "does not run a tick again for what nobody can see", file: tree,
+    edits: [["  if (tree.journal && node.cells[at] === unseen) return\n", ""]] },
+  { rule: "a page is wrong about 0", breaks: "does not run a tick again for what nobody can see", file: guess,
+    edits: [["return a === b || !(Number", "return !(Number"]] },
+  { rule: "a page does not notice one in millions", breaks: "is corrected by one in millions", file: guess,
+    edits: [["Math.min(most, least * Math.max(1, Math.abs(a)))", "Math.max(most, least * Math.max(1, Math.abs(a)))"]] },
+  { rule: "a world keeps the change of a rule that was taken back", breaks: "leaves a tick of a world to the room", file: world,
+    edits: [["      if (undone) throw unknown\n", "      if (undone && !undone) throw unknown\n"]] },
+  { rule: "a page remembers all bots there ever were", breaks: "forgets the bots that are gone", file: tree,
+    edits: [["if (held.size === 0) this.worked.delete(id)", "if (held.size < 0) this.worked.delete(id)"]] },
+  { rule: "a hidden page keeps its keys down in the room", breaks: "holds nothing down in the room while it is hidden", file: attend,
+    edits: [["Effect.andThen(beat([]), ", "Effect.andThen(settle, "]] },
+  { rule: "a hidden page keeps all that was said", breaks: "holds nothing down in the room while it is hidden", file: attend,
+    edits: [["showing.forget(rate)", "showing.forget(rate * 1e6)"]] },
+  { rule: "a room tells of a press", breaks: "never tells of a press", file: program,
+    edits: [["[id, control._tag === \"Button\" ? { held: now[at] === 1, pressed: false }", "[id, control._tag === \"Button\" ? { held: now[at] === 1, pressed: now[at] === 1 }"]] },
+  { rule: "two matches are the same however somebody steers", breaks: "find how somebody steers", file: twins,
+    edits: [["if (!equal(mine, yours)) return { what: `how player", "if (!equal(mine, yours) && !player) return { what: `how player"]] },
+  { rule: "a body that joins gets a slot by the name of its node", breaks: "is right about its own body", file: jolt,
+    edits: [["inTurn ? last + 1 : entity.index", "inTurn && last < -1 ? last + 1 : entity.index"]] },
+  { rule: "a page jumps to where something is", breaks: "draws it on its way to the right place", file: slip,
+    edits: [["if (error > 2 * (depth + 1) * step)", "if (error > 0 * (depth + 1) * step)"]] },
+  { rule: "a page draws what was put somewhere on its way there", breaks: "puts it where it is at once", file: slip,
+    edits: [["if (error > 2 * (depth + 1) * step)", "if (error > Infinity * (depth + 1) * step)"]] },
+  { rule: "a page never gets to the right place", breaks: "draws it on its way to the right place", file: slip,
+    edits: [["Math.exp(-seconds / fading)", "Math.exp(0 * -seconds / fading)"]] }
 ]
 
 sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

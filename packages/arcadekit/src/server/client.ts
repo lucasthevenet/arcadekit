@@ -9,16 +9,15 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import { type Frame, merge, neutral, predict } from "../input/frame.js"
+import { type Frame, neutral } from "../input/frame.js"
 import type { Refused, TickFailed } from "../internal/errors.js"
-import { fit, paced } from "../internal/input.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { declare, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
 import { type Mine, receiveRefusal, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
-import { lead } from "./lead.js"
+import { pacing } from "./pacing.js"
 import { wishes } from "./pause.js"
 
 export interface Client<E = never, R = never, out S extends Shape = Shape> {
@@ -92,33 +91,13 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       }
     )
     const rate = Math.max(1, Math.round(1 / dt))
-    const measure = lead(rate, window)
+    const pace = pacing(wish, rate, window), { measure } = pace
     let at = session.confirmed.tick
-    /** The frame of each player for a tick the pacer did not take, folded into the next one it does. */
-    let carried: ReadonlyMap<string, Frame> = new Map()
-    /** How many ticks the match ran in the last tick of its host. */
-    let ran = 1
-    /** What a wheel turned beyond the full step an axis moves in one tick. The next tick takes it in. */
-    let over: ReadonlyMap<string, Frame> = new Map()
-
-    /** The frame of each player of this machine, with what is still to be taken in of an earlier one. */
-    const sampled = (given: readonly Frame[], before: ReadonlyMap<string, Frame>): ReadonlyMap<string, Frame> =>
-      new Map(wish.mine.map(({ seat, player }) => {
-        const frame = given[seat] ?? neutral, kept = before.get(player)
-        return [player, kept === undefined ? frame : merge(kept, frame)]
-      }))
 
     const step = (sending: ReadonlyMap<string, Frame>) =>
       Effect.gen(function*() {
         at++
-        const left = new Map<string, Frame>(), frames: Record<string, Frame> = {}
-        for (const [player, frame] of sending) {
-          const kept = over.get(player)
-          const [now, more] = fit(kept === undefined ? frame : merge(kept, frame))
-          if (more !== undefined) left.set(player, more)
-          frames[player] = session.outgoing(player, now)
-        }
-        over = left
+        const frames = Object.fromEntries(Array.from(pace.fitted(sending), ([player, frame]) => [player, session.outgoing(player, frame)]))
         if (sending.size > 0) {
           yield* say(connection, wire.input(match, at, frames))
           for (const [player, frame] of Object.entries(frames)) session.line.submit(at, player, frame)
@@ -159,34 +138,15 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       if (broken !== undefined) return yield* Effect.failCause(broken as Cause.Cause<Transport.Failure>)
     })
 
-    const pace = (given: readonly Frame[]) =>
+    const beat = (given: readonly Frame[]) =>
       Effect.gen(function*() {
         yield* settle
         const ask = wish.beat()
         if (ask !== undefined) yield* say(connection, wire.ask(match, ask))
-        const { confirmed, predicted } = session.progress()
-        const room = wish.at - predicted
-        if (room <= 0) {
-          // The match stands still here. What the player does meanwhile must not happen when it goes on.
-          carried = new Map()
-          for (const { player } of wish.mine) session.outgoing(player, neutral)
-          ran = 0
-          return
-        }
-        const ahead = predicted - confirmed
-        const want = measure.value
-        // A one-tick deadband keeps the local cadence steady when confirmations arrive in bunches.
-        const steps = Math.max(0, Math.min(window - ahead, room, ahead < want - 2 ? 2 : ahead > want ? 0 : 1))
-        carried = sampled(given.map(frame => paced(frame, ran, steps)), carried)
-        ran = steps
-        if (steps === 0) return
-        let sending = carried
-        carried = new Map()
-        for (let i = 0; i < steps; i++) {
-          yield* step(sending)
-          // The device was sampled once, so every further tick of this host tick repeats the hold and nothing done once.
-          sending = new Map(Array.from(sending, ([player, frame]) => [player, predict(frame)]))
-        }
+        const ticks = pace.take(given, session.progress())
+        // What was pressed in a view while the match stands still must not happen when it goes on.
+        if (ticks === undefined) for (const { player } of wish.mine) session.outgoing(player, neutral)
+        for (const sending of ticks ?? []) yield* step(sending)
       })
 
     /** One caller at a time moves the session: its host's clock, or the reader below while that clock is stopped. */
@@ -203,7 +163,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     const follow = Effect.forever(Effect.flatMap(hear(connection), packet =>
       Effect.suspend(() => {
         inbox.push(packet)
-        return ++unattended > rate / 2 ? turn.withPermits(1)(pace([])) : Effect.void
+        return ++unattended > rate / 2 ? turn.withPermits(1)(beat([])) : Effect.void
       })))
     yield* Effect.forkScoped(Effect.catchCause(follow, cause =>
       Effect.sync(() => { broken = cause })) as Effect.Effect<void>)
@@ -216,9 +176,9 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       play: wish.play,
       get paused() { return wish.paused },
       lead: () => measure.value,
-      tick: (frames = []) => attended(Effect.suspend(() => step(sampled(frames, new Map())))),
+      tick: (frames = []) => attended(Effect.suspend(() => step(pace.sampled(frames)))),
       settle: attended(settle),
-      advance: (frames = []) => attended(pace(frames))
+      advance: (frames = []) => attended(beat(frames))
     }
   })
 }

@@ -10,9 +10,9 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Story } from "arcadekit/testing"
-import { compiledOf, gameOf } from "../src/internal/kernel/game.js"
-import { load, save } from "../src/internal/kernel/checkpoint.js"
-import { program } from "../src/internal/kernel/program.js"
+import { compiledOf, gameOf } from "../dist/internal/kernel/game.js"
+import { load, save } from "../dist/internal/kernel/checkpoint.js"
+import { program } from "../dist/internal/kernel/program.js"
 import { does, everywhere, quiet } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", { Go: Input.button(), End: Input.button() })

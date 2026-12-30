@@ -151,8 +151,8 @@ const rules: readonly Sabotage[] = [
     file: match,
     edits: [["    before = latest\n    echoes = undefined\n    const now = driver",
       "    echoes = undefined\n    const was = latest, now = driver"],
-      ["    look()\n    return facts",
-      "    look()\n    if (latest?.now.tick !== was?.now.tick) before = was\n    return facts"]] },
+      ["    look()\n    const beat",
+      "    look()\n    if (latest?.now.tick !== was?.now.tick) before = was\n    const beat"]] },
   { rule: "what a session confirmed is delivered twice", breaks: "hears each lap of its own player once", file: match,
     edits: [["=> now.drain().flatMap(", "=> [...now.heard, ...now.drain()].flatMap("]] },
   { rule: "what a session confirmed is never delivered", breaks: "hears each lap of its own player once", file: match,
@@ -321,7 +321,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node is drawn without what carries it", breaks: "draws each part where the game has it", file: poses,
     edits: [["space.compose(carried, own)", "own"]] },
   { rule: "a node is drawn where the tick left it", breaks: "draws in the order the page says it, each node where it is", file: follow,
-    edits: [["then?.type === type ? space.lerp(then.pose, here.pose, alpha)", "then?.type === type ? space.lerp(then.pose, here.pose, alpha && 1)"]] },
+    edits: [["space.lerp(shown(then, slips?.before), now, alpha)", "space.lerp(shown(then, slips?.before), now, alpha && 1)"]] },
   { rule: "a node does not know how large its surface is", breaks: "tells a node how large the surface is", file: "internal/page/surface.ts",
     edits: [["{ alpha, size }, { size,", "{ alpha, size: [0, 0] }, { size,"]] },
 
@@ -632,7 +632,7 @@ const rules: readonly Sabotage[] = [
       "pass: null"]] },
   { rule: "a page cannot tell how far it predicts",
     breaks: "a page in a room knows how far it predicts", file: match,
-    edits: [["Option.fromUndefinedOr(driver?.running?.progress())",
+    edits: [["Option.fromUndefinedOr(driver?.running?.progress() ?? driver?.progress?.())",
       "Option.none()"]] },
 
   // What a page keeps of a prediction
@@ -959,7 +959,7 @@ const rules: readonly Sabotage[] = [
   { rule: "only the first who asks hears what the signals said", breaks: "hears only what it sees", file: match,
     edits: [["...(echoes ??= now.echoes())", "...(echoes = echoes ? now.echoes() : now.echoes())"]] },
   { rule: "a node is another one once more of it is known", breaks: "gives those it knows, and says that all of them are unknown", file: follow,
-    edits: [["one.seq !== undefined && one.id === two.id || ", ""]] },
+    edits: [["a.saved.id >= least || b.saved.id >= least", "a.saved.id >= least * Infinity"]] },
   { rule: "each half of a screen draws what all may see", breaks: halves, page: true, file: "internal/page/views.ts",
     edits: [["frame.sources.has(own) ? own : path", "frame.sources.has(path) ? path : own"]] },
   { rule: "a click in the half of a seat is of the first one", breaks: halves, page: true, file: match,

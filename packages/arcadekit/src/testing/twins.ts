@@ -31,6 +31,8 @@ interface Look {
   readonly places: ReadonlyMap<number, string>
   /** What the player heard in this tick, in order. */
   readonly heard: readonly Heard[]
+  /** How others steer, by their id, in a game that shares it. */
+  readonly steers: ReadonlyMap<string, readonly number[]>
 }
 interface Heard {
   readonly what: string
@@ -55,8 +57,8 @@ const placesIn = (view: View<unknown>) => {
   return places
 }
 /** What a part of a game looks like, for {@link difference}. */
-export const look = (view: View<unknown>, heard: readonly Heard[] = []): Look =>
-  ({ root: view.tree.lease(view).root, places: placesIn(view), heard })
+export const look = (view: View<unknown>, heard: readonly Heard[] = [], steers: Look["steers"] = new Map()): Look =>
+  ({ root: view.tree.lease(view).root, places: placesIn(view), heard, steers })
 
 function side(story: Story, blind: Id): Side {
   const part = new Part(() => [blind])
@@ -74,7 +76,7 @@ function side(story: Story, blind: Id): Side {
       before = now
       was = places
       emitted = story.emitted.length
-      return { root: known.tree.lease(known).root, places, heard: [...facts, ...signals] }
+      return { root: known.tree.lease(known).root, places, heard: [...facts, ...signals], steers: part.steers(now, story.state.held) }
     }
   }
 }
@@ -114,6 +116,10 @@ export function difference(one: Look, other: Look): Omit<Leak, "tick"> | undefin
     const mine = one.heard[i], yours = other.heard[i]
     if (mine && yours && mine.what === yours.what && mine.from === yours.from && equal(mine.value, yours.value)) continue
     return { what: (mine ?? yours)!.what, one: mine?.value, other: yours?.value }
+  }
+  for (const player of new Set([...one.steers.keys(), ...other.steers.keys()])) {
+    const mine = one.steers.get(player), yours = other.steers.get(player)
+    if (!equal(mine, yours)) return { what: `how player ${player} steers`, one: mine, other: yours }
   }
   return undefined
 }

@@ -12,7 +12,7 @@ import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { ask } from "../node/part.js"
 import {
-  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, seqOf, type Space, type View
+  bornOf, Channel, type Echo, type Follow, least, type Live, type Owner, type Page, pathOf, type Run, type Saved, seqOf, type Space, type View
 } from "../node/tree.js"
 import type { Matches, Playing, Seen } from "./match.js"
 import { posesOf } from "./poses.js"
@@ -29,15 +29,16 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
   if (!a || !b) return false
   const one = a.saved, two = b.saved
   return (one === two || one.type === two.type && one.owner?.id === two.owner?.id && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
-    // In a game with secrets the id is enough, and what a page may know of the props can change.
-    && (one.props === two.props || one.seq !== undefined && one.id === two.id || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
+    && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
 }
 /**
  * Whether two commits have the same game node here. Its numbers are no part of that: when a correction adds a node before
- * this one, all later ones join later. What was made together always joined at the same distance.
+ * this one, all later ones join later. What was made together always joined at the same distance. In a game with secrets an
+ * id is never one of two nodes, so it says all of this.
  */
-const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) =>
-  a.saved.type === b.saved.type && seqOf(a.saved) - seqOf(a.origin.saved) === seqOf(b.saved) - seqOf(b.origin.saved) && same(a.origin, b.origin)
+const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) => a.saved.id >= least || b.saved.id >= least
+  ? a.saved.id === b.saved.id && a.saved.type === b.saved.type
+  : a.saved.type === b.saved.type && seqOf(a.saved) - seqOf(a.origin.saved) === seqOf(b.saved) - seqOf(b.origin.saved) && same(a.origin, b.origin)
 
 interface Found {
   readonly saved: Saved
@@ -164,7 +165,19 @@ export class Followed {
     if (!here || last) return here?.pose
     // After a correction the same number can name another node.
     const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)
-    return then?.type === here.type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+    return this.between(space, alpha, { type: here.type, id, pose: here.pose }, then && { ...then, id })
+  }
+  /** Where a node is drawn on its way from the last tick to this one. What a correction changed fades in. */
+  private between<P>(
+    space: Space<P>, alpha: number, here: { readonly type: string; readonly id: number; readonly pose: P }, then: typeof here | undefined
+  ): P {
+    const slips = this.match.past ? undefined : this.match.smoothing?.of(space)
+    const shown = ({ id, pose }: typeof here, from: ReadonlyMap<number, { readonly off: P }> | undefined) => {
+      const slip = from?.get(id)
+      return slip ? space.compose(pose, slip.off) : pose
+    }
+    const now = shown(here, slips?.now)
+    return then?.type === here.type ? space.lerp(shown(then, slips?.before), now, alpha) : now
   }
   /** Whether it is somewhere, or what carries it is. */
   placed(space: Space<any>): boolean {
@@ -184,7 +197,7 @@ export class Followed {
     const game = this.match.shown()?.now.game, past = this.earlier()
     const here = game && posesOf(game, space).get(id), then = past && posesOf(past.at, space).get(past.id)
     if (!here) return space.identity
-    return then?.type === type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+    return this.between(space, alpha, { type, id, pose: here.pose }, then && { ...then, id: past!.id })
   }
 }
 
@@ -271,7 +284,7 @@ export interface Shown<out A> extends Heard<A> {
 
 interface Ear {
   readonly followed: Followed
-  readonly key: { node: number; readonly at: number; readonly born: Echo["born"] }
+  readonly key: { by: number; readonly at: number; readonly born: Echo["born"] }
   readonly said: Channel
   readonly sure: Channel
   /** What it has heard that a rollback may still take back. */
@@ -281,9 +294,9 @@ interface Ear {
 const sides = new WeakMap<Channel, Ear>()
 /** The game node that a signal is of, when it is the confirmed one of a followed node. */
 export const speakerOf = (sure: Channel): Followed | undefined => sides.get(sure)?.followed
-const nameOf = ({ node, at }: { readonly node: number; readonly at: number }) => `${node}/${at}`
-const from = ({ node, at, born }: Ear["key"], echo: Echo) =>
-  node === echo.node && at === echo.at && born.tick === echo.born.tick && born.random === echo.born.random
+const nameOf = ({ by, at }: { readonly by: number; readonly at: number }) => `${by}/${at}`
+const from = ({ by, at, born }: Ear["key"], echo: Echo) =>
+  by === echo.by && at === echo.at && born.tick === echo.born.tick && born.random === echo.born.random
 
 /** Who listens to the signals of one match. */
 export class Ears {
@@ -308,8 +321,8 @@ export class Ears {
 
   listen(followed: Followed, name: string, of: Channel["of"]): Shown<never> {
     if (!of) throw new TypeError(`${name} of ${followed.saved.type} is not a signal that a node of the game declared`)
-    const key = { node: of.node.seq, at: of.at, born: bornOf(of.node) }
-    let ear = followed.ears.find(it => it.key.node === key.node && it.key.at === key.at)
+    const key = { by: of.node.id, at: of.at, born: bornOf(of.node) }
+    let ear = followed.ears.find(it => it.key.by === key.by && it.key.at === key.at)
     if (!ear) {
       ear = { followed, key, said: new Channel(), sure: new Channel(), open: this.past.filter(echo => from(key, echo)) }
       followed.ears.push(ear)
@@ -340,7 +353,7 @@ export class Ears {
   move({ ears }: Followed, by: number) {
     for (const ear of ears) this.remove(ear)
     for (const ear of ears) {
-      ear.key.node += by
+      ear.key.by += by
       this.place(ear)
     }
   }
@@ -465,7 +478,7 @@ export class Followers {
       const there = new Set<Followed>(), next = new Map<number, Followed>()
       const keep = (known: Followed, one: Found) => {
         if (one.saved.id !== known.saved.id) known.was = { at: last, id: known.saved.id }
-        const by = seqOf(one.saved) - seqOf(known.saved)
+        const by = one.saved.id - known.saved.id
         if (by !== 0) known.heard.move(known, by)
         next.set(one.saved.id, known)
         known.saved = one.saved

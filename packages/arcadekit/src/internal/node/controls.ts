@@ -39,7 +39,7 @@ export const valuesOf = (group: Group, whose: Whose) => asking((node, context) =
   const { tree } = node, { beat } = rest(node), player = whose(node, context)
   if (!beat) throw new TypeError("There is input only while the game ticks")
   const all = (player === undefined ? beat.players.map(({ id }) => id) : [player]).map(player =>
-    (action: string) => tree.hears(node, player, action) ? beat.level(player, action) : 0)
+    (action: string) => tree.level(node, player, action))
   return Object.fromEntries(Object.entries(group).map(([name, action]) => [name, strongest(action, all)]))
 })
 

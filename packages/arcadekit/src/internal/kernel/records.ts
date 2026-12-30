@@ -47,6 +47,16 @@ export interface State<out Root = unknown, out Model = unknown> {
   readonly game: View<Root>
   /** What the game `shows`. */
   readonly model: Model
+  /** How players steer by the actions that the game `shares`. */
+  readonly held?: ReadonlyMap<string, Steering>
+}
+
+/** How one player steers. */
+export interface Steering {
+  /** What the nodes of this player heard last of each shared action, in the order of the game. */
+  readonly now: readonly number[]
+  /** The nodes that ask for it. */
+  readonly by: readonly number[]
 }
 
 /** A station of this machine and the member of the match it plays. */

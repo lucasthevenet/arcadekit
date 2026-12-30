@@ -1221,9 +1221,16 @@ export interface SimulationOptions<
    * Some players may not know all of this game. One that hides something with `Known` does not compile without it.
    *
    * Its random numbers and the ids of its nodes come from a secret of the match then, so what a player sees says nothing
-   * about the rest. `Room.open` refuses such a game for now, unless it is given `shows`.
+   * about the rest. In a room each machine is told only what its players may know, and it runs ahead on that.
    */
   readonly secrets?: X
+  /**
+   * The groups of `input` by which players steer. Who knows all branches of a player, and all nodes that ask for these, is
+   * told how that player holds them. So their page can show where that player is now, and not where they were a moment ago.
+   * It is never told what was pressed, nor a message. Nobody is told when a node asks that is in no branch of the player.
+   * Only a game with `secrets: true` needs it.
+   */
+  readonly shares?: X extends true ? readonly G[number][] : readonly []
 }
 
 /** The types of the game a class of nodes makes. */

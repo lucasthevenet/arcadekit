@@ -442,7 +442,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, sights: new Map(), voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
-          telling: tells ? new Telling(compiled.emits, dt) : undefined, stuck: 0,
+          telling: tells ? new Telling(compiled.emits, dt, window) : undefined, stuck: 0,
           burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
           ask: { order: 0, frozen: false, seats: playing }
         }
@@ -627,7 +627,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             try {
               peer.telling!.hear(now)
               // A link that has not taken its last packet yet needs the newest tick next, not every one between.
-              if (!waits) packet = peer.telling!.packet(peer.voices.map(({ player }) => player), session.confirmed)
+              if (!waits) packet = peer.telling!.packet(peer.voices.map(({ player }) => player), session.confirmed, peer.heard)
             } catch (cause) {
               // What cannot be told ends this link, and never the match.
               yield* Effect.logError(`${match} could not tell a player what they may know`, cause)

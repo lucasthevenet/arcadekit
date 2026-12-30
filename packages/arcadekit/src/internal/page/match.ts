@@ -39,6 +39,7 @@ import { ask, Part, type Speaking } from "../node/part.js"
 import { Channel, Current, type Echo, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
 import { alone, attended, type Driver, joined, watched } from "./driver.js"
 import { seatOf, unknownSeat } from "./seats.js"
+import { Smoothing } from "./slip.js"
 import { find, pathIn, sourceOf } from "./views.js"
 
 /** What a page can change of a match while it runs. Each is read before every beat. */
@@ -132,6 +133,8 @@ export interface Seen {
   readonly asked: (what: "now" | "confirmed") => Moment | undefined
   /** What the signals of its game said since the last beat, and the tick that is confirmed. */
   readonly said: () => { readonly sure: readonly Echo[]; readonly guessed: readonly Echo[]; readonly settled: number } | undefined
+  /** Hides that the page was wrong about where something is. It has something to hide only in a room of a game with secrets. */
+  readonly smoothing?: Smoothing
 }
 
 /** One session as the page drives it. In a game with secrets this is all of it, which no node of the page may see. */
@@ -176,6 +179,8 @@ export interface Moment {
   readonly game?: Nodes<unknown> | undefined
   /** What the room told of a game with secrets. Each side of the match has a game of its own in it. */
   readonly told?: Beat
+  /** Whether it is what the room told, and not what this machine makes of it. */
+  readonly sure?: boolean
   readonly views?: readonly View<unknown, unknown, unknown>[]
 }
 /** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
@@ -244,8 +249,7 @@ export function held<E, R>(
       const now = { tick: views[0]?.tick ?? 0, model: views[0], views }
       latest = { now, confirmed: now }
     } else if (told) {
-      const now = { tick: told.tick, model: undefined, told }
-      latest = { now, confirmed: now }
+      latest = { now: { tick: told.tick, model: undefined, told }, confirmed: { tick: told.sure, model: undefined, told, sure: true } }
     } else if (running) latest = { now: running.state, confirmed: running.confirmed }
     else latest = undefined
   }
@@ -282,7 +286,7 @@ export function held<E, R>(
       return yield* Effect.raceFirst(peer.run, Deferred.await(over))
     }
     if (compiledOf(game).secrets) {
-      enter(attended(yield* attend(game, connection, services, { match: room, dt, lead: plan.lead })))
+      enter(attended(yield* attend(game, connection, services, { match: room, dt })))
       return yield* Deferred.await(over)
     }
     const client = yield* joinMatch(game, connection, services, { ...options, match: room })
@@ -334,6 +338,8 @@ export function held<E, R>(
     if (Exit.isFailure(outcome)) ended(outcome.cause)
     else tell()
     look()
+    const beat = latest?.now.told
+    if (beat) for (const { eye, seen } of parts.values()) seen.smoothing?.beat(eye(beat)?.corrected, dt)
     return facts
   })
 
@@ -383,7 +389,7 @@ export function held<E, R>(
     }
     const known = <M extends Moment>(all: M | undefined): M | undefined => {
       if (all?.told) {
-        const game = eye(all.told)?.view
+        const game = eye(all.told)?.[all.sure ? "sure" : "view"]
         return Object.defineProperty({ ...all, game }, "model", { get: () => game && modelOf(game), enumerable: true })
       }
       if (!all?.game) return all
@@ -395,7 +401,7 @@ export function held<E, R>(
     }
     let own: readonly Playing[] = nobody, all = own
     const seen: Seen = {
-      node, source: sourceOf(path, seat),
+      node, source: sourceOf(path, seat), smoothing: new Smoothing(),
       get mine() {
         const now = whose()
         if (now !== all) own = seat === undefined ? now : now.filter(one => one.seat === seat)
@@ -413,7 +419,7 @@ export function held<E, R>(
       asked: what => known(moment(what)),
       said() {
         const beat = latest?.now.told
-        if (beat) return { sure: eye(beat)?.echoes ?? nobody, guessed: nobody, settled: beat.tick }
+        if (beat) return { sure: eye(beat)?.echoes ?? nobody, guessed: eye(beat)?.guessed ?? nobody, settled: beat.sure }
         const said = match.said()
         const heard = (all: readonly Echo[], then?: Nodes<unknown>, now?: Nodes<unknown>) =>
           now ? all.flatMap(echo => part.heard(then, now, echo)) : nobody
@@ -512,7 +518,7 @@ export function held<E, R>(
     view: Effect.map(Me, ({ id }) => Option.fromUndefinedOr(moment("confirmed")?.views?.find(({ player }) => player?.id === id))),
     views: Effect.sync(() => moment("confirmed")?.views ?? nobody),
     tick: Effect.sync(() => latest?.confirmed.tick ?? 0),
-    progress: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.progress())),
+    progress: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.progress() ?? driver?.progress?.())),
     checkpoint: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.checkpoint())),
     recording: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.recording())),
     "~arcadekit/Match": node
