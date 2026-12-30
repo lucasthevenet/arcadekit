@@ -948,7 +948,7 @@ const rules: readonly Sabotage[] = [
 
   // What nobody sees
   { rule: "a shape with a certain size is asked for out of view", breaks: "leaves out by itself only what is certain", file: scene, edits: [["radius >= 0 && radius < Infinity ? radius : undefined))((", "radius < 0 && radius < Infinity ? radius : undefined))(("]] },
-  { rule: "what is drawn in the plane says that a node in space is in view", breaks: "says for its own dimension alone", file: scene, edits: [["return draws && !other", "return draws"]] },
+  { rule: "what is drawn in the plane says that a node in space is in view", breaks: "says for its own dimension alone", file: scene, edits: [["return draws && !other", "return draws || other"]] },
   { rule: "an emitter is asked for with its first particle", breaks: "asks once for an emitter that is still empty", file: particles, edits: [["      if (read < 0) return true\n", ""]] },
   { rule: "clips rest while their time changes its pace", breaks: "has clips that follow each other where they would be", file: "internal/node/sight.ts", edits: [["time.rate !== this.rate ||", "time.rate === -1 ||"]] },
   { rule: "a clip begins in the middle of a tick", breaks: "has clips that follow each other where they would be", file: clips, edits: [["exact(Math.max(1, Math.ceil(exact(far / speed / rate))) * rate)", "exact(far / speed)"]] },

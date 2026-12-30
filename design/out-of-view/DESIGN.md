@@ -168,6 +168,7 @@ It is a radius because that does not change when a node turns, and because it is
 | The tick of the last picture | The page | As it draws |
 | Up to when an animation or an emitter has played, and what was born since then | That one | When it steps, rests or catches up |
 | How fast a node goes, how often it has a turn, and what it is owed | The clock of that node, in the game | When one of them changes, and not at a turn |
+| What the clock around a node said when it joined between two turns | The node, in the game | Once, when it joins |
 | When a clock has its next turn | The clock. It follows from the row above, so it is in no commit and counts for nothing after a rollback | When it is asked how fast it goes |
 | The way from one turn to the next in the picture | The page, once for each match and each place | As it is drawn |
 
@@ -251,9 +252,9 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 | `page/scene.ts` | Tests a node before anything in it is asked. Below one that is out of view it only goes where the count says so. Leaves out a shape whose size is certain |
 | `page/cameras.ts`, `camera2d.ts`, `camera3d.ts` | `sees`. A frame asks each camera once |
 | `page/particles.ts`, `particles/pool.ts` | Noting what is born, catching up, and where all particles are |
-| `animation/Animation.ts` | On a page it rests and catches up. In a game it never rests |
+| `animation/Animation.ts` | On a page it rests and catches up. In a game it never rests. A turn of several ticks goes from marker to marker and from clip to clip |
 | `Draw2D.ts`, `three/Draw3D.ts` | The API, and `everywhere` for lights and fog |
-| `navigation/Avoidance.ts` | The velocity of a unit is measured from turn to turn, and it looks as far ahead as its next one |
+| `navigation/Avoidance.ts` | The velocity of a unit is measured from turn to turn, apart from that of what carries it, and it looks as far ahead as its next one |
 | `node/controls.ts` | How long ago a press was goes by how fast the node goes, also between its turns |
 
 `sight.ts` must not be the first file that loads. `tree.ts` and `time.ts` import each other, and `@arcadekit/gpu` does not load when it is.
@@ -313,6 +314,19 @@ A reach adds nothing to the last row. In another set of 5 runs it was 8.8 and 5.
 | 100 with an emitter, later cuts | 1.0 (1.0 to 1.4) | 3.1 (2.8 to 3.3) |
 
 **Why a cut costs what it does.** About 20,000 particles are born and moved in that one frame, and 1,000 clips go on. Their way is worked out from a formula, so no tick is played again. A picture at 60 a second has 16.7 ms, so a cut to 1,000 smoking units drops a frame or two. A cut to 100 adds 2 to 4 ms.
+
+**As it is built, next to `main` at 0376771.** Three runs each, taking turns, with a script of its own, so these numbers do not compare with those above. Medians in ms:
+
+| 1,000 units | Tick, `main` | Tick, built | Frame, `main` | Frame, built |
+| --- | --- | --- | --- | --- |
+| One in ten in view | 9.1 | 4.2 | 10.1 | 4.1 |
+| One in ten in view, with smoke | 18.9 | 10.1 | 15.9 | 7.0 |
+| All in view | 9.2 | 8.2 | 9.9 | 10.4 |
+| All in view, with smoke | 17.6 | 19.8 | 15.1 | 17.8 |
+| A cut to all of them | | | 10.4 | 13.2 |
+| A cut to all of them, with smoke | | | 16.1 | 34.2 |
+
+1,000 enemies that think took 3.1 ms a tick without `awakeNear`, 3.7 with a turn in each tick, 2.2 in each 4th, 1.4 in each 8th, and 0.8 with nobody near. That is one run.
 
 `pnpm run bench:offscreen` measures the same cases now. `node bench/offscreen.ts page` is the part that runs on earlier versions too.
 
@@ -380,6 +394,16 @@ On the combined prototype, not only on its parts:
 - **Corrections.** Two players who each spawn an enemy in the same tick, 2,000 px apart, never see one drawn at the place of the other.
 - **Tests.** All 1,788 unit tests pass, 62 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
 - **Broken on purpose.** 15 faults were put in for this round, such as smoke born at the wrong place and a timer that forgets the time since the last turn. A test catches each. Two were missed at first, and have a test now.
+
+**What a review found once it was built.** Somebody who had not written it tried to break it, and found seven faults. None was in a rollback. Each has a test now:
+
+- `Draw3D.reach` always said "in view" when the page also drew something in the plane.
+- Clips of the game that follow each other lost the rest of a turn. With a turn in each 8th tick, 30 clips ended where 48 should have.
+- A clip that rested could come back as the wrong one of a chain, when its speed or its time scale was not 1. A chain now rests only while its time goes evenly, and for 60 ticks at most.
+- `Node.delta` of a node that had just joined had time from before that, if time stood still in between.
+- A pause in the tick of a turn took that turn away. If time went on in every second tick only, some nodes never had one.
+- A unit that walked further in one turn than it is wide counted as one that stands, and others walked into it.
+- A unit on a cart seemed to brake at each of its turns.
 
 Not checked: a real game played by a person, a frame rate in a browser, phones, Firefox and Safari, more than two machines in a room, memory, shadows, a crossfade while a node leaves, and the e2e tests. Pixi, vgpu and gpu pass their own tests, and none of those has a reach in it.
 

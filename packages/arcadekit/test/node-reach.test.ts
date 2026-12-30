@@ -330,6 +330,8 @@ describe("how far a node reaches", () => {
       class Page extends Node.Service<Page>()("Page", {
         make: Effect.gen(function*() {
           yield* Node.timeScale(Effect.map(Node.tick, pace))
+          // A page without a picture has nothing to go by, and lets nothing rest.
+          yield* Draw2D.Rect.add("Mark", { x: 0, y: 0, width: 1, height: 1, fill: "red" })
           const [awake, rested] = [yield* Animation.add("Awake", Pair, { speed: () => speed }), yield* Animation.add("Rested", Pair, { speed: () => speed })]
           // Who listens keeps it awake.
           yield* Node.connect(awake.ended, () => Effect.void)
@@ -338,6 +340,8 @@ describe("how far a node reaches", () => {
       }) {}
       const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
       for (const ticks of [3, 40, 200, 59, 61, 700, 1]) {
+        // It rests from the first picture on in which nobody has asked for it.
+        yield* story.tick(1)
         story.paint(view)
         yield* story.tick(ticks)
         const [awake, rested] = yield* story.read(page => page.both)
