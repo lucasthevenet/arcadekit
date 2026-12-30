@@ -917,9 +917,11 @@ API int lines(World *w) {
 	w->system.GetBodies(ids);
 	for (const BodyID &id : ids) {
 		Leaves leaves;
-		w->body(nameOf(id)).GetTransformedShape().CollectTransformedShapes(AABox::sBiggest(), leaves);
+		TransformedShape body = w->body(nameOf(id)).GetTransformedShape();
+		body.CollectTransformedShapes(body.GetWorldSpaceBounds(), leaves);
 		for (const TransformedShape &shape : leaves.hits) {
 			Shape::GetTrianglesContext context;
+			// Not the bounds: far from the origin they round, and a mesh loses the faces that lie on them.
 			shape.GetTrianglesStart(context, AABox::sBiggest(), RVec3::sZero());
 			Float3 corners[3 * 64];
 			while (int n = shape.GetTrianglesNext(context, 64, corners))

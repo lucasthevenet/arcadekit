@@ -87,6 +87,17 @@ describe("a solver of Jolt", () => {
     expect(live.contacts.length).toBeGreaterThan(400)
   }))
 
+  it("draws the edges of every triangle, also of the parts of a compound", () => withSolver(solver => {
+    const count = (shape: Shape.Shape) => {
+      const scene = new Scene()
+      scene.spawn(Body.fixed({ shape }), Vec3.zero)
+      return solver.restore(world, run(solver, scene, 1)).lines().length
+    }
+    const box = Shape.box(1, 1, 1), triangles = 12, edges = 3, numbers = 6
+    expect(count(box)).toBe(triangles * edges * numbers)
+    expect(count(Shape.compound([{ shape: box }, { shape: box, position: { x: 2, y: 0, z: 0 } }]))).toBe(2 * triangles * edges * numbers)
+  }))
+
   it("saves a mesh once, with its body and not in the bytes", () => withSolver(solver => {
     const sizes = [4, 70].map(cells => {
       const scene = new Scene()
