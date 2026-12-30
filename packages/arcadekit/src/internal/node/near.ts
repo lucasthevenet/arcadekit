@@ -10,6 +10,7 @@ import { type Box, bvh, type Leaf, type Point, type Search } from "../../spatial
 import { type Ref, refOf } from "./cell.js"
 import { poseOf, stood } from "./place.js"
 import { inside } from "./routing.js"
+import { plain } from "./time.js"
 import { actor, Current, type Live, Making, pathOf, rest, type Saved, type Space, type Tree } from "./tree.js"
 
 export interface Near<out Shape, out P> {
@@ -85,31 +86,48 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
     node.parts.set(name, radius)
   })
 
+  /** The nearest member around a node, or the first one found there when `any` will do. */
+  function find(asker: Live, type: { readonly key: string }, within: number, any: boolean) {
+    const tree = rest(asker)
+    if (tree.page) throw new TypeError(`${pathOf(asker)} is part of a page, and ${name}.${any ? "within" : "nearest"} is for a game. Read what a node of the game offers`)
+    const crowd = crowdsOf(tree).get(type.key)
+    if (!crowd) return undefined
+    const [x, y, z] = coordinates(poseOf(actor(asker), space))
+    const search = crowd.asked++ < Many ? scan(crowd.members) : crowd.tree ??= bvh(crowd.members)
+    const distance = (box: Box | Member<P>) => "radius" in box
+      ? Math.max(0, magnitude(box.center[0] - x, box.center[1] - y, box.center[2] - z) - box.radius)
+      : magnitude(Math.max(0, box.min[0] - x, x - box.max[0]), Math.max(0, box.min[1] - y, y - box.max[1]), Math.max(0, box.min[2] - z, z - box.max[2]))
+    let best: { readonly member: Member<P>; readonly node: Live; readonly distance: number } | undefined
+    search(undefined, distance, within, (member, d) => {
+      const limit = best?.distance ?? within
+      if (best && d === limit && member.at > best.member.at) return limit
+      const node = tree.byId.get(member.id)
+      // What carries the asker is no answer either: the gun of an enemy looks for another one.
+      if (!node || node.freed || inside(asker, actor(node))) return limit
+      best = { member, node: actor(node), distance: d }
+      // Nothing is nearer than this, so the search ends.
+      return any ? -1 : d
+    })
+    return best
+  }
+  const far = (distance: number) => {
+    if (!(distance >= 0)) throw new RangeError("Expected a nonnegative distance")
+  }
+
   const nearest = (type: { readonly key: string }, within = Infinity): Effect.Effect<Option.Option<Near<unknown, P>>, never, Current> =>
     Effect.map(Current, asker => {
-      if (!(within >= 0)) throw new RangeError("Expected a nonnegative distance")
-      const tree = rest(asker)
-      if (tree.page) throw new TypeError(`${pathOf(asker)} is part of a page, and ${name}.nearest is for a game. Read what a node of the game offers`)
-      const crowd = crowdsOf(tree).get(type.key)
-      if (!crowd) return Option.none()
-      const [x, y, z] = coordinates(poseOf(actor(asker), space))
-      const search = crowd.asked++ < Many ? scan(crowd.members) : crowd.tree ??= bvh(crowd.members)
-      const distance = (box: Box | Member<P>) => "radius" in box
-        ? Math.max(0, magnitude(box.center[0] - x, box.center[1] - y, box.center[2] - z) - box.radius)
-        : magnitude(Math.max(0, box.min[0] - x, x - box.max[0]), Math.max(0, box.min[1] - y, y - box.max[1]), Math.max(0, box.min[2] - z, z - box.max[2]))
-      let best: { readonly member: Member<P>; readonly node: Live; readonly distance: number } | undefined
-      search(undefined, distance, within, (member, d) => {
-        const limit = best?.distance ?? within
-        if (best && d === limit && member.at > best.member.at) return limit
-        const node = tree.byId.get(member.id)
-        // What carries the asker is no answer either: the gun of an enemy looks for another one.
-        if (!node || node.freed || inside(asker, actor(node))) return limit
-        best = { member, node: actor(node), distance: d }
-        return d
-      })
-      return Option.map(Option.fromUndefinedOr(best), ({ member, node, distance }) =>
+      far(within)
+      return Option.map(Option.fromUndefinedOr(find(asker, type, within, false)), ({ member, node, distance }) =>
         Object.freeze({ node: refOf(node), part: node.shape!.of, pose: member.pose, distance }))
     })
 
-  return { member, nearest }
+  const within = (type: { readonly key: string }, distance: number): Effect.Effect<boolean, never, Current> => {
+    far(distance)
+    const holds = (asker: Live) => find(asker, type, distance, true) !== undefined
+    const asked = Effect.map(Current, holds)
+    plain.set(asked, holds)
+    return asked
+  }
+
+  return { member, nearest, within }
 }

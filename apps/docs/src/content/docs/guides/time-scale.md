@@ -122,6 +122,46 @@ To slow everything except one child, add the child with `Node.unscaled(Hero.add(
 
 To stop a whole match from the page, use [`frozen`](/guides/page/#pause-a-match).
 
+## Rest until a player comes near
+
+A large level has many enemies that nobody meets for a while. `Node.active` says when a node and everything below it are active. The rest of the time they stand still, as at a scale of 0, and cost very little.
+
+```ts
+import { Node2D } from "arcadekit"
+import { Spatial2D } from "arcadekit/spatial"
+
+class Hero extends Node.Service<Hero>()("Hero", {
+  make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member())
+}) {}
+
+class Slime extends Node.Service<Slime>()("Slime", {
+  make: Effect.fn(function*({ x }: { readonly x: number }) {
+    yield* Node.active(Spatial2D.within(Hero, 1600))
+    const place = yield* Node2D.place({ x, y: 0 })
+    yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x + 40 * dt }))))
+  })
+}) {}
+```
+
+A slime rests until a hero is within 1600 units. Then it goes on from where it stopped, and nothing makes up for the time between. With several players, one that is near is enough. In space, use `Spatial3D.within`.
+
+- **Choose a distance beyond the view.** A slime that rests in view stands still on the screen. Add how far it moves in a second or two.
+- **Do not ask a camera.** Each player has another one, and the game has to be the same for all of them.
+- **Keep out what has to go on**, such as a boat that the player waits for. A timer of the node can go on in `Node.unscaled`.
+- **Any condition works.** `Node.active(open.get)` rests until a door is open. A condition of your own runs for each node in each tick, so it saves less than `within`.
+
+### Update less often
+
+A node can also take one long step in place of several short ones. Its speed stays right, and its timers are not lost.
+
+```ts
+class Fish extends Node.Service<Fish>()("Fish", {
+  make: Node.timeScale(Effect.map(Node.tick, tick => tick % 8 === 0 ? 8 : 0))
+}) {}
+```
+
+This fish moves in every eighth tick, by eight ticks at once. It hops on the screen, so do this only to what is small or far away. Bodies pass through walls in steps that long.
+
 ## Know what follows
 
 | Follows the scale | Does not follow |

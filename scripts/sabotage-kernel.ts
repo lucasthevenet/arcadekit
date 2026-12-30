@@ -109,12 +109,12 @@ const rules: readonly Sabotage[] = [
   ] },
   { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
     ["        yield* mail\n", ""],
-    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
+    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n", "        yield* mail\n        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n"]
   ] },
   { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const count of running) yield* count()\n", ""],
+    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n", ""],
     ["        for (const [name, { step }] of this.serving()) {",
-      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
+      "        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n        for (const [name, { step }] of this.serving()) {"]
   ] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
@@ -224,7 +224,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
     edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
   { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
-    ["        for (const count of running) yield* count()\n",
+    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n",
       "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
       "          if (now) yield* this.count(node, timer, now)\n        }\n"]
   ] },
@@ -574,20 +574,26 @@ const rules: readonly Sabotage[] = [
     edits: [["node.scaled ? node : keeperAround(node)", "node.scaled ? node : undefined"]] },
   { rule: "a time scale adds up errors", breaks: "is followed to the tick by everything", file: time,
     edits: [["Number.isInteger(ticks) ? ticks : Math.round(ticks * parts) / parts", "Number.isInteger(ticks) ? ticks : ticks * parts / parts"]] },
-  { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: time,
-    edits: [["time.pace === 0 ? Effect.void : own", "time.pace < 0 ? Effect.void : own"]] },
+  { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: tree,
+    edits: [["!time || time.pace > 0", "!time || time.pace >= 0"]] },
+  { rule: "a condition of a node is only that it has one", breaks: "is 0 while a condition of the node", file: "Node.ts",
+    edits: [["holds => holds ? 1 : 0)", "() => 1)"]] },
+  { rule: "a node that rests is asked once and never again", breaks: "rests while nobody is", file: tree,
+    edits: [["else scale *= one.now()", "else scale *= around && (node.cells[cell] as Kept).pace && one.now()"]] },
+  { rule: "any member at all is near", breaks: "rests while nobody is", file: "internal/node/near.ts",
+    edits: [["find(asker, type, distance, true)", "find(asker, type, Infinity, true)"]] },
   { rule: "a time scale above 1 loses the beats of a timer", breaks: "is followed to the tick by everything", file: tree,
     edits: [["if (every === 0 || ago < every) return told", "if (every === 0 || ago >= 0) return told"]] },
   { rule: "a time scale takes the place of the one above it", breaks: "multiplies down the tree", file: tree,
-    edits: [["() => paceAt(around, scale)", "() => paceAt(around && 1, scale)"]] },
+    edits: [["set(paceAt(around, scale))", "set(paceAt(around && 1, scale))"]] },
   { rule: "the time scale of a node reaches what it declares unscaled", breaks: "stops a fighter that hits", file: time,
     edits: [["node.apart ? timeAround(node) : timeOf(node)", "timeOf(node)"]] },
   { rule: "the clock of a time scale starts at nothing", breaks: "counts from when its node joins", file: "Node.ts",
     edits: [["{ at: around.now, since", "{ at: 0, since"]] },
   { rule: "a time scale writes its clock in every tick", breaks: "writes its clock when the pace changes", file: tree,
-    edits: [["if (pace === undefined || pace === was.pace) return", "if (pace === undefined) return"]] },
+    edits: [["      if (pace === was.pace) return\n", ""]] },
   { rule: "a time scale answers without the ones above it", breaks: "says how fast time goes", file: tree,
-    edits: [["const around = timeAround(node).pace, reading", "const around = 0 * timeAround(node).pace + 1, reading"]] },
+    edits: [["around = timeAround(node).pace, asked", "around = 0 * timeAround(node).pace + 1, asked"]] },
   { rule: "what a time scale does not reach is told it stands still", breaks: "gives what is unscaled the seconds", file: time,
     edits: [["node.apart ? inTime(node, true, run) : run", "node.apart && node.timers.length < 0 ? inTime(node, true, run) : run"]] },
   { rule: "what a timeline does goes by the time of its node, also in Node.unscaled", breaks: "tells what a timeline does the seconds", file: playback,
@@ -601,7 +607,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",
     edits: [["node.shows[at]?.(value) ?? value", "value"]] },
   { rule: "what says a time scale may change the game", breaks: "says what is wrong with a time scale", file: tree,
-    edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales"]] },
+    edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(asked", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(asked"]] },
 
   // Bodies at a pace of their own
   { rule: "a body forgets its motion while it stands still", breaks: "holds a body that stands still", file: bodies,
@@ -896,7 +902,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/spatial-nodes.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

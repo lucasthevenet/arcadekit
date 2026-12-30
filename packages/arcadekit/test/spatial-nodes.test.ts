@@ -11,7 +11,7 @@ import { Jolt2D } from "@arcadekit/jolt/2d"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { program } from "../src/internal/kernel/program.js"
 import type { State } from "../src/internal/kernel/records.js"
-import { does, everywhere, quiet, through } from "./everywhere.ts"
+import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", { Go: Input.button(), End: Input.button() })
 const open = (game: AnyGame<any>, services: Context.Context<never> = Context.empty()) => program(game, { services })
@@ -218,6 +218,79 @@ describe("the nearest member", () => {
   })
 })
 
+describe("a node that is active near somebody", () => {
+  /** Two of them come from both sides, and the first one leaves again. */
+  class Hero extends Node.Service<Hero>()("Hero", {
+    make: Effect.fnUntraced(function*({ x, action }: { readonly x: number; readonly action: typeof Pad.Go | typeof Pad.End }) {
+      const place = yield* Node2D.place({ x, y: 0 })
+      yield* Spatial2D.member({ radius: 10 })
+      yield* Node.connect(Player.anyone.pressed(action), () => place.update(now => ({ ...now, x: now.x - Math.sign(x) * 40 })))
+    })
+  }) {}
+  class Slime extends Node.Service<Slime>()("Slime", {
+    make: Effect.gen(function*() {
+      const place = yield* Node2D.place({ x: 0, y: 0 }), beats = yield* Node.state(0), heard = yield* Node.state(0)
+      const pace = yield* Node.active(Spatial2D.within(Hero, 100))
+      yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(now => ({ ...now, y: now.y + 60 * dt }))))
+      yield* Node.every(ticks(2), beats.update(n => n + 1))
+      yield* Node.connect(Player.anyone.pressed(Pad.End), () => heard.update(n => n + 1))
+      return { now: Effect.all([pace, Effect.map(place.get, ({ y }) => Math.round(y)), beats.get, heard.get]) }
+    })
+  }) {}
+  class Root extends Node.Service<Root>()("Root", {
+    make: Effect.gen(function*() {
+      yield* Hero.add("Left", { x: -145, action: Pad.Go })
+      yield* Hero.add("Right", { x: 145, action: Pad.End })
+      return yield* Slime.add("Slime")
+    })
+  }) {}
+  const Game = Node.simulation(Root, { input: [Pad], players: 1 })
+  // Left comes near and passes by, and then right does so.
+  const go = does(Pad.Go), end = does(Pad.End)
+  const script = [...quiet(2), go, ...quiet(3), go, go, go, go, go, go, ...quiet(3), end, ...quiet(3)]
+
+  it("rests while nobody is, hears its player all the same, and goes on from where it stopped", () => {
+    expect(through(Game, Root, script, root => root.now)).toEqual([
+      [0, 0, 0, 0], [0, 0, 0, 0],
+      // Its edge is 95 away after this tick, so the next one is the first that goes on.
+      [0, 0, 0, 0], [1, 1, 0, 0], [1, 2, 1, 0], [1, 3, 1, 0],
+      [1, 4, 2, 0], [1, 5, 2, 0], [1, 6, 3, 0], [1, 7, 3, 0], [1, 8, 4, 0], [1, 9, 4, 0],
+      // It has gone past, to 125 away. Then the other one comes.
+      [0, 9, 4, 0], [0, 9, 4, 0], [0, 9, 4, 0],
+      [0, 9, 4, 1], [1, 10, 5, 1], [1, 11, 5, 1], [1, 12, 6, 1]
+    ])
+  })
+
+  it("comes out the same after a rollback and from a checkpoint", () => everywhere(Game, script))
+
+  it("is one of a thousand, of which each finds its own answer", () => {
+    class Post extends Node.Service<Post>()("Post", {
+      make: Effect.fnUntraced(function*({ x, y }: { readonly x: number; readonly y: number }) {
+        yield* Node3D.place({ x, y, z: 0 })
+        yield* Spatial3D.member({ radius: 3 })
+        const pace = yield* Node.active(near)
+        return { now: Effect.map(pace, pace => ({ x, y, pace })) }
+      })
+    }) {}
+    const near: Effect.Effect<boolean, never, Node.Current> = Spatial3D.within(Post, 12)
+    class Fence extends Node.Service<Fence>()("Fence", {
+      make: Effect.gen(function*() {
+        const posts = yield* Node.group("Posts", Post)
+        yield* Mode.make<{ On: void }>()("Start", "On", () => ({
+          On: Mode.enter(Effect.forEach(Array.from({ length: 300 }), () => Effect.gen(function*() {
+            yield* posts.spawn({ x: yield* Random.nextIntBetween(0, 400), y: yield* Random.nextIntBetween(0, 400) })
+          }), { discard: true }))
+        }))
+        return { all: Effect.flatMap(posts.all, all => Effect.all(all.map(it => it.now))) }
+      })
+    }) {}
+    const [, , all = []] = through(Node.simulation(Fence, { players: 1 }), Fence, quiet(3), root => root.all)
+    const expected = all.map((it, i) => all.some((other, j) => i !== j && Vec2.distance(it, other) - 3 <= 12) ? 1 : 0)
+    expect(all.map(it => it.pace)).toEqual(expected)
+    expect(new Set(expected).size).toBe(2)
+  })
+})
+
 describe("a crowd", () => {
   const Side = 40
   /** Moves by chance, after it wrote down what it saw and from where. Its places are whole, so that many are as near as others. */
@@ -296,12 +369,17 @@ describe("what is refused", () => {
     expect(yield* fails(Effect.andThen(Spatial2D.member(), Spatial2D.member()))).toMatch(/a member of Spatial2D already/)
     expect(yield* fails(Spatial2D.member({ radius: -1 }))).toMatch(/nonnegative finite radius/)
     expect(yield* fails(Node.process(Spatial2D.nearest(Mark, { within: NaN })), false)).toMatch(/nonnegative distance/)
+    expect(() => Spatial2D.within(Mark, -1)).toThrow(/nonnegative distance/)
   }))
 
   it.effect("a question in `make`, and one on a page", () => Effect.gen(function*() {
     expect(yield* fails(Spatial2D.nearest(Mark), false)).toMatch(/cannot look at the rest of the game/)
+    expect(yield* fails(Spatial2D.within(Mark, 5), false)).toMatch(/cannot look at the rest of the game/)
     class Page extends Node.Service<Page>()("Page", { make: Spatial2D.member() }) {}
     const page = yield* Effect.exit(Effect.scoped(Story.run(Browser.node(Page, h => h.div()))))
     expect(Exit.isFailure(page) && String(page.cause)).toMatch(/Spatial2D.member is for a game/)
+    class Far extends Node.Service<Far>()("Far", { make: Effect.asVoid(Node.active(Spatial2D.within(Mark, 5))) }) {}
+    const far = yield* Effect.exit(Effect.scoped(Effect.flatMap(Story.run(Browser.node(Far, h => h.div())), story => story.tick())))
+    expect(Exit.isFailure(far) && String(far.cause)).toMatch(/Spatial2D.within is for a game/)
   }))
 })

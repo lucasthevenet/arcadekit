@@ -6,7 +6,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { recall } from "./tree.js"
-import type { Live, Run, Tree } from "./tree.js"
+import type { Live, Process, Run, Tree } from "./tree.js"
 
 /** A duration in ticks of this tree. Anything that takes time takes one tick or more. */
 export function ticksIn({ dt }: Pick<Tree, "dt">, duration: Duration.Input): number {
@@ -41,8 +41,12 @@ export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
 /** What a node declared about its time: the cell of its clock, and what says how fast it goes. */
 export interface Scaled {
   readonly cell: number
-  readonly scales: Run<number>[]
+  readonly scales: Scale[]
 }
+/** How fast time goes: something to run, or plain code for what a thousand nodes ask in each tick. */
+export type Scale = { readonly ask: Run<number> } | { readonly now: () => number }
+/** Conditions of the library that are plain code. Running an Effect for each node would cost more than most nodes that rest do. */
+export const plain = new WeakMap<object, (node: Live) => boolean>()
 
 /** The node whose clock counts for what is around this one. Nothing is the clock of the match. */
 const keeperAround = ({ parent, beside }: Live): Live | undefined =>
@@ -95,10 +99,7 @@ export const inTime = (node: Live, apart: boolean, run: Run): Run => Effect.susp
 export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, true, run) : run
 
 /** Run something in each tick in which time goes on for what declares it. */
-export function paced(node: Live, run: Run): Run {
-  const time = timeIn(node), own = timed(node, run)
-  return Effect.suspend(() => time.pace === 0 ? Effect.void : own)
-}
+export const paced = (node: Live, run: Run): Process => ({ run: timed(node, run), time: timeIn(node) })
 
 /** Seconds that go by for a node in one tick of the match. While it is made that is a whole tick, whenever that is. */
 export function deltaOf(node: Live): number {

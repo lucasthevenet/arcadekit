@@ -184,7 +184,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     Effect.andThen(cell.set({ at, since, over: true }), arrive(due, finished))
   const begin: Run = Effect.suspend(() => length === 0 ? end(0, null, opening) : arrive(opening))
 
-  node.processes.push(Effect.suspend(() => {
+  node.processes.push({ run: Effect.suspend(() => {
     turn = tree.beat
     recall(node, cell.at)
     const { at, since, over } = cursor()
@@ -197,7 +197,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     if (loop || to < length) return arrive(due)
     // What comes before the end can still keep it from getting there.
     return arrive(due.filter(it => it.at < length), end(to, now, due.filter(it => it.at >= length)))
-  }))
+  }) })
 
   const sample = ({ initial, segments }: Track, time: number) => {
     const at = segments.findIndex(it => it.end > time), next = segments[at]

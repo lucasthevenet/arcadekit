@@ -238,6 +238,13 @@ export interface Control<P = any> {
   away?: boolean
 }
 
+/** What runs in each tick, or only in those in which `time` goes on. */
+export interface Process {
+  readonly run: Run
+  readonly time?: Time
+}
+const goes = ({ time }: Process) => !time || time.pace > 0
+
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -278,7 +285,7 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
@@ -962,24 +969,34 @@ export class Tree {
    * Let the clock of a node go on by this tick. How fast it goes is asked before anything happens in the tick, so it is
    * the same for all of it. Whatever is around the node has gone on by then.
    */
-  private wind(node: Live): Run {
-    const { cell, scales } = node.scaled!
+  private wind(node: Live): Run | undefined {
+    const { cell, scales } = node.scaled!, around = timeAround(node).pace, asked: Run<number>[] = []
+    let scale = 1
+    for (const one of scales) if ("ask" in one) asked.push(one.ask)
+    else scale *= one.now()
+    const set = (pace: number) => {
+      const was = node.cells[cell] as Kept
+      if (pace === was.pace) return
+      const since = this.tick - 1
+      touch(node)
+      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+    }
+    if (asked.length === 0) {
+      if (node.guesses) mark(node, cell, false)
+      set(paceAt(around, scale))
+      return undefined
+    }
     const read = within(node, () => {
-      const around = timeAround(node).pace, reading = this.reading
-      let scale = 1
+      const { reading } = this
       this.reading = true
       return Effect.ensuring(
-        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
+        Effect.map(Effect.forEach(asked, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
         Effect.sync(() => { this.reading = reading })
       )
     })
     return Effect.map(read, pace => {
-      const was = node.cells[cell] as Kept
       mark(node, cell, this.learned)
-      if (pace === undefined || pace === was.pace) return
-      const since = this.tick - 1
-      touch(node)
-      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+      if (pace !== undefined) set(pace)
     })
   }
 
@@ -1057,14 +1074,17 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (readonly [Live, Clocked, NonNullable<Countdown>])[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown
-      if (now) running.push(() => this.count(node, timer, now))
+      if (now) running.push([node, timer, now])
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
-        for (const node of clocks) yield* this.wind(node)
+        for (const node of clocks) {
+          const asked = this.wind(node)
+          if (asked) yield* asked
+        }
         if (this.bots().length > 0) {
           const frames = yield* this.think(sent)
           done = beat.read(frames)
@@ -1087,11 +1107,11 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const count of running) yield* count()
+        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)
         for (const node of there) {
-          if (node.processes.length === 0) continue
+          if (!node.processes.some(goes)) continue
           const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
+          for (const process of node.processes) if (goes(process)) yield* within(node, () => process.run)
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -1111,7 +1131,6 @@ export class Tree {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
     const { pace } = time, { left, every } = now
-    if (pace === 0) return Effect.void
     touch(node)
     if (left > pace) {
       write(node, cell, { every, left: exact(left - pace) })

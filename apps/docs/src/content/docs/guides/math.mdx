@@ -384,6 +384,8 @@ An answer has the `node` to remember, its `part`, which is what the node offers,
 - `member` belongs in the class you ask for. In a mode, it holds as long as the mode does.
 - Nothing of it is in a checkpoint, and a rollback gives the same answers again.
 
+To know only whether one is near, ask `Spatial2D.within(Enemy, 150)`. With `Node.active`, a node [rests until then](/guides/time-scale/#rest-until-a-player-comes-near).
+
 A class cannot infer its own type from a question about itself. When an enemy looks for the nearest enemy, write the question beside the class and give it a type:
 
 ```ts

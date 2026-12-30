@@ -65,7 +65,9 @@ import {
   actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
-import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
+import {
+  Clock, deltaOf, paced, paceAt, plain, type Scale, ticksIn, timeAround, timed, timeIn, timeOf
+} from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -342,6 +344,16 @@ export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, n
  */
 export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, deltaOf)
 
+const scaled = (scale: (node: Live) => Scale): Effect.Effect<Effect.Effect<number>, never, Making> => Effect.map(Making, node => {
+  // It starts at the time around it, so it makes no difference what the node declared before this.
+  const around = timeAround(node), time = timeOf(node)
+  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
+  node.scaled.scales.push(scale(node))
+  node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
+  // A tool names a cell by what the node offers of it.
+  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
+})
+
 /**
  * Say how fast time goes for this node and all below it: 1 is as in the match, 0.5 is half as fast, and at 0 it stands
  * still. {@link delta}, timers, timelines, tweens, abilities, behavior trees, animations and bodies all follow. A node that
@@ -375,15 +387,49 @@ export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, 
  */
 export const timeScale = <R = never>(
   scale: number | Effect.Effect<number, never, R>
-): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => Effect.map(Making, node => {
-  if (!Effect.isEffect(scale)) paceAt(1, scale)
-  // It starts at the time around it, so it makes no difference what the node declared before this.
-  const around = timeAround(node), time = timeOf(node)
-  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
-  node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
-  node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
-  // A tool names a cell by what the node offers of it.
-  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
+): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => scaled(() => {
+  if (Effect.isEffect(scale)) return { ask: scale as Effect.Effect<number> }
+  paceAt(1, scale)
+  return { now: () => scale }
+}) as never
+
+/**
+ * Say when this node and all below it are active. While they are not, they rest: time stands still for them, as at a
+ * {@link timeScale} of 0. Nothing in them processes, timers wait and bodies stop, but they still hear signals, presses and
+ * messages. When they are active again, they go on from where they stopped, and nothing makes up for the time between.
+ *
+ * The condition is asked at the start of each tick. Several of one node, and those of nodes above, all have to hold.
+ * `Spatial2D.within` and `Spatial3D.within` are quick to ask, so a thousand nodes can rest until a player comes near.
+ *
+ * It gives back how fast time goes here in this tick, as {@link timeScale} does.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Spatial2D } from "arcadekit/spatial"
+ *
+ * class Hero extends Node.Service<Hero>()("Hero", {
+ *   make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member())
+ * }) {}
+ *
+ * export class Slime extends Node.Service<Slime>()("Slime", {
+ *   make: Effect.fn(function*({ x }: { readonly x: number }) {
+ *     yield* Node.active(Spatial2D.within(Hero, 1600))
+ *     const at = yield* Node2D.place({ x, y: 0 })
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => at.update(pose => ({ ...pose, x: pose.x + 40 * dt }))))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const active = <R = never>(
+  condition: Effect.Effect<boolean, never, R>
+): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => scaled(node => {
+  const quick = plain.get(condition)
+  return quick ? { now: () => quick(node) ? 1 : 0 } : { ask: Effect.map(condition, holds => holds ? 1 : 0) as Effect.Effect<number> }
 }) as never
 
 /**
@@ -876,7 +922,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
       }))
     })
     holder.join = props => tree.mount(kind, "#", props, holder)
-    holder.processes.push(compare)
+    holder.processes.push({ run: compare })
     // The node that has the list is ready then.
     return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })
