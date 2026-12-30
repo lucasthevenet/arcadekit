@@ -10,7 +10,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { DevTools } from "@arcadekit/devtools"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Drop, PegDrop, PegDropGame, Scored, pegs, scale, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
@@ -160,7 +160,7 @@ const Inspected = DevTools.layer({
 })
 
 export const play = Browser.run(ArcadeView, panel).pipe(Effect.provide([
-  Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer, Input.layer(PadKeys), Inspected,
+  Jolt2D.layer, Canvas.configure({ pixelRatio: 2 }).layer, Input.layer(PadKeys), Inspected,
   Layer.provide(Input.layerStore({ key: "pegdrop" }), KeyValueStore.layerMemory)
 ]))
 

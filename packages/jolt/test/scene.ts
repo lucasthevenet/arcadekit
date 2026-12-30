@@ -6,16 +6,16 @@ import { Jolt3D } from "@arcadekit/jolt/3d"
 type Row = { -readonly [K in "entity" | "body" | "pose" | "velocity" | "impulse"]: Physics3D.Row[K] } & { pace?: number }
 export type Numbers = { -readonly [K in keyof Body.Motion]: Body.Motion[K] }
 
+interface AnyRow { readonly entity: Physics3D.Row["entity"] }
 /** The rows of a world, without a world. */
-export class Scene {
+export class Stage<Row extends AnyRow> {
   readonly rows: Row[] = []
   private readonly generations: number[] = []
 
-  spawn(body: Body.Definition, initial: Body.Initial) {
+  protected add<R extends Row>(make: (entity: AnyRow["entity"]) => R): R {
     const free = this.generations.findIndex((_, i) => !this.rows.some(r => r.entity.index === i))
     const index = free < 0 ? this.generations.length : free, generation = this.generations[index] = (this.generations[index] ?? 0) + 1
-    const { pose, velocity, impulse } = Body.at(body, initial)
-    const row = { entity: { index, generation } as Row["entity"], body, pose: floats(pose), velocity: floats(velocity), impulse: floats(impulse) }
+    const row = make({ index, generation } as AnyRow["entity"])
     this.rows.push(row)
     this.rows.sort((a, b) => a.entity.index - b.entity.index)
     return row
@@ -28,7 +28,13 @@ export class Scene {
     return structuredClone(this.rows)
   }
 }
-const floats = <A extends object>(of: A): A => Object.fromEntries(Object.entries(of).map(([k, v]) => [k, Math.fround(v as number)])) as A
+export class Scene extends Stage<Row> {
+  spawn(body: Body.Definition, initial: Body.Initial) {
+    const { pose, velocity, impulse } = Body.at(body, initial)
+    return this.add(entity => ({ entity, body, pose: floats(pose), velocity: floats(velocity), impulse: floats(impulse) }))
+  }
+}
+export const floats = <A extends object>(of: A): A => Object.fromEntries(Object.entries(of).map(([k, v]) => [k, Math.fround(v as number)])) as A
 export const rowsOf = (rows: readonly Row[]) => ({ forEach: (f: (row: Row) => undefined) => { for (const row of rows) f(row) } }) as unknown as Physics3D.Rows
 
 export const settings = (options?: Physics3D.Options): Physics3D.Settings => {

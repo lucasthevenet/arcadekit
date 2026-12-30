@@ -8,7 +8,7 @@ import { Avoidance, Nav } from "arcadekit/navigation"
 import { Body, Body2D, Groups, Shape } from "arcadekit/physics/2d"
 import { Spatial2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { program } from "../src/internal/kernel/program.js"
@@ -936,7 +936,7 @@ describe("a body", () => {
       })
     }) {}
     return through(Node.simulation(Root), Root, ticks, root => root.all, { services: yield* Effect.context<never>() })
-  }).pipe(Effect.provide(Rapier2D.layer))
+  }).pipe(Effect.provide(Jolt2D.layer))
 
   it.effect.each(["slide", "push"] as const)("goes by the answer with %s, and stays out of what only the solver knows", kind => Effect.gen(function*() {
     const units = ring(8, 5).map(({ at }) => ({ at, to: Vec2.scale(at, -1), kind })), frames = yield* bodies(units, 700)
@@ -972,7 +972,7 @@ describe("a body", () => {
     const frames = through(Node.simulation(Root), Root, 260, root => root.both, { services: yield* Effect.context<never>() })
     expect(overlap(frames, () => 0.42)).toBeLessThan(Hair)
     expect(spot(frames.at(-1)![0]!)).toEqual(p(6, 0))
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 })
 
 describe("a unit is refused", () => {

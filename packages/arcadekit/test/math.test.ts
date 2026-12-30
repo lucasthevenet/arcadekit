@@ -45,7 +45,7 @@ test("projections, slides and bounces agree with Three.js for a normal of any le
     close([Vec2.angleBetween(v, n)], [Vec3.angleBetween(flat, side)])
   }
   assert.deepEqual(pipe(Vec2.make(3, -4), Vec2.reflect(Vec2.unitY)), { x: 3, y: 4 })
-  // Two lengths that Rapier gave, the other side of the surface, and both ends of the finite number range.
+  // Two lengths that a solver gave, the other side of the surface, and both ends of the finite number range.
   for (const length of [1 + 1.35e-7, 0.0909, -1, Number.MIN_VALUE, Number.MAX_VALUE]) {
     const normal = Vec3.make(0, length, 0)
     assert.deepEqual(Vec3.reflect(Vec3.make(3, -4, 5), normal), { x: 3, y: 4, z: 5 })

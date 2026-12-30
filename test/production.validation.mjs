@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Drop, PegDropGame } from "../packages/devtools/test/fixtures/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
@@ -16,7 +16,7 @@ const { recording, hash } = await Effect.runPromise(Effect.gen(function*() {
   session.tell("0", new Drop({ x: 5.6, burst: true }))
   for (let i = 0; i < 96; i++) yield* session.tick()
   return { recording: Replay.encode(session.recording()), hash: Snapshot.hash(session.checkpoint()) }
-}).pipe(Effect.provide(Rapier2D.layer)))
+}).pipe(Effect.provide(Jolt2D.layer)))
 
 const bundle = await build({
   entryPoints: ["test/production/load.browser.ts"], bundle: true, minify: true, write: false, globalName: "trial"

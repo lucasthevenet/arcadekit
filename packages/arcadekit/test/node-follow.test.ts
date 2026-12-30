@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Story } from "arcadekit/testing"
 import { Drive, DriveKeys } from "./fixtures/tanks/tanks.ts"
 import { Page, PageView, ShellView, TankView, TurretView } from "./fixtures/tanks/view.ts"
@@ -35,7 +35,7 @@ describe("tanks", () => {
       const story = yield* Story.run(PageView, { props: { seats: Effect.sync(() => seats) } }).pipe(Effect.provide(Input.layerSeats([{ controls: [DriveKeys] }, { controls: [DriveKeys] }])))
       yield* story.tick(3)
       return yield* test(story as never)
-    })).pipe(Effect.provide(Layer.merge(Canvas.layer, Rapier2D.layer))) as Effect.Effect<A>)
+    })).pipe(Effect.provide(Layer.merge(Canvas.layer, Jolt2D.layer))) as Effect.Effect<A>)
   }
   const views = (story: Story.Local<any>, type: { readonly key: string }) => flat(story.paint(PageView as never)).filter(({ tag }) => tag === type.key)
 

@@ -11,7 +11,7 @@ import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
 export class Landed extends Message.make("Landed", { ticks: Schema.Int }) {}
 
-/** Describes the physics and loads no solver. The program that runs the game provides one, such as `Rapier2D.layer`. */
+/** Describes the physics and loads no solver. The program that runs the game provides one, such as `Jolt2D.layer`. */
 export const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
 const Air = World.define(physics)
 const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })

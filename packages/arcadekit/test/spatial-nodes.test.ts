@@ -7,7 +7,7 @@ import { Vec2 } from "arcadekit/math"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Spatial2D, Spatial3D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { program } from "../src/internal/kernel/program.js"
 import type { State } from "../src/internal/kernel/records.js"
@@ -197,7 +197,7 @@ describe("the nearest member", () => {
     expect(pose.y).toBeLessThan(-10)
     expect(found.pose).toEqual(pose)
     expect(found.distance).toBeCloseTo(-pose.y - 1, 9)
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
   it("is looked for in space as well", () => {
     class Star extends Node.Service<Star>()("Star", {

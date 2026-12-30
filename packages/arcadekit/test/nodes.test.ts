@@ -6,7 +6,7 @@ import { Context, Effect, Layer, Option, Random, Schema } from "effect"
 import { expect, it } from "vitest"
 import { Message, Node, Node2D, Player, Session } from "arcadekit"
 import { Property, Story, TestNetwork } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { type Program, program } from "../src/internal/kernel/program.js"
@@ -16,8 +16,8 @@ import { peer } from "./peers.ts"
 import { present } from "../src/internal/kernel/players.js"
 import { many, sessionProtocol, shared } from "./hosting.ts"
 
-const physics = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof Rapier2D.layer>>) =>
-  Effect.runPromise(Effect.provide(effect, Rapier2D.layer) as Effect.Effect<A>)
+const physics = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof Jolt2D.layer>>) =>
+  Effect.runPromise(Effect.provide(effect, Jolt2D.layer) as Effect.Effect<A>)
 const props = { crates: 3 }
 const one = Player.Id.make("0"), two = Player.Id.make("1")
 

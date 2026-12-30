@@ -7,9 +7,14 @@ struct Near { bool any = false; Vec3 normal = Vec3::sZero(), point = Vec3::sZero
 static Near under(World *w, const Shape *shape, Mat44Arg middle, Vec3Arg up, float reach) {
 	struct Flattest final : CollideShapeCollector {
 		Near best;
+		World *w;
+		const Shape *shape;
+		Mat44 middle;
 		Vec3 up;
 		float flat = 1e-3f;
-		void AddHit(const CollideShapeResult &r) override {
+		void AddHit(const CollideShapeResult &hit) override {
+			CollideShapeResult r = hit;
+			if (w->flat) flatten(r, Leaf(shape, r.mSubShapeID1, Vec3::sZero(), middle.GetQuaternion()), Leaf(w->body(r.mBodyID2.GetIndexAndSequenceNumber()), r.mSubShapeID2, middle.GetTranslation()));
 			Vec3 normal = -r.mPenetrationAxis.NormalizedOr(up);
 			float c = normal.Dot(up);
 			if (c < flat || (c == flat && best.any && !(r.mBodyID2 < best.body))) return;
@@ -17,7 +22,11 @@ static Near under(World *w, const Shape *shape, Mat44Arg middle, Vec3Arg up, flo
 			best = { true, normal, r.mContactPointOn2, r.mBodyID2 };
 		}
 	} flattest;
+	flattest.w = w;
+	flattest.shape = shape;
+	flattest.middle = middle;
 	flattest.up = up;
+
 	CollideShapeSettings s;
 	s.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
 	s.mActiveEdgeMode = EActiveEdgeMode::CollideWithAll;
