@@ -246,8 +246,8 @@ describe("who may know something", () => {
 describe("who sees something", () => {
   const Walls = 1, Movers = 2
   /** Three players stand at 0, 10 and 20, and a stone at `x` says who is near and who sees it. */
-  const field = (options: { readonly team?: boolean; readonly x?: number; readonly wall?: number } = {}) => {
-    const { team = false, x = 8, wall } = options
+  const field = (options: { readonly team?: boolean; readonly x?: number; readonly wall?: number; readonly far?: number } = {}) => {
+    const { team = false, x = 8, wall, far = 8 } = options
     class Hero extends Node.Service<Hero>()("Hero", {
       make: Effect.gen(function*() {
         const { slot } = yield* Player.Me
@@ -259,7 +259,7 @@ describe("who sees something", () => {
     // What a hero carries sees from where the hero is.
     class Eye extends Node.Service<Eye>()("Eye", {
       make: ({ slot }: { readonly slot: number }) =>
-        Sight2D.eye({ range: 8, ...(team && { for: Known.those(player => player.slot % 2 === slot % 2) }) })
+        Sight2D.eye({ range: slot === 2 ? far : 8, ...(team && { for: Known.those(player => player.slot % 2 === slot % 2) }) })
     }) {}
     class Stone extends Node.Service<Stone>()("Stone", {
       make: Effect.gen(function*() {
@@ -297,6 +297,12 @@ describe("who sees something", () => {
     expect((yield* after(field())).near).toEqual(["0", "1"])
     expect((yield* after(field({ x: 8.01 }))).near).toEqual(["1"])
     expect((yield* after(field({ x: 40 }))).near).toEqual([])
+  }))
+
+  it.effect("sees with an eye that reaches much further than the others", () => Effect.gen(function*() {
+    expect((yield* after(field({ far: 500 }))).near).toEqual(["0", "1", "2"])
+    expect((yield* after(field({ far: 500, x: 520 }))).near).toEqual(["2"])
+    expect((yield* after(field({ far: 500, x: -481 }))).near).toEqual([])
   }))
 
   it.effect("is everybody whom an eye is for", () => Effect.gen(function*() {

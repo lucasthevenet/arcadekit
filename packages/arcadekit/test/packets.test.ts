@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm"
 import { setFlagsFromString } from "node:v8"
 import { Context, Effect, Fiber, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Known, Node, Player } from "arcadekit"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { compiledOf } from "../dist/internal/kernel/game.js"
@@ -13,15 +13,13 @@ import { hosted } from "./hosted.ts"
 
 const Go = Input.actions("Go", { Walk: Input.axis({ steps: 10 }), Wave: Input.button() })
 const None = Context.empty() as Context.Context<never>
-/** How often the rules of a hero ran, on whatever machine. */
+/** How often the rules of a hero ran in the room. */
 let ran = 0
 class Hero extends Node.Service<Hero>()("Hero", {
   make: Effect.gen(function*() {
     const { id } = yield* Player.Me, x = yield* Node.state(0), waves = yield* Node.state(0), waved = yield* Node.signal<string>()
-    yield* Node.process(Effect.flatMap(Input.read(Go), ({ Walk }) => Effect.suspend(() => {
-      ran++
-      return x.update(at => at + Walk)
-    })))
+    yield* Node.process(Effect.flatMap(Input.read(Go), ({ Walk }) => x.update(at => at + Walk)))
+    yield* Node.process(Known.server(Effect.sync(() => { ran++ })))
     yield* Node.connect(Input.pressed(Go.Wave), () => Effect.andThen(waves.update(n => n + 1), waved.emit(id)))
     return { id, x: x.get, waves: waves.get }
   })
@@ -173,19 +171,15 @@ describe("a room of a game with secrets, when frames come late", () => {
     const at = yield* meeting({}), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { up: () => n++ % 7 === 0 ? 5 : 0 })])
     for (let i = 0; i < 60; i++) yield* at.step(pages, () => frame(0))
     const ticks: number[] = [], tick = at.room.read(root => root.tick) as Effect.Effect<number>
-    // Only the room runs rules here.
     const from = yield* tick
     ran = 0
-    for (let i = 0; i < 70; i++) {
-      yield* at.step([], () => frame(0))
-      ticks.push(yield* tick)
-    }
-    expect(ran).toBeGreaterThanOrEqual((ticks.at(-1)! - from) * 2)
     for (let i = 0; i < 100; i++) {
       yield* at.step(pages, (which, beat) => frame(0, which === 1 && beat % 10 === 0))
       ticks.push(yield* tick)
     }
     for (let i = 0; i < 20; i++) yield* at.step(pages, () => frame(0))
+    // There are two heroes.
+    expect(ran).toBe(((yield* tick) - from) * 2)
     expect(Math.max(...ticks.slice(1).map((tick, i) => tick - ticks[i]!))).toBeLessThanOrEqual(2)
     expect(at.beat - (yield* tick)).toBeLessThanOrEqual(3)
     expect(((yield* at.room.read(root => root.heroes)) as ReturnType<typeof heroes>)[1]!.waves).toBe(10)
