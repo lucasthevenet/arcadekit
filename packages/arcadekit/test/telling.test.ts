@@ -327,7 +327,7 @@ describe("a page that is told of a game with secrets", () => {
     expect(refused).toBeGreaterThan(100)
   }))
 
-  it.effect.each([[0, "dice"], [4, "dice"], [8, "dice"], [0, "tick"], [4, "tick"]] as const)("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on, by the %s", ([first, by]) => Effect.sync(() => {
+  it.effect.each([[0, "dice"], [2, "dice"], [4, "dice"], [6, "dice"], [8, "dice"], [10, "dice"], [0, "tick"], [2, "tick"], [4, "tick"], [6, "tick"]] as const)("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on, by the %s", ([first, by]) => Effect.sync(() => {
     fair = by === "dice"
     let most = 0, total = 0, right = 0
     type Page = ReturnType<ReturnType<typeof hosted>["page"]>
@@ -336,7 +336,7 @@ describe("a page that is told of a game with secrets", () => {
       const view = game ? page.part.of(game) : page.showing.eye(page.ids)!.sure, { places } = look(view)
       return view.tree.lease(view).nodes().filter(({ parent }) => parent?.join).sort((a, b) => a.seq - b.seq).map(({ id }) => places.get(id))
     }
-    for (let seed = first; seed < first + 4; seed++) {
+    for (let seed = first; seed < first + 2; seed++) {
       const match = hosted(Wild, Context.empty(), ["0", "1"], {}, () => ({}), String(seed).padStart(64, "0"))
       const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"]), match.page(["1"]), match.page(["0"])]
       // Some get only a part of the packets, and each of those tells of several ticks. All share what is worked out for them.

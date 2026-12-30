@@ -213,7 +213,12 @@ describe("a room that sends fewer packets than it has ticks", () => {
       if (i === 87) pages[1]!.play([])
       yield* at.step(pages, which => frame(0, which === 0 && i < 130))
       if (i === 60 || i === 120) expect(pages[1]!.mine).toHaveLength(i === 60 ? 1 : 0)
-      pages.forEach((page, which) => { heard[which]! += page.beat().all[0]!.echoes.length })
+      for (const [which, page] of pages.entries()) {
+        const { all, of } = page.beat()
+        heard[which]! += all[0]!.echoes.length
+        // Somebody waves in every tick, and still they soon see what only they may know.
+        if (which === 1 && i === 60) expect(of("1"), `${packets} packets a second`).toBeDefined()
+      }
     }
     const said = (yield* waves) - before
     expect(said).toBeGreaterThan(100)
