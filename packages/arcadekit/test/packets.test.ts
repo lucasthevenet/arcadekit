@@ -68,19 +68,20 @@ const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) =>
     told.push(beats)
     const way = slow(there, () => late, packet => { if (typeof packet !== "string") beats.push(beat) })
     const down: Transport.Connection = { ...way, send: packet => Effect.andThen(gate, Effect.suspend(() => way.send(packet))) }
-    yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(down), caller => room.admit(caller, { wait: true }))))
+    yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(down), caller => room.admit(caller, { wait: true, players: 1 }))))
     yield* here.send(greeting({
       room: "heroes", game: Heroes.name, view: false, rules: compiledOf(Heroes).version, props: {}, pass: null, seats: plays ? [0] : []
     } as never))
     return yield* Effect.forkScoped(attend(Heroes, slow(here, up), None, { match: "heroes" }))
   })
   type Page = Effect.Success<ReturnType<typeof attend>>
-  const step = (pages: readonly Page[], does: (which: number, beat: number) => Input.Frame) => Effect.gen(function*() {
+  /** One beat, in which a page can also run no tick, or several of them. */
+  const step = (pages: readonly Page[], does: (which: number, beat: number) => Input.Frame, times = (_which: number, _beat: number) => 1, stands = false) => Effect.gen(function*() {
     beat++
     yield* deliver
-    for (const [which, page] of pages.entries()) yield* page.advance([does(which, beat)])
+    for (const [which, page] of pages.entries()) for (let i = times(which, beat); i > 0; i--) yield* page.advance([does(which, beat)])
     yield* settle
-    yield* room.advance
+    if (!stands) yield* room.advance
     yield* settle
   })
   /** Let the pages come in, and find out how far they have to be ahead. */
@@ -95,7 +96,7 @@ const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) =>
   readonly room: Room.Room<never, never, any>
   readonly told: readonly (readonly number[])[]
   readonly enter: (late: number, how?: How) => Effect.Effect<Fiber.Fiber<Attending, unknown>, never, Scope.Scope>
-  readonly step: (pages: readonly Attending[], does: (which: number, beat: number) => Input.Frame) => Effect.Effect<void, unknown>
+  readonly step: (pages: readonly Attending[], does: (which: number, beat: number) => Input.Frame, times?: (which: number, beat: number) => number, stands?: boolean) => Effect.Effect<void, unknown>
   readonly open: (coming: readonly Fiber.Fiber<Attending, unknown>[]) => Effect.Effect<readonly Attending[], unknown>
   readonly beat: number
 }, never, Scope.Scope>
@@ -161,6 +162,63 @@ describe("a room that sends fewer packets than it has ticks", () => {
     for (let i = 0; i < 30; i++) yield* at.step([], () => frame(0))
     expect(yield* x()).toBe(stopped)
   }).pipe(Effect.scoped))
+
+  // A page that draws 24 times a second runs three ticks in one go, then two.
+  it.effect.each([[15, [4, 0, 0, 0]], [20, [3, 0, 0]], [24, [3, 0, 2, 0, 0]]] as const)("keeps a page even that draws %i times a second", ([, ticks]) =>
+    Effect.forEach([50, 25, 20, 12], packets => Effect.gen(function*() {
+      const at = yield* meeting({ packets }), pages = yield* at.open([yield* at.enter(2), yield* at.enter(4)]), uneven: string[] = []
+      const heads = pages.map(() => 0), run = (which: number, beat: number) => ticks[(beat + which) % ticks.length]!
+      for (let i = 0; i < 360; i++) {
+        yield* at.step(pages, () => frame(1), run)
+        for (const [which, page] of pages.entries()) {
+          const { tick } = page.beat()
+          if (i > 240 && tick !== heads[which]! + run(which, at.beat)) uneven.push(`page ${which} ran ${tick - heads[which]!} ticks in beat ${i}`)
+          heads[which] = tick
+        }
+      }
+      expect(uneven, `${packets} packets a second`).toEqual([])
+    }).pipe(Effect.scoped), { discard: true }))
+
+  it.effect("is no further ahead than it has to be soon after the room lost time", () => Effect.forEach([20, 5], packets => Effect.gen(function*() {
+    const at = yield* meeting({ packets }), pages = yield* at.open([yield* at.enter(2)])
+    const ahead = Effect.map(at.room.read(root => root.tick) as Effect.Effect<number>, tick => pages[0]!.beat().tick - tick)
+    const some = (beats: number, stands = false) => Effect.forEach(Array.from({ length: beats }), () => Effect.andThen(at.step(pages, () => frame(1), undefined, stands), ahead))
+    yield* some(200)
+    // It goes on by itself for as long as there may be a packet on its way, and a little more.
+    expect(Math.max(...yield* some(40, true)), `${packets} packets a second`).toBeLessThanOrEqual(60 / packets + 8)
+    // How long a packet was on its way counts for two seconds.
+    yield* some(130)
+    expect(Math.max(...yield* some(60)), `${packets} packets a second`).toBeLessThanOrEqual(2 + (packets < 20 ? 4 : 3))
+  }).pipe(Effect.scoped), { discard: true }))
+
+  it.effect("goes on with what a player holds after the link was stuck for long", () => Effect.forEach([60, 20, 10, 1], packets => Effect.gen(function*() {
+    const gate = yield* Latch.make(true), at = yield* meeting({ packets })
+    const pages = yield* at.open([yield* at.enter(0, { gate: gate.await }), yield* at.enter(0)])
+    const now = Effect.map(at.room.read((root: any) => Effect.all([root.tick, root.heroes]) as Effect.Effect<any>) as Effect.Effect<[number, { readonly x: number }[]]>, ([tick, [own]]) => tick - own!.x)
+    for (let i = 0; i < 120; i++) yield* at.step(pages, () => frame(1))
+    const before = yield* now
+    yield* Latch.close(gate)
+    for (let i = 0; i < 50; i++) yield* at.step(pages, () => frame(1))
+    yield* Latch.open(gate)
+    for (let i = 0; i < 150; i++) yield* at.step(pages, () => frame(1))
+    expect(yield* now, `${packets} packets a second`).toBe(before)
+  }).pipe(Effect.scoped), { discard: true }))
+
+  it.effect("tells somebody who takes a seat or gets up all that was said meanwhile", () => Effect.forEach([60, 20, 5], packets => Effect.gen(function*() {
+    const at = yield* meeting({ packets }), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { plays: false })])
+    const waves = Effect.map(at.room.read(root => root.heroes) as Effect.Effect<{ readonly waves: number }[]>, ([own]) => own!.waves)
+    const heard = [0, 0], before = yield* waves
+    for (let i = 0; i < 160; i++) {
+      if (i === 40) pages[1]!.play([0])
+      if (i === 87) pages[1]!.play([])
+      yield* at.step(pages, which => frame(0, which === 0 && i < 130))
+      if (i === 60 || i === 120) expect(pages[1]!.mine).toHaveLength(i === 60 ? 1 : 0)
+      pages.forEach((page, which) => { heard[which]! += page.beat().all[0]!.echoes.length })
+    }
+    const said = (yield* waves) - before
+    expect(said).toBeGreaterThan(100)
+    expect(heard, `${packets} packets a second`).toEqual([said, said])
+  }).pipe(Effect.scoped), { discard: true }))
 
   it.effect("tells a link that was slow in its turn as soon as that takes something, with all that was said", () => Effect.gen(function*() {
     const gate = yield* Latch.make(true), at = yield* meeting({ packets: 4 })

@@ -417,6 +417,8 @@ export class Showing {
   /** How far this machine may run ahead, and the newest tick for which the room had frames of it. */
   window = 0
   heard = 0
+  /** How many ticks there are between two packets at most, when the link takes them. */
+  apart = 1
   constructor(private readonly program: Program, private readonly dt: number) {}
 
   /** What the room calls a node of this machine. Nothing, when it is no node that the room has told of. */
@@ -485,6 +487,7 @@ export class Showing {
         throw new Refused({ reason: "version", detail: `Expected ${this.dt} seconds a tick, not ${theirs}` })
       }
       this.window = from.whole()
+      this.apart = from.whole()
     }
     this.heard = Math.max(0, tick + this.window - from.whole())
     if (has & Has.eyes) {

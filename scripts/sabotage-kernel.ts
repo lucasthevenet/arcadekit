@@ -38,7 +38,7 @@ const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 const secrets = "internal/secret.ts"
 const session = "internal/kernel/session.ts"
-const authority = "server/authority.ts"
+const authority = "server/authority.ts", lead = "server/lead.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
@@ -61,6 +61,10 @@ const standsStill = "stands still while a page pauses it"
 const slowLink = "tells a link that was slow the newest tick and all that was said"
 const slowTurn = "tells a link that was slow in its turn as soon as that takes something"
 const refilled = "knows its own part when the game fills one set again for each answer"
+const takesSeat = "tells somebody who takes a seat or gets up all that was said meanwhile"
+const slowPage = "keeps a page even that draws"
+const lostTime = "is no further ahead than it has to be soon after the room lost time"
+const stuckLink = "goes on with what a player holds after the link was stuck for long"
 const seldom = "tells each page as often as it says, some in each beat"
 const runsOnce = "runs each tick once, holds nobody up for one of them"
 const jumps = "is the same for a target that jumps, whatever a step is"
@@ -1069,15 +1073,15 @@ const rules: readonly Sabotage[] = [
   { rule: "a page cannot pause a room of a game with secrets", breaks: standsStill, file: drives,
     edits: [["freeze: room.freeze,", "freeze: () => {},"]] },
   { rule: "who gets up while a match stands still goes on to see their hand", breaks: standsStill, file: telling,
-    edits: [["if (eyes.length === 0 || !others && state.tick", "if (eyes.length === 0 || state.tick"]] },
+    edits: [["if (eyes.length === 0 || !turned && state.tick", "if (eyes.length === 0 || state.tick"]] },
   { rule: "a slow link misses what was said meanwhile", breaks: slowTurn, file: authority,
-    edits: [["              peer.telling!.hear(now)\n", "              if (!waits) peer.telling!.hear(now)\n"]] },
+    edits: [["              telling!.hear(now, ", "              if (!waits) telling!.hear(now, "]] },
   { rule: "a link that takes nothing is kept for ever", breaks: slowLink, file: authority,
     edits: [["if (peer.stuck > lateness) {", "if (peer.stuck > Infinity) {"]] },
   { rule: "a room gives a page of a game with secrets a checkpoint", breaks: eachHand, file: authority,
     edits: [["if (projection === undefined && !tells) {", "if (projection === undefined) {"]] },
   { rule: "a page whose clock stands still falls behind until its link breaks", breaks: "goes on with the room while its page stands still", file: attend,
-    edits: [["if (unattended <= rate / 2) return Effect.void", "if (unattended <= Infinity * rate) return Effect.void"]] },
+    edits: [["if (unattended <= Math.max(rate / 2, apart)) return", "if (unattended <= Infinity * apart) return"]] },
   { rule: "nodes with no number left between them keep the old ones", breaks: "has nodes in their order that come into sight later than younger ones", file: showing,
     edits: [["    if (room) return\n", "    if (room || !room) return\n"]] },
   { rule: "a node that `make` made again here goes to the end of its group", breaks: "has the members of a group in their order when `make` gives one of them a random prop", file: showing,
@@ -1153,11 +1157,27 @@ const rules: readonly Sabotage[] = [
   { rule: "somebody who only watches sees a match that stands still between two packets", breaks: seldom, file: authority,
     edits: [["voices.length === 0 || Math.floor(", "voices.length < 0 || Math.floor("]] },
   { rule: "a link that is slow in its turn waits for the next one", breaks: slowTurn, file: authority,
-    edits: [["peer.owed ||= due(peer)", "peer.owed = due(peer)"]] },
+    edits: [["peer.owed ||= telling!.turned || due(peer)", "peer.owed = telling!.turned || due(peer)"]] },
+  { rule: "whoever takes a seat misses what is said until it is told", breaks: takesSeat, file: telling,
+    edits: [["    if (first) this.turn(playing, state)\n", "    if (first || playing) this.turn(playing, state)\n"], ["    if (!first) this.turn(playing, state)\n", ""]] },
+  { rule: "whoever gets up misses what was said before", breaks: takesSeat, file: telling,
+    edits: [["(this.turned || this.eyes.some(eye => eye.said.length > 0))", "this.turned"]] },
+  { rule: "a page keeps the eyes of a seat that others had meanwhile", breaks: "says whose eyes these are when others took the seat twice", file: telling,
+    edits: [["(this.turned || this.eyes.some(eye => eye.said.length > 0))", "this.eyes.some(eye => eye.said.length > 0)"]] },
   { rule: "a page takes it that the room stands still between two packets", breaks: "keeps a page even and right", file: attend,
-    edits: [["showing.tick + Math.min(since, skipped)", "showing.tick + Math.min(since, skipped, 0)"]] },
+    edits: [["current = () => room.at(showing.apart)", "current = () => room.at(1)"]] },
+  { rule: "a slow page goes by the last packet alone", breaks: slowPage, file: lead,
+    edits: [["while (came.length > 0 && came.at(-1)!.ahead <= ahead) came.pop()", "came.length = 0"]] },
+  { rule: "a slow page takes the room to be no further than its last packet says", breaks: slowPage, file: lead,
+    edits: [["Math.min(2 * (apart - 1), apart + slowest)", "Math.min(2 * (apart - 1), apart - slowest / 2)"]] },
+  { rule: "a page takes the room to go on while it stands still", breaks: lostTime, file: lead,
+    edits: [["Math.min(2 * (apart - 1), apart + slowest)", "Math.min(2 * (apart - 1), apart * slowest) * 9"]] },
+  { rule: "a page goes by old packets after the room lost time", breaks: lostTime, file: lead,
+    edits: [["Math.max(hz / 4, 2 * apart)", "Math.max(hz * 9, 2 * apart)"]] },
+  { rule: "a page of a room that says little lets go of the keys at each packet", breaks: stuckLink, file: attend,
+    edits: [["Math.max(rate / 2, apart)", "Math.max(rate / 2)"]] },
   { rule: "a page that gets few packets holds its keys down for long", breaks: "still lets go of what a hidden page held", file: attend,
-    edits: [["unattended += skipped + 1", "unattended += 1"]] },
+    edits: [["unattended += wish.mine.length === 0 ? 1 : apart", "unattended += 1"]] },
   { rule: "a room keeps every commit that it told of", breaks: "does not hold the commits that it told of", file: telling,
     edits: [["const differences = new WeakMap<View<unknown>, Differences>()", "const differences = new Map<View<unknown>, Differences>()"]] },
   { rule: "a page is told what became of a node for one that was told at another time", breaks: whatever, file: telling,

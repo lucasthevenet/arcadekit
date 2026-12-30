@@ -45,8 +45,8 @@ function late(game: Game<any, any>, delay: number, play: Play, { players = ["0"]
     match, page, eye,
     tick() {
       match.tick()
-      page.telling.hear(match.news)
-      way.push(page.telling.packet(page.ids, match.state)!)
+      page.telling.hear(match.news, page.ids, match.state)
+      way.push(page.telling.packet(match.state)!)
       if (way.length <= delay) return
       page.showing.read(way.shift()!)
       page.ahead(2 * delay)
@@ -620,10 +620,10 @@ describe("how others steer", () => {
     const tick = (...players: readonly string[]) => {
       const before = state
       state = run.tick(state, { players: present(players), frames: Object.fromEntries(players.map(id => [id, { actions: { [Go.Walk.id]: id === "1" ? 1 : 0 }, groups: [] }])) } as never)
-      telling.hear([{ before, now: state, facts: [] }])
+      telling.hear([{ before, now: state, facts: [] }], ["0"], state)
     }
     const told = () => {
-      showing.read(telling.packet(["0"], state)!)
+      showing.read(telling.packet(state)!)
       return [...(showing.eye(["0"]) as unknown as { readonly steers: ReadonlyMap<number, readonly number[]> }).steers].map(([slot, now]) => [slot, now[1]])
     }
     for (let i = 0; i < 4; i++) tick("0", "1")

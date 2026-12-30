@@ -208,7 +208,7 @@ class Eye {
   private steers: ReadonlyMap<string, readonly number[]> = new Map()
   private tick = 0
   /** What they heard since the last packet. */
-  private said: { readonly tick: number; readonly echo?: Echo; readonly fact?: { readonly tag: string; readonly json: unknown } }[] = []
+  said: { readonly tick: number; readonly echo?: Echo; readonly fact?: { readonly tag: string; readonly json: unknown } }[] = []
 
   constructor(readonly ids: readonly string[], private readonly emits: Compiled["emits"], private readonly count: Count) {
     this.sight = new Sight(() => ids)
@@ -437,7 +437,10 @@ export class Telling {
   private eyes: readonly Eye[] = []
   private tick = -1
   private readonly count: Count = { nodes: 0 }
-  constructor(private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number) {}
+  /** Whether the other end has yet to be told whose eyes these are. */
+  turned = false
+  /** A link gets a packet every `apart` ticks at least, when it takes them. */
+  constructor(private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number, private readonly apart = 1) {}
 
   /** The tick of the last packet. */
   get last() { return this.tick }
@@ -451,34 +454,50 @@ export class Telling {
     return undefined
   }
 
-  hear(confirmed: readonly Confirmed[]) {
+  /** What was said, for a machine that plays these. `state` is the newest commit. */
+  hear(confirmed: readonly Confirmed[], playing: readonly string[], state: State) {
+    const first = this.tick < 0
+    // Whoever takes a seat hears from that tick on. What was said before a link has its first packet is not for it.
+    if (!first) this.turn(playing, state)
     for (const one of confirmed) if (one.facts.length + one.now.game.echoes.length > 0) for (const eye of this.eyes) eye.hear(one)
+    if (first) this.turn(playing, state)
   }
 
   /**
-   * The next packet, for a machine that plays these. There is none when it has all of this commit, and none before the
-   * commit has its first players. Who sits alone sees one thing, and where several do each sees their own, and all of
-   * them see what is drawn outside of their parts of the screen. `heard` is the newest tick that a frame of that machine
-   * came for, by which it knows how far to run ahead.
+   * See with the eyes of these from now on. Who sits alone sees one thing, and where several do each sees their own, and
+   * all of them see what is drawn outside of their parts of the screen. The eyes stay as they are until the commit has
+   * these players, and until the other end was told of the last ones and of all that was said to them.
    */
-  packet(playing: readonly string[], state: State, heard = 0): Uint8Array | undefined {
+  private turn(playing: readonly string[], state: State) {
+    if (!playing.every(id => state.roster.includes(id))) return
+    if (this.tick >= 0 && (this.turned || this.eyes.some(eye => eye.said.length > 0))) return
     const wanted = playing.length < 2 ? [playing] : [...playing.map(id => [id]), playing]
-    const there = playing.every(id => state.roster.includes(id))
-    const eyes = !there ? this.eyes : wanted.map(ids =>
+    const eyes = wanted.map(ids =>
       this.eyes.find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i])) ?? new Eye(ids, this.emits, this.count))
-    const others = eyes.length !== this.eyes.length || eyes.some((eye, i) => eye !== this.eyes[i])
-    if (eyes.length === 0 || !others && state.tick <= this.tick) return undefined
+    if (eyes.length === this.eyes.length && eyes.every((eye, i) => eye === this.eyes[i])) return
+    this.eyes = eyes
+    this.turned = true
+  }
+
+  /**
+   * The next packet. There is none when the other end has all of this commit, and none before a commit has its first
+   * players. `heard` is the newest tick that a frame of that machine came for, by which it knows how far to run ahead.
+   */
+  packet(state: State, heard = 0): Uint8Array | undefined {
+    const { eyes, turned } = this
+    if (eyes.length === 0 || !turned && state.tick <= this.tick) return undefined
     const to = new Writer(this.names), first = this.tick < 0
     to.whole(state.tick)
-    to.byte((first ? Has.first : 0) | (others ? Has.eyes : 0))
+    to.byte((first ? Has.first : 0) | (turned ? Has.eyes : 0))
     if (first) {
       to.double(this.dt)
       to.whole(this.window)
+      to.whole(this.apart)
     }
     to.whole(Math.max(0, state.tick + this.window - heard))
-    if (others) to.list(eyes, ({ ids }) => to.list(ids, id => to.text(id)))
+    if (turned) to.list(eyes, ({ ids }) => to.list(ids, id => to.text(id)))
     for (const eye of eyes) eye.tell(to, state)
-    this.eyes = eyes
+    this.turned = false
     this.tick = state.tick
     return to.done()
   }

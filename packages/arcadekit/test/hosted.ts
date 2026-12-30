@@ -41,8 +41,8 @@ export function hosted(game: Game<any, any>, services: Context.Context<never>, p
       return {
         ids, telling, showing, part, sizes,
         take() {
-          telling.hear(news)
-          const packet = telling.packet(ids, state)
+          telling.hear(news, ids, state)
+          const packet = telling.packet(state)
           if (!packet) return undefined
           sizes.push(packet.length)
           showing.read(packet)

@@ -283,6 +283,22 @@ describe("a page that is told of a game with secrets", () => {
     }
   }))
 
+  it("says whose eyes these are when others took the seat twice before the link had a packet", () => {
+    const match = hosted(Cards, Context.empty(), ["0", "1"], {}, (tick, id) => ({ [Pad.Draw.id]: tick % 4 === Number(id) })), page = match.page(["0"])
+    for (let tick = 0; tick < 5; tick++) match.tick()
+    page.take()
+    for (const playing of [["1"], ["0"], ["0"]]) {
+      match.tick()
+      page.telling.hear(match.news, playing, match.state)
+    }
+    for (let i = 0; i < 4; i++) {
+      page.take()
+      match.tick()
+    }
+    page.take()
+    expect(page.differs()).toBeUndefined()
+  })
+
   it.effect("fails by a packet that was damaged on its way, and by nothing worse", () => Effect.sync(() => {
     const match = hosted(Cards, Context.empty(), ["0", "1"], {}, tick => ({ [Pad.Draw.id]: tick === 3 }))
     match.tick()
@@ -329,7 +345,7 @@ describe("a page that is told of a game with secrets", () => {
       for (let tick = 1; tick <= 150; tick++) {
         match.tick()
         pages.forEach((page, i) => {
-          if (tick % every[i]! !== 0) return void page.telling.hear(match.news)
+          if (tick % every[i]! !== 0) return void page.telling.hear(match.news, page.ids, match.state)
           page.take()
           // Two of them run ahead, each by another time. What the room tells is the same for those.
           if (i !== 2) page.ahead(i === 0 ? 5 : 2)
@@ -358,8 +374,8 @@ describe("a page that is told of a game with secrets", () => {
     const [here, there] = yield* Transport.pair({ capacity: 512 })
     const tell = Effect.suspend(() => {
       match.tick()
-      telling.hear(match.news)
-      return there.send(telling.packet(["0"], match.state)!)
+      telling.hear(match.news, ["0"], match.state)
+      return there.send(telling.packet(match.state)!)
     })
     yield* tell
     const page = yield* attend(Cards, here, Context.empty(), { match: "table" })
@@ -402,7 +418,7 @@ describe("a page that is told of a game with secrets", () => {
     }
     const theirs = hosted(garden(true), Context.empty(), [], {}, () => ({})), mine = hosted(garden(false), Context.empty(), [], {}, () => ({}))
     theirs.tick()
-    const packet = theirs.page([]).telling.packet([], theirs.state)!
+    const packet = theirs.page([]).take()!
     expect(() => mine.page([]).showing.read(packet)).toThrow("made in another way here than in its room")
   }))
 })

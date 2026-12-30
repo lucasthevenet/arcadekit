@@ -76,8 +76,8 @@ await Effect.runPromise(Effect.gen(function*() {
       { emitted: fact => void facts.push(fact) })
     const mid = performance.now()
     const packets = links.map(({ id, slot, telling }) => {
-      telling.hear([{ before, now: state, facts }])
-      return (tick + slot) % every === 0 || tick === 1 ? telling.packet([id], state, tick) : undefined
+      telling.hear([{ before, now: state, facts }], [id], state)
+      return (tick + slot) % every === 0 || tick === 1 ? telling.packet(state, tick) : undefined
     })
     const end = performance.now()
     if (counts) {

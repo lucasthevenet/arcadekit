@@ -238,6 +238,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     const rate = Math.round(1 / dt)
     /** How many packets a link gets for each tick. */
     const share = Math.min(1, (packets ?? rate) / rate)
+    /** How many ticks there are between two of them at most. */
+    const apart = Math.ceil(1 / share - 1e-9)
     const window = maxPrediction ?? defaultWindow
     const budget = Math.max(inputBudget, window * 2)
     const allowance = pause === undefined ? 0 : Math.ceil(pause.seconds * rate)
@@ -458,7 +460,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, sights: new Map(), voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
-          telling: tells ? new Telling(compiled.emits, dt, window) : undefined, phase: ++served * golden % 1, owed: true, stuck: 0,
+          telling: tells ? new Telling(compiled.emits, dt, window, apart) : undefined, phase: ++served * golden % 1, owed: true, stuck: 0,
           burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
           ask: { order: 0, frozen: false, seats: playing }
         }
@@ -649,10 +651,11 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             }
             let packet: Packet | undefined
             try {
-              peer.telling!.hear(now)
+              const { telling, voices } = peer, { confirmed } = session
+              telling!.hear(now, voices.map(({ player }) => player), confirmed)
               // A link that has not taken its last packet yet needs the newest tick next, not every one between.
-              peer.owed ||= due(peer)
-              if (!waits && peer.owed) packet = peer.telling!.packet(peer.voices.map(({ player }) => player), session.confirmed, peer.heard)
+              peer.owed ||= telling!.turned || due(peer)
+              if (!waits && peer.owed) packet = telling!.packet(confirmed, peer.heard)
             } catch (cause) {
               // What cannot be told ends this link, and never the match.
               yield* Effect.logError(`${match} could not tell a player what they may know`, cause)
