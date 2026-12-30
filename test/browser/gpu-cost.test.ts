@@ -268,6 +268,97 @@ it.live("a WebGL surface without a timer shares the time between draws that wait
   expect(work.readings.at(-1)!.gpuCost).toBeLessThan(wall / 2)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+/** A surface without a timer whose card is done with a draw when the test says so. */
+const signalled = Effect.gen(function*() {
+  untimed()
+  const { attach, done } = renderers[0].open(), work = working()
+  const handle = yield* attach(work, yield* stage)
+  yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
+  yield* Effect.promise(done)
+  yield* Effect.sleep("30 millis")
+  const fences: WebGLSync[] = []
+  let passed = 0, seen = 0
+  let looks: number[] = []
+  const { fenceSync, deleteSync } = WebGL2RenderingContext.prototype
+  vi.spyOn(WebGL2RenderingContext.prototype, "fenceSync").mockImplementation(
+    function(this: WebGL2RenderingContext, condition: number, flags: number) {
+      const fence: WebGLSync | null = Reflect.apply(fenceSync, this, [condition, flags])
+      if (fence) fences.push(fence)
+      return fence
+    }
+  )
+  vi.spyOn(WebGL2RenderingContext.prototype, "deleteSync").mockImplementation(
+    function(this: WebGL2RenderingContext, fence: WebGLSync | null) {
+      seen++
+      Reflect.apply(deleteSync, this, [fence])
+    }
+  )
+  vi.spyOn(WebGL2RenderingContext.prototype, "getSyncParameter").mockImplementation(
+    function(this: WebGL2RenderingContext, fence: WebGLSync) {
+      if (fences.indexOf(fence) < passed) return this.SIGNALED
+      // A look ends at the first draw that is not done. The next one sees more.
+      passed += looks.shift() ?? 0
+      return this.UNSIGNALED
+    }
+  )
+  return {
+    draw: () => present(handle),
+    /** Let the card be done with this many more draws in each of the next looks, and wait until they were seen. */
+    pass: (...counts: readonly number[]) => Effect.gen(function*() {
+      const all = seen + counts.reduce((sum, count) => sum + count, 0)
+      looks = [...counts]
+      while (seen < all) yield* Effect.sleep("1 millis")
+    }),
+    /** What a node reads now. It reads it for one more draw. */
+    read() {
+      present(handle)
+      return work.readings.at(-1)!.gpuCost!
+    }
+  }
+})
+
+it.live.each([{ looks: [6] }, { looks: [5, 1] }, { looks: [1, 1] }, { looks: [3, 1, 1, 1] }])(
+  "a WebGL surface without a timer shares the time between draws that it sees done in looks of $looks",
+  ({ looks }) => Effect.gen(function*() {
+    const { draw, pass, read } = yield* signalled
+    const draws = looks.reduce((sum, count) => sum + count, 0), held = 240
+    const started = performance.now()
+    for (let i = 0; i < draws; i++) draw()
+    yield* Effect.sleep(held)
+    yield* pass(...looks)
+    const wall = performance.now() - started
+    const cost = read()
+    expect(cost).toBeGreaterThan(held / draws / 2)
+    expect(cost).toBeLessThan(2 * wall / draws)
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a WebGL surface without a timer does not charge a draw for the time before it", () => Effect.gen(function*() {
+  const { draw, pass, read } = yield* signalled
+  const held = 300
+  draw()
+  yield* Effect.sleep(held)
+  // The page has not seen yet that the first draw is done, so the second one seems to wait for it.
+  draw()
+  yield* pass(1, 1)
+  expect(read()).toBeLessThan(held / 2)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a WebGL surface without a timer hears of a slow draw while the card never rests", () => Effect.gen(function*() {
+  const { draw, pass, read } = yield* signalled
+  const slowly = 100
+  draw()
+  for (let i = 0; i < 40; i++) {
+    draw()
+    yield* pass(1)
+  }
+  for (let i = 0; i < 4; i++) {
+    draw()
+    yield* Effect.sleep(slowly)
+    yield* pass(1)
+  }
+  expect(read()).toBeGreaterThan(slowly / 2)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("a WebGL surface without a timer stops asking about its draws when it loses the context", () => Effect.gen(function*() {
   untimed()
   const { attach, lose, restore } = renderers[0].open(), work = working()

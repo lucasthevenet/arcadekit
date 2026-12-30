@@ -44,7 +44,7 @@ The controller averages the cost of `window` draws. An average above the budget 
 
 `Vgpu` counts the canvas and every [`h.frame`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu), with its compute passes. What you submit yourself in `beforeRender` is not in the number. The adapter asks for the WebGPU feature `timestamp-query` where the card has it. Without that feature, and on every Apple card, it waits for `queue.onSubmittedWorkDone()`. On an Apple card a timestamp can come before the work ahead of it is done. The signal is coarser, and in a busy browser the time of one canvas can land on the one drawn before it.
 
-`Pixi` and `Three` use the WebGL extension `EXT_disjoint_timer_query_webgl2`, which only Chrome, Edge and Opera on a desktop offer. In Safari, in Firefox and on phones they look every few milliseconds whether the card is done with a draw. There `gpuCost` can be about 5 ms too high, and what other canvases draw can be in it.
+`Pixi` and `Three` use the WebGL extension `EXT_disjoint_timer_query_webgl2`, which only Chrome, Edge and Opera on a desktop offer. In Safari, in Firefox and on phones they look every few milliseconds whether the card is done with a draw. There `gpuCost` can be about 5 ms too high, and what other canvases draw can be in it. While draws wait for each other, it is the average of the last few, because the page can hear late that one is done.
 
 WebGL runs one timer at once. While a `TIME_ELAPSED_EXT` query of your own is open, `Pixi` and `Three` do not time the draw. Do not start one in their `beforeRender`, which runs while the adapter's own query is open.
 
