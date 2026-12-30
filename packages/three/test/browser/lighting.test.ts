@@ -1,10 +1,11 @@
-/** The layers, a configured graph and the lights of a glTF model on a Three surface, in a real browser. */
+/** The layers, a configured graph, lights with their shadows and the lights of a glTF model on a Three surface, in a real browser. */
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { expect, it, vi } from "@effect/vitest"
 import * as T from "three"
 import { Input, Node, Node3D, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { Quat, Vec3 } from "arcadekit/math"
 import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
 import { model, triangle } from "../triangle.ts"
@@ -59,10 +60,10 @@ const inverted = <S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>, un
   })
 
 /** Draw a node on a page, and read one of its pixels, counted from the bottom left. */
-const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>) => Effect.gen(function*() {
+const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>, look: (renderer: T.WebGLRenderer) => void = () => {}) => Effect.gen(function*() {
   let scenes: T.Scene[] = []
   const { layer } = Three.configure({
-    ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
+    ...settings, preserveDrawingBuffer: true, beforeRender: (scene, _, renderer) => { scenes.push(scene); look(renderer) }
   })
   const element = yield* stage
   const handle = yield* Effect.provide(Browser.attach(view, element).pipe(Effect.provide(Input.layer(PadKeys))), layer)
@@ -199,6 +200,183 @@ it.live("a surface graph reads the world and all layers together", () => Effect.
   expect([at(4, 4), at(32, 32), at(4, 60)]).toEqual([yellow, cyan, [255, 255, 255]])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+/**
+ * What full light gives in a pixel that it covers by half. Inside of an image, the mean is taken of light. A panel ends on
+ * the canvas, which blends the colors of the screen instead, as `antialias` does.
+ */
+const half = 188, blended = 128
+const plain = <S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>) =>
+  RenderGraph.shader<S>({ uniforms: { picture }, fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv); }" })
+/** A square whose left and right edges go through the middle of the pixels at 24 and 40. */
+const Halved = (color: number, panel?: RenderGraph.Panel) => class Halved extends Node.Service<Halved>()("Halved", {
+  make: Effect.fnUntraced(function*() {
+    yield* Eye.add("Eye", panel && { panel })
+    yield* Draw3D.Plane.add("Square", { position: [0.5, 0, 0], scale: 16, color })
+  })
+}) {}
+const close = (is: readonly number[], to: readonly number[]) =>
+  is.forEach((value, i) => expect(Math.abs(value - to[i]!), `${is} is not ${to}`).toBeLessThanOrEqual(2))
+
+it.live.each([
+  { name: "4 samples", options: { samples: 4 }, smooth: true },
+  { name: "more samples than the card has", options: { samples: 64 }, smooth: true },
+  { name: "half-float color", options: { samples: 4, hdr: true }, smooth: true },
+  { name: "one sample", options: { samples: 1 }, smooth: false },
+  { name: "no samples given", options: {}, smooth: false }
+])("a surface and a panel with $name", ({ options, smooth }) => Effect.gen(function*() {
+  const panel = RenderGraph.panel(options)
+  for (const [graph, view, edge] of [
+    [plain(RenderGraph.surface(options)), Halved(0xff0000), half], [plain(panel.color), Halved(0xff0000, panel), blended]
+  ] as const) {
+    // The canvas has smooth edges of its own, and they do not reach what the graph reads.
+    const { draw, at } = yield* painted({ graph, antialias: true }, Browser.surface(view, { size }))
+    draw()
+    expect([at(32, 32), at(20, 32), at(44, 32)]).toEqual([red, black, black])
+    for (const x of [24, 40]) {
+      if (smooth) close(at(x, 32), [edge, 0, 0])
+      else expect([0, 255]).toContain(at(x, 32)[0])
+    }
+  }
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a source at half the size has smooth edges as well", () => Effect.gen(function*() {
+  const graph = plain(RenderGraph.surface({ samples: 4, scale: 0.5 }))
+  class Wide extends Node.Service<Wide>()("Wide", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      // Its left edge is at 25, the middle of a pixel that is two wide.
+      yield* Draw3D.Plane.add("Square", { position: [9, 0, 0], scale: 32, color: 0xff0000 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Wide, { size }))
+  draw()
+  const across = [21, 22, 23, 24, 25, 26, 27, 28].map(x => at(x, 32)[0]!)
+  expect([across[0], across.at(-1)]).toEqual([0, 255])
+  // One sample gives two steps between them, which is only the enlargement.
+  expect(new Set(across.filter(red => red > 0 && red < 255)).size).toBeGreaterThan(2)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a smooth edge of a panel goes over into the background without a dark rim", () => Effect.gen(function*() {
+  const panel = RenderGraph.panel({ samples: 4 })
+  const { draw, at } = yield* painted({ graph: plain(panel.color), background: 0xff0000 },
+    Browser.surface(Halved(0xffff00, panel), { size }))
+  draw()
+  expect([at(20, 32), at(32, 32)]).toEqual([red, yellow])
+  close(at(24, 32), [255, blended, 0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("the depth of a panel with samples is one of a shape, and never a mean", () => Effect.gen(function*() {
+  const panel = RenderGraph.panel({ samples: 4 })
+  const graph = RenderGraph.shader({
+    uniforms: { picture: panel.color, depthMap: panel.depth },
+    fragment: "vec4 shade(vec2 uv) { return vec4(texture2D(picture, uv).r, texture2D(depthMap, uv).r, 0., 1.); }"
+  })
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Halved(0xff0000, panel), { size }))
+  draw()
+  const [, near] = at(32, 32), [, far] = at(20, 32)
+  expect(far).toBe(255)
+  expect(near).toBeLessThan(80)
+  for (const x of [24, 40]) {
+    const [color, depth] = at(x, 32)
+    close([color!], [half])
+    expect([near, far]).toContain(depth)
+  }
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("every layer of a surface with samples has smooth edges, and none is lost", () => Effect.gen(function*() {
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Draw3D.Plane.add("Wall", { position: [-15.5, 0, 0], scale: [32, 64, 1], color: 0x0000ff })
+      yield* Sign.add("Below", { scale: 33, color: 0xff0000 })
+      yield* Sign.add("Above", { scale: 17, color: 0x00ff00 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph: plain(RenderGraph.surface({ samples: 4 })) }, Browser.surface(Hall, { size }))
+  draw()
+  expect([at(4, 32), at(18, 32), at(32, 32), at(60, 32)]).toEqual([blue, red, green, black])
+  // Red over blue, green over red, and red over nothing.
+  close(at(15, 32), [half, 0, half])
+  close(at(23, 32), [half, half, 0])
+  close(at(48, 32), [half, 0, 0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a surface with samples shows the background when nothing is left to draw", () => Effect.gen(function*() {
+  let shown = false
+  class Blink extends Node.Service<Blink>()("Blink", {
+    make: () => Three.paint(h => shown ? h.plane("wall", { scale: 64, color: 0xff0000 }) : null)
+  }) {}
+  const drawn = vi.fn()
+  const { layer } = Three.configure({
+    graph: plain(RenderGraph.surface({ samples: 4 })), background: 0x0000ff, preserveDrawingBuffer: true, beforeRender: drawn
+  })
+  const element = yield* stage
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Blink, { size }), element), layer)
+  const middle = () => { present(handle); return pixel(element.querySelector("canvas")!, 32, 32) }
+  // There is nothing in the first picture either.
+  yield* presentUntil(handle, () => element.querySelector("canvas")?.width === 64)
+  yield* until(() => expect(middle()).toEqual(blue))
+  expect(drawn).not.toHaveBeenCalled()
+  shown = true
+  expect(middle()).toEqual(red)
+  shown = false
+  expect(middle()).toEqual(blue)
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each([
+  { name: "fewer samples for half-float color than for the depth", colors: [2], depths: [4, 2], smooth: true },
+  { name: "no samples for half-float color", colors: [], depths: [4], smooth: false },
+  { name: "a count for the depth that half-float color does not have", colors: [4], depths: [4, 2], smooth: true },
+  { name: "a count for half-float color that the depth does not have", colors: [4, 2], depths: [4], smooth: true },
+  { name: "no count that both have", colors: [2], depths: [4], smooth: false }
+])("a card with $name still shows the picture", ({ colors, depths, smooth }) => Effect.gen(function*() {
+  // EXT_color_buffer_float lets a card have fewer counts for one format, whatever MAX_SAMPLES says. This one has 4 alone, so
+  // a real 4 stands for the right count, and one that it refuses for a count that is not there or not the same.
+  const gl = WebGL2RenderingContext.prototype
+  const counts = gl.getInternalformatParameter, store = gl.renderbufferStorageMultisample
+  const made: number[] = []
+  vi.spyOn(gl, "getInternalformatParameter").mockImplementation(function(this: WebGL2RenderingContext, target, format, name) {
+    if (name !== this.SAMPLES) return counts.call(this, target, format, name)
+    return new Int32Array(format === this.RGBA16F ? colors : depths)
+  })
+  vi.spyOn(gl, "renderbufferStorageMultisample").mockImplementation(function(this: WebGL2RenderingContext, target, samples, format, ...size) {
+    // A card rounds a count up to the next one that it has for this format.
+    const has = (format === this.RGBA16F ? colors : depths).findLast(count => count >= samples)
+    if (has !== undefined) made.push(has)
+    store.call(this, target, has !== undefined && new Set(made).size === 1 ? 4 : 1 << 20, format, ...size)
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => vi.restoreAllMocks()))
+  const graph = plain(RenderGraph.surface({ samples: 2, hdr: true }))
+  const { draw, at } = yield* painted({ graph }, Browser.surface(Halved(0xff0000), { size }))
+  draw()
+  expect([at(32, 32), at(20, 32)]).toEqual([red, black])
+  if (smooth) close(at(24, 32), [half, 0, 0])
+  else expect([0, 255]).toContain(at(24, 32)[0])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("edges stay smooth when the canvas gets another size and when the card comes back", () => Effect.gen(function*() {
+  const element = yield* stage
+  element.style.cssText = "width:64px;height:64px"
+  const { layer } = Three.configure({
+    graph: plain(RenderGraph.surface({ samples: 4 })), preserveDrawingBuffer: true, pixelRatio: 1
+  })
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Halved(0xff0000), { size: "fill" }), element), layer)
+  const smooth = (x: number) => () => {
+    present(handle)
+    const canvas = element.querySelector("canvas")!
+    expect(pixel(canvas, x + 8, 32)).toEqual(red)
+    close(pixel(canvas, x, 32), [half, 0, 0])
+  }
+  yield* until(smooth(24))
+  element.style.width = "96px"
+  yield* until(smooth(40))
+  const lost = element.querySelector("canvas")!.getContext("webgl2")!.getExtension("WEBGL_lose_context")!
+  lost.loseContext()
+  yield* Effect.sleep("50 millis")
+  lost.restoreContext()
+  yield* until(smooth(40))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 /** What follows a match has a layer, and the page around it has one of its own below that. */
 class World extends Node.Service<World>()("World", {
   make: Effect.fnUntraced(function*(_: Node.Observed<typeof Tile>) {
@@ -321,7 +499,6 @@ it.live("a glTF model takes the shadow maps of its lights with it", () => Effect
     })
   }) {}
   const { layer } = Three.configure({
-    shadows: true,
     beforeRender: (scene, _, renderer) => {
       device = renderer
       scene.traverse(it => { if (it instanceof T.Light) it.castShadow = true })
@@ -338,4 +515,211 @@ it.live("a glTF model takes the shadow maps of its lights with it", () => Effect
   const first = textures(true), empty = textures(false)
   expect(first).toBeGreaterThan(empty)
   for (let i = 0; i < 5; i++) expect([textures(true), textures(false)]).toEqual([first, empty])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+const ground = { position: [0, 0, -0.5], scale: [400, 400, 1], lit: true, receiveShadow: true } as const
+const crate = { scale: 4, lit: true, castShadow: true } as const
+/** How bright a pixel is. A shadow is near 0, because no scene here has light from everywhere. */
+const bright = ([r = 0]: readonly number[]) => r > 60
+
+it.live("a sun shines the same way from any node, and its shadows go where the node is", () => Effect.gen(function*() {
+  let x = 0, sun: T.DirectionalLight | undefined
+  /** It moves and turns the sun, which lies along the ground to the right of what it lights. */
+  class Day extends Node.Service<Day>()("Day", {
+    make: Effect.fnUntraced(function*() {
+      yield* Node3D.bind(Effect.sync(() => ({ x, y: 0, z: 0, rotation: Quat.fromAxisAngle(Vec3.unitZ, x) })))
+      yield* Draw3D.DirectionalLight.add("Sun", { from: [1, 0, 1], intensity: 3, shadow: { reach: 8 } })
+    })
+  }) {}
+  class Yard extends Node.Service<Yard>()("Yard", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Day.add("Day")
+      yield* Draw3D.Box.add("Ground", ground)
+      yield* Draw3D.Box.add("Near", { ...crate, position: [0, 0, 2] })
+      yield* Draw3D.Box.add("Far", { ...crate, position: [20, 0, 2] })
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Yard, { size }))
+  const frame = (to: number) => {
+    x = to
+    const [scene] = draw()
+    scene!.traverse(it => { if (it instanceof T.DirectionalLight) sun = it })
+    const way = new T.Vector3().setFromMatrixPosition(sun!.matrixWorld).sub(new T.Vector3().setFromMatrixPosition(sun!.target.matrixWorld)).normalize()
+    way.toArray().forEach((n, i) => expect(n).toBeCloseTo([Math.SQRT1_2, 0, Math.SQRT1_2][i]!, 6))
+    // The middle of the map is within half a pixel of the node, which is 0.008 here.
+    new T.Vector3().setFromMatrixPosition(sun!.target.matrixWorld).toArray().forEach((n, i) => expect(Math.abs(n - [to, 0, 0][i]!)).toBeLessThan(0.02))
+    // Two units to the left of each crate, which is where its shadow falls.
+    return [at(28, 32), at(48, 32)].map(bright)
+  }
+  expect(frame(0)).toEqual([false, true])
+  expect(frame(20)).toEqual([true, false])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a spot light shines along its node or at a point, and as far as it reaches", () => Effect.gen(function*() {
+  let turn = 0, lookAt: Three.Vec3 = [16, 0, 0], reach = 60
+  class Hand extends Node.Service<Hand>()("Hand", {
+    make: Effect.fnUntraced(function*() {
+      yield* Node3D.bind(Effect.sync(() => ({ x: 0, y: 0, z: 20, rotation: Quat.fromAxisAngle(Vec3.unitY, turn) })))
+      yield* Draw3D.SpotLight.add("Torch", { reach: Effect.sync(() => reach), angle: 0.3, intensity: 3000, shadow: {} })
+    })
+  }) {}
+  class Cellar extends Node.Service<Cellar>()("Cellar", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Hand.add("Hand")
+      yield* Draw3D.SpotLight.add("Lamp", { position: [0, -20, 20], lookAt: Effect.sync(() => lookAt), reach: 60, angle: 0.2, intensity: 3000 })
+      yield* Draw3D.Box.add("Ground", ground)
+      yield* Draw3D.Box.add("Crate", { ...crate, position: [0, 0, 6], scale: 2 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Cellar, { size }))
+  const lit = () => {
+    draw()
+    // Beside the crate where its shadow does not fall, to the left, and to the right.
+    return [at(35, 32), at(12, 32), at(48, 32)].map(bright)
+  }
+  expect(lit()).toEqual([true, false, true])
+  turn = Math.PI / 4
+  lookAt = [0, -20, 0]
+  expect(lit()).toEqual([false, true, false])
+  reach = 19
+  expect(lit()).toEqual([false, false, false])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each([
+  { name: "sun", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
+    h.directionalLight("lamp", { from: [1, 0, 1], intensity: intensity * 3, shadow: shadow && { reach: 20, ...shadow } }) },
+  { name: "spot light", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
+    h.spotLight("lamp", { position: [20, 0, 20], lookAt: [0, 0, 0], reach: 80, intensity: intensity * 5000, shadow }) },
+  { name: "point light", light: (h: Three.Painting, intensity: number, shadow: Three.Shadow | undefined) =>
+    h.pointLight("lamp", { position: [20, 0, 20], reach: 80, intensity: intensity * 5000, shadow }) }
+])("a $name draws no new map while it is off, and gives it back without a shadow", ({ light }) => Effect.gen(function*() {
+  let intensity = 0, shadow: Three.Shadow | undefined = {}, device: T.WebGLRenderer | undefined
+  class Shed extends Node.Service<Shed>()("Shed", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [light(h, intensity, shadow), h.box("ground", ground), h.box("crate", { ...crate, position: [0, 0, 2] })])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Shed, { size }), renderer => { device = renderer })
+  const see = () => {
+    const lamp = draw()[0]!.getObjectByName("lamp") as T.DirectionalLight
+    return { map: lamp.shadow.map, dark: !bright(at(28, 32)), size: lamp.shadow.mapSize.x, draws: device!.info.render.calls, programs: device!.info.programs!.length }
+  }
+  const off = see()
+  expect(off.dark).toBe(true)
+  intensity = 1
+  const on = see(), { map, size: usual } = on
+  expect(map).not.toBeNull()
+  expect(on.draws).toBeGreaterThan(off.draws)
+  // Switching it on compiles nothing.
+  expect(on.programs).toBe(off.programs)
+  // A size that nobody asked for halves where the edge would be grain, and the map stays from frame to frame.
+  shadow = { softness: 4 }
+  const soft = see()
+  expect(soft.size).toBeLessThan(usual)
+  expect(see().map).toBe(soft.map)
+  shadow = undefined
+  expect(see()).toMatchObject({ map: null, dark: false })
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("the shadow of a ball begins at its foot, and a plane that faces the light has one", () => Effect.gen(function*() {
+  class Table extends Node.Service<Table>()("Table", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [
+        // The pixels of so wide a map are large, and so is what holds a surface out of its own shadow.
+        h.directionalLight("sun", { from: [1, 0, 1], intensity: 3, shadow: { reach: 200 } }),
+        h.box("ground", ground),
+        h.sphere("ball", { position: [0, 0, 8], scale: 16, lit: true, castShadow: true }),
+        h.plane("sheet", { position: [0, 20, 4], scale: 6, lit: true, castShadow: true })
+      ])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Table, { size }))
+  // Look through the ball, which hides its foot.
+  const ball = draw()[0]!.getObjectByName("ball") as T.Mesh<T.BufferGeometry, T.Material>
+  Object.assign(ball.material, { colorWrite: false, depthWrite: false })
+  draw()
+  expect([at(29, 32), at(32, 32), at(28, 52), at(50, 32)].map(bright)).toEqual([false, false, false, true])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a surface does not darken itself without normals, from behind, or in a map with large pixels", () => Effect.gen(function*() {
+  const hills = new T.PlaneGeometry(24, 24, 24, 24), spots = hills.getAttribute("position")
+  for (let i = 0; i < spots.count; i++) spots.setZ(i, Math.sin(spots.getX(i)) / 4)
+  hills.deleteAttribute("normal")
+  const rough = new T.MeshStandardMaterial({ flatShading: true }), leaf = new T.MeshStandardMaterial({ side: T.DoubleSide })
+  const sheet = new T.PlaneGeometry(16, 16)
+  yield* Effect.addFinalizer(() => Effect.sync(() => { for (const own of [hills, sheet, rough, leaf]) own.dispose() }))
+  let shadow: Three.Shadow | undefined
+  class Garden extends Node.Service<Garden>()("Garden", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [
+        h.directionalLight("sun", { from: [1, 0, 1], intensity: 1, shadow: shadow && { reach: 100, ...shadow } }),
+        h.spotLight("spot", { position: [0, 0, 30], reach: 100, angle: 1, intensity: 900, shadow }),
+        h.pointLight("bulb", { position: [0, 0, 30], reach: 100, intensity: 900, shadow }),
+        h.mesh("hills", hills, rough, { position: [-16, 0, 0], castShadow: true, receiveShadow: true }),
+        // It turns its back to the lights, and leans.
+        h.mesh("leaf", sheet, leaf, { position: [16, 0, 0], rotation: [0, Math.PI + 0.5, 0], castShadow: true, receiveShadow: true })
+      ])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Garden, { size }))
+  const see = () => {
+    draw()
+    return Array.from({ length: 48 }, (_, x) => x + 5).filter(x => x < 28 || x > 43).flatMap(x => [27, 32, 37].map(y => at(x, y)[0]!))
+  }
+  const bare = see()
+  expect(Math.min(...bare)).toBeGreaterThan(20)
+  shadow = {}
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a light that the game adds to the scene draws its map as three does", () => Effect.gen(function*() {
+  class Table extends Node.Service<Table>()("Table", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Three.paint(h => [
+        h.spotLight("lamp", { position: [200, 0, 10], reach: 20, intensity: 1, shadow: {} }),
+        h.sphere("ball", { scale: 40, lit: true, castShadow: true, receiveShadow: true })
+      ])
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Table, { size }))
+  const own = new T.DirectionalLight(0xffffff, 1)
+  yield* Effect.addFinalizer(() => Effect.sync(() => own.dispose()))
+  own.position.set(40, 0, 60)
+  Object.assign(own.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30 })
+  draw()[0]!.add(own)
+  const see = () => {
+    draw()
+    return Array.from({ length: 28 }, (_, i) => at(18 + i, 32)[0]!)
+  }
+  const bare = see()
+  own.castShadow = true
+  // With both sides in the map and no bias, the ball would have stripes.
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a floor straight below a light does not darken itself by what is lost to rounding", () => Effect.gen(function*() {
+  let shadow: Three.Shadow | undefined
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      // Turned together, so that the numbers are not even.
+      yield* Three.paint(h => h.group("hall", { rotation: [0.4, 0.3, 0] },
+        h.spotLight("lamp", { position: [0, 0, 30], reach: 100, angle: 0.8, intensity: 500, shadow }),
+        h.plane("floor", { scale: 64, lit: true, castShadow: true, receiveShadow: true })))
+    })
+  }) {}
+  const { draw, at } = yield* painted({}, Browser.surface(Hall, { size }))
+  const see = () => {
+    draw()
+    return Array.from({ length: 400 }, (_, i) => at(12 + i % 20 * 2, 12 + Math.floor(i / 20) * 2)[0]!)
+  }
+  const bare = see()
+  shadow = {}
+  see().forEach((red, i) => expect(Math.abs(red - bare[i]!)).toBeLessThan(3))
 }).pipe(Effect.scoped, Effect.provide(services)))

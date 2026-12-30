@@ -1,8 +1,8 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
  * commit or loading a checkpoint gives the same game. Also those of modes, timelines, abilities and behavior trees, which
- * stand on it, of what goes after a target, of what speeds up and brakes, of noise, of what slides over a floor, and of
- * the paths of a unit.
+ * stand on it, of what goes after a target, of what speeds up and brakes, of noise, of what slides over a floor, of the
+ * paths of a unit, and of units that steer around each other.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -15,13 +15,13 @@ const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
 const character = "./packages/rapier/src/internal/character.ts"
-const solver = "./packages/rapier/src/internal/runtime.ts"
+const jolt = "./packages/jolt/src/3d/internal/engine.ts"
+const joltWorld = "./packages/jolt/src/3d/internal/world.ts"
 const outline = "physics/internal/outline.ts"
 const cut = "./packages/rapier/src/2d/internal/outline.ts"
 const solids = "./packages/rapier/src/2d/internal/bodies.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
-const solids3 = "./packages/rapier/src/3d/internal/bodies.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -35,6 +35,8 @@ const world = "ecs/internal/node.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
+const units = "navigation/Avoidance.ts"
+const avoid = "navigation/avoid.ts"
 const grid = "navigation/grid.ts"
 const noise = "math/Noise.ts"
 const scalar = "math/Scalar.ts"
@@ -60,6 +62,15 @@ const slides = "a unit slides along a wall, and a large one that was pushed into
 const upright = "a line that is almost upright or almost level"
 const cheaper = "a straight line never costs more than the cells it skips"
 const stands = "a unit starts where it stands, and saves its radius with the search"
+const amongWalls = "among walls never overlaps and enters no wall"
+const largeOnes = "of small ones around large ones never overlaps"
+const crosses = "that crosses another one gets where it wants to"
+const ownTime = "each in a time of its own never overlaps"
+const headOn = "that meet head on both go to the right"
+const lastCommit = "is the last commit, so it does not matter who goes first"
+const makesWay = "units that arrived make way for one that has not, and come back"
+const joinedFirst = "the one goes first that joined first"
+const carriers = "is what carries a unit, or what it carries"
 const nothingChanges = "gives back the same object when nothing changes"
 const looksAlong = "keeps the direction however near it is to straight up, down, ahead or back"
 const ownUp = "is level to the world when it looks along its own up"
@@ -754,15 +765,8 @@ const rules: readonly Sabotage[] = [
     edits: [["simplexPlane(s, 5 * x, 12 * x)", "[0, 1].reduce((sum, k) => { const i = Math.floor(13 * x), d = 13 * x - i - k; return sum + (1 - d * d) ** 4 * mix(s ^ i + k) * d }, 0)"]] },
   // What slides over the floor
   { rule: "a flat floor is a slope to slip down", breaks: "goes as far as it is told in the plane", file: character, edits: [["const lean = 1e-5", "const lean = 0"]] },
-  { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far in space", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
+  { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far as it is told in the plane", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
   { rule: "a character that may not slide walks on", breaks: "stops at what it meets first when it may not slide", file: character, edits: [["if (!slide || rise > 0", "if (rise > 0"]] },
-  { rule: "a look that something stopped counts as free", breaks: "does not get into a large step", file: character,
-    edits: [["dot(look.movement, way) < (far + offset) * 0.999", "dot(look.movement, way) < 0"]] },
-  { rule: "a second try climbs a step that is too high", breaks: "does not get into a large step", file: character, edits: [["      controller.disableAutostep()\n", ""]] },
-  { rule: "a second try trusts the cast at a large block", breaks: "does not get into a large step", file: character,
-    edits: [["return !hit || hit.distance >= little ||", "return !hit || hit.distance > -9 ||"]] },
-  { rule: "a world of compounds stays live between ticks", breaks: "a match of compounds that rolls back", file: solver,
-    edits: [["if (links.some(native.mixed)) world.free()\n          else keep", "keep"]] },
   // Polygons
   { rule: "an outline may cross itself", breaks: "refuses an outline that crosses itself", file: outline,
     edits: [["if (meet(a, b, p[j]!, p[(j + 1) % n]!))", "if (n > 9 && meet(a, b, p[j]!, p[(j + 1) % n]!))"]] },
@@ -782,12 +786,6 @@ const rules: readonly Sabotage[] = [
   { rule: "a hull is checked in 64 bits", breaks: "refuses a hull that is flat in 32 bits", file: hull, edits: [["points.map(p => ({ x: Math.fround(p.x), y: Math.fround(p.y), z: Math.fround(p.z) }))", "points"]] },
   { rule: "a hull is measured from its first point", breaks: "is thick enough or not", file: hull, edits: [["from(longest(near)[0], near)", "near"]] },
   { rule: "a hull may be too thin", breaks: "is thick enough or not", file: hull, edits: [["* 100 >", "* 250 >"]] },
-  { rule: "corners of a hull that nearly coincide are all kept", breaks: "weighs the same with corners that nearly coincide", file: solids3, edits: [["const near = 1e-4 *", "const near = 0 *"]] },
-  { rule: "a hull keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["kept.push(plain(p))", "kept.push(p)"]] },
-  { rule: "a part of a compound keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids3, edits: [["plain(p.position ?? Vec3.zero)", "p.position ?? Vec3.zero"]] },
-  { rule: "a mesh turns around the middle of its surface", breaks: "turns around its place", file: solids3, edits: [[".setDensity(0)", ".setDensity(density)"]] },
-  { rule: "a mesh or another body written by hand is not checked", breaks: "breaks one game only when a mesh written by hand is", file: solids3, edits: [["  check(config)\n", "  if (config.density === -1) check(config)\n"]] },
-  { rule: "a loaded world leaves an object behind", breaks: "a world that goes on from its bytes leaves nothing", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
   { rule: "a mesh may name a vertex it lacks", breaks: "breaks one game only when a mesh written by hand", file: mesh, edits: [["index >= count)", "index >= count + 1e9)"]] },
   { rule: "a mesh may have a vertex that is not finite", breaks: "refuses a mesh that is too large", file: mesh, edits: [["!Number.isFinite(n)", "Number.isNaN(n)"]] },
   { rule: "an index of a mesh is rounded", breaks: "refuses a mesh that names half a vertex", file: mesh, edits: [["index !== triangles[i]", "index !== Math.floor(triangles[i]!)"]] },
@@ -795,20 +793,19 @@ const rules: readonly Sabotage[] = [
   { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["text(Float32Array.from(vertices))", "text(vertices instanceof Float32Array ? new Float32Array(vertices.buffer) : Float32Array.from(vertices))"]] },
   { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
-  { rule: "a body catches on the edges of a mesh", breaks: "holds every solid when its triangles face up", file: solids3, edits: [["R.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED", "R.TriMeshFlags.MERGE_DUPLICATE_VERTICES"]] },
-  { rule: "a mesh is solid from one side", breaks: "holds every solid when its triangles face down", file: solids3, edits: [["FIX_INTERNAL_EDGES_TWO_SIDED", "FIX_INTERNAL_EDGES"]] },
-  { rule: "a world with a mesh that moves stays live between ticks", breaks: "goes on the same way where two meshes cross", file: solids3, edits: [["\"mesh\" && kind === \"kinematic\"", "\"mesh\" && kind === \"dynamic\""]] },
-  { rule: "a mesh slides", breaks: "does not move a mesh", file: character, edits: [["if (body.config.shape.kind === \"mesh\") {", "if (body.config.shape.kind === \"mesh\" && body.config.groups === 7) {"]] },
   { rule: "a polygon keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids, edits: [["({ x: x + 0, y: y + 0 })", "({ x, y })"]] },
-  { rule: "a small hull turns around the wrong axes", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [["const by = 1000 / heaviest()", "const by = heaviest() && 1"]] },
-  { rule: "a turned hull in a compound weighs as if it were not turned", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [[".setRotation(rotation), body)", ".setRotation({ ...rotation, x: 0, y: 0, z: 0, w: 1 }), body)"]] },
-  { rule: "a hull turns around its place", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [["body.localCom(),", "Vec3.scale(body.localCom(), 0),"]] },
-  { rule: "a thin hull weighs what Rapier says", breaks: "weighs right when it is thin", file: solids3, edits: [["if (shape.kind === \"hull\") {", "if (shape.kind === \"hull\" && density < 0) {"]] },
-  { rule: "a hull in a compound weighs as if it were at the middle", breaks: "weighs and turns as the box with its corners", file: solids3, edits: [[".setTranslation(p.x, p.y, p.z).setRotation(rotation), body)", ".setTranslation(p.x * 0, 0, 0).setRotation(rotation), body)"]] },
   { rule: "a world with a cut ground stays live between ticks", breaks: "with boxes on hills", file: solids,
     edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind === \"dynamic\" &&"]] },
   { rule: "a world with cut bodies stays live between ticks", breaks: "with stars on a box", file: solids,
     edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind !== \"dynamic\" &&"]] },
+  { rule: "a loaded world leaves an object behind", breaks: "a world that goes on from its bytes leaves nothing", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
+  // The solver of 3D
+  { rule: "a body in space that is written by hand is not checked", breaks: "breaks one game only when a mesh written by hand", file: jolt, edits: [["    check(config)\n", "    if (config.density === -1) check(config)\n"]] },
+  { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/3d/internal/queries.ts", edits: [["if (body.config.shape.kind === \"mesh\") {", "if (body.config.shape.kind === \"mesh\" && body.config.groups === 7) {"]] },
+  { rule: "a tick with more contacts than there is room for is kept", breaks: "starts over with more room", file: jolt, edits: [["if (count < 0) {", "if (count < -9) {"]] },
+  { rule: "a slow body in space falls as a fast one", breaks: "falls and turns the same way in a slow branch", file: jolt, edits: [["j.angularZ, pace\n", "j.angularZ, pace && 1\n"]] },
+  { rule: "a solver answers after its scope", breaks: "answers nothing after its scope", file: jolt, edits: [["if (closed) throw", "if (closed && cache.size > 99) throw"]] },
+  { rule: "what was joined to a body that is gone sleeps on", breaks: "goes on from its bytes as it does alive", file: joltWorld, edits: [["      this.shuffled = true\n", ""]] },
   // What a unit has room for on its path
   { rule: "a unit may clip a wall a little", breaks: passes, file: body, edits: [["square(radius * slack), margin", "square(radius * 0.95), margin"]] },
   { rule: "a unit that touches a wall is stopped by the last bit", breaks: slides, file: body, edits: [["square(radius * slack), margin", "square(radius * (2 - slack)), margin"]] },
@@ -828,15 +825,103 @@ const rules: readonly Sabotage[] = [
   { rule: "a large unit steps where it has no room", breaks: "a large unit goes around a passage", file: grid,
     edits: [["if (radius > 0.5 && !fits(rows, { x, y }", "if (radius > 1e9 && !fits(rows, { x, y }"]] },
   { rule: "a search follows the size of its unit", breaks: stands, file: "navigation/Nav.ts",
-    edits: [["Object.freeze({ radius: finite(unit.radius) })", "Object.assign(unit, { radius: finite(unit.radius) })"]] }
+    edits: [["Object.freeze({ radius: finite(unit.radius) })", "Object.assign(unit, { radius: finite(unit.radius) })"]] },
+  // Units that steer around each other: what no velocity may do
+  { rule: "each of two units may go all the way to the other", breaks: amongWalls, file: avoid, edits: [["Math.max(0, d - both) / (2 * dt)", "Math.max(0, d - both) / dt"]] },
+  { rule: "the line between two units goes along without an end", breaks: amongWalls, file: avoid,
+    edits: [["half + Math.max(-half, Math.min(half, (mine + its) / 2))", "half + (mine + its) / 2"]] },
+  { rule: "a unit counts on others to stop who do not ask", breaks: "is never walked into, whatever the units want", file: avoid,
+    edits: [["Math.max(0, 2 * half + Math.min(0, its))", "2 * half"]] },
+  { rule: "a unit counts on a player to go on", breaks: "is reached by a unit that chases it, and may stop", file: avoid, edits: [["2 * half + Math.min(0, its)", "2 * half + its"]] },
+  { rule: "a unit that begins to ask goes on as fast as it came", breaks: "of which one moved by itself and then asks", file: avoid,
+    edits: [["Math.min(2 * half, Math.max(0, mine))", "Math.max(0, mine)"]] },
+  { rule: "a unit that begins to ask goes as if the others knew", breaks: largeOnes, file: units, edits: [["steers: before.steered >= tree.tick - 1", "steers: true"]] },
+  { rule: "a unit that asked once is taken for one that asks", breaks: "a unit that no longer asks holds its place", file: units,
+    edits: [["steers: kept.steered === tree.tick - 1", "steers: kept.steered >= 0"]] },
+  { rule: "a unit minds only the nearest ones, however many could touch it", breaks: "that presses on a large unit from all sides", file: units,
+    edits: [["if (nearby) close.add(mover, far, Infinity)", "if (nearby) others.add(mover, far, Most)"]] },
+  { rule: "a unit goes through walls beside it", breaks: amongWalls, file: avoid, edits: [["else if (level) flat(", "else if (level && far < 0) flat("], ["const right = rows[0]!.length - 0.5, bottom", "const far = speed, right = rows[0]!.length - 0.5, bottom"]] },
+  { rule: "a unit goes through walls above and below it", breaks: amongWalls, file: avoid, edits: [["if (beside) flat(0, Math.sign(dy), Math.abs(dy) - 0.5)", "if (beside) flat(0, Math.sign(dy), Math.abs(dy) + 9)"]] },
+  { rule: "a unit cuts corners", breaks: amongWalls, file: avoid, edits: [["corners.find(({ x, y }) => hits(me, then, x, y, reach))", "corners.find(({ x, y }) => hits(me, then, x, y, reach * 0))"]] },
+  { rule: "a wall next to another one is no corner", breaks: "leads into and through no wall", file: avoid,
+    edits: [["else corners.push(", "else if (!blocked(i - Math.sign(dx), j) && !blocked(i, j - Math.sign(dy))) corners.push("]] },
+  { rule: "a unit leaves the map on the right", breaks: "leads out of the map on no side", file: avoid, edits: [["  flat(1, 0, right - x)\n", ""]] },
+  { rule: "a unit leaves the map at the top", breaks: "leads out of the map on no side", file: avoid, edits: [["  flat(0, -1, y + 0.5)\n", ""]] },
+  { rule: "an answer is faster than its limit", breaks: "is as wanted for a unit alone, but never above its speed", file: avoid,
+    edits: [["if (length > speed) wanted", "if (length > speed * 99) wanted"]] },
+  { rule: "a line is as far away in slow motion as at full speed", breaks: ownTime, file: units, edits: [["const dt = deltaOf(node), pace = dt / tree.dt", "const pace = deltaOf(node) / tree.dt, dt = tree.dt"]] },
+  { rule: "others move at their own pace in the time of whoever asks", breaks: ownTime, file: units, edits: [["pace === 1 ? mover : {", "pace > 0 ? mover : {"]] },
+  { rule: "a unit moves in the tick in which it joined", breaks: "is none in the tick in which a unit joined", file: units,
+    edits: [["if (dt === 0 || !node.last) return still", "if (dt === 0) return still"], ["const before = node.last.cells[cell.at] as Kept", "const before = (node.last?.cells[cell.at] ?? kept()) as Kept"]] },
+  { rule: "a unit that asks again has steered already", breaks: "is none in the tick in which a unit joined, and the same", file: units,
+    edits: [["const before = node.last.cells[cell.at] as Kept", "const before = kept()"]] },
+  { rule: "a path needs a speed above 0", breaks: "is none at a speed of 0", file: units, edits: [["go(speedOf(speed), map, (at", "go(positive(speed, \"speed\"), map, (at"]] },
+  { rule: "units that overlap stay as they are", breaks: "that start in each other come apart", file: avoid, edits: [["if (most < 0) soft.push", "if (most < -1e9) soft.push"]] },
+  { rule: "units on one spot all go the same way", breaks: "on one spot come apart", file: avoid, edits: [["d === 0 ? between(me.id, other.id)", "d === 0 ? between(1, 2)"]] },
+
+  // How they go around each other
+  { rule: "units that meet head on go to the left", breaks: headOn, file: avoid, edits: [["[{ c, s: -s }, { c, s }]", "[{ c, s }, { c, s: -s }]"]] },
+  { rule: "each of two units goes all the way around the other", breaks: crosses, file: avoid, edits: [["shared = !solid && me.steers", "shared = solid && !solid"]] },
+  { rule: "a unit takes its time with a player who comes", breaks: "crosses the middle of a crowd that walks", file: avoid, edits: [["const Stern = 6", "const Stern = 1"]] },
+  { rule: "a unit does not step back from a player", breaks: "drives a unit back that has no room beside it", file: avoid,
+    edits: [["other.steers ? apart : Math.min(apart, 2 * half + its)", "other.steers ? apart : apart + 0 * its"]] },
+  { rule: "nobody makes way for a unit that is stuck", breaks: makesWay, file: avoid, edits: [["const behind = speed > 0 ?", "const behind = speed < 0 ?"]] },
+  { rule: "a unit asks others to make way only for itself", breaks: makesWay, file: avoid, edits: [["    rank = its.rank\n", ""]] },
+  { rule: "a unit that arrived goes before one that has not", breaks: makesWay, file: units, edits: [["rank: goal ? id + Later : id,", "rank: goal ? id : id + Later,"]] },
+  { rule: "the one goes first that joined last", breaks: joinedFirst, file: units, edits: [["rank: goal ? id + Later : id,", "rank: goal ? id + Later : Later - id,"]] },
+  { rule: "a unit has not arrived while it makes way", breaks: makesWay, file: units, edits: [["let arrived = been, lost", "let arrived = false, lost"]] },
+  { rule: "a unit that was put somewhere else is still at its goal", breaks: "has to be reached again", file: units, edits: [["const goal = jump ? null : before.goal", "const goal = before.goal"]] },
+  { rule: "a goal is never taken", breaks: "is taken by the first one", file: units, edits: [["<= radius / 1000 || blocked(end)", "<= radius / 1000 || blocked(end) && radius < 0"]] },
+  { rule: "whoever is in the way has taken the goal", breaks: "is not taken by those that are only in the way", file: avoid,
+    edits: [["return magnitude(goal.x - o.x, goal.y - o.y) < both ||", "return both > 0 ||"]] },
+  { rule: "a unit runs past its goal", breaks: "may be a single point, and ends right there", file: units, edits: [["Math.min(speed, far / dt) / far", "Math.min(speed, 2 * far / dt) / far"]] },
+
+  // What a unit knows of the others
+  { rule: "a unit sees where others are by now", breaks: lastCommit, file: units, edits: [["const { x, y, height } = then(node)", "const { x, y, height } = now(node)"]] },
+  { rule: "a unit sees the others of another history", breaks: "is what happened in its own history", file: units,
+    edits: [["found?.root === root && found.tick === tree.tick", "found && found.tick === tree.tick"]] },
+  { rule: "who asked last stays the same while nothing changes", breaks: "come after ticks in which nothing changed", file: units,
+    edits: [["found?.root === root && found.tick === tree.tick", "found?.root === root"]] },
+  { rule: "a unit that is made again is the last one", breaks: "come when a unit is made again", file: units, edits: [[".sort((a, b) => a.id - b.id)", ""]] },
+  { rule: "a unit that ends is gone at once", breaks: "is a unit that ended, from the next tick on", file: units, edits: [["if (!other || rides", "if (!other || other.freed || rides"]] },
+  { rule: "others seem to stand", breaks: "of which one never asks and comes leave all of it", file: units, edits: [["const jump = far > 2 * radius", "const jump = far >= 0"]] },
+  { rule: "a unit that is carried seems to stand", breaks: "is how fast they go, also of one that is carried", file: units, edits: [["    if (!node.last) return\n", "    if (!node.last || node.parent?.place) return\n"]] },
+  { rule: "a jump is taken for a movement", breaks: "is not that one goes who was put somewhere else", file: units, edits: [["const jump = far > 2 * radius", "const jump = far > 1e9 * radius"]] },
+  { rule: "a unit that is very fast is taken for one that jumps", breaks: "is that one goes who is so fast because it was told to", file: units,
+    edits: [["far <= told.far * 1.01", "far < 0"]] },
+  { rule: "a unit goes as told by a tick that was taken back", breaks: "come when a tick runs again", file: units, edits: [["before.steered === tree.tick && told.tick", "told.tick"]] },
+  { rule: "a unit minds what carries it", breaks: carriers, file: units, edits: [["rides(node, actor(other)) ||", "rides(node, actor(other)) && radius < 0 ||"]] },
+  { rule: "a unit minds what it carries", breaks: carriers, file: units, edits: [["|| rides(other, actor(node))", "|| rides(other, actor(node)) && radius < 0"]] },
+  { rule: "a unit carries a body that has a place of its own", breaks: "of a child is an obstacle for its parent", file: units, edits: [["at.place?.free ? undefined : at.parent", "at.parent"]] },
+  { rule: "one group is enough for two units to mind each other", breaks: "is a unit of another group, unless both accept", file: units,
+    edits: [["((a >>> 16) & b & 0xffff) !== 0 &&", "((a >>> 16) & b & 0xffff) !== 0 ||"]] },
+  { rule: "a unit on a bridge is in the way of those below", breaks: "those mind each other whose heights differ", file: units, edits: [["Math.abs(height - at.height) > radius", "Math.abs(height - at.height) > 1e9 + radius"]] },
+  { rule: "the ground of a game in 3D is a wall", breaks: "units go as in 2D, with z for y", file: units, edits: [["{ x: at.x, y: at.z, height: at.y }", "{ x: at.x, y: at.y, height: at.z }"]] },
+  { rule: "a commit does not have what a unit keeps while its own place stays", breaks: "is how fast they go, also of one that is carried", file: units,
+    edits: [["    touch(node)\n", ""], ["reach, rest, type Saved, touch, type Tree", "reach, rest, type Saved, type Tree"]] },
+  { rule: "a commit holds the point that a game gave", breaks: "stay as they are when the game changes a point", file: units,
+    edits: [["goal ? Vec2.make(goal.x + 0, goal.y + 0) : null", "goal ?? null"]] },
+  { rule: "a unit remembers beside its commits how fast it went", breaks: "come from every checkpoint and after every rollback", file: units, edits: [
+    ["let told = { tick: -1, far: 0 }", "let told = { tick: -1, far: 0 }, went = { x: 0, y: 0 }"], ["    if (x !== before.x", "    went = { x, y }\n    if (x !== before.x"],
+    ["vx: before.x / pace, vy: before.y / pace", "vx: went.x / pace, vy: went.y / pace"]
+  ] },
+
+  // How they find back to a path
+  { rule: "a path is always gone from its start", breaks: "is gone on with from the nearest part", file: body, edits: [["a.far - b.far || b.corner - a.corner", "a.corner - b.corner"]] },
+  { rule: "a unit goes for a part of its path behind a wall", breaks: "is gone on with from a part that the unit sees", file: body, edits: [[".find(({ p }) => sees(p))", ".find(({ p }) => sees(p) || true)"]] },
+  { rule: "a unit goes to each point of its path", breaks: "is gone straight over open ground", file: body, edits: [["Vec2.distance(at, now) < Far", "Vec2.distance(at, now) < Far * 0"]] },
+  { rule: "a unit without a map goes straight for the end", breaks: "is followed from corner to corner on a mesh", file: body, edits: [["Vec2.distance(at, now) <= radius / 1000", "true"]] },
+  { rule: "a unit goes straight back to its path", breaks: "is not gone back to where it is nearest", file: body, edits: [["to = along(to, path[corner]!, from)", "to = along(to, path[corner]!, from * 0)"]] },
+  { rule: "a unit cuts across ground that its path went around", breaks: "leads around what costs more", file: body, edits: [["ground(rows, at, next) * slack <=", "0 * ground(rows, at, next) <="]] },
+  { rule: "a unit is never lost", breaks: "is lost for a unit that sees no part of it", file: units, edits: [["          lost = true\n", ""]] }
 ]
 
 sabotage({
-  name: "kernel", builds: "@arcadekit/rapier...",
+  name: "kernel", builds: ["@arcadekit/rapier...", "@arcadekit/jolt..."],
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/compound.test.ts", "packages/rapier/test/polygon.test.ts", "packages/rapier/test/hull.test.ts", "packages/rapier/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
+    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

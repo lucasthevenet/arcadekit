@@ -30,6 +30,8 @@ export interface SilentSettings {
   readonly maxVoices?: number
   /** How long each clip and each stream is. One second by default. */
   readonly length?: Duration.Input
+  /** How much later something is heard than it is played, as with the speaker of a player. 0 by default. */
+  readonly latency?: Duration.Input
   /** Asked on each tick, so a test can lock the device or hide the page, and open it again. */
   readonly state?: () => State
   readonly trace?: (event: Trace) => void
@@ -41,9 +43,10 @@ export interface SilentSettings {
  * @category Devices
  * @since 1.0.0-alpha.3
  */
-export const silent = ({ maxVoices, length = "1 second", state = () => "running", trace }: SilentSettings = {}): Layer.Layer<Mixer> =>
+export const silent = ({ maxVoices, length = "1 second", latency = 0, state = () => "running", trace }: SilentSettings = {}): Layer.Layer<Mixer> =>
   Layer.sync(Mixer)(() => {
     const seconds = Duration.toSeconds(Duration.fromInputUnsafe(length))
+    const late = Duration.toSeconds(Duration.fromInputUnsafe(latency))
     let time = 0, last = 0, next = 0
     const play = (url: string) => ({ bus, loop, offset, at, gain, rate, look }: Start): Voice => {
       const id = next++
@@ -64,6 +67,8 @@ export const silent = ({ maxVoices, length = "1 second", state = () => "running"
         if (state() === "running") time += Math.max(0, now - last)
         last = Math.max(last, now)
       },
+      heard: ({ since }) => Math.max(0, time + (state() === "running" ? since : Math.min(0, since)) - late),
+      late: () => 0,
       ready: () => {},
       level: ({ name: bus }, { gain, lowpass, sends }, fade) => trace?.({
         _tag: "Bus", bus, gain, lowpass: lowpass === Infinity ? undefined : lowpass, fade,

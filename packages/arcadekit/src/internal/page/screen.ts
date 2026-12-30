@@ -12,6 +12,7 @@ import type { Act } from "../../input/frame.js"
 import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
+import { type Cursor, firstMark, itemMark, mark, type Now } from "./cursors.js"
 import { holdMark, type Holds } from "./holding.js"
 import {
   type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
@@ -76,6 +77,8 @@ export interface Labelled {
 
 /** The attribute of an element that holds an action. */
 export type Holdable = { readonly [K in typeof holdMark]: string }
+/** The attributes of an element that stands for an item of a cursor. */
+export type Item = Readonly<Record<string, string>>
 type Child<R> = UiView.Child<never, R>
 
 /** What an HTML view is given: the elements of the page, and what is around its node. */
@@ -94,6 +97,14 @@ export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html
     (action: Pressable | Action<string, Vector>): Holdable
     (action: Action<string, Axis>, options?: { readonly along?: "x" | "y" }): Holdable
   }
+  /**
+   * Let an element stand for an item of a `UI.cursor`: `h.button.attrs(h.item(menu, "play"))`. A mouse over it, its focus and
+   * a click are then those of the cursor, and it has the attribute `data-cursor` while the cursor is at it. An item that the
+   * cursor does not list now is `aria-disabled`.
+   *
+   * With `click: "go"` a mouse that passes does nothing, a click goes there, and a click on the item at the cursor chooses it.
+   */
+  readonly item: <Id extends string>(cursor: Cursor<Id>, id: NoInfer<Id>, options?: { readonly click?: "choose" | "go" }) => Item
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */
   readonly nodes: <const V extends readonly HtmlView<unknown>[]>(...views: V) => readonly Child<NeedsOf<V[number]>>[]
   /**
@@ -145,7 +156,7 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
         const shown = frame.sources.get(source), found = find(shown?.now.game, node)
         // The page draws in its own time, and the node may be gone by then.
         if (!shown || !found) return h.text("")
-        const mount = mounts()
+        const mount = mounts(), menus = new Map<Cursor<any>, Now>()
         const show = (one: HtmlView<unknown>, at: Spot, where: string, { label }: Labelled = {}) =>
           (one.component as Shower)(h as never, {
             key: mount(at, one), props: { frame, spot: at, path: where, label }, onEmit: (event: Raised) => event as never
@@ -155,6 +166,14 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
           confirmed: settledOf(shown, node),
           hold: (action: Holds["action"], options?: { readonly along?: "x" | "y" }): Holdable =>
             ({ [holdMark]: frame.holding.mark(spot, { action, along: options?.along }) }),
+          item(of: Cursor<string>, id: string, { click = "choose" }: { readonly click?: "choose" | "go" } = {}): Item {
+            const { "~arcadekit/UI/Cursor": cursor } = of, now = menus.get(of) ?? cursor.now(), usable = now.usable.has(id)
+            menus.set(of, now)
+            return {
+              [itemMark]: mark(cursor.node, id), tabindex: usable && !frame.inert("", cursor.node.id) ? "0" : "-1",
+              ...(click === "go" && { [firstMark]: "" }), ...(now.at?.id === id && { "data-cursor": "" }), ...(!usable && { "aria-disabled": "true" })
+            }
+          },
           nodes: (...views: HtmlView<unknown>[]) =>
             placed(found.live, views).map(({ live, view: one }) =>
               show(one, { source, node: live.id }, join(source, placeOf(live)))),

@@ -18,7 +18,7 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4(), path = "", 
     const here = `${path}/${node.key}`
     if (node._tag === "Layer") return flat(node.children, new T.Matrix4(), here, node.key)
     if (node._tag === "Fog") return []
-    const { position = [0, 0, 0], quaternion = [0, 0, 0, 1] } = node.props
+    const { position = [0, 0, 0], quaternion = [0, 0, 0, 1] }: Three.Transform = node._tag === "Ambient" || node._tag === "Directional" ? {} : node.props
     const at = above.clone().multiply(new T.Matrix4().compose(
       new T.Vector3(...position), new T.Quaternion(...quaternion), new T.Vector3(1, 1, 1)))
     return node._tag === "Group" ? flat(node.children, at, here, layer) : [{ shape: node, at, path: here, layer }]
@@ -26,7 +26,7 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4(), path = "", 
 }
 const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at).toArray()
 const near = (expected: readonly number[]) => expected.map(n => expect.closeTo(n, 4))
-const props = ({ shape }: Found) => (shape as Extract<Three.Node, { readonly props: unknown }>).props as Three.Shape & Three.Camera & Three.Light
+const props = ({ shape }: Found) => (shape as Extract<Three.Node, { readonly props: unknown }>).props as Three.Shape & Three.Camera & Three.PointLight
 
 describe("drones", () => {
   type Local = Story.Local<any>

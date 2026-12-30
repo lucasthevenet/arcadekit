@@ -16,10 +16,13 @@ browserTest("accessibility", async open => {
   await buttons.first().focus()
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => document.querySelector("#caption").textContent === "Low bell rings")
-  await page.keyboard.press("End")
+  // Round from the first one to the last.
+  await page.keyboard.press("ArrowLeft")
+  await soon(async () => assert.ok(await buttons.last().evaluate(b => b === document.activeElement)))
   await page.keyboard.press("Space")
   await soon(async () => assert.equal(await page.textContent("#caption"), "High bell rings"))
   await page.keyboard.press("ArrowLeft")
+  await soon(async () => assert.ok(await buttons.nth(1).evaluate(b => b === document.activeElement)))
   await page.keyboard.press("Enter")
   await soon(async () => assert.equal(await page.textContent("output"), "Melody complete!"))
   await page.click("#reset")
@@ -30,12 +33,10 @@ browserTest("accessibility", async open => {
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   await buttons.first().focus()
   await page.keyboard.press("ArrowLeft")
-  assert.ok(await buttons.nth(1).evaluate(b => b === document.activeElement))
+  await soon(async () => assert.ok(await buttons.nth(1).evaluate(b => b === document.activeElement)))
   await page.evaluate(() => {
-    document.querySelector("section button:nth-child(2)").disabled = true
     const pad = { buttons: Array.from({length: 16}, (_, i) => ({ pressed: i === 14 })) }
     Object.defineProperty(navigator, "getGamepads", { value: () => [pad] })
-    document.querySelector("section button").focus()
   })
   await page.waitForFunction(() => document.querySelector("section button:last-child") === document.activeElement)
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))

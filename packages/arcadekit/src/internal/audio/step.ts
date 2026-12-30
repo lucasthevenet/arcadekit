@@ -32,6 +32,10 @@ export class Step {
     this.members.delete(member)
     this.settle()
   }
+  /** Where all of them were at this time. Without a layer that is where the last one stopped, before the clock is held too. */
+  at(time: number) {
+    return this.cursor.at(Math.min(time, this.rest?.since ?? Infinity))
+  }
   /** A layer may have been the last one that plays. */
   settle() {
     if (this.playing().length > 0) this.rest = undefined

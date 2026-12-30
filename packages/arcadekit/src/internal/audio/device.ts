@@ -133,6 +133,13 @@ export interface Track {
   readonly seconds: number
   readonly play: (start: Start) => Voice
 }
+/** When something is asked of a sound. */
+export interface Moment {
+  /** On the clock of the page, `performance.now()`, in seconds. */
+  readonly time: number
+  /** Seconds after the end of the last tick, for a device whose time is that of the ticks. */
+  readonly since: number
+}
 export interface Driver {
   readonly state: () => State
   /** A tick of a page begins to say what is heard. */
@@ -141,6 +148,10 @@ export interface Driver {
   readonly clock: () => number
   /** The next moment that a start or a new rate can have exactly. All of a tick get the same one, unless the tick takes too long. */
   readonly soon: () => number
+  /** Which second of the {@link clock} the player hears at this moment. It stands still with the device. */
+  readonly heard: (moment: Moment) => number
+  /** How much later than that something on this bus is heard, in seconds. */
+  readonly late: (bus: Bus | Master) => number
   /** Somebody will be heard on this bus, so load what it needs. */
   readonly ready: (bus: Bus | Master) => void
   /** How a bus sounds from now on. At first it is as it was declared. */

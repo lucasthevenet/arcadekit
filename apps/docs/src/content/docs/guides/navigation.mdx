@@ -90,6 +90,51 @@ const route = Nav.findPath(map, from, to, { radius: 0.4 })
 
 With a unit the search always takes diagonal steps, so it does not need `{ diagonal: true }`. The next point of a path can be far away. Read the terrain under the unit for its speed, not at the next point.
 
+## Let units steer around each other
+
+A path knows the walls and not the other units, so two guards in one passage walk through each other. `Avoidance.unit` in `make` lets the others see a node. Then ask `follow` for a velocity in each tick, and move the node by it.
+
+```ts
+import { Effect } from "effect"
+import { Node, Node2D } from "arcadekit"
+import { Vec2 } from "arcadekit/math"
+import { Avoidance, Nav } from "arcadekit/navigation"
+
+const map = Nav.grid([
+  [1, 1, 1, 0, 1, 1, 1],
+  [1, 1, 1, 1, 1, 1, 1],
+  [1, 1, 1, 0, 1, 1, 1]
+])
+const size = { radius: 0.4 }
+
+class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.fn(function*({ start, goal }: { readonly start: Vec2.Vec2; readonly goal: Vec2.Vec2 }) {
+    const place = yield* Node2D.place(start), unit = yield* Avoidance.unit(size)
+    const search = (from: Vec2.Vec2) => Nav.findPath(map, from, goal, size)
+    const route = yield* Node.state(search(start))
+
+    yield* Node.process(Effect.gen(function*() {
+      const found = yield* route.get, at = yield* place.get, delta = yield* Node.delta
+      if (found._tag !== "Found") return
+      const step = yield* unit.follow(found.path, { speed: 3, map })
+      if (step.lost) yield* route.set(search(at))
+      yield* place.set({ ...at, x: at.x + step.velocity.x * delta, y: at.y + step.velocity.y * delta })
+    }))
+    return { place: place.get }
+  })
+}) {}
+```
+
+- **`follow(path, { speed, map })`** goes along a path from wherever the unit stands, so there is no index to save. `lost` is true when the unit sees no part of the path any more. Search again then. On a mesh, leave `map` out. The unit then goes from corner to corner, and others can push it over an edge. Use `body.slide` there.
+- **`steer(wanted, { speed, map })`** takes a velocity and no path. Give it `Steering.seek` for a hunter, or `Steering.arrive` for one that slows down. With `arrive`, pass `speed` as well, or the unit no longer makes way once it stands.
+- **Physics.** Give the velocity to `body.slide`, or set it on a dynamic body. Let the radius of the body be a little smaller than that of its unit.
+- **A player** gives way to nobody. Declare the unit and never ask it. The others then go around the player, and do all of it.
+- **At the goal**, `arrived` is true. Go on asking, and the unit makes way for others and comes back. Stop asking, and it holds its place. That can close a door for good, because a path does not go around units.
+- **Teams.** Pass `groups` from `Groups.make`, as for bodies. Two units mind each other if each accepts the other.
+- **3D.** Give the node `Node3D.place`. The unit is a circle on the ground, and `y` of a velocity goes along z.
+
+Units that all ask do not overlap and do not enter a wall of the map, as long as the game moves each of them by its answer. The answers come from the last commit, so the order of the nodes does not change them, and a rollback gives the same ones. Leave room between the goals of a group. Places that touch do not always fill. Spread out those that spawn together, because many units on one spot are slow. In a session of its own in Node, 500 units took about 10 ms of each tick.
+
 ## Follow and save a search
 
 Every search exposes `expanded`. A `Searching` value can be advanced again, including from an earlier tick. Use `Nav.explored(search)` for a debug overlay. A `Found` result has a nonempty `path` including both endpoints and a `cost`. An `Unreachable` result gives the reason `Start`, `Goal` or `Disconnected`. Advancing a completed result or spending zero expansions returns the same value.

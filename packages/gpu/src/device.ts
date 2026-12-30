@@ -94,7 +94,7 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
 }
 
 function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
-  const { thing: { shape, sides, blend } } = drawing, { depth, samples } = paperOf(paper)
+  const { thing: { shape, sides, blend, above } } = drawing, { depth, samples } = paperOf(paper)
   const colors: GPUColorTargetState[] = paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
   if (paper.motion) colors.push({ format: motions, ...blend && (blend === "over" ? { blend: premultiplied } : { writeMask: 0 }) })
   return draw(device, drawing, (vertex, fragment) => ({
@@ -103,7 +103,13 @@ function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper
       fragment: { module: fragment, entryPoint: "main_", targets: colors }
     },
     primitive: { cullMode: sides === "both" ? "none" : "back" },
-    depthStencil: { format: depth!, depthCompare: blend ? "less-equal" : "less", depthWriteEnabled: !blend },
+    depthStencil: {
+      format: depth!, depthCompare: blend ? "greater-equal" : "greater", depthWriteEnabled: !blend,
+      // A map of shadows has the true places, or a mark would throw a shadow on the ground that it lies on.
+      // A step is as much as the depth changes from one pixel to the next, because the card moves corners by a part of a pixel.
+      // `lifts` in `eyes.ts` is the rest of it.
+      ...paper.colors && { depthBiasSlopeScale: above }
+    },
     multisample: { count: samples }
   }))
 }

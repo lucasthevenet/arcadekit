@@ -26,8 +26,8 @@ export class MissingEngine extends Data.TaggedError("MissingEngine")<{
   readonly dimension: 2 | 3
 }> {
   override get message() {
-    const { dimension: n } = this
-    return `Physics${n}D.Engine is missing. Make this call inside a program that is given its layer, such as Rapier${n}D.layer from "@arcadekit/rapier/${n}d"`
+    const { dimension: n } = this, layer = n === 2 ? 'Rapier2D.layer from "@arcadekit/rapier/2d"' : 'Jolt3D.layer from "@arcadekit/jolt/3d"'
+    return `Physics${n}D.Engine is missing. Make this call inside a program that is given its layer, such as ${layer}`
   }
 }
 

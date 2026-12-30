@@ -1,13 +1,11 @@
-/** Bodies and areas as nodes, on the real solver, in the plane and in space. */
+/** Bodies and areas as nodes, on the real solver. */
 import { type Duration, Effect, Option } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import * as Space from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Rapier3D } from "@arcadekit/rapier/3d"
 
 const only = <A, R>(name: string, make: () => Effect.Effect<A, never, R>) =>
   Node.implement(Node.Contract<{ readonly [name]: true }, A>()(name), { make })
@@ -74,32 +72,6 @@ it("slides along a wall and sees it with a ray", () => Effect.runPromise(Effect.
   expect(pose.y).toBeGreaterThan(2.5)
   expect(seen).toBeCloseTo(2.5 - pose.x, 1)
 }).pipe(Effect.provide(Rapier2D.layer))))
-
-it("runs bodies in space, and goes on from a checkpoint the same way", () => Effect.runPromise(Effect.gen(function*() {
-  const Floor = only("Floor", () => Effect.asVoid(
-    Space.Body3D.make(Space.Body.fixed({ shape: Space.Shape.box(20, 1, 20) }), { x: 0, y: -0.5, z: 0 })))
-  const Ball = only("Ball", Effect.fnUntraced(function*() {
-    const body = yield* Space.Body3D.make(Space.Body.dynamic({ shape: Space.Shape.sphere(0.5) }), { x: 0, y: 3, z: 0, vx: 1 })
-    const bumps = yield* Node.state(0)
-    yield* Node.connect(body.entered, () => bumps.update(n => n + 1))
-    return Effect.all({ pose: body.pose.get, bumps: bumps.get })
-  }))
-  const Game = Node.simulation(only("Yard", Effect.fnUntraced(function*() {
-    yield* Floor.add("Floor")
-    return yield* Ball.add("Ball")
-  })))
-  const story = yield* Story.simulate(Game), other = yield* Story.simulate(Game)
-  story.tick(50)
-  other.restore(story.checkpoint())
-  story.tick(70)
-  other.tick(70)
-  const { pose, bumps } = story.read(ball => ball)
-  expect(pose.y).toBeCloseTo(0.5, 1)
-  expect(pose.x).toBeGreaterThan(0.5)
-  expect(Math.abs(pose.rotation.z)).toBeGreaterThan(0.1)
-  expect(bumps).toBeGreaterThan(0)
-  expect(other.checkpoint()).toBe(story.checkpoint())
-}).pipe(Effect.provide(Rapier3D.layer))))
 
 it("leaves a list of nodes out of its questions and out of its way", () => Effect.runPromise(Effect.gen(function*() {
   const east = { x: 1, y: 0 }, foeX = 7, width = 1

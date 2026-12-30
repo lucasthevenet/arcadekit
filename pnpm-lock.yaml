@@ -14,6 +14,9 @@ importers:
       '@arcadekit/gpu':
         specifier: workspace:*
         version: link:packages/gpu
+      '@arcadekit/jolt':
+        specifier: workspace:*
+        version: link:packages/jolt
       '@arcadekit/pixi':
         specifier: workspace:*
         version: link:packages/pixi
@@ -183,6 +186,15 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
 
+  packages/jolt:
+    devDependencies:
+      arcadekit:
+        specifier: workspace:*
+        version: link:../arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
   packages/pixi:
     devDependencies:
       arcadekit:
@@ -198,9 +210,6 @@ importers:
   packages/rapier:
     devDependencies:
       '@dimforge/rapier2d-compat':
-        specifier: 0.21.0
-        version: 0.21.0
-      '@dimforge/rapier3d-compat':
         specifier: 0.21.0
         version: 0.21.0
       arcadekit:
@@ -744,9 +753,6 @@ packages:
 
   '@dimforge/rapier3d-compat@0.12.0':
     resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
-
-  '@dimforge/rapier3d-compat@0.21.0':
-    resolution: {integrity: sha512-tCl1HPGwOhn5aCQbgqWbOH+Nx/5fnr3IPAnzQuR7zIhC/raqi2yxC6LhvZqjdI2El5hQgY5RDAwDrAjAi2FdPA==}
 
   '@distilled.cloud/acme@1.0.0-rc.23':
     resolution: {integrity: sha512-RF3fiPyhl+jZIV3R6AEP94chdd5G0JHJap8E4ammY3/GXzQaH8Jmvl5RU8qMSKjOeU8yYjx/pVr+xwSS8ZRGvw==}
@@ -4167,8 +4173,6 @@ snapshots:
   '@dimforge/rapier2d-compat@0.21.0': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
-
-  '@dimforge/rapier3d-compat@0.21.0': {}
 
   '@distilled.cloud/acme@1.0.0-rc.23(effect@4.2.1)':
     dependencies:

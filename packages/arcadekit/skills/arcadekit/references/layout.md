@@ -14,7 +14,8 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
 | WebGPU | `@arcadekit/gpu` in a capable browser, or `@arcadekit/vgpu` with `vgpu` for passes of your own |
-| Rapier | `@arcadekit/rapier` and the [solver peer for the chosen dimension](./worlds.md) |
+| 2D physics with Rapier | `@arcadekit/rapier` and its [solver peer](./worlds.md) |
+| 3D physics with Jolt | `@arcadekit/jolt` |
 
 Read the [getting started tutorial](https://arcadekit.dev/start/), [API reference](https://arcadekit.dev/api/) and [renderer guide](https://arcadekit.dev/guides/renderers/).
 

@@ -18,6 +18,10 @@ export const listening = Session.run(Node.simulation(Listening))
 export class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const on = yield* Node.state(true), { ended } = yield* Audio.Sound.add("Hum", { ...hum, playing: on.get, rate: Effect.succeed(2) })
+    const { position } = yield* Audio.Sound.add("Song", hum)
+    yield* Audio.Sound.add("Pitch", { ...hum, rate: Effect.map(position(), at => 1 + at) })
+    // @ts-expect-error It is seconds, as `ago` is.
+    position("4 millis")
     yield* Audio.Sound.add("Radio", { clip: Audio.stream("/radio.mp3"), bus: Audio.bus("music", { gain: 0.5 }), fade: "1 second" })
     yield* Audio.Sound.add("Engine", { ...hum, from: Audio.point2D({ near: 100, far: 900, at: { x: 0, y: -4 } }) })
     yield* Audio.Sound.add("Drone", { ...hum, from: Audio.point3D({ at: { x: 0, y: 1, z: 0 } }) })

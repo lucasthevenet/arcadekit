@@ -1,0 +1,291 @@
+--- a/Jolt/Geometry/ConvexHullBuilder.cpp
++++ b/Jolt/Geometry/ConvexHullBuilder.cpp
+@@ -344,6 +344,7 @@ ConvexHullBuilder::EResult ConvexHullBuilder::Initialize(int inMaxVertices, floa
+ 			}
+ 		}
+ 	JPH_ASSERT(idx2 >= 0);
++	mSize = min(1.0f, sqrt(max_dist_sq));
+ 
+ 	// Find point that forms the biggest triangle
+ 	int idx3 = -1;
+@@ -359,7 +360,7 @@ ConvexHullBuilder::EResult ConvexHullBuilder::Initialize(int inMaxVertices, floa
+ 			}
+ 		}
+ 	JPH_ASSERT(idx3 >= 0);
+-	if (best_triangle_area_sq < cMinTriangleAreaSq)
++	if (best_triangle_area_sq < MinTriangleAreaSq())
+ 	{
+ 		outError = "Could not find a suitable initial triangle because its area was too small";
+ 		return EResult::Degenerate;
+@@ -943,7 +944,7 @@ void ConvexHullBuilder::MergeFaces(Edge *inEdge)
+ void ConvexHullBuilder::MergeDegenerateFace(Face *inFace, Faces &ioAffectedFaces)
+ {
+ 	// Check area of face
+-	if (inFace->mNormal.LengthSq() < cMinTriangleAreaSq)
++	if (inFace->mNormal.LengthSq() < MinTriangleAreaSq())
+ 	{
+ 		// Find longest edge, since this face is a sliver this should keep the face convex
+ 		float max_length_sq = 0.0f;
+@@ -1296,7 +1297,7 @@ void ConvexHullBuilder::GetCenterOfMassAndVolume(Vec3 &outCenterOfMass, float &o
+ 	}
+ 
+ 	// Calculate center of mass, fall back to average point in case there is no volume (everything is on a plane in this case)
+-	if (outVolume > FLT_EPSILON)
++	if (outVolume > FLT_EPSILON * Cubed(mSize))
+ 		outCenterOfMass /= 4.0f * outVolume;
+ 	else
+ 		outCenterOfMass = v4;
+--- a/Jolt/Geometry/ConvexHullBuilder.h
++++ b/Jolt/Geometry/ConvexHullBuilder.h
+@@ -131,7 +131,7 @@ public:
+ 
+ private:
+ 	/// Minimal square area of a triangle (used for merging and checking if a triangle is degenerate)
+-	static constexpr float cMinTriangleAreaSq = 1.0e-12f;
++	float				MinTriangleAreaSq() const			{ return 1.0e-12f * Square(Square(mSize)); }
+ 
+ 	/// Extra slop used to determine if the hull is coplanar / a point is on a face.
+ 	static constexpr float cCoplanarSlopFactor = 6.0f;
+@@ -258,6 +258,7 @@ private:
+ #endif
+ 
+ 	const Positions &	mPositions;							///< List of positions (some of them are part of the hull)
++	float				mSize = 1.0f;						///< Length of the hull, or 1 for a larger one. What counts as nothing depends on it
+ 	Faces				mFaces;								///< List of faces that are part of the hull (if !mRemoved)
+ 
+ 	struct Coplanar
+--- a/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
++++ b/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
+@@ -60,7 +60,12 @@ public:
+ 	virtual AABox			GetLocalBounds() const override;
+ 
+ 	// See Shape::GetInnerRadius
+-	virtual float			GetInnerRadius() const override											{ return min(mTopRadius, mBottomRadius); }
++	virtual float			GetInnerRadius() const override
++	{
++		// The distance from the center of mass to the caps and to the side, as the smallest radius of a cone is zero
++		float slope = (mBottomRadius - mTopRadius) / (mTop - mBottom);
++		return min(min(mTop, -mBottom), (mTopRadius + mTop * slope) / sqrt(1.0f + Square(slope)));
++	}
+ 
+ 	// See Shape::GetMassProperties
+ 	virtual MassProperties	GetMassProperties() const override;
+--- a/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h
+@@ -6,6 +6,7 @@
+ 
+ #include <Jolt/Physics/Body/Body.h>
+ #include <Jolt/Physics/Constraints/ConstraintPart/SpringPart.h>
++#include <Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h>
+ #include <Jolt/Physics/Constraints/SpringSettings.h>
+ #include <Jolt/Physics/StateRecorder.h>
+ 
+@@ -170,6 +171,18 @@ public:
+ 			mSpringPart.CalculateSpringPropertiesWithSettings(inDeltaTime, inv_effective_mass, inBias, inC, inSpringSettings, mEffectiveMass);
+ 	}
+ 
++	/// Turn the bodies around a point that holds them together, and not each around its center of mass.
++	/// Call after calculating the properties. In each iteration, solve the point constraint right before this one and right after it:
++	/// this one takes for granted that the point holds, and what other joints did to it would come back larger each time.
++	inline void					TurnAround(const PointConstraintPart &inPoint)
++	{
++		if (IsActive())
++		{
++			float inv_effective_mass = 1.0f / mEffectiveMass;
++			mEffectiveMass = 1.0f / max(inv_effective_mass - inPoint.GetGive(mInvI1_Axis, mInvI2_Axis), 1.0e-5f * inv_effective_mass);
++		}
++	}
++
+ 	/// Deactivate this constraint
+ 	inline void					Deactivate()
+ 	{
+--- a/Jolt/Physics/Constraints/ConstraintPart/HingeRotationConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/HingeRotationConstraintPart.h
+@@ -84,6 +84,10 @@ public:
+ 		float dot = mA1.Dot(a2);
+ 		if (dot <= 1.0e-3f)
+ 		{
++			// The impulse of the previous step is along other axes than the ones below. A small body that is pulled into place by two hinges
++			// would get a larger one each step, until its speed is not a number.
++			mTotalLambda = Vec2::sZero();
++
+ 			// World space axes are more than 90 degrees apart, get a perpendicular vector in the plane formed by mA1 and a2 as hinge axis until the rotation is less than 90 degrees
+ 			Vec3 perp = a2 - dot * mA1;
+ 			if (perp.LengthSq() < 1.0e-6f)
+--- a/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h
+@@ -209,6 +209,14 @@ public:
+ 		return false;
+ 	}
+ 
++	/// How much more easily a torque turns the bodies (K = J M^-1 J^T) when this constraint does not hold.
++	/// Takes the inverse inertia of each body times the axis.
++	float						GetGive(Vec3Arg inInvI1Axis, Vec3Arg inInvI2Axis) const
++	{
++		Vec3 slip = inInvI1Axis.Cross(mR1) + inInvI2Axis.Cross(mR2);
++		return slip.Dot(mEffectiveMass.Multiply3x3(slip));
++	}
++
+ 	/// Return lagrange multiplier
+ 	Vec3						GetTotalLambda() const
+ 	{
+--- a/Jolt/Physics/Constraints/HingeConstraint.cpp
++++ b/Jolt/Physics/Constraints/HingeConstraint.cpp
+@@ -242,7 +242,12 @@ void HingeConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
+ 	CalculateA1AndTheta();
+ 	CalculateRotationLimitsConstraintProperties(inDeltaTime);
++	// Within the limits, go no faster than to the closest one in this step
++	if (mHasLimits && !mRotationLimitsConstraintPart.IsActive())
++		mRotationLimitsConstraintPart.CalculateConstraintProperties(*mBody1, *mBody2, mA1, GetSmallestAngleToLimit() / inDeltaTime);
+ 	CalculateMotorConstraintProperties(inDeltaTime);
++	mRotationLimitsConstraintPart.TurnAround(mPointConstraintPart);
++	mMotorConstraintPart.TurnAround(mPointConstraintPart);
+ }
+ 
+ void HingeConstraint::ResetWarmStart()
+@@ -282,6 +287,8 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 	bool motor = false;
+ 	if (mMotorConstraintPart.IsActive())
+ 	{
++		// It counts on a point constraint that holds, and other constraints may have changed the velocities
++		mPointConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
+ 		switch (mMotorState)
+ 		{
+ 		case EMotorState::Off:
+@@ -304,6 +311,8 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 
+ 	// Solve rotation constraint
+ 	bool rot = mRotationConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
++	if (rot)
++		mPointConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
+ 
+ 	// Solve rotation limits
+ 	bool limit = false;
+@@ -326,6 +335,7 @@ bool HingeConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 			max_lambda = 0.0f;
+ 		}
+ 		limit = mRotationLimitsConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2, mA1, min_lambda, max_lambda);
++		pos |= mPointConstraintPart.SolveVelocityConstraint(*mBody1, *mBody2);
+ 	}
+ 
+ 	return motor || pos || rot || limit;
+--- a/Jolt/Physics/Constraints/SliderConstraint.cpp
++++ b/Jolt/Physics/Constraints/SliderConstraint.cpp
+@@ -271,6 +271,9 @@ void SliderConstraint::SetupVelocityConstraint(float inDeltaTime)
+ 	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, *mBody2, rotation2);
+ 	CalculateSlidingAxisAndPosition(rotation1);
+ 	CalculatePositionLimitsConstraintProperties(inDeltaTime);
++	// Within the limits, go no faster than to the closest one in this step
++	if (mHasLimits && !mPositionLimitsConstraintPart.IsActive())
++		mPositionLimitsConstraintPart.CalculateConstraintProperties(*mBody1, mR1 + mU, *mBody2, mR2, mWorldSpaceSliderAxis, (mD - (mD - mLimitsMin < mLimitsMax - mD? mLimitsMin : mLimitsMax)) / inDeltaTime);
+ 	CalculateMotorConstraintProperties(inDeltaTime);
+ }
+ 
+@@ -330,7 +333,7 @@ bool SliderConstraint::SolveVelocityConstraint(float inDeltaTime)
+ 			min_lambda = -FLT_MAX;
+ 			max_lambda = FLT_MAX;
+ 		}
+-		else if (mD <= mLimitsMin)
++		else if (mD - mLimitsMin < mLimitsMax - mD)
+ 		{
+ 			min_lambda = 0.0f;
+ 			max_lambda = FLT_MAX;
+--- a/Jolt/Physics/PhysicsSystem.cpp
++++ b/Jolt/Physics/PhysicsSystem.cpp
+@@ -1792,7 +1792,7 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 	// Settings
+ 	ShapeCastSettings settings;
+ 	settings.mUseShrunkenShapeAndConvexRadius = true;
+-	settings.mBackFaceModeTriangles = EBackFaceMode::IgnoreBackFaces;
++	settings.mBackFaceModeTriangles = EBackFaceMode::CollideWithBackFaces;
+ 	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
+ 	settings.mReturnDeepestPoint = true;
+ 	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
+@@ -1854,7 +1854,9 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
+ 					{
+ 						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
+-						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop)
++						// The order of the bodies here depends on the history of the broad phase, so the lower ID wins a tie
++						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop
++							|| (fraction_plus_slop == mCCDBody.mFractionPlusSlop && !mCCDBody.mBodyID2.IsInvalid() && inResult.mBodyID2 < mCCDBody.mBodyID2))
+ 						{
+ 							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
+ 
+@@ -1982,6 +1984,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				if (mBody1.GetID() == inResult.mBodyID)
+ 					return;
+ 
++				// The boxes in the broad phase only grow until a tree is rebuilt, so test the real one
++				AABox current = mBodyManager.GetBody(inResult.mBodyID).GetWorldSpaceBounds();
++				current.mMin -= mBody1Extent;
++				current.mMax += mBody1Extent;
++				if (RayAABox(mShapeCast.mShapeWorldBounds.GetCenter(), RayInvDirection(mShapeCast.mDirection), current.mMin, current.mMax) > 1.0f)
++					return;
++
+ 				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
+ 				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
+ 				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
+@@ -2007,12 +2016,12 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				AABox bounds = body2.GetWorldSpaceBounds();
+ 				bounds.mMin -= mBody1Extent;
+ 				bounds.mMax += mBody1Extent;
+-				float hit_fraction = RayAABox(Vec3(mShapeCast.mCenterOfMassStart.GetTranslation()), RayInvDirection(direction), bounds.mMin, bounds.mMax);
+-				if (hit_fraction > GetPositiveEarlyOutFraction()) // If early out fraction <= 0, we have the possibility of finding a deeper hit so we need to clamp the early out fraction
++				float hit_fraction = RayAABox(mShapeCast.mShapeWorldBounds.GetCenter(), RayInvDirection(direction), bounds.mMin, bounds.mMax); // The extent is around the center of the bounds, not of mass
++				if (hit_fraction > max(FLT_MIN, mClosest)) // If early out fraction <= 0, we have the possibility of finding a deeper hit so we need to clamp the early out fraction
+ 					return;
+ 
+ 				// Reset collector (this is a new body pair)
+-				mCollector.ResetEarlyOutFraction(GetEarlyOutFraction());
++				mCollector.ResetEarlyOutFraction(mClosest);
+ 				mCollector.mValidateBodyPair = true;
+ 				mCollector.mRejectAll = false;
+ 
+@@ -2026,11 +2035,13 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
+ 				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
+ 
+-				// Update early out fraction based on narrow phase collector
++				// Update early out fraction based on narrow phase collector. The broad phase doesn't know how the other bodies move,
++				// so it can't use it: a body that comes closer would be found or not depending on the order.
+ 				if (!mCollector.mRejectAll)
+-					UpdateEarlyOutFraction(mCollector.GetEarlyOutFraction());
++					mClosest = mCollector.GetEarlyOutFraction();
+ 			}
+ 
++			float						mClosest = CollisionCollectorTraitsCastShape::InitialEarlyOutFraction;
+ 			const CCDBody &				mCCDBody;
+ 			const Body &				mBody1;
+ 			Vec3						mBody1Extent;
+@@ -2104,6 +2115,10 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+ 				}
+ 				else
+ 					ccd_body.mContactPointOn2 = manifold.mBaseOffset + cast_shape_result.mContactPointOn2;
++
++				// The contact point was moved along with body 2, and body 2 is not there. Take the arm from before that, and take it now:
++				// an earlier hit in this step may move body 2 before this one is resolved.
++				ccd_body.mR2 = Vec3(ccd_body.mContactPointOn2 - body2.GetCenterOfMassPosition()) - ccd_body.mFraction * sCalculateBodyMotion(body2, ioContext->mStepDeltaTime);
+ 			}
+ 		}
+ 	}
+@@ -2282,7 +2297,7 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
+ 					if (body2.IsRigidBody())
+ 					{
+ 						// Calculate contact point velocity for body 2
+-						Vec3 r2 = Vec3(ccd_body->mContactPointOn2 - body2.GetCenterOfMassPosition());
++						Vec3 r2 = ccd_body->mR2;
+ 						Vec3 v2 = body2.GetPointVelocityCOM(r2);
+ 
+ 						// Calculate relative contact velocity
+--- a/Jolt/Physics/PhysicsUpdateContext.h
++++ b/Jolt/Physics/PhysicsUpdateContext.h
+@@ -104,6 +104,7 @@ public:
+ 			Vec3			mDeltaPosition;											///< Desired rotation step
+ 			Vec3			mContactNormal;											///< World space normal of closest hit (only valid if mFractionPlusSlop < 1)
+ 			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
++			Vec3			mR2;													///< Arm of body 2 at the hit: from its center of mass to the contact point (only valid if mFractionPlusSlop < 1)
+ 			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
+ 			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
+ 			SubShapeID		mSubShapeID2;											///< Sub shape of body 2 that was hit (only valid if mFractionPlusSlop < 1)

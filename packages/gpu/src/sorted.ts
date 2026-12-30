@@ -50,7 +50,7 @@ export class Sorted implements Painting {
   }
   get changed() { return Math.max(...this.sights.map(sight => sight.changed)) }
 
-  prepare({ numbers: clip, planes, changed }: View) {
+  prepare({ planes, changed }: View) {
     const newest = Math.max(changed, ...this.sights.map(sight => sight.placed))
     // Another light, or edges that shift, leave the order as it is.
     if (newest <= this.made) return []
@@ -76,7 +76,8 @@ export class Sorted implements Painting {
           let large = scale ? 0 : 1
           for (let k = 0; scale && k < scale.size; k++) large = Math.max(large, Math.abs(floats[own + scale.at + k]!))
           if (isOut(planes, x, y, z, (mesh.reach + moves) * large)) continue
-          far = clip[2]! * x + clip[6]! * y + clip[10]! * z
+          // The first plane faces the way in which the eye looks.
+          far = planes[0]! * x + planes[1]! * y + planes[2]! * z
         }
         keys[count] = Math.floor(nearness(far) * coarse) * size + count
         partOf[count] = i

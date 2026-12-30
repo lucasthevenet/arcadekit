@@ -63,8 +63,8 @@ function hill(h: Three.Painting, angle: number, night: boolean, distance: number
     h.box(key, { position, scale, lit: true, color, castShadow: true, receiveShadow: true })
   return [
     h.ambientLight("sky", { color: night ? 0x91aeff : 0xfff5dd, intensity: night ? .95 : 1.7 }),
-    h.directionalLight("sun", { position: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
-      intensity: night ? 1.2 : 3, castShadow: true, shadowBias: -.0006, shadowSize: 512 }),
+    h.directionalLight("sun", { from: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
+      intensity: night ? 1.2 : 3, shadow: { reach: 5 } }),
     h.pointLight("lamp", { color: 0xff963b, position: [0, .9, 1.2], intensity: night ? 5 : 0 }),
     box("soil", [0, -.47, 0], [5.6, .8, 3.7], 0x924d3d),
     box("grass", [0, -.06, 0], [5.8, .24, 3.9], 0x66a576),
@@ -106,7 +106,7 @@ export class Island extends Node.Service<Island>()("Island", {
     // A renderer asks for its background outside the tree, so the chosen sky is kept here for it.
     let dark = false
     const { layer } = Three.configure({
-      graph: glow, shadows: true, preserveDrawingBuffer: true,
+      graph: glow, preserveDrawingBuffer: true,
       beforeRender(scene) { scene.background = dark ? black : blue }
     })
     yield* Eye.add("Eye", hillside).pipe(Effect.provide(layer))

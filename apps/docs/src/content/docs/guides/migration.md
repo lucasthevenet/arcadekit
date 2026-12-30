@@ -433,7 +433,7 @@ const play = Browser.run(PracticeView, element).pipe(
 
 ## Physics
 
-A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and Rapier is a layer that the program provides once.
+A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and the solver is a layer that the program provides once: Rapier in 2D and Jolt in 3D.
 
 ```ts
 import { Effect } from "effect"
@@ -464,7 +464,7 @@ For a crowd of equal bodies, keep the [ECS world](/guides/physics2d/#hundreds-of
 3. Provide `Rapier2D.layer` where the program runs. It takes no options.
 4. Rename `"Rapier2D"` to `"Physics2D"` in the `before` and `after` of your systems.
 
-The same steps apply to 3D. These names changed as well.
+The same steps apply to 3D, with `Jolt3D.layer` from `@arcadekit/jolt/3d` in place of Rapier. [Move from Rapier](/guides/physics3d/#move-from-rapier) says what else changes there. These names changed as well.
 
 | Before | Now |
 | --- | --- |
@@ -662,6 +662,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Input.layerBindings({ key })` | `Input.layerStore({ key })`. It reads what a player has saved |
 | `actions` of `Input.sampler` and `TestDevices.seats` | `controls: [PadKeys]` |
 | `UI.Keys` in `input` | `UI.DefaultKeys` in `Input.layer` |
+| `Focus.group(root, { columns })` of `arcadekit/accessibility`, with `move` and `gamepad` | [`UI.cursor(rows)`](/guides/ui/#build-a-menu) in a node of the page, and `h.item` in its view |
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |

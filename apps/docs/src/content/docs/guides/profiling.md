@@ -9,10 +9,10 @@ topics: [devtools]
 | --- | --- |
 | **Ticks** | Mean, 95th percentile, peak and count over the host's tick budget. Below them, the page and each match list what they spent: one row per class of nodes, per physics server and per [ECS](/guides/ecs/) system, in the order they first ran, with the phase, how many ran and the elapsed time. What did not run is absent. |
 | **Frames** | Browser display intervals, mean FPS, CPU draw time, steps, backlog and dropped steps. A frame can hold zero or several ticks. Idle redraws while paused are excluded. |
-| **Memory** | Nodes, live entities, allocated entity slots, typed columns and presence maps, Rapier snapshot bytes, bodies and active contacts, summed over the page and its matches. JS heap use appears when available. |
+| **Memory** | Nodes, live entities, allocated entity slots, typed columns and presence maps, physics snapshot bytes, bodies and active contacts, summed over the page and its matches. JS heap use appears when available. |
 | **Network** | UTF-8 bytes, packets and backpressure, plus the prediction lead and rollback totals the session's own timeline keeps. |
 
-For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its [table of keys](/guides/input/#say-which-keys-do-it) as `PadKeys`.
+For a game with physics, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its [table of keys](/guides/input/#say-which-keys-do-it) as `PadKeys`.
 
 ```ts
 import { Effect } from "effect"
@@ -39,7 +39,7 @@ export const debug = (element: HTMLElement) =>
   )
 ```
 
-**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera give `camera.worldToScreen` of `x`, `y` and `z`, which is `undefined` for a point behind it. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
+**Collisions** draws the debug lines of the solver over the tick the panel shows. For a 3D camera give `camera.worldToScreen` of `x`, `y` and `z`, which is `undefined` for a point behind it. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
 
 ## Profile without a browser
 

@@ -34,6 +34,7 @@ import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
+import { cursors } from "./cursor.js"
 import { live } from "./devices.js"
 import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
@@ -572,6 +573,9 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
 
+    const menus = cursors(element, page, keys.taken, message => { Effect.runForkWith(services)(Effect.logWarning(message)) })
+    yield* Effect.addFinalizer(() => Effect.sync(menus.close))
+
     let latest = page.frame()
     const spot = { source: "", node: page.root.id }, path = placeOf(page.root)
     const shows = (frame: Frame): Shows => ({ frame, spot, path })
@@ -602,6 +606,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       latest = page.frame(at)
       past = at
       root.setProps(shows(latest))
+      menus.sync()
     }
     const step = 1000 * (options.clock ?? sixty).dt
     const beat = (end?: number) => Effect.gen(function*() {
@@ -660,10 +665,13 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       draw(at, time) {
         const started = watchers.size === 0 ? undefined : performance.now()
         // What moves between two ticks stands still with a stopped clock, and a page that was hidden goes on where it was.
-        if (!paused) page.display(drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000))
+        const seconds = drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000)
         drawnAt = time
-        // Display time goes on while the clock stands still, and a stopped game must not move with it.
-        surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
+        page.showing(time, () => {
+          if (!paused) page.display(seconds)
+          // Display time goes on while the clock stands still, and a stopped game must not move with it.
+          surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
+        })
         if (started !== undefined) {
           const frame: Drawn = {
             tick: page.tick,
