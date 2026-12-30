@@ -170,7 +170,8 @@ describe("a room that sends fewer packets than it has ticks", () => {
       heard.push(...pages[1]!.beat().all[0]!.echoes.map(({ value }) => value))
     })
     yield* Latch.close(gate)
-    for (let i = 0; i < 40; i++) yield* step(i === 18 || i === 24 || i === 30)
+    // Its turn comes every 15 beats. The last one is over when the link takes something again, and the next one is far away.
+    for (let i = 0; i < 44; i++) yield* step(i === 18 || i === 24 || i === 30)
     expect(heard).toEqual([])
     yield* Latch.open(gate)
     for (let i = 0; i < 3; i++) yield* step()
@@ -191,19 +192,20 @@ describe("a room that sends fewer packets than it has ticks", () => {
 
 describe("a room of a game with secrets, when frames come late", () => {
   it.effect("runs each tick once, holds nobody up for one of them, and loses no press", () => Effect.gen(function*() {
-    const ways = [0, 0, 3, 0, 5, 0, 2, 4]
+    const ways = [0, 0, 4, 0, 20, 0, 12, 14, 15]
     let n = 0
-    // Some of its frames come after their tick has run, and some while the room waits for them.
+    // A page is ahead by twelve ticks at most, so some of its frames come after their tick has run, and some while the room waits.
     const at = yield* meeting({}), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { up: () => ways[n++ % ways.length]! })])
     for (let i = 0; i < 60; i++) yield* at.step(pages, () => frame(0))
     const ticks: number[] = [], tick = at.room.read(root => root.tick) as Effect.Effect<number>
     const from = yield* tick
     ran = 0
     for (let i = 0; i < 100; i++) {
-      yield* at.step(pages, (which, beat) => frame(0, which === 1 && beat % 10 === 0))
+      yield* at.step(pages, (which, beat) => frame(which === 1 ? beat % 3 - 1 : 0, which === 1 && beat % 10 === 0))
       ticks.push(yield* tick)
     }
-    for (let i = 0; i < 20; i++) yield* at.step(pages, () => frame(0))
+    // None is so late that a press comes to the tick of another one, which would make one of the two. The last one is on its way for 20 beats.
+    for (let i = 0; i < 30; i++) yield* at.step(pages, () => frame(0))
     // There are two heroes.
     expect(ran).toBe(((yield* tick) - from) * 2)
     expect(Math.max(...ticks.slice(1).map((tick, i) => tick - ticks[i]!))).toBeLessThanOrEqual(2)
