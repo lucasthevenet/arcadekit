@@ -11,10 +11,11 @@ Choose the data by what should survive.
 
 ## Resume a committed tick
 
-A checkpoint is one session as a string. It holds the tick, the seed, who is in the match, and every node with its state, timers and children. The page around it is not in it. The props of the root are not in it either, so store what the page needs to open the session again.
+A checkpoint is one session as a string. It holds the tick, the seed, who is in the match, and every node with its state, timers and children. It holds the props of the root too, and `make` gets those again. The page around it is not in it, so store what the page needs to open the session again.
 
 - In a node of the page, `yield* match.checkpoint` returns the checkpoint as an `Option`.
 - Pass it back as `Session.add("Run", RunGame, { props, at: Session.here({ resume }) })`. `resume` is read when the session opens. Spawn a new node that holds the session to load into a running page.
+- The `props` beside `resume` do not change the match, because the saved ones win. A game with required props still needs them there for the types.
 - The game goes on as if nothing had happened. `make` runs again to connect the handlers, and then every state gets its saved value back.
 - A checkpoint this game cannot continue from is refused whole. `match.link` is then `refused` with the reason `checkpoint`. Handle it and keep what progress you can.
 - Treat checkpoints as trusted data of one build. Changing the states of a node, its name or its children makes older ones unreadable.
