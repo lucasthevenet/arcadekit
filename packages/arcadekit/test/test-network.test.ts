@@ -1,11 +1,8 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
-import { Replica } from "arcadekit/replication"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { many, openHost, sessionProtocol } from "./hosting.ts"
 
 it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
   Effect.gen(function*() {
@@ -163,95 +160,3 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
     assert.ok(Cause.squash(exit.cause) instanceof RangeError)
   }
 }))
-
-const room = "reef"
-const Dive = Input.actions("Dive", { X: Input.axis() })
-
-class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
-    const x = yield* Node.state(0)
-    yield* Node.process(Effect.flatMap(Player.of(player).read(Dive), ({ X }) => x.update(x => x + X * 6)))
-    return { player, x: x.get }
-  })
-}) {}
-class Reef extends Node.Service<Reef>()("Reef", {
-  make: Effect.fnUntraced(function*() {
-    const pilots = yield* Node.group("Pilots", Pilot)
-    yield* Node.connect(Player.joined, ({ id: player }) => pilots.spawn({ player }))
-    return { chart: Effect.flatMap(pilots.all, Effect.forEach(({ player, x }) => Effect.map(x, x => ({ player, x })))) }
-  })
-}) {}
-const Game = Node.simulation(Reef, { input: [Dive] })
-
-/** Where every pilot is, which is the part of a snapshot the test follows. */
-const Chart = Replica.define({ name: "Chart", version: 1, entity: Schema.Struct({ x: Schema.Finite }), shared: Schema.Int })
-const survey = Chart.project(Game, {
-  shared: ({ tick }) => tick, entities: commit => commit.read(reef => reef.chart),
-  id: ({ player }) => player, interest: () => () => true, entity: ({ x }) => ({ x })
-})
-const pilots = many(Game, { room, seats: 1 })
-const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
-
-it.effect("a server, a replica and player input use the link through the public transport contract", () =>
-  Effect.gen(function*() {
-    const link = yield* TestNetwork.pair({ latency: 2 })
-    const host = yield* openHost(pilots, { replication: survey })
-    yield* host.serve("0", link.server)
-    const receiver = Replica.receiver(Chart, { player: "0", match: room })
-    const wire = sessionProtocol({ game: "Reef" })
-    const read = Effect.gen(function*() {
-      // The room says over the same link whom it plays, which is no view.
-      const views = (yield* link.client.drain).filter(packet => JSON.parse(String(packet))._tag !== "Link")
-      for (const packet of views) yield* link.client.send(receiver.receive(String(packet)).reply)
-      return receiver.latest
-    })
-    // The first confirmed tick sends the opening chart. A member cannot speak before it, so no frame is waited for.
-    yield* host.advance()
-    while (!link.downstream.inFlight) yield* Effect.yieldNow
-    link.advance(2)
-    const opening = (yield* read)!
-    const at = opening.entities.find(row => row.id === "0")!.value.x
-    for (let tick = 1; tick <= 12; tick++) {
-      yield* link.client.send(wire.input(room, opening.tick + tick, { "0": pushing(1) }))
-      link.advance()
-      yield* Effect.yieldNow
-      yield* host.advance()
-      yield* Effect.yieldNow
-      yield* read
-    }
-    link.advance(2)
-    const view = (yield* read)!
-    assert.ok(view.tick > opening.tick)
-    assert.ok(view.entities.find(row => row.id === "0")!.value.x > at)
-    assert.ok(host.peers[0]!.received > 0)
-  }), 4000)
-
-it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
-  Effect.gen(function*() {
-    const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
-    const session = yield* Session.run(Game)
-    const publisher = survey.bind().open(room, Player.Id.make("0"))
-    const receiver = Replica.receiver(Chart, { player: "0", match: room, history: 2 })
-    const truth = [session.confirmed]
-    let stale = 0, resync = 0
-    for (let tick = 1; tick <= 600; tick++) {
-      if (tick === 120 || tick === 160) link.partition(tick === 120)
-      link.advance()
-      for (const ack of yield* link.server.drain) publisher.control(String(ack))
-      truth.push(yield* session.tick({ 0: pushing(tick % 100 < 50 ? 1 : -1) }))
-      const packet = publisher.snapshot(session.confirmed)
-      if (packet) yield* link.server.send(packet)
-      for (const delivery of yield* link.client.drain) {
-        const update = receiver.receive(String(delivery))
-        if (update._tag === "Stale") stale++
-        if (update._tag === "Resync") resync++
-        yield* link.client.send(update.reply)
-        const latest = receiver.latest!
-        const [mine] = truth[latest.tick]!.game.read(reef => reef.chart)
-        assert.equal(latest.entities.find(row => row.id === "0")!.value.x, mine!.x)
-      }
-    }
-    assert.ok(receiver.latest!.tick > 570)
-    assert.ok(stale > 0 && resync > 0)
-    assert.ok(link.upstream.lost > 0 && link.downstream.duplicated > 0)
-  }), 4000)

@@ -442,7 +442,7 @@ describe("a page that is wrong, or that knows too little", () => {
     const game = Node.simulation(Root, { input: [Go], secrets: true }), settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
     const room = yield* Room.open(game, { name: "heroes", seed: 5 }), [here, there] = yield* Transport.pair({ capacity: 512 })
     yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), caller => room.admit(caller))))
-    yield* here.send(greeting({ room: "heroes", game: game.name, view: false, rules: compiledOf(game).version, props: {}, pass: null, seats: [0] } as never))
+    yield* here.send(greeting({ room: "heroes", game: game.name, rules: compiledOf(game).version, props: {}, pass: null, seats: [0] } as never))
     const coming = yield* Effect.forkScoped(attend(game, here, None, { match: "heroes" }))
     for (let i = 0; i < 5; i++) yield* Effect.andThen(settle, room.advance)
     const page = yield* Fiber.join(coming), walk = { actions: { [Go.Walk.id]: 1 }, groups: [] }

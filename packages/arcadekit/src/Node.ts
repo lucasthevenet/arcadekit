@@ -1193,8 +1193,8 @@ export interface SimulationOptions<
   /** Every `Message.player` and `Message.authority` that a node of this game hears. */
   readonly accepts?: A
   /**
-   * What the rest of the program sees of the game: a menu, a score in HTML, or the players of a replicated match. It is
-   * read after each tick and has a schema, because it can leave this machine.
+   * What the rest of the program sees of the game, such as a menu or a score in HTML. It is read
+   * after each tick and has a schema, so that a tool can read it as well.
    */
   readonly shows?: {
     readonly model: Schema.ConstraintCodec<Model, unknown>

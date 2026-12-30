@@ -20,6 +20,5 @@ It goes with the input of its tick as before: recorded, predicted, rolled back, 
 - `Input.choice` is gone. Declare a `Message.player`. With the old ID as its tag, such as `"Cards.Play"`, recordings from before still play.
 - `Input.pressed`, `Input.press`, `story.press` and `Input.drive` are for buttons and axes only. `Player.anyone.pressed` and `Seat.anyone.pressed` bring `{ by }`, because a press has no data.
 - A node of the page hears no messages. A view calls a method of the node, as in `h.button.on("click", hand.play(card))`.
-- `Replica.define` takes `accepts` for the messages, and `input` for buttons and axes.
 - `choice` and `maxChoices` of `Property` are `message` and `maxMessages`, and `chosen` of a `Property.Turn` is `told`.
 - The types `Input.Choices`, `Input.DataOf`, `Input.Chosen`, `Input.Declared`, `Input.Captures` and `Input.Pressed` are gone.

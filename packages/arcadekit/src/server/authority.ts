@@ -34,9 +34,6 @@ import { alike, type Member as Present, members } from "../internal/kernel/playe
 import type { Paused, State } from "../internal/kernel/records.js"
 import { type Child, defaultWindow, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
 import { type Ask, maxTold, type Mine, refusal, sessionProtocol } from "../internal/kernel/wire.js"
-import type { Publisher } from "../replication/model.js"
-import type { Projector } from "../replication/session.js"
-import { streamOf } from "../replication/wire.js"
 import * as Tick from "../Tick.js"
 import { closed, listen, type Packet, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
@@ -44,7 +41,7 @@ import { pauses } from "./pause.js"
 import { type Confirmed, Telling } from "./telling.js"
 import { naming } from "./units.js"
 
-export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
+export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** How many players the match has places for. */
@@ -59,12 +56,6 @@ export interface Options<E = never, R = never, G = Game> extends Omit<OpenOption
   readonly packets?: number
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match. Without it nobody can. */
   readonly pause?: { readonly seconds: number }
-  /**
-   * Project the committed game per player instead of broadcasting its input. Every peer then receives snapshots and deltas
-   * of the view its own players may know, and none of them is ever given the checkpoint, the seed or what is private to
-   * another player. Their inputs still arrive as ordinary frames.
-   */
-  readonly replication?: Projector<NoInfer<G>>
 }
 
 export interface Peer {
@@ -143,13 +134,6 @@ interface Voice {
   readonly late: { readonly tick: number; readonly did: Frame }[]
 }
 
-/** What one player of a link, or its spectator, is shown when the host projects. */
-interface Sight {
-  readonly publisher: Publisher<State>
-  /** The tick of the newest view that was sent. */
-  shown: number | undefined
-}
-
 interface Attached {
   readonly guest: Guest
   /** What stands for this machine among those who pause: its key, or else the link. */
@@ -165,8 +149,6 @@ interface Attached {
   readonly gone: Deferred.Deferred<void>
   /** Packets that arrived since the last tick. */
   burst: number
-  /** The encoders of this peer, by player, when the host projects. Such a peer is never sent a commit. */
-  readonly sights: Map<string | null, Sight>
   /** What this peer has been told of a game with secrets. */
   readonly telling: Telling | undefined
   /** Which part of the time between two of its packets this link is ahead of others, so that not all are told in one beat. */
@@ -205,21 +187,20 @@ const golden = (Math.sqrt(5) - 1) / 2
 
 /** Run a match that several machines share. The caller owns the clock and runs `advance` once per tick. */
 export function authority<E = never, R = never, S extends Shape = Shape, R2 = never>(
-  child: Child<S, R2>, options: Options<E, R, Game<S, R2>>
+  child: Child<S, R2>, options: Options<E, R>
 ): Effect.Effect<Host<E, R, S>, never, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, places, fill, grace, saved, maxPrediction, packets, pause, replication, ...rest } = options
+    const { match, places, fill, grace, saved, maxPrediction, packets, pause, ...rest } = options
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
     /** Whether each peer is told what it may know, instead of what everybody did. */
-    const tells = compiled.secrets && replication === undefined
+    const tells = compiled.secrets
     /** The ticks that were confirmed in this beat, for what was said in them. */
     let news: readonly Confirmed[] = [], last: State | undefined
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", waits: tells, ...(maxPrediction !== undefined && { maxPrediction }),
       // A peer that does not run the game gets none of what the authority tells it.
-      ...(replication === undefined && !tells && { maxTold }),
-      ...(tells && {
+      ...(tells ? {
         // Nobody replays the input of this match, so what a frame that is late would have changed is only the next tick. To
         // wait for each would hold up everybody for one of them, and then run several ticks at once.
         confirmationDelay: rest.confirmationDelay ?? 1,
@@ -227,7 +208,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           news = [...news, { before: last!, now, facts }]
           last = now
         }
-      })
+      } : { maxTold })
     })
     last = session.confirmed as State
     const listed = session.program.compiled.actions
@@ -248,11 +229,6 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     }
     /** Without the option nobody has any time to pause, so nothing ever holds. */
     const holding = pauses(allowance, rate, window)
-    // A projection belongs to the game it was written for: pointed at another game it would read the wrong nodes.
-    if (replication !== undefined && replication.game !== child.game) {
-      throw new TypeError("The projection belongs to another game")
-    }
-    const projection = replication?.bind()
     const attached: Attached[] = []
     let links = 0, served = 0
     let broadcast = session.confirmed.tick
@@ -397,13 +373,6 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         peer.news = true
         return
       }
-      // An acknowledgement or a refresh request of a projected peer is not a frame. It names the stream it is about, and
-      // one of a player who has left is about nothing any more.
-      const stream = projection && streamOf(packet)
-      if (stream !== undefined) {
-        for (const { publisher } of peer.sights.values()) if (publisher.stream === stream) publisher.control(packet)
-        return
-      }
       const { tick, frames } = wire.receiveInput(match, packet, peer.guest.players)
       const { confirmed } = session
       if (tick > confirmed.tick + window || tick <= confirmed.tick - lateness) return
@@ -458,7 +427,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         }
         const { key, players, playing, wait } = guest
         const peer: Attached = {
-          connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, sights: new Map(), voices: [],
+          connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
           telling: tells ? new Telling(compiled.emits, dt, window, apart) : undefined, phase: ++served * golden % 1, owed: true, stuck: 0,
           burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
@@ -486,7 +455,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         peer.news = false
         // A peer that does not run the game is told nothing of the simulation itself: what it may know comes with the next
         // beat. Only one that runs the game is given the checkpoint and the seed.
-        if (projection === undefined && !tells) {
+        if (!tells) {
           yield* connection.send(wire.start(match, {
             // Only a game with secrets has another one.
             seed: session.confirmed.seed as number,
@@ -603,37 +572,6 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         }
         const heard = Object.fromEntries(attached.flatMap(({ voices, heard }) =>
           voices.map(({ player }) => [player, heard] as const)))
-        if (projection !== undefined) {
-          // Each peer hears its own view of the newest confirmed commit, and nothing of anyone else's. One that has not
-          // had it yet gets it in a later beat, because a match that stands still has no newer one to send. Somebody who is
-          // not in the commit yet has no view of it.
-          for (const peer of attached) {
-            const { sights, voices } = peer
-            const eyes = voices.length === 0 ? [null] : voices.map(({ player }) => player)
-            for (const player of sights.keys()) if (!eyes.some(eye => eye === player)) sights.delete(player)
-            // A link that has not taken its last view yet needs the newest one next, not every one between.
-            if (!peer.live || busy.has(peer)) continue
-            for (const player of eyes) {
-              const sight = sights.get(player) ?? { publisher: projection.open(match, player), shown: undefined }
-              sights.set(player, sight)
-              if ((sight.shown ?? 0) >= session.confirmed.tick) continue
-              let packet: string | undefined
-              try {
-                packet = sight.publisher.snapshot(session.confirmed)
-              } catch (cause) {
-                // A projection that cannot be made is this peer's problem alone, never the match's.
-                yield* Effect.logError(`No view of ${match} could be made for ${player ?? "a spectator"}`, cause)
-                yield* drop(peer)
-                break
-              }
-              if (packet === undefined) continue
-              sight.shown = session.confirmed.tick
-              yield* post(peer, packet)
-            }
-          }
-          yield* Effect.yieldNow
-          return
-        }
         if (tells) {
           const now = news
           news = []

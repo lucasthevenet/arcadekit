@@ -28,8 +28,10 @@ const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, 
 void Session.local
 // @ts-expect-error `Session.room`
 void Session.online
-// @ts-expect-error `Session.watch`
+// @ts-expect-error `Session.room` of a game with secrets
 void Session.replica
+// @ts-expect-error `Session.add`
+void Session.watch
 
 // A room is the only way to run a match for several machines.
 // @ts-expect-error `Room`

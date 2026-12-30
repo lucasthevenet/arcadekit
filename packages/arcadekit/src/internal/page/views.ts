@@ -9,7 +9,7 @@ import { placeOf } from "../node/look.js"
 import { ask } from "../node/part.js"
 import type { Current, Live, Tree, View } from "../node/tree.js"
 import type { Holding } from "./holding.js"
-import type { Match, Shown, Watched } from "./match.js"
+import type { Match, Shown } from "./match.js"
 import { seatOf } from "./seats.js"
 
 /** A class of nodes, or a contract that several of them have. */
@@ -24,8 +24,8 @@ export type Offered<T> = T extends { readonly make: (props: never) => Effect.Eff
 /** What a view can ask for: the nodes above its own, and questions about the tree. */
 export type Asked = Current | { readonly "~arcadekit/Node": string }
 
-/** A session a node of a page holds, of a game or of a view of one. */
-export type AnyMatch = Pick<Match, "~arcadekit/Match"> | Pick<Watched<unknown, unknown, unknown>, "~arcadekit/Match">
+/** A session that a node of a page holds, of any game. */
+export type AnyMatch = Pick<Match, "~arcadekit/Match">
 
 /** What the program has to provide for a view, such as an asset store. */
 export interface Needing<out R> {

@@ -1,8 +1,24 @@
-import { height, range, width, type Chart, type Contact, type Treasure } from "./replication.ts"
+import { height, range, type Treasure, width } from "./secrets.ts"
 
 type Pen = CanvasRenderingContext2D
-/** Where something is drawn, which for this peer's own submarine is interpolated between two charts. */
-export type Point = { readonly x: number; readonly y: number }
+export interface Point {
+  readonly x: number
+  readonly y: number
+}
+export interface Sub extends Point {
+  readonly slot: number
+  readonly facing: number
+}
+/** What the pilot of a page may know of the reef, or what everybody may when nobody dives here. */
+export interface Chart {
+  /** The slot of the pilot. */
+  readonly mine: number | undefined
+  readonly order: { readonly target: Treasure; readonly count: number } | undefined
+  readonly amber: number
+  readonly aqua: number
+  readonly subs: readonly Sub[]
+  readonly finds: readonly (Point & { readonly kind: Treasure })[]
+}
 function disk(p: Pen, x: number, y: number, r: number, fill: string | CanvasGradient, outline?: string) {
   p.beginPath()
   p.arc(x, y, r, 0, 2 * Math.PI)
@@ -145,7 +161,7 @@ function seabed() {
   return canvas
 }
 
-function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mine: boolean, time: number) {
+function submarine(p: Pen, sub: Sub, at: Point, mine: boolean, time: number) {
   const amber = sub.slot === 0, light = amber ? "#ffce59" : "#5de3eb", dark = amber ? "#db6b23" : "#167fac"
   const ink = "#092537"
   p.save()
@@ -193,11 +209,8 @@ function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mi
 
 const bed = seabed()
 
-/**
- * Draw one chart on a canvas panel. Everything here comes out of the projection: the sonar ring is around the
- * submarine this member was told is its own, and the specimens are the ones inside it.
- */
-export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined) {
+/** Draw one chart on a canvas panel. The sonar ring is around the submarine of this page, which is drawn at `own`. */
+export function ocean(p: Pen, chart: Chart, time: number, own: Point | undefined) {
   p.drawImage(bed, 0, 0, width, height)
   for (let i = 0; i < 24; i++) {
     p.save()
@@ -222,11 +235,10 @@ export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined)
     disk(p, 0, 0, r, "#0000", "#85fbe077")
     p.restore()
   }
-  for (const { value } of view.entities) {
-    if (value._tag !== "Find") continue
+  for (const { x, y, kind } of chart.finds) {
     p.save()
-    p.translate(value.x, value.y + 2 * Math.sin(time * 2 + value.x))
-    if (value.kind === view.owner?.target) {
+    p.translate(x, y + 2 * Math.sin(time * 2 + x))
+    if (kind === chart.order?.target) {
       glow(p, 0, 0, 42, "#ffdc659f")
       p.lineWidth = 2
       disk(p, 0, 0, 23 + 2 * Math.sin(time * 4), "#0a30465c", "#ffe583")
@@ -234,12 +246,11 @@ export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined)
       disk(p, 0, 0, 20, "#05233975", "#b5f5ff45")
       p.scale(0.85, 0.85)
     }
-    specimen(p, value.kind)
+    specimen(p, kind)
     p.restore()
   }
-  for (const { id, value } of view.entities) {
-    if (value._tag !== "Sub") continue
-    const mine = id === view.player?.id
-    submarine(p, value, mine && own !== undefined ? own : value, mine, time)
+  for (const sub of chart.subs) {
+    const mine = sub.slot === chart.mine
+    submarine(p, sub, mine && own !== undefined ? own : sub, mine, time)
   }
 }

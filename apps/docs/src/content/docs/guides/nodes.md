@@ -239,7 +239,7 @@ A root with props takes them next to the other options, as in `Session.run(Game,
 
 ### Say what the page may show
 
-Some of the program is not in the game: a score in HTML, or a machine that watches a match it does not run. Give `shows` a schema, and an Effect that reads it from the root.
+Some of the program is not in the game, such as a score in HTML or a tool that looks at a match. Give `shows` a schema, and an Effect that reads it from the root.
 
 ```ts
 const Shown = Schema.Struct({ cars: Schema.Int })

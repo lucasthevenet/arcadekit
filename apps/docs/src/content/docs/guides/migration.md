@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 In this release a game is a tree of **nodes**. Nodes replace scenes, and every game needs edits.
 
-Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 8, recordings use format 13 and peers speak wire version 15.
+Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 8, recordings use format 13 and peers speak wire version 18.
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
@@ -687,18 +687,16 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
-| `messages` on `Replica.define`, and `input` for its choices | `accepts`, with each `Message.player` a player may send |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
-| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.watch("Match", View, { at: Session.room(room), lead })` |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.add("Match", Race, { at: Session.room(room), props })`, with [`secrets: true`](#from-replicas-to-secrets) in the game |
 | `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
-| `model` of a replicated match | `view` in the branch of a seat, or `views` for a node that draws the whole screen |
+| `model` of a replicated match | `match.read` in the branch of a seat, which gives what that player may know |
 | `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
 | `match.players` as a list of ids | A list of `{ id, slot, here }` |
 | `input: Effect.map(yaw.get, yaw => Input.map(Pad, …))` in the options of `Session.add` | `yield* Input.map(Pad, …)` in the branch of a seat. Its function returns an Effect, so it can read the yaw itself |
 | `status: "rejected"` of `match.link` | `"refused"`, with a `reason` that is one of a few words and a `detail` in a sentence |
 | `status: "lost"` for a peer of another version | `"refused"`, with the reason `"version"` or `"game"` |
-| `player` of a `Replica.View` as an id | `{ id, slot }` |
 | `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
 | `WorkerHost` | A room in the worker. See [worker simulation](/guides/worker/). |
 
@@ -706,13 +704,30 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 `SessionHost` is gone, and so is every other way to run a match that several machines share. A room is on one side and a page is on the other. For a test, [hold both in one program](/guides/multiplayer/#try-a-match-over-a-slow-link).
 
+### From replicas to secrets
+
+`arcadekit/replication` is gone. A game no longer describes a second time what each player may see. It says so where it makes the value, and the room sends each page that part. The page runs the rules on it, so what a player does shows at once. [Secrets of a game](/guides/secrets/) teaches it.
+
+| Before | Now |
+| --- | --- |
+| `Replica.define` and `project` | `secrets: true` in `Node.simulation` |
+| `projection` on a server | Nothing. The room reads it from the game |
+| `shared` | A `Node.state` without `known`, or `Known.reveal` for what comes from a secret |
+| `owner` | `known: Known.owner` in the branch of a player |
+| `entity`, `entities` and `id` | A node in a `Node.group`. `Known.only` in its `make` hides it |
+| `interest` and `Interest` | `Known.only(Sight2D.near)`, with a `Sight2D.eye` for each player. An eye has one range, and no wider one for leaving |
+| `input`, `messages` and `accepts` of a view | `input` and `accepts` of the game |
+| `lead` | Nothing. The page finds out how far ahead it has to be |
+
+Two things are different. The page has the rules of the game now, so [keep a secret rule on the server](/guides/secrets/#play-it-in-a-room). And a link has to be ordered and reliable, and it has to carry a `Uint8Array` as well as text.
+
 ## What has no replacement
 
 - Chords, trigger thresholds and pointer deltas as sources. Read the sampled actions and combine them in a node.
 - Rebinding an axis by listening for a key. A player exchanges [one end of it at a time](/guides/input/#rebind-controls), or takes [a preset](/guides/input/#offer-a-preset).
 - Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
-- Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
+- Interpolation settings of a replica. A page runs the rules itself and draws between two ticks.
 - A sound without a page. A page can be one node.
 - One subtree that stops while its siblings go on. Freeze the whole match, or skip the work in `Node.process`.
 

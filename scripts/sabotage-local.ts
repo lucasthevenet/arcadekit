@@ -35,7 +35,6 @@ const seated = "stays away when it frees itself, and a click in another one is o
 const ownKeys = "hears the keys of its own seat, and the node above can tell them apart"
 const comesAndGoes = "comes and goes with the seats that play"
 const online = "pauses an online one for everybody"
-const replicated = "pauses a replicated one for everybody"
 const both = "tells a node of the page what is confirmed, and what is predicted when it asks"
 const beside = "draws a node of the session as it is predicted, with what is confirmed beside it"
 const station = "takes a click in the match as one of the station that plays its member"
@@ -88,7 +87,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a game for one player belongs to nobody", breaks: "belongs to the one player of a game for one", file: follow,
     edits: [["view!.tree.solo ? view!.image.players[0] : undefined", "view!.tree.solo ? undefined : undefined"]] },
   { rule: "a seat plays its own number instead of whom the room says", breaks: "waits for the room, and plays whom the room says",
-    file: match, edits: [["Object.freeze({ seat, player: Object.freeze({ id, slot }) })", "Object.freeze({ seat, player: Object.freeze({ id, slot: slot * 0 + seat }) })"]] },
+    file: match, edits: [["Object.freeze({ id: id as PlayerId, slot })", "Object.freeze({ id: id as PlayerId, slot: slot * 0 + seat })"]] },
   { rule: "bindings of a seat say what another seat waits for", breaks: "are read, changed and reset without saying which seat",
     file: "input/rebinding.ts", edits: [["now?.seat === seat ? bound", "now !== null ? bound"]] },
   { rule: "a group with two tables goes unnoticed", breaks: "refuses what nobody could decide", file: "input/layer.ts",
@@ -147,7 +146,7 @@ const rules: readonly Sabotage[] = [
   { rule: "an earlier tick is shown with the newest commit of its session",
     breaks: "shows a tool an earlier tick of a session as it was kept",
     file: match, edits: [["past ? { seats, now: past, confirmed: past }", "past ? { seats, ...latest }"]] },
-  { rule: "a tick without news moves the last step again", breaks: "holds still on a tick that brought no news",
+  { rule: "a tick without news moves the last step again", breaks: "stands still in a tick it skips for the room",
     file: match,
     edits: [["    before = latest\n    echoes = undefined\n    const now = driver",
       "    echoes = undefined\n    const was = latest, now = driver"],
@@ -182,8 +181,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a page that closes keeps its links", breaks: "closes the page's links when the page itself goes", file: page,
     edits: [["      tree.close()\n", ""]] },
   { rule: "a room is given the props as the page holds them", breaks: "is the name of the game, and its props", file: match,
-    edits: [["game ? encodeProps(compiledOf(game), plan.props) : {}",
-      "game ? encodeProps(compiledOf(game), plan.props) && plan.props as never : {}"]] },
+    edits: [["props: encodeProps(compiled, plan.props)",
+      "props: encodeProps(compiled, plan.props) && plan.props as never"]] },
   { rule: "a page sees the whole roster at its own stations", breaks: station, file: match,
     edits: [["const seatsNow = () => (driver?.mine ?? nobody)",
       "const seatsNow = () => (driver?.running?.confirmed.players.map(({ id }, seat) => ({ seat, player: id })) ?? driver?.mine ?? nobody)"]] },
@@ -193,26 +192,10 @@ const rules: readonly Sabotage[] = [
   { rule: "the policies of a page never reach the sessions it opens",
     breaks: "runs on a confirmed message and submits its result into the simulation", file: match,
     edits: [["...(policies.length > 0 && { policies })", "...(policies.length < 0 && { policies })"]] },
-
-  // A replicated peer
-  { rule: "a peer skips the ticks between its first view and its lead",
-    breaks: "sends a frame for every tick after its first view", file: "server/sending.ts",
-    edits: [["const tick = Math.max(sent + 1, known + 1)",
-      "const tick = Math.max(sent + 1, known + lead)"]] },
-  { rule: "a held peer forgets what the held ticks would have sent",
-    breaks: "reaches the table everyone shares once, and is not lost while the peer holds", file: "server/sending.ts",
-    edits: [["if (holds) return void later.set(player, next)",
-      "if (holds) return"]] },
   { rule: "a page that wants no seat asks the room for one",
-    breaks: "asks the room for no station", file: match,
+    breaks: "asks for no seat when nobody here plays", file: match,
     edits: [["pass: plan.pass ?? null, seats: playing()",
       "pass: plan.pass ?? null, seats: playing().length > 0 ? playing() : [0]"]] },
-  { rule: "a replicated match holds no station",
-    breaks: "shows the chart its member was sent", file: "internal/page/driver.ts",
-    edits: [["let views = peer.latest(), { mine } = peer",
-      "let views = peer.latest(), mine: Mine = []"],
-      ["      mine = peer.mine\n",
-      "      mine = [...mine]\n"]] },
 
   // Pausing
   { rule: "a page freezes a session only as it opens",
@@ -223,22 +206,12 @@ const rules: readonly Sabotage[] = [
     breaks: online, file: "internal/page/driver.ts",
     edits: [["freeze: client.freeze, advance: client",
       "freeze: () => {}, advance: client"]] },
-  { rule: "a page cannot pause a replicated match",
-    breaks: replicated, file: "internal/page/driver.ts",
-    edits: [["freeze: peer.freeze,",
-      "freeze: () => {},"]] },
   { rule: "the link of an online session says nothing of a pause", breaks: online, file: "internal/page/driver.ts",
     edits: [["get paused() { return client.paused }",
-      "get paused() { return undefined }"]] },
-  { rule: "the link of a replicated session says nothing of a pause", breaks: replicated, file: "internal/page/driver.ts",
-    edits: [["get paused() { return peer.paused }",
       "get paused() { return undefined }"]] },
   { rule: "a link says that the match is paused after it went on", breaks: online, file: match,
     edits: [["if (paused === link.paused && member",
       "if ((paused === undefined || paused === link.paused) && member"]] },
-  { rule: "a replicated peer plays on while the match stands still", breaks: replicated,
-    file: "server/sending.ts",
-    edits: [["if (tick > wish.at) {", "if (tick > Infinity) {"]] },
 
   // Whether the player is there
   { rule: "a hidden page gets no last ticks", breaks: "is asked to pause before a hidden page falls silent: menu", file: attention,
@@ -621,9 +594,6 @@ const rules: readonly Sabotage[] = [
       "play: () => {},"]] },
   { rule: "a click in a match is always one of the first who plays", breaks: "takes a click in the branch of a player for theirs", file: match,
     edits: [["((at && seats.find(({ player }) => player === at!.owner!.id)) ?? seats.find(", "((at && undefined) ?? seats.find("]] },
-  { rule: "a branch of a watched match sees the first view", breaks: "shows each player their own secrets", file: match,
-    edits: [["find(({ player }) => player?.id === id)",
-      "find(({ player }) => player !== null && id !== \"\")"]] },
   { rule: "a room that says no has only lost its link", breaks: "answers with the reason when it does not want this machine", file: match,
     edits: [["link = error instanceof Refused ?",
       "link = error instanceof Refused && error.reason === \"checkpoint\" ?"]] },
@@ -983,7 +953,7 @@ const suites = [
   "packages/arcadekit/test/node-follow.test.ts", "packages/three/test/node-follow3d.test.ts", "packages/arcadekit/test/node-bind.test.ts", "packages/arcadekit/test/node-surface.test.ts", "packages/arcadekit/test/node-reading.test.ts",
   "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/node-scale.test.ts", "packages/arcadekit/test/particles.test.ts",
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
-  "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
+  "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
   "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts", "packages/arcadekit/test/known-seats.test.ts"
 ]

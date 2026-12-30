@@ -192,7 +192,7 @@ A seat is a place at this machine, with devices and bindings of its own. Every n
 | Hear or read everybody | `Seat.anyone.pressed(Menu.Pause)`, which brings `{ by }`, and `Seat.anyone.read(Group)` |
 | A seat you name | `Seat.of(seat)`, with `read`, `pressed`, `press`, `capture` and `bindings` |
 
-`in` takes a match whose game runs here, local or online. A match of a replicated view does not compile there. In the view of a branch a click counts for its seat.
+`in` takes a match at home or in a room. In the view of a branch a click counts for its seat.
 
 ## Call services
 
@@ -205,7 +205,7 @@ In Beacon Run a clear tries to [save a personal best](./persistence.md). The pag
 - When only the latest request counts, make each request a node in a `Node.group`, and call `free()` on the group before `spawn`. An answer of a node that was freed is never heard. Read [overlapping requests](https://arcadekit.dev/guides/page/#decide-what-overlapping-requests-do).
 - When the rules themselves need an answer, such as a server's approval, use a `Policy` that returns a `Message.authority`. The game hears it with `Node.told`.
 
-A service a node needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md). For one match, use `Effect.provideService` around its `Session.add` or `Session.watch`.
+A service a node needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md). For one match, use `Effect.provideService` around its `Session.add`.
 
 ## Bind resources to the right lifetime
 

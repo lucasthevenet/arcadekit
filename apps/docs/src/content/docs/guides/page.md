@@ -285,7 +285,7 @@ Every node in the branch has the controls of its seat. `Input.read`, `Input.pres
 | `Seat.of(seat)` | The controls of a seat you name, for a node that is about several |
 | `Seat.anyone` | Everybody at this machine. A press brings `{ by }` |
 
-`in` takes a match whose game runs on this machine, alone or online. The match of a [view the server sends](/guides/replication/) does not say yet who sits where.
+`in` takes a match at home or in a room.
 
 A menu that belongs to whoever opened it is a group. Nobody else can move it.
 

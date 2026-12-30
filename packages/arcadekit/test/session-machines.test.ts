@@ -6,6 +6,7 @@ import { Effect, Exit, Scope, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player } from "arcadekit"
 import { TestNetwork } from "arcadekit/testing"
+import { Transport } from "arcadekit/transport"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Machines", {
@@ -200,6 +201,34 @@ describe("a machine with several players", () => {
     yield* beat(40, () => waited)
     expect(client.mine).toHaveLength(2)
     expect(behind).toBe(before)
+  }))
+})
+
+describe("a link of a match", () => {
+  const own: Input.Frame = { actions: { [Pad.Push.id]: 0.5 }, groups: [] }
+  /** A match of the players "0" and "1", in which a tick waits one tick for a player who says nothing. */
+  const open = openHost(many(YardGame, { room: "yard", seats: 2 }), { confirmationDelay: 1 })
+  const link = (host: Effect.Success<typeof open>, player: string | null) => Effect.gen(function*() {
+    const [here, there] = yield* Transport.pair()
+    yield* host.serve(player, there)
+    return here
+  })
+
+  it.live("speaks for its own players alone, and for nobody when it only watches", () => Effect.gen(function*() {
+    const host = yield* open, one = yield* link(host, "1"), watcher = yield* link(host, null), zero = yield* link(host, "0")
+    yield* one.send(host.wire.input("yard", 1, { "0": push }))
+    yield* watcher.send(host.wire.input("yard", 1, { "1": push }))
+    yield* zero.send(host.wire.input("yard", 1, { "0": Input.neutral }))
+    yield* one.send(host.wire.input("yard", 1, { "1": own }))
+    yield* settle
+    for (let i = 0; i < 3; i++) yield* host.advance()
+    expect(host.peers.map(({ player, received, heard }) => [player, received, heard])).toEqual([["1", 2, 1], [null, 1, 0], ["0", 1, 1]])
+    expect(host.session.line.inputAt(1)!.frames).toEqual({ "0": Input.neutral, "1": own })
+  }))
+
+  it.live("ends when the host closes", () => Effect.gen(function*() {
+    const here = yield* Effect.scoped(Effect.tap(Effect.flatMap(open, host => link(host, "1")), here => here.receive))
+    expect((yield* Effect.flip(here.receive)).reason).toBe("closed")
   }))
 })
 

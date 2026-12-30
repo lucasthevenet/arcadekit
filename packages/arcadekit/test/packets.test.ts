@@ -1,7 +1,7 @@
 /** A room of a game with secrets that is large or has slow links: it runs each tick once, and can tell its pages less often. */
 import { runInNewContext } from "node:vm"
 import { setFlagsFromString } from "node:v8"
-import { Context, Effect, Fiber, Latch, type Scope } from "effect"
+import { Context, Effect, Exit, Fiber, Latch, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Node, Player } from "arcadekit"
 import { Room } from "arcadekit/server"
@@ -44,7 +44,7 @@ interface How {
   readonly gate?: Effect.Effect<void>
 }
 /** A room, and pages at the end of slow links. */
-const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) => Effect.gen(function*() {
+const meeting = (options: Partial<Room.Options<never, never>>) => Effect.gen(function*() {
   const room = yield* Room.open(Heroes, { name: "heroes", seed: 5, ...options }), on: { readonly at: number; readonly send: Effect.Effect<unknown> }[] = []
   let beat = 0
   /** What is sent gets there so many beats later. */
@@ -70,7 +70,7 @@ const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) =>
     const down: Transport.Connection = { ...way, send: packet => Effect.andThen(gate, Effect.suspend(() => way.send(packet))) }
     yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(down), caller => room.admit(caller, { wait: true, players: 1 }))))
     yield* here.send(greeting({
-      room: "heroes", game: Heroes.name, view: false, rules: compiledOf(Heroes).version, props: {}, pass: null, seats: plays ? [0] : []
+      room: "heroes", game: Heroes.name, rules: compiledOf(Heroes).version, props: {}, pass: null, seats: plays ? [0] : []
     } as never))
     return yield* Effect.forkScoped(attend(Heroes, slow(here, up), None, { match: "heroes" }))
   })
@@ -294,3 +294,38 @@ describe("what a room keeps of a match", () => {
     expect(commits.filter(commit => commit.deref() !== undefined).length).toBeLessThan(5)
   })
 })
+
+/** The first player gets a number that JSON does not have, and nobody else may know it. */
+class Purse extends Node.Service<Purse>()("Purse", {
+  make: Effect.gen(function*() {
+    const { slot } = yield* Player.Me, coins = yield* Node.state(0 as unknown, { known: Known.owner })
+    yield* Node.after("200 millis", slot === 0 ? coins.set(1n) : coins.set(1))
+    return { coins: Effect.orElseSucceed(coins.get, () => "?") }
+  })
+}) {}
+class Bank extends Node.Service<Bank>()("Bank", {
+  make: Effect.map(Player.each("Purses", Purse), purses => ({ coins: Effect.flatMap(purses.all, Effect.forEach(({ coins }) => coins)) }))
+}) {}
+
+it.effect("a room ends the link of a player whom it cannot tell what they may know, and plays on with the others", () => Effect.gen(function*() {
+  const game = Node.simulation(Bank, { secrets: true }), room = yield* Room.open(game, { name: "bank" })
+  const come = Effect.gen(function*() {
+    const [here, there] = yield* Transport.pair({ capacity: 512 })
+    yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), room.admit)))
+    yield* here.send(greeting({ room: "bank", game: game.name, rules: compiledOf(game).version, props: {}, pass: null, seats: [0] }))
+    const page = yield* Effect.forkScoped(attend(game, here, None, { match: "bank" }))
+    yield* Effect.repeat(Effect.andThen(room.advance, settle), { times: 3 })
+    return yield* Fiber.join(page)
+  })
+  const first = yield* come, second = yield* come, outcomes: Exit.Exit<unknown, unknown>[] = []
+  for (let i = 0; i < 30; i++) {
+    outcomes.push(yield* Effect.exit(first.advance([Input.neutral])))
+    yield* second.advance([Input.neutral])
+    yield* settle
+    yield* room.advance
+    yield* settle
+  }
+  expect(Exit.isSuccess(outcomes[0]!)).toBe(true)
+  expect(Exit.isFailure(outcomes.at(-1)!)).toBe(true)
+  expect(second.beat().of(undefined)!.view.read((bank: any) => bank.coins)).toEqual([1])
+}).pipe(Effect.scoped))

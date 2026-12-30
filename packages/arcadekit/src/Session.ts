@@ -8,12 +8,10 @@ import {
 } from "./internal/kernel/game.js"
 import * as Kernel from "./internal/kernel/session.js"
 import { adopt, type Current, type Kind, type Live, Making, pageOf } from "./internal/node/tree.js"
-import type { Following, Match, Opened, Watched } from "./internal/page/match.js"
+import type { Following, Match } from "./internal/page/match.js"
 import { overheard } from "./internal/sources.js"
 import type { Deferred, Listens, OnPage } from "./Node.js"
 import type * as Policy from "./Policy.js"
-import type { Contract } from "./replication/model.js"
-import type { Projector } from "./replication/session.js"
 import type { Connection, Failure } from "./transport/connection.js"
 
 export {
@@ -21,7 +19,7 @@ export {
 } from "./internal/errors.js"
 export type { Fact, Link, Paused, State } from "./internal/kernel/records.js"
 export type { Correction, Progress } from "./internal/kernel/timeline.js"
-export type { Following, Held, Match, Playing, Watched } from "./internal/page/match.js"
+export type { Following, Match, Playing } from "./internal/page/match.js"
 
 /** What a page holds of a match of this game, to pass it to the nodes that show it: `Session.MatchOf<typeof Race>`. */
 export type MatchOf<G> = Match<ShapeOf<G>>
@@ -132,21 +130,13 @@ type Way<P> = P extends InRoom ? Transport : never
 /** What the game asks of the page. In a room it is the room that runs what `Known.server` leaves to it. */
 type Asked<P, G> = P extends InRoom ? PageServicesOf<G> : ServicesOf<G>
 
-const session = (node: Live, game: Game | undefined, at: Place, options: {
-  readonly props?: unknown; readonly lead?: number; readonly playing?: unknown
-}): Kernel.Plan => {
-  const { _tag, ...place } = at, { props, lead } = options, { length } = pageOf(node).seats
+const session = (node: Live, game: Game, at: Place, { props, playing }: { readonly props?: unknown; readonly playing?: unknown }) => {
+  const { _tag, ...place } = at, { length } = pageOf(node).seats
   // Not every seat of the page has to fit into the game when `playing` picks some, or when the room does.
-  const chosen = _tag === "Room" || options.playing !== undefined
-  const seats = chosen && game ? Math.min(length, compiledOf(game).players ?? length) : length
-  return Kernel.declare(game as Game, _tag === "Here" ? "local" : game ? "online" : "replica", {
-    ...place, props, seats, ...(lead !== undefined && { lead })
-  }).session
+  const chosen = _tag === "Room" || playing !== undefined
+  const seats = chosen ? Math.min(length, compiledOf(game).players ?? length) : length
+  return Kernel.declare(game, _tag === "Here" ? "local" : "online", { ...place, props, seats })
 }
-
-const hold = (name: string, opened: (node: Live) => Opened, following: unknown) => adopt({
-  key: "Session", make: () => Effect.map(Making, node => pageOf(node).hold(node, opened(node), following))
-} satisfies Kind, name, {})
 
 /**
  * Open a match as a child of this node of a page. It advances with the page, and it closes with the node: a match at home
@@ -192,59 +182,9 @@ export const add: {
     name: string, game: Game<S, R> & Closed<R>, ...options: Args<S, Following<R2> & { readonly at?: P }>
   ): Effect.Effect<Match<S>, never,
     Making | Current | OnPage | Samples<S["listens"]> | Asked<P, Game<S, R>> | Deferred<R2> | Way<P>>
-} = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) =>
-  hold(name, node => ({ game, session: session(node, game, options.at ?? here(), options) }), options)) as never
-
-/**
- * Open a match that this page sees only through a view of `Replica.define`, such as a game with secrets. `view` of the
- * match is what the player of a branch may know, and `views` are those of everybody at this machine.
- *
- * With the view alone the match has to be in a room, and this machine never holds its rules. With the projection, which
- * `project` makes, it can also be at home, which is where it is without `at`. The machine runs the game then, so a screen
- * for a room works for practice as well, and nothing is hidden from whoever owns the machine.
- *
- * @example
- * ```ts
- * import { Effect, Schema } from "effect"
- * import { Node, Session } from "arcadekit"
- * import { Replica } from "arcadekit/replication"
- *
- * const Standings = Replica.define({ name: "Standings", version: 1, shared: Schema.Int })
- *
- * export class Stand extends Node.Service<Stand>()("Stand", {
- *   make: Effect.gen(function*() {
- *     const match = yield* Session.watch("Match", Standings, { at: Session.room("harbor") })
- *     return { match }
- *   })
- * }) {}
- * ```
- *
- * @category Pages
- * @since 1.0.0-alpha.3
- */
-export const watch: {
-  <S extends Shape, R, V1, V, O, Id extends string, P extends Place = Here, R2 = never>(
-    name: string, view: Projector<Game<S, R>, V1, V, O, Id> & Closed<R>,
-    ...options: Args<S, Following<R2> & { readonly at?: P; readonly lead?: number }>
-  ): Effect.Effect<Watched<V1, V, O>, never,
-    Making | Current | OnPage | Samples<Id> | ServicesOf<Game<S, R>> | Deferred<R2> | Way<P>>
-  <S, V, O, Id extends string = string, R2 = never>(
-    name: string, view: Contract<S, V, O, Id>,
-    options: Following<R2> & {
-      readonly at: InRoom
-      /** How far ahead of the newest view this machine sends its frames, so they arrive in time. Eight ticks by default. */
-      readonly lead?: number
-    }
-  ): Effect.Effect<Watched<S, V, O>, never, Making | Current | OnPage | Samples<Id> | Transport | Deferred<R2>>
-} = ((
-  name: string, what: Projector<Game> | Contract<unknown, unknown, unknown>,
-  options: Following & { readonly at?: Place; readonly props?: unknown; readonly lead?: number } = {}
-) => hold(name, node => {
-  const at = options.at ?? here()
-  if (!("bind" in what)) return { view: what, session: session(node, undefined, at, options) }
-  return at._tag === "Room" ? { view: what.view, session: session(node, undefined, at, options) }
-    : { view: what.view, game: what.game, through: what, session: session(node, what.game, at, options) }
-}, options)) as never
+} = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) => adopt({
+  key: "Session", make: () => Effect.map(Making, node => pageOf(node).hold(node, session(node, game, options.at ?? here(), options), options))
+} satisfies Kind, name, {})) as never
 
 export interface RunOptions<E = never, R = never> extends Omit<Here, "_tag"> {
   /** How many of the players have a person at the controls. One by default, and none for a match of bots with `fill`. */
