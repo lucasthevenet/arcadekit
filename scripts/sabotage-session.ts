@@ -110,7 +110,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a click hides the key that was before it", breaks: "takes the first of a click and a key", file: "internal/page/acted.ts",
     edits: [["(now.ago ?? 0) >= (press.ago ?? 0)", "(now.ago ?? 0) >= 99 + (press.ago ?? 0)"]] },
   { rule: "a press in slow motion counts in seconds of the match", breaks: "a slowed branch hears a press at its own time",
-    file: "internal/node/controls.ts", edits: [["* deltaOf(node) || 0", "* (deltaOf(node) && node.tree.dt) || 0"]] },
+    file: "internal/node/controls.ts", edits: [["* node.tree.dt * rateOf(node) || 0", "* (rateOf(node) && node.tree.dt) || 0"]] },
   { rule: "a skipped tick moves the presses around it", breaks: "says what the player saw, also when the match skips a tick",
     file: "internal/input.ts", edits: [["before === 1 && after === 1 ? frame", "before * after < 9 ? frame"]] },
   { rule: "a late press is no older than one in time", breaks: "keeps the moment of a press that arrives late", file: "internal/input.ts",

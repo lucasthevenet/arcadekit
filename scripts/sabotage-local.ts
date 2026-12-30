@@ -11,6 +11,10 @@ const match = "internal/page/match.ts"
 const painting = "internal/page/painting.ts"
 const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
+const origin = "internal/page/origin.ts"
+const pool = "particles/pool.ts"
+const drawn = "browser/Draw2D.ts"
+const clips = "animation/Animation.ts"
 const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
 const attention = "internal/page/attention.ts"
@@ -318,13 +322,13 @@ const rules: readonly Sabotage[] = [
   // What is drawn
   { rule: "a node is drawn without what carries it", breaks: "draws each part where the game has it", file: poses,
     edits: [["space.compose(carried, own)", "own"]] },
-  { rule: "a node is drawn where the tick left it", breaks: "draws in the order the page says it, each node where it is", file: follow,
-    edits: [["then?.type === type ? space.lerp(then.pose, here.pose, alpha)", "then?.type === type ? space.lerp(then.pose, here.pose, alpha && 1)"]] },
+  { rule: "a node is drawn where the tick left it", breaks: "draws in the order the page says it, each node where it is", file: poses,
+    edits: [["then ? space.lerp(then.pose, here.pose, alpha)", "then ? space.lerp(then.pose, here.pose, alpha && 1)"]] },
   { rule: "a node does not know how large its surface is", breaks: "tells a node how large the surface is", file: "internal/page/surface.ts",
     edits: [["{ alpha, size }, { size,", "{ alpha, size: [0, 0] }, { size,"]] },
 
   // Nodes of a page that follow the nodes of a game
-  { rule: "a node of the game is known by its number", breaks: renumbered, file: follow,
+  { rule: "a node of the game is known by its number", breaks: renumbered, file: origin,
     edits: [["a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)",
       "a.saved.id === b.saved.id && same(a.origin, b.origin)"]] },
   { rule: "a node is drawn on its way from the one that had its number", breaks: renumbered, file: follow,
@@ -360,7 +364,7 @@ const rules: readonly Sabotage[] = [
     edits: [["drawing.chosen() <= last", "drawing.chosen() < last && last < 0"]] },
   { rule: "a camera moves before what it looks at", breaks: "goes after everything else has moved", file: "internal/node/tree.ts",
     edits: [["        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n", ""],
-      ["        for (const count of running) yield* count()\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const count of running) yield* count()\n"]] },
+      ["        for (const { node, timer, now } of running) {\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const { node, timer, now } of running) {\n"]] },
   { rule: "smoothing forgets that the goal moved during the tick", breaks: "lags behind an even way", file: camera,
     edits: [["lagOf(look.smoothing), dt, was.goal)", "lagOf(look.smoothing), dt)"]] },
   { rule: "a snap is as slow as the smoothing", breaks: "goes there at once after a snap", file: cameras,
@@ -387,7 +391,7 @@ const rules: readonly Sabotage[] = [
     edits: [["seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own", "own === undefined ? undefined : (seen.opacity ?? 1) * own"]] },
   { rule: "a node fades only what it says after that", breaks: hides, file: scene,
     edits: [["seen = seeing(node, shown)", "seen = seeing(node, shown), first = shown"],
-      ["picture, inner, seen, bent))\n", "picture, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first, bent))\n"]] },
+      ["picture, inner, seen, bent)\n", "picture, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first, bent)\n"]] },
   { rule: "a hidden node is asked what it draws", breaks: hides, file: scene,
     edits: [["        if (opacity === undefined) return\n", ""], ["opacity === 1 ? all : all.map(", "opacity === undefined ? [] : opacity === 1 ? all : all.map("]] },
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
@@ -438,13 +442,13 @@ const rules: readonly Sabotage[] = [
   { rule: "particles are in the picture around the layer of their node", breaks: "keep their place among what the others draw", file: standing,
     edits: [["layer = layerOf(space, node) !== undefined,", "layer = layerOf(space, node) !== undefined && first,"]] },
   { rule: "a node that drains goes on emitting", breaks: "keep their node until the last of them is gone", file: particles,
-    edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && !drained"]] },
+    edits: [["=> !drained && waiting.size === 0", "=> !drained"]] },
   { rule: "a node that has drained emits again", breaks: "emit only bursts once their node has drained them", file: particles,
-    edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && (drained || waiting.size === 0)"]] },
+    edits: [["=> !drained && waiting.size === 0", "=> drained || waiting.size === 0"]] },
   { rule: "a node that came back emits nothing more", breaks: "goes on emitting when a rollback brings back the node", file: particles,
     edits: [["Effect.sync(() => { waiting.delete(done) })", "Effect.sync(() => { drained = waiting.has(done) })"]] },
   { rule: "a node is empty while a burst is still to come", breaks: "can be waited for by a node that then ends itself", file: particles,
-    edits: [["emitter.count === 0 && bursts.length === 0", "emitter.count === 0 || bursts.length < 0"]] },
+    edits: [["emitter.slept === 0 && bursts.length === 0", "emitter.slept === 0 || bursts.length < 0"]] },
   { rule: "a burst does not turn with its place", breaks: "leave in the direction of the node, and a burst from a place beside it", file: particles,
     edits: [["emitter.burst(from(at && whole(at)), amount)", "emitter.burst(at ? whole(at) : from(), amount)"]] },
   { rule: "what goes up goes down below a mirror", breaks: "leave a scaled node the way that it is drawn", file: standing,
@@ -488,10 +492,10 @@ const rules: readonly Sabotage[] = [
   { rule: "a view changes the page while it is drawn", breaks: "cannot be emitted while the page is drawn", file: particles,
     edits: [["        touch(node)\n", "        if (node.freed) touch(node)\n"]] },
   { rule: "particles go on while the time of their node stands still", breaks: "goes at the time scale of its page", file: particles,
-    edits: [["if (time.pace === 0) return emitter.step(undefined, 0, 0)", "if (time.pace < 0) return emitter.step(undefined, 0, 0)"],
-      ["emitter.step(flows ? from?.() : undefined, rate, time.pace)", "emitter.step(flows ? from?.() : undefined, rate, time.pace || 1)"]] },
+    edits: [["if (pace === 0) return emitter.step(undefined, 0, 0)", "if (pace < 0) return emitter.step(undefined, 0, 0)"],
+      ["emitter.step(flow ? from?.() : undefined, rate, pace)", "emitter.step(flow ? from?.() : undefined, rate, pace || 1)"]] },
   { rule: "particles do not follow the time of their node", breaks: "goes at the time scale of its page", file: particles,
-    edits: [["emitter.step(flows ? from?.() : undefined, rate, time.pace)", "emitter.step(flows ? from?.() : undefined, rate)"]] },
+    edits: [["emitter.step(flow ? from?.() : undefined, rate, pace)", "emitter.step(flow ? from?.() : undefined, rate)"]] },
   { rule: "a particle is drawn a whole tick behind in slow motion", breaks: "goes at the time scale of its page", file: "particles/pool.ts",
     edits: [["const left = (1 - alpha) * went", "const left = (1 - alpha) * (went && 1)"]] },
   { rule: "a part of a tick makes a particle a whole tick older", breaks: "ten steps of a tenth of a tick", file: "particles/pool.ts",
@@ -533,7 +537,7 @@ const rules: readonly Sabotage[] = [
     file: "browser/surface.ts",
     edits: [["if (owners.has(event.pointerId) && !event.composedPath()", "if (owners.size < 0 && !event.composedPath()"]] },
   { rule: "a surface never fades, because its own node is always behind", breaks: "fades when another node draws the back",
-    page: true, file: scene, edits: [["behind ??= node.id", "behind = root.id"]] },
+    page: true, file: scene, edits: [["        behind ??= node.id\n        if (drawing.stays)", "        behind = root.id\n        if (drawing.stays)"]] },
   { rule: "a picture fades in from nothing", breaks: "opens its devices and shows nothing until", page: true,
     file: "internal/page/surface.ts", edits: [["if (!ready) return", "if (!ready && !box) return"]] },
   { rule: "a node never hears what the card needed", breaks: "tells its nodes how large it is and what a draw took", page: true,
@@ -642,7 +646,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what the match predicts is taken for a fact", breaks: "does not pass for confirmed: a process that asks the match", file: match,
     edits: [["    if (at === \"now\") node.tree.suspect()\n", ""]] },
   { rule: "where a node is predicted to be is taken for a fact", breaks: "does not pass for confirmed: where it is", file: follow,
-    edits: [["    this.match.node.tree.suspect()\n", ""]] },
+    edits: [["    match.node.tree.suspect()\n", ""]] },
   { rule: "an answer that another node worked out from a prediction is taken for a fact", breaks: "does not pass for confirmed: where a node is that is bound to it",
     file: "internal/node/tree.ts", edits: [["      if (this.learned) this.suspect()\n", ""]] },
   { rule: "a place that follows a prediction is taken for a fact", breaks: "does not pass for confirmed: where a node is that was put there", file: place,
@@ -671,9 +675,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a confirmed value starts from a guess", breaks: "does not start from a guess when it is asked for what is confirmed", file: tree,
     edits: [["!(agreed && before.guess)", "!(agreed && !before)"]] },
   { rule: "a timer of a page jumps from tick to tick", breaks: "counts down a timer on its way", file: tree,
-    edits: [["write(node, cell, { every, left: exact(left - pace) })", "node.cells[cell] = { every, left: exact(left - pace) }"]] },
+    edits: [["put({ every, left: exact(left - pace) })", "node.cells[cell] = { every, left: exact(left - pace) }"]] },
   { rule: "a timer of a page jumps to its end", breaks: "counts down a timer on its way", file: tree,
-    edits: [["      write(node, cell, next)\n", "      node.cells[cell] = next\n"]] },
+    edits: [["      put(next)\n", "      node.cells[cell] = next\n"]] },
   { rule: "a world of a page jumps from tick to tick", breaks: "blends a world of entities that the page holds", file: "ecs/internal/node.ts",
     edits: [["now.reader : valueOf(node, 0) as V", "now.reader : (valueOf(node, -1) ?? node.cells[0]) as V"]] },
   { rule: "what a node begins with is no guess", breaks: "does not pass for confirmed: what a node began with", file: "internal/node/cell.ts",
@@ -870,7 +874,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot keeps its voice", breaks: "plays to its end when its node is gone", file: desk,
     edits: [["      this.shots.delete(holder)\n      this.give(holder)\n    }\n    for", "      this.shots.delete(holder)\n    }\n    for"]] },
   { rule: "nobody looks after a shot whose node is gone", breaks: "plays to its end when its node is gone", file: desk,
-    edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
+    edits: [["    root.process(Effect.sync(() => this.beat(tree)))\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,
@@ -940,7 +944,18 @@ const rules: readonly Sabotage[] = [
   { rule: "an input goes with its node and not with a scope inside of it", breaks: "a scope inside of a `make` ends it", file: web, page: true,
     edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope) {"]] },
   { rule: "a game and a guess get an input", breaks: "a game is refused, and so is a node of the page", file: web, page: true,
-    edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] }
+    edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] },
+
+  // What nobody sees
+  { rule: "a shape with a certain size is asked for out of view", breaks: "leaves out by itself only what is certain", file: scene, edits: [["radius >= 0 && radius < Infinity ? radius : undefined))((", "radius < 0 && radius < Infinity ? radius : undefined))(("]] },
+  { rule: "a shader ends at the sides of its sprite", breaks: "asks for a sprite whose shader draws beyond it", file: drawn, edits: [["beyond(shader) ? undefined", "beyond(shader) && box.x < 0 ? undefined"]] },
+  { rule: "a light goes out with what nobody sees", breaks: "keeps lights and fog", file: scene, edits: [["(everywhere ? far :", "(everywhere && radius ? far :"]] },
+  { rule: "an animation goes on from where it rested", breaks: "is in view on any of two surfaces, and plays the right clip", file: clips, edits: [["resting.behind > 0) skip(resting.go())", "resting.behind > 0) resting.go()"]] },
+  { rule: "smoke that rests is born in a heap", breaks: "lets steady smoke rest without a reach", file: pool, edits: [["const source = from(spot), pick = aim(spot), first = count", "const source = from(all.at(-1)!.spot), pick = aim(spot), first = count"]] },
+  { rule: "a trail of smoke is gone with its emitter", breaks: "lets steady smoke rest without a reach", file: particles, edits: [[" || emitter.owes(sees, far)) return true", " || emitter.owes(() => false, far)) return true"]] },
+  { rule: "a node with fewer turns jumps from turn to turn", breaks: "has a node, what it carries and whoever asks for it at the same spot", file: poses, edits: [["turn: clock && clock.every > 1 ?", "turn: clock && clock.every > 1e9 ?"]] },
+  { rule: "a way is known by the number of its node", breaks: "is not taken for another one when a correction gives its number away", file: poses, edits: [["known && alike(known.stood, stood) ? known : undefined", "known"]] },
+  { rule: "a clock makes a guess of all that comes after it", breaks: "does not take what the page keeps for a guess, because of a clock", file: tree, edits: [["          this.guess = guess\n        }", "          this.guess ||= guess\n        }"]] }
 ]
 
 const suites = [
@@ -957,7 +972,7 @@ const suites = [
   "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",
   "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/camera.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",
   "packages/arcadekit/test/node-follow.test.ts", "packages/three/test/node-follow3d.test.ts", "packages/arcadekit/test/node-bind.test.ts", "packages/arcadekit/test/node-surface.test.ts", "packages/arcadekit/test/node-reading.test.ts",
-  "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/node-scale.test.ts", "packages/arcadekit/test/particles.test.ts",
+  "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/node-reach.test.ts", "packages/arcadekit/test/tiers.test.ts", "packages/arcadekit/test/tiers-page.test.ts", "packages/arcadekit/test/between-turns-page.test.ts", "packages/three/test/reach3d.test.ts", "packages/arcadekit/test/node-scale.test.ts", "packages/arcadekit/test/particles.test.ts",
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",

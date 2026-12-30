@@ -13,6 +13,10 @@ const provided = "is that of the nodes below, also of those that join later, and
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
+const clocks = "internal/node/clocks.ts"
+const near = "internal/node/near.ts"
+/** Where a tick counts its timers. */
+const count = "        for (const { node, timer, now } of running) {\n          const due = this.count(node, timer, now)\n          if (due !== Effect.void) yield* due\n        }\n"
 const rapier = "./packages/rapier/src/internal/bodies.ts"
 const character = "./packages/rapier/src/internal/character.ts"
 const jolt = "./packages/jolt/src/3d/internal/engine.ts"
@@ -108,14 +112,9 @@ const rules: readonly Sabotage[] = [
     ["        yield* mail\n",
       "        for (const player of gone) yield* this.channel(\"left\").tell(player)\n        yield* mail\n"]
   ] },
-  { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
-    ["        yield* mail\n", ""],
-    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
-  ] },
+  { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [["        yield* mail\n", ""], [count, `        yield* mail\n${count}`]] },
   { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const count of running) yield* count()\n", ""],
-    ["        for (const [name, { step }] of this.serving()) {",
-      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
+    [count, ""], ["        for (const [name, { step }] of this.serving()) {", `${count}        for (const [name, { step }] of this.serving()) {`]
   ] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
@@ -223,11 +222,10 @@ const rules: readonly Sabotage[] = [
     file: tree, edits: [["const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children",
       "const kept = (node: Live) => node.children.filter(it => !it.freed)"]] },
   { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
-    edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
+    edits: [["        for (const { node } of there) {\n          let started", "        for (const { node } of this.workers()) {\n          let started"]] },
   { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
-    ["        for (const count of running) yield* count()\n",
-      "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
-      "          if (now) yield* this.count(node, timer, now)\n        }\n"]
+    [count, "        for (const { node, timer } of running) if (!timer) yield* this.count(node, timer, null as never)\n        for (const { node } of there) for (const timer of node.timers) {\n" +
+      "          const now = node.cells[timer.cell] as Countdown\n          if (now) yield* this.count(node, timer, now)\n        }\n"]
   ] },
   { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
     edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
@@ -244,8 +242,7 @@ const rules: readonly Sabotage[] = [
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
     edits: [["every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null", "null"]] },
   { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
-    edits: [["    const left = ticksIn(tree, time)\n    return { left,",
-      "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
+    edits: [["return { left: exact(ticks + time.lag),", "return { left: Math.max(1, ticks - tree.tick),"]] },
   { rule: "a timer that starts again keeps the time it had", breaks: "moves when it starts again", file: "Node.ts",
     edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
   { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: "Node.ts",
@@ -560,9 +557,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a mind counts its turns and not time", breaks: "a wait takes as long as it says", file: behavior,
     edits: [["name === now?.active ? now : { active: name, since: began }", "{ active: name, since: name === now?.active ? exact(began - age(now) - time.pace) : began }"]] },
   { rule: "a mind has the time of the match", breaks: "a wait takes as long as it says", file: behavior,
-    edits: [["exact(time.now - (", "exact(node.tree.tick - ("]] },
+    edits: [["time.done(!node.tree.beat || done === node.tree.beat)", "exact(node.tree.tick - (node.tree.beat && done !== node.tree.beat ? time.pace : 0))"]] },
   { rule: "a tick counts for a mind before its turn", breaks: "what a task, a handler and a page read", file: behavior,
-    edits: [["done !== node.tree.beat ? time.pace : 0", "done !== node.tree.beat ? 0 : 0"]] },
+    edits: [["time.done(!node.tree.beat || done === node.tree.beat)", "time.done(!node.tree.beat || done !== null)"]] },
   { rule: "a mind writes its cell while a task runs", breaks: "a tree writes its cell when another task takes over", file: behavior,
     edits: [["name === now?.active ? now :", "name === now?.active ? { ...now } :"]] },
   { rule: "an unscaled mind cleans up in the time of its node", breaks: "what an unscaled tree cleans up", file: behavior,
@@ -575,20 +572,22 @@ const rules: readonly Sabotage[] = [
     edits: [["node.scaled ? node : keeperAround(node)", "node.scaled ? node : undefined"]] },
   { rule: "a time scale adds up errors", breaks: "is followed to the tick by everything", file: time,
     edits: [["Number.isInteger(ticks) ? ticks : Math.round(ticks * parts) / parts", "Number.isInteger(ticks) ? ticks : ticks * parts / parts"]] },
-  { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: time,
-    edits: [["time.pace === 0 ? Effect.void : own", "time.pace < 0 ? Effect.void : own"]] },
+  { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: tree, edits: [
+      ["workers.filter(({ by }) => !by || by.next === beat.tick)", "workers.filter(({ by }) => !by || by.next >= beat.tick)"],
+      ["if (time && !this.goes(time) ||", "if (time && this.goes(time) === undefined ||"]
+    ] },
   { rule: "a time scale above 1 loses the beats of a timer", breaks: "is followed to the tick by everything", file: tree,
     edits: [["if (every === 0 || ago < every) return told", "if (every === 0 || ago >= 0) return told"]] },
   { rule: "a time scale takes the place of the one above it", breaks: "multiplies down the tree", file: tree,
     edits: [["() => paceAt(around, scale)", "() => paceAt(around && 1, scale)"]] },
   { rule: "the time scale of a node reaches what it declares unscaled", breaks: "stops a fighter that hits", file: time,
     edits: [["node.apart ? timeAround(node) : timeOf(node)", "timeOf(node)"]] },
-  { rule: "the clock of a time scale starts at nothing", breaks: "counts from when its node joins", file: "Node.ts",
+  { rule: "the clock of a time scale starts at nothing", breaks: "counts from when its node joins", file: clocks,
     edits: [["{ at: around.now, since", "{ at: 0, since"]] },
   { rule: "a time scale writes its clock in every tick", breaks: "writes its clock when the pace changes", file: tree,
-    edits: [["if (pace === undefined || pace === was.pace) return", "if (pace === undefined) return"]] },
+    edits: [["      if (pace === was.pace && every === was.every && whose === was.whose && tier === was.tier) return\n", ""]] },
   { rule: "a time scale answers without the ones above it", breaks: "says how fast time goes", file: tree,
-    edits: [["const around = timeAround(node).pace, reading", "const around = 0 * timeAround(node).pace + 1, reading"]] },
+    edits: [["const around = timeAround(node).rate, reading", "const around = 0 * timeAround(node).rate + 1, reading"], ["paceAt(timeAround(node).rate, known)", "paceAt(1, known)"]] },
   { rule: "what a time scale does not reach is told it stands still", breaks: "gives what is unscaled the seconds", file: time,
     edits: [["node.apart ? inTime(node, true, run) : run", "node.apart && node.timers.length < 0 ? inTime(node, true, run) : run"]] },
   { rule: "what a timeline does goes by the time of its node, also in Node.unscaled", breaks: "tells what a timeline does the seconds", file: playback,
@@ -602,7 +601,20 @@ const rules: readonly Sabotage[] = [
   { rule: "a tool shows how a clock is counted", breaks: "says how fast its time goes", file: "internal/node/look.ts",
     edits: [["node.shows[at]?.(value) ?? value", "value"]] },
   { rule: "what says a time scale may change the game", breaks: "says what is wrong with a time scale", file: tree,
-    edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales"]] },
+    edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(asked", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(asked"]] },
+
+  // Nodes with fewer turns
+  { rule: "a crowd has all of its turns in one tick", breaks: "enters only those whose turn it is", file: time, edits: [["Math.imul(id, 0x9e3779b1) >>> 16", "Math.imul(id, 0) >>> 16"]] },
+  { rule: "a timer that starts between two turns is over too early", breaks: "counts from that moment", file: "Node.ts", edits: [["exact(ticks + time.lag)", "exact(ticks + 0 * time.lag)"]] },
+  { rule: "a node changes its tier between two turns", breaks: "is at each of its turns where one is that has a turn in each tick", file: tree,
+    edits: [["tiers !== undefined && (was.every === 1 ||", "tiers !== undefined && (was.every > 0 ||"]] },
+  { rule: "a node that stands still makes up its time", breaks: "has a turn less often further away", file: near, edits: [["tier < tiers.length ? 1 : 0", "tier < tiers.length ? 1 : 1"]] },
+  { rule: "the first turn of a node takes ticks in which it was not there", breaks: "has been there for no more of its first turn", file: time,
+    edits: [["young = clock.since <= tick &&", "young = clock.since < -1 && clock.since <= tick &&"]] },
+  { rule: "a tick after a rollback knows the turns of the other history", breaks: "is awake near any player, and is the same after a rollback", file: tree,
+    edits: [["    this.moved = true\n", ""]] },
+  { rule: "a body moves only at the turns of its node", breaks: "moves a body in every tick", file: bodies, edits: [["time: { rate: pace } } = partOf", "time: { pace } } = partOf"]] },
+  { rule: "a unit seems to dash at its turns", breaks: "are made way for as if they had all of their turns", file: units, edits: [["turn > 0 ? turn / clock!.pace : tree.dt", "turn < 0 ? turn / clock!.pace : tree.dt"]] },
 
   // Bodies at a pace of their own
   { rule: "a slow body falls as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
@@ -644,7 +656,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a bot pushes an axis further than it goes", breaks: "moves an axis as far as a device could", file: bots,
     edits: [["scalar(Number(level), control.steps)", "control.steps ? Number(level) : scalar(Number(level), control.steps)"]] },
   { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
-    edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
+    edits: [["    this.beat = { ...beat, ...done }\n    const clocks", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const clocks"]] },
   { rule: "the bot that joined first has the controls", breaks: "gives way to one that joined later", file: tree,
     edits: [[".toSorted((a, b) => a.id - b.id)\n      .flatMap", ".toSorted((a, b) => b.id - a.id)\n      .flatMap"]] },
   { rule: "a bot that has to wait still holds its buttons", breaks: "gives way to one that joined later", file: bots,
@@ -662,7 +674,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a bot plays for somebody who has left", breaks: "is not asked for a player who has left", file: tree,
     edits: [["if (player === undefined || !this.players.some(({ id }) => id === player)) continue", "if (player === undefined) continue"]] },
   { rule: "a tool is shown what the devices do and not the bot", breaks: "shows a tool what it presses", file: tree,
-    edits: [["        beat.done?.(done)\n", ""], ["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done }\n    beat.done?.(done)\n    const there"]] },
+    edits: [["        beat.done?.(done)\n", ""], ["    this.beat = { ...beat, ...done }\n    const clocks", "    this.beat = { ...beat, ...done }\n    beat.done?.(done)\n    const clocks"]] },
   { rule: "a bot plays on a page", breaks: "is no part of a page", file: asked,
     edits: [["if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot", "if (node.freed) throw new TypeError(`${pathOf(node)} is part of a page, and a bot"]] },
   { rule: "the presses of a bot come in the order of the devices", breaks: "presses in the order of its group", file: bots,
@@ -835,9 +847,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a unit counts on a player to go on", breaks: "is reached by a unit that chases it, and may stop", file: avoid, edits: [["2 * half + Math.min(0, its)", "2 * half + its"]] },
   { rule: "a unit that begins to ask goes on as fast as it came", breaks: "of which one moved by itself and then asks", file: avoid,
     edits: [["Math.min(2 * half, Math.max(0, mine))", "Math.max(0, mine)"]] },
-  { rule: "a unit that begins to ask goes as if the others knew", breaks: largeOnes, file: units, edits: [["steers: before.steered >= tree.tick - 1", "steers: true"]] },
+  { rule: "a unit that begins to ask goes as if the others knew", breaks: largeOnes, file: units, edits: [["steers: before.steered >= lastTurn(node)", "steers: true"]] },
   { rule: "a unit that asked once is taken for one that asks", breaks: "a unit that no longer asks holds its place", file: units,
-    edits: [["steers: kept.steered === tree.tick - 1", "steers: kept.steered >= 0"]] },
+    edits: [["steers: kept.steered >= lastTurn(node)", "steers: kept.steered >= 0"]] },
   { rule: "a unit minds only the nearest ones, however many could touch it", breaks: "that presses on a large unit from all sides", file: units,
     edits: [["if (nearby) close.add(mover, far, Infinity)", "if (nearby) others.add(mover, far, Most)"]] },
   { rule: "a unit goes through walls beside it", breaks: amongWalls, file: avoid, edits: [["else if (level) flat(", "else if (level && far < 0) flat("], ["const right = rows[0]!.length - 0.5, bottom", "const far = speed, right = rows[0]!.length - 0.5, bottom"]] },
@@ -849,7 +861,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a unit leaves the map at the top", breaks: "leads out of the map on no side", file: avoid, edits: [["  flat(0, -1, y + 0.5)\n", ""]] },
   { rule: "an answer is faster than its limit", breaks: "is as wanted for a unit alone, but never above its speed", file: avoid,
     edits: [["if (length > speed) wanted", "if (length > speed * 99) wanted"]] },
-  { rule: "a line is as far away in slow motion as at full speed", breaks: ownTime, file: units, edits: [["const dt = deltaOf(node), pace = dt / tree.dt", "const pace = deltaOf(node) / tree.dt, dt = tree.dt"]] },
+  { rule: "a line is as far away in slow motion as at full speed", breaks: ownTime, file: units, edits: [["const dt = deltaOf(node), pace = rateOf(node)", "const pace = rateOf(node), dt = tree.dt"]] },
   { rule: "others move at their own pace in the time of whoever asks", breaks: ownTime, file: units, edits: [["pace === 1 ? mover : {", "pace > 0 ? mover : {"]] },
   { rule: "a unit moves in the tick in which it joined", breaks: "is none in the tick in which a unit joined", file: units,
     edits: [["if (dt === 0 || !node.last) return still", "if (dt === 0) return still"], ["const before = node.last.cells[cell.at] as Kept", "const before = (node.last?.cells[cell.at] ?? kept()) as Kept"]] },
@@ -921,7 +933,7 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/awake-near.test.ts", "packages/arcadekit/test/fewer-turns.test.ts", "packages/arcadekit/test/between-turns.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
