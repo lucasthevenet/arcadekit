@@ -8,7 +8,6 @@ import { Bounds2, Bounds3, Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
 import { mouse, touch } from "../../packages/arcadekit/test/controls.ts"
 import { apart, type Pixels, pixels, size } from "../../packages/arcadekit/test/draw2d-scenes.ts"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
@@ -67,7 +66,7 @@ const shots: Record<string, Shot> = {
   }
 }
 const renderers: Record<string, Layer.Layer<Draw2D.Renderer2D>> = {
-  pixi: Pixi.configure({ antialias: true }).layer, vgpu: Vgpu.configure({ antialias: true }).layer, gpu: Gpu.layer
+  pixi: Pixi.configure({ antialias: true }).layer, gpu: Gpu.layer
 }
 const filmed = ({ look, from, go, box }: Shot, renderer: Layer.Layer<Draw2D.Renderer2D>) => Effect.scoped(Effect.gen(function*() {
   let camera!: typeof Draw2D.Camera.Service

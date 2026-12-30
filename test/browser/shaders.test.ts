@@ -6,7 +6,6 @@ import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D, Pictures } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
-import { Vgpu } from "@arcadekit/vgpu"
 import { pixels, shaders, shown, size, tiles } from "../../packages/arcadekit/test/draw2d-scenes.ts"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
 import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
@@ -17,7 +16,7 @@ guard()
 const { White } = shaders()
 const Same = Draw2D.shader({ name: "Same", fragment: "vec4 shade(vec2 at) { return picture(at); }" })
 const Red = Draw2D.shader({ name: "Red", uniforms: { much: "float" }, fragment: "vec4 shade(vec2 at) { return vec4(much, 0, 0, 1); }" })
-const renderers = [["canvas", Canvas.layer], ["pixi", Pixi.layer], ["vgpu", Vgpu.layer], ["gpu", Gpu.layer]] as const
+const renderers = [["canvas", Canvas.layer], ["pixi", Pixi.layer], ["gpu", Gpu.layer]] as const
 
 const page = (make: Effect.Effect<any, never, any>) => class Page extends Node.Service<Page>()("Page", { make: () => make }) {}
 const inBrowser = <A>(effect: Effect.Effect<A, any, any>, renderer: Layer.Layer<any>) =>

@@ -4,9 +4,9 @@ import { Effect, Layer, Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node } from "arcadekit"
 import { Canvas, Browser, Draw2D } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, services } from "../../packages/arcadekit/test/surfaces.ts"
 
 const memory = Layer.provide(Input.layerStore({ key: "page-renderers" }), KeyValueStore.layerMemory)
@@ -36,7 +36,7 @@ const Game = Node.simulation(Slider)
 const size = [64, 64] as const
 
 /** Where each renderer was told to draw on each frame, so a test can see the game reach the surface. */
-const seen: Record<string, number[]> = { Canvas: [], Pixi: [], Three: [], Vgpu: [] }
+const seen: Record<string, number[]> = { Canvas: [], Pixi: [], Three: [], Gpu: [] }
 const watch = (name: string, x: number) => {
   seen[name]!.push(x)
   return x
@@ -69,10 +69,10 @@ class ThreeBox extends Node.Service<ThreeBox>()("ThreeBox", {
   })
 }) {}
 
-class VgpuBox extends Node.Service<VgpuBox>()("VgpuBox", {
-  make: ({ x }: Node.Observed<typeof Slider>) => Vgpu.paint(Effect.fnUntraced(function*(h) {
-    return h.rect("box", { x: watch("Vgpu", yield* Node.between(x)), y: 24, width: 16, height: 16, fill: 0x44ddaa })
-  }))
+class GpuBox extends Node.Service<GpuBox>()("GpuBox", {
+  make: ({ x }: Node.Observed<typeof Slider>) => Draw2D.Rect.add("Box", {
+    x: Effect.map(Node.between(x), at => watch("Gpu", at)), y: 24, width: 16, height: 16, fill: "#4da"
+  })
 }) {}
 
 const label = "A sliding box"
@@ -80,7 +80,7 @@ const pages = {
   Canvas: { view: Browser.game(Game, CanvasBox, { size, label }), layer: Canvas.layer },
   Pixi: { view: Browser.game(Game, PixiBox, { size, label }), layer: Pixi.layer },
   Three: { view: Browser.game(Game, ThreeBox, { size, label }), layer: Three.layer },
-  Vgpu: { view: Browser.game(Game, VgpuBox, { size, label }), layer: Vgpu.layer }
+  Gpu: { view: Browser.game(Game, GpuBox, { size, label }), layer: Gpu.layer }
 }
 const play = (name: keyof typeof pages, element: Element) =>
   Browser.run(pages[name].view, element).pipe(Effect.provide([memory, pages[name].layer]))
@@ -102,7 +102,7 @@ const drew = (canvas: HTMLCanvasElement) => {
   return false
 }
 
-it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a session on a real surface", name =>
+it.live.each(["Canvas", "Pixi", "Three", "Gpu"] as const)("%s draws a session on a real surface", name =>
   Effect.gen(function*() {
     const element = yield* mount
     seen[name]!.length = 0

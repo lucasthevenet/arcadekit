@@ -4,9 +4,9 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, stage } from "../../packages/arcadekit/test/surfaces.ts"
 
 const memory = Layer.provide(Input.layerStore({ key: "nodes" }), KeyValueStore.layerMemory)
@@ -78,7 +78,7 @@ const games = {
   Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at), [Canvas.layer, input]),
   Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at), [Pixi.layer, input]),
   Three: (at: Element) => Effect.provide(Browser.attach(Browser.surface(Space, { size }), at), [Three.layer, input]),
-  Vgpu: (at: Element) => Effect.provide(Browser.attach(flat, at), [Vgpu.layer, input])
+  Gpu: (at: Element) => Effect.provide(Browser.attach(flat, at), [Gpu.layer, input])
 }
 
 /** The middle of whatever is green. */
@@ -98,7 +98,7 @@ function middle(canvas: HTMLCanvasElement) {
   return n === 0 ? undefined : { x: Math.round(x / n), y: Math.round(y / n) }
 }
 
-it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a child where the node above has turned it", name =>
+it.live.each(["Canvas", "Pixi", "Three", "Gpu"] as const)("%s draws a child where the node above has turned it", name =>
   Effect.gen(function*() {
     const element = yield* stage
     const handle = yield* games[name](element)
