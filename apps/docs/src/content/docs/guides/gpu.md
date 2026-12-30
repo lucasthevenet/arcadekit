@@ -410,4 +410,3 @@ The canvas is black where a picture covers nothing. `background` is another colo
 - See-through things that cut through each other. Each row is painted whole, before or after another.
 - A `make` that reads an image of the same picture. All rows are made before anything is painted.
 - Browsers without WebGPU.
-- Rows with meshes of their own on a graphics card without the WebGPU feature `indirect-first-instance`. `load` fails there with a `Renderer.Unavailable` that names the thing. Everything else works on such a card.

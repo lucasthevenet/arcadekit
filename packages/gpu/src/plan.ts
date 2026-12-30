@@ -16,7 +16,11 @@ export interface Drawing {
   readonly fragment: Shader | undefined
   readonly binds: Binds
 }
-export interface ThingDrawing extends Drawing { readonly thing: ThingNode }
+export interface ThingDrawing extends Drawing {
+  readonly thing: ThingNode
+  /** Whether the card lists the rows of each mesh apart, and each draw says where its own begin. */
+  readonly apart: boolean
+}
 export interface Making {
   readonly what: string
   readonly rows: MadeNode
@@ -67,7 +71,7 @@ fn place_(p: vec3f) -> vec3f { return turn_(p${size ? ` * row_.${size.member}` :
 }
 
 /** The shader of one thing in one eye. Unless it is `colored`, it is for a map of shadows. */
-function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boolean, what: string): ThingDrawing {
+function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boolean, apart: boolean, what: string): ThingDrawing {
   const { each, shape: { corners }, above, blend, sides } = thing
   // What only shines or darkens leaves the motion of what is behind it alone.
   const traced = motion && (!blend || blend === "over")
@@ -122,8 +126,10 @@ var<private> normal_: vec3f;
 ${between}`
 
   const seen = each && vertex.bind("seen_", "var<storage, read> $: array<u32>", { of: "own" })
-  const [vertexRow, vertexReads] = row(vertex, `${seen}[copy]`)
-  const comesIn = mesh.cells.map((cell, i) => `@location(${i}) in_${i}: ${wgsl(cell)}`)
+  // The number of a copy begins at 0 in each draw, because not every card lets an order begin elsewhere.
+  const copy = apart ? "first + copy" : "copy"
+  const [vertexRow, vertexReads] = row(vertex, `${seen}[${copy}]`)
+  const comesIn = [...mesh.cells.map((cell, i) => `@location(${i}) in_${i}: ${wgsl(cell)}`), ...apart ? [`@location(${mesh.cells.length}) first: u32`] : []]
   const starts = `${vertexReads}
   mesh_ = Mesh_(${list(mesh.cells.map((_, i) => `in_${i}`))});
   ${normal ? `normal_ = ${placing.normal(`mesh_.${normal.member}`)};` : traced ? "normal_ = vec3f();" : ""}`
@@ -150,11 +156,11 @@ ${between}`
   ${traced ? "" : "let "}at = corner_();${traced ? `\n  let now = ${clip};` : ""}
   return Between_(${list([
     shifted, "at", ...normal || bends ? ["normal_"] : [],
-    ...each ? ["seen_[copy]"] : [], ...comes.map(cell => `mesh_.${cell.member}`), ...carry.cells.map(cell => `carry_.${cell.member}`),
+    ...each ? [`${seen}[${copy}]`] : [], ...comes.map(cell => `mesh_.${cell.member}`), ...carry.cells.map(cell => `carry_.${cell.member}`),
     ...traced ? ["now", "was"] : []
   ])});
 }`)
-  if (!paints.length) return { what, thing, binds, vertex: vertexText, fragment: undefined }
+  if (!paints.length) return { what, thing, apart, binds, vertex: vertexText, fragment: undefined }
 
   const [fragmentRow, fragmentReads] = row(fragment, "v.index")
   const look = lookIn(fragment, eye)
@@ -166,7 +172,7 @@ ${between}`
   const results = traced ? ["struct Painted_ { @location(0) color: vec4f, @location(1) motion: vec4f }"] : []
   const moved = traced && `vec4f(${motionIn(fragment, eye)}(v.now, v.was, v.clip.xy)${blend ? " * color.a, 0., color.a" : ", 0., 1."})`
   return {
-    what, thing, binds, vertex: vertexText,
+    what, thing, apart, binds, vertex: vertexText,
     fragment: fragment.finish(shared, fragmentRow!, ...results, `var<private> at_: vec3f;
 var<private> way_: vec3f;
 var<private> away_: f32;
@@ -268,12 +274,15 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     for (const { shape } of things) {
       if (shape.from === "given" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
     }
-    const drawOf = (thing: ThingNode) => {
+    const drawOf = (thing: ThingNode, sorted: boolean) => {
       const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
-      return drawThing(thing, eye, !map, motion, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
+      return drawThing(thing, eye, !map, motion, !sorted && thing.shape.from === "row", `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
     }
     const layers = [things.filter(thing => !thing.blend), ...map ? [] : layersOf(seen)]
-      .map((layer, i): Layer => ({ sorted: i > 0 && needsOrder(layer), draws: layer.map(drawOf) }))
+      .map((layer, i): Layer => {
+        const sorted = i > 0 && needsOrder(layer)
+        return { sorted, draws: layer.map(thing => drawOf(thing, sorted)) }
+      })
     const behind = layers.some(({ draws }) => draws.some(draw => reads(draw, "behind")))
     const depth = map || deep.has(eye) ? "kept" : "thrown"
     return { kind: "eye", eye, layers, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
