@@ -594,7 +594,7 @@ const rules: readonly Sabotage[] = [
     edits: [["{ at: around.now, since", "{ at: 0, since"]] },
   { rule: "a time scale writes its clock in every tick", breaks: "writes its clock when the pace changes", file: tree,
     edits: [["      if (pace === was.pace) return\n", ""]] },
-  { rule: "a time scale answers without the ones above it", breaks: "says how fast time goes", file: tree,
+  { rule: "a time scale answers without the ones above it", breaks: "is 0 while a condition of the node, or of one above it", file: tree,
     edits: [["around = timeAround(node).pace\n", "around = 0 * timeAround(node).pace + 1\n"]] },
   { rule: "what a time scale does not reach is told it stands still", breaks: "gives what is unscaled the seconds", file: time,
     edits: [["node.apart ? inTime(node, true, run) : run", "node.apart && node.timers.length < 0 ? inTime(node, true, run) : run"]] },

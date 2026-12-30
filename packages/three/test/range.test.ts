@@ -63,7 +63,9 @@ describe("what is behind the camera", () => {
 
   it("is there for its shadow when a light is painted by hand", () => run(Effect.gen(function*() {
     let on = false
-    const paint = yield* behind(casts, Three.paint(h => on ? [h.group("lamps", sun(h))] : []))
+    // It comes after what is behind the camera, which was left out by then.
+    class Lamps extends Node.Service<Lamps>()("Lamps", { make: Three.paint(h => on ? [h.group("lamps", sun(h))] : []) }) {}
+    const paint = yield* behind(casts, Lamps.add("Lamps"))
     // It is drawn once in any case.
     expect([paint(), paint()]).toEqual([1, 0])
     on = true
