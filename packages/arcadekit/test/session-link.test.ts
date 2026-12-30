@@ -671,6 +671,32 @@ describe("the authority and a member it stops hearing", () => {
       expect(zoomed(host)).toBe(2)
     }))))
 
+  it("holds an axis to its range, however far the frame says that it stands", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const stands = (at: number): Input.Frame => ({ ...Input.neutral, actions: { [Pad.Zoom.id]: at } })
+      /** A wheel turned back and leaves the axis there, so the ticks that the host predicts go on from that. */
+      const rests = (at: number): Input.Frame => ({ ...stands(-1), turned: { [Pad.Zoom.id]: at } })
+      const zoomedBy = (frame: Input.Frame, ahead: number) => Effect.gen(function*() {
+        const { host, link } = yield* open
+        const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
+        yield* run(20)
+        yield* link.send(host.wire.input("harbor", host.session.confirmed.tick + ahead, { "0": frame }))
+        while (host.peers[0]!.received < 1) yield* Effect.yieldNow
+        yield* run(20)
+        return zoomed(host)
+      })
+      // In time, and after its tick was confirmed.
+      for (const ahead of [2, -2]) {
+        for (const of of [stands, rests]) {
+          for (const side of [1, -1]) {
+            const honest = yield* zoomedBy(of(side), ahead)
+            expect(Math.abs(honest)).toBeGreaterThan(5)
+            expect(yield* zoomedBy(of(1_000 * side), ahead)).toBe(honest)
+          }
+        }
+      }
+    }))))
+
   it("counts late turns of the axes the game lists and of no other, so that a commit keeps its size", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* openHost(plan, { maxPlayers: 2 })

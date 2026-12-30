@@ -95,10 +95,13 @@ const rules: readonly Sabotage[] = [
     breaks: "counts late turns of the axes the game lists and of no other", file: "server/authority.ts",
     edits: [["turnedIn(frame, listed)", "turnedIn(frame, new Set([...listed, ...Object.keys(frame.turned)]))"]] },
   { rule: "a peer says how far its wheel turned", breaks: "takes one step of a turn from a frame at most",
-    file: "server/authority.ts",
-    edits: [["const [frame] = fit(honest(sent))", "const [frame] = [honest(sent), fit]"]] },
-  { rule: "a room believes any time of a press", breaks: "takes no more from a machine that lies", file: "server/authority.ts",
-    edits: [["fit(honest(sent))", "fit([sent, honest(sent)][0]!)"]] },
+    file: "internal/input.ts", edits: [["const actions = ranged(frame.actions)", "const actions = frame.actions"]] },
+  { rule: "a peer says how far its stick goes", breaks: "holds an axis to its range",
+    file: "internal/input.ts", edits: [["const actions = ranged(frame.actions)", "const actions = frame.actions"]] },
+  { rule: "a peer says where a wheel leaves an axis", breaks: "holds an axis to its range",
+    file: "internal/input.ts", edits: [["frame.turned && ranged(frame.turned)", "frame.turned"]] },
+  { rule: "a room believes any time of a press", breaks: "takes no more from a machine that lies", file: "internal/input.ts",
+    edits: [["(turned && { turned }) }), agoOf)", "(turned && { turned }) }), ago => ago)"]] },
 
   // When a press was
   { rule: "the end of a tick is the time of the frame that runs it", breaks: "is right to a tenth of a millisecond on every display",

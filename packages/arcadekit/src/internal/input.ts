@@ -73,8 +73,21 @@ export const paced = (frame: Frame, before: number, after: number): Frame =>
     ? Math.min(ago, 1) * before + Math.max(ago - 1, 0)
     : Math.max(ago, -1) * after + Math.min(ago + 1, 0))
 
-/** The frame of a machine that may lie, with only what a device can say of when a press was. */
-export const honest = (frame: Frame): Frame => retimed(frame, agoOf)
+/** The same entries with every number held to the range of an axis, or the same object when all of them are in it. */
+const ranged = <E extends Entry>(entries: Readonly<Record<string, E>>): Readonly<Record<string, E | number>> =>
+  Object.values(entries).some(entry => typeof entry === "number" && Math.abs(entry) > 1)
+    ? Object.fromEntries(Object.entries(entries).map(([action, entry]) => [action, typeof entry === "number" ? clamp(entry) : entry]))
+    : entries
+
+/**
+ * The frame of a machine that may lie, with only what a device can say: when a press was, how far an axis stands, and one
+ * full step for a wheel.
+ */
+export function honest(frame: Frame): Frame {
+  const actions = ranged(frame.actions), turned = frame.turned && ranged(frame.turned)
+  const inRange = actions === frame.actions && turned === frame.turned
+  return retimed(inRange ? frame : freeze({ ...frame, actions, ...(turned && { turned }) }), agoOf)
+}
 
 /** An entry as a number: where an axis stands, or 1 for a button that was down for any part of the tick. */
 export const level = (entry: Entry | undefined): number =>
