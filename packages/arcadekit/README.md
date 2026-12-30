@@ -126,7 +126,7 @@ Run a match on a dedicated worker with `Transport.port` and `Room`. The page joi
 
 `Outbox.make` from `arcadekit/outbox` gives a policy a `box.commit` that stores a result and a delivery request together. The module provides SQLite, IndexedDB and memory stores.
 
-Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer, or `@arcadekit/gpu` to draw a world with WebGPU and no other library.
+Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi` or `@arcadekit/three` for a separate GPU renderer, or `@arcadekit/gpu` to draw a world with WebGPU and no other library.
 
 ## Put it on a page
 
@@ -165,7 +165,7 @@ const page = Effect.runFork(
 )
 ```
 
-`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. `Browser.surface` shows what a node and those below it draw. The layer says what draws: `Canvas.layer`, or that of Pixi, Three or VGPU. `Browser.game` makes a page of one game and nothing else.
+`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. `Browser.surface` shows what a node and those below it draw. The layer says what draws: `Canvas.layer`, or that of Pixi, Three or Gpu. `Browser.game` makes a page of one game and nothing else.
 
 For two players on one machine `Input.layerSeats` takes the place of `Input.layer`, with a table of keys for each. On the page, `Seat.each` gives each of them a branch with their own controls, such as a HUD, and `Input.bindings` in it lets them change their keys.
 

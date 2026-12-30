@@ -2,7 +2,6 @@
 "arcadekit": minor
 "@arcadekit/pixi": minor
 "@arcadekit/three": minor
-"@arcadekit/vgpu": minor
 ---
 
 `Draw3D.layer` draws a HUD, or a weapon in the hand, with its own camera, lights and depth over the world, on the same canvas:

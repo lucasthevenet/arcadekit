@@ -21,7 +21,6 @@
     { "path": "packages/gpu" },
     { "path": "packages/jolt" },
     { "path": "packages/pixi" },
-    { "path": "packages/three" },
-    { "path": "packages/vgpu" }
+    { "path": "packages/three" }
   ]
 }

@@ -1,5 +1,5 @@
 /**
- * Coral Loop on Three.js. The same game and course as the other two, drawn in three dimensions.
+ * Coral Loop on Three.js. The same game and course as on PixiJS, drawn in three dimensions.
  */
 import { Effect, Fiber } from "effect"
 import { Input, Node, Node3D, Session } from "arcadekit"

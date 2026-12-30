@@ -33,7 +33,7 @@ pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts
 | Directory | Contents |
 | --- | --- |
 | [packages/arcadekit](packages/arcadekit/) | Core library, public entry points and optional integrations |
-| [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
+| [packages/pixi](packages/pixi/), [packages/three](packages/three/) | Renderer adapters and their peer dependencies |
 | [packages/devtools](packages/devtools/) | The inspector panel, the profiler and the MCP server for agents |
 | [packages/gpu](packages/gpu/) | Arcadekit's own WebGPU renderer |
 | [packages/jolt](packages/jolt/) | The Jolt solver for 2D and 3D physics, as Effect layers |
@@ -72,8 +72,6 @@ pnpm add https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@COMMIT_SHA \
 ```
 
 Snapshots use `0.0.0-preview-<short-sha>`. After another push, use the updated links to test the new commit.
-
-For `@arcadekit/vgpu`, the summary uses `pnpm add --ignore-scripts` to skip the native Node WebGPU downloads in browser projects. For repeated installs with pnpm 11, see the `allowBuilds` settings in [pnpm-workspace.yaml](pnpm-workspace.yaml).
 
 ## Release to npm
 

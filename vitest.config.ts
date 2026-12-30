@@ -14,7 +14,7 @@ const apart = {
   "browser-gpu": ["packages/gpu/test/browser/gpu*.test.ts"],
   "browser-renderers": [
     "test/browser/{renderers,fill}.test.ts", "packages/gpu/test/browser/draw2d-gpu.test.ts",
-    "packages/three/test/browser/lighting.test.ts", "packages/vgpu/test/browser/vgpu.test.ts"
+    "packages/three/test/browser/lighting.test.ts"
   ]
 }
 /**

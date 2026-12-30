@@ -398,10 +398,13 @@ const meadow = Gpu.thing({
 
 `Gpu.configure` gives a `layer` and a `load` that belong together. It takes `background`, `pixelRatio`, `resolution`, and `onError` for what the graphics card refuses while the game runs, such as an image for which there is no memory.
 
+The canvas is black where a picture covers nothing. `background` is another color, or `"transparent"` to show what is behind the canvas: the page, or a world of [`Three.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) below the shapes of `Draw2D`. Glass and smoke of a picture mix a little differently with the page than with a color, because the browser does not mix them as light.
+
 ## What it cannot do yet
 
 - Shapes of `Draw2D` that stand in the world, such as a name over a head. They lie over the whole picture.
 - Split screen in one picture and levels of detail.
+- Render passes and compute passes of your own, storage textures and 3D textures. `Gpu.paint` and `Gpu.rows` are what a shader of yours can fill.
 - Loading and playing animated characters. A `corner` can read bones out of a table, and the game has to work them out.
 - Sorting rows that a shader makes, because only the graphics card knows which is in front. They can have `"add"` and `"multiply"`, and stand where `sees` has them.
 - See-through things that cut through each other. Each row is painted whole, before or after another.

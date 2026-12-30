@@ -215,7 +215,7 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 | `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props })` |
 | `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
 | `Browser.scene(Logic).make({ view: (h, model) => … })` | `Browser.node(Car, (h, car) => …)`. A view that reads something is an Effect |
-| `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi, Three and Vgpu | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
+| `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi and Three | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
 | `h.children.race(Track)` | `h.session(match, TrackHud)` for HTML, `Node.follow(Track, TrackView, { in: match })` for what is drawn |
 | `h.children.boats.each(Boat)` | `h.nodes(BoatRow)` for HTML, `Node.follow(Boat, BoatView)` for what is drawn |
 | A child that Three.js drew over another one, with its own camera | A node with [`Draw3D.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) |
@@ -224,13 +224,13 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 | `h.confirmed.get(Flag)` | `Node.confirmed(flag.owner)` in a follower, `h.confirmed(flag => flag.owner)` in HTML |
 | `h.viewport(Track, { input: false })` | `pointer-events: none` in CSS |
 
-Canvas, Pixi, Three and Vgpu keep their drawing commands, in `Canvas.paint` and its siblings. They no longer take `profiles`. All canvases of one `Vgpu.configure` share a device, so what you create in its `beforeRender` no longer goes with its canvas. Use [`Vgpu.resource`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) for that.
+Canvas, Pixi and Three keep their drawing commands, in `Canvas.paint` and its siblings. They no longer take `profiles`. [Vgpu is gone](#from-vgpu-to-gpu).
 
 The `open` of a custom renderer receives the size, and `present` gets one list of shapes in place of `batches`. Its device needs a `resize` only for a surface that [fills its element](/guides/renderers/#fill-the-window).
 
 ### From `Canvas.node` to nodes that draw
 
-Snapshots of the main branch had views for canvases too: `Canvas.node`, `Pixi.node`, `Three.node`, `Vgpu.node` and the `node` of what `configure` returned. They are gone, and so is `Renderer.define`. `Browser.node`, the view in HTML, stays. The `CourtView` above was this:
+Snapshots of the main branch had views for canvases too: `Canvas.node`, `Pixi.node`, `Three.node` and the `node` of what `configure` returned. They are gone, and so is `Renderer.define`. `Browser.node`, the view in HTML, stays. The `CourtView` above was this:
 
 ```ts title="before.ts"
 const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
@@ -252,7 +252,6 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `h.confirmed(flag => flag.owner)` | `Node.confirmed(flag.owner)` |
 | `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
 | `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.mine` |
-| `h.effect`, `h.draw` and `h.frame` of vgpu | The same in [`Vgpu.paint`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) |
 | `h.camera(…)`, `h.layer(…)` | [`Draw2D.Camera`, `Draw3D.Camera`](#cameras) and `Draw3D.layer` |
 | `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
 | `Pixi.configure({ … }).node` | `Effect.provide(Pixi.configure({ … }).layer)` |
@@ -261,6 +260,28 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `Story.simulate(RaceGame)` and `story.paint(RaceView)` | `Story.run(picture)` and `story.paint(picture)`, with the layer |
 
 The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
+
+### From Vgpu to Gpu
+
+`@arcadekit/vgpu` is gone. [`@arcadekit/gpu`](/guides/gpu/) draws with WebGPU and needs no other library.
+
+1. Run `pnpm add @arcadekit/gpu` and `pnpm remove @arcadekit/vgpu vgpu @vgpu/wgsl`.
+2. Provide `Gpu.layer` in place of `Vgpu.layer`. The nodes of `Draw2D` stay as they are.
+3. Replace what you drew by hand.
+
+| `Vgpu` | `Gpu` |
+| --- | --- |
+| `Vgpu.configure({ background, pixelRatio, resolution })` | `Gpu.configure` with the same names |
+| `alphaMode: "premultiplied"` without a `background` | `background: "transparent"` |
+| `antialias` | Nothing. The edges of shapes are always smooth |
+| `h.rect`, `h.circle`, `h.sprite` and `h.batch` | Nodes of `Draw2D`, or [a `paint` of your own](/guides/renderers/#draw-by-hand) with `h.quads` for a batch |
+| `h.effect` | [`Gpu.paint`](/guides/gpu/#soften-blur-and-remember) in a picture |
+| `h.draw` | [`Gpu.thing`](/guides/gpu/#a-whole-first-game) in a picture |
+| A compute pass that fills a buffer to draw from | [`Gpu.rows`](/guides/gpu/#make-rows-on-the-graphics-card) |
+| `h.frame`, `Vgpu.resource` and `beforeRender` | No replacement. `Gpu` makes all passes itself |
+| `format` and `colorSpace` | No replacement |
+
+`Gpu` needs the WebGPU feature `indirect-first-instance`, which `Vgpu` did not. Without it, starting the page fails with a `Renderer.Unavailable`.
 
 ### Cameras
 

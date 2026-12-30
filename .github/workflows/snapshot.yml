@@ -45,11 +45,9 @@ jobs:
           if (!core) throw new Error("Missing arcadekit snapshot")
           for (const pkg of packages) {
             const urls = pkg === core ? [core.url] : [core.url, pkg.url]
-            // The browser renderer doesn't need vgpu's native Node WebGPU downloads.
-            const install = pkg.name === "@arcadekit/vgpu" ? "pnpm add --ignore-scripts" : "pnpm add"
             console.log(`### ${pkg.name}`)
             console.log("```sh")
-            console.log(install + " " + urls.join(" \\\n  "))
+            console.log("pnpm add " + urls.join(" \\\n  "))
             console.log("```")
             if (pkg.name === "@arcadekit/rapier") {
               const { peerDependenciesMeta, peerDependencies } = require("./packages/rapier/package.json")

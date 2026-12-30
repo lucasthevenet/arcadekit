@@ -13,7 +13,7 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 | Inspector and profiler | `@arcadekit/devtools` as a dev dependency |
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
-| WebGPU | `@arcadekit/gpu` in a capable browser, or `@arcadekit/vgpu` with `vgpu` for passes of your own |
+| WebGPU | `@arcadekit/gpu` in a capable browser |
 | 2D or 3D [physics](./worlds.md) | `@arcadekit/jolt` |
 
 Read the [getting started tutorial](https://arcadekit.dev/start/), [API reference](https://arcadekit.dev/api/) and [renderer guide](https://arcadekit.dev/guides/renderers/).

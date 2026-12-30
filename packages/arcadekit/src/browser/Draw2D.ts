@@ -3,7 +3,7 @@
  * follows a node of a game, and put them on the page with `Browser.surface`.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
- * `@arcadekit/pixi`, `Vgpu.layer` from `@arcadekit/vgpu`, or `Gpu.layer` from `@arcadekit/gpu`.
+ * `@arcadekit/pixi`, or `Gpu.layer` from `@arcadekit/gpu`.
  *
  * @example
  * ```ts
