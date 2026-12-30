@@ -102,7 +102,8 @@ Everybody with a key finds their player when they come back within the `grace`. 
 - **`Room.pace(room)`** runs the match at the rate of its game. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or [a test](/guides/multiplayer/#try-a-match-over-a-slow-link), run `yield* room.advance` once per tick instead.
 - **A rule or a policy that fails** ends the match. `pace` logs the cause and fails with it, for a server that opens the match again or reports it elsewhere. Every link is refused as `closed`, and so is everybody who comes later.
 - **Closing the scope** of the room ends the match in the same way.
-- **`confirmationDelay`** is how many ticks the room waits for a frame that is late, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
+- **`confirmationDelay`** is how many ticks the room waits for a frame that is late, half of `maxPrediction` by default, and one in a [game with secrets](/guides/secrets/#when-many-play). A smaller delay confirms sooner and leaves less time for a slow link.
+- **`packets`** is how many packets a second each page gets, in a game with secrets. [Set it when many play](/guides/secrets/#when-many-play). Without it there is one for each tick.
 - **`maxPrediction`** is how far a machine may [run ahead](/guides/multiplayer/#when-the-connection-exceeds-the-prediction-window). The pages learn it from the room.
 - **`pause: { seconds: 30 }`** lets each player [pause the match](/guides/multiplayer/#pause-a-match-together) for 30 seconds in total. Without it nobody can. Keep the clock running during a pause, because the room counts the seconds and starts the match again.
 

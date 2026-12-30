@@ -231,6 +231,23 @@ Whoever knows a player is now also told how that player holds `Gas` and `Steer`.
 
 A place that was wrong is not corrected in one jump. The page draws it on its way to the right one, for about a tenth of a second. What was put somewhere else, such as a hero who comes back to life, is there at once.
 
+### When many play
+
+Working out what each of a hundred players may know, and sending it, takes a room more time than the rules do. `packets` says how many packets a second each page gets:
+
+```ts
+export const zoneRoom = Room.open(ZoneGame, { name: "zone", packets: 20 })
+```
+
+The match and the pages still run 60 ticks a second. A page runs the rules on between two packets, so what its own player does shows at once, as before. What changes is what a page cannot work out: that somebody turned, or was hit, gets there up to two ticks later. Each page has its turn in another tick, so the room has as much to do in one as in the next.
+
+- **Leave it out for a small match.** A packet for every tick shows others best, and a room with few players has the time.
+- **Use `shares` with it.** Without that others stand still between two packets.
+- **Whoever only watches gets every tick**, because their page does not run ahead.
+- **All that was said comes along.** A signal or a message from a tick without a packet is in the next one.
+
+A room of a game with secrets waits one tick for a frame that is late, and then goes on without it. So one slow link holds up nobody. A press in a late frame still counts, in the next tick. `confirmationDelay` of the [room](/guides/server/#own-the-clock) makes it wait longer.
+
 ### What it asks of a game
 
 A page makes each node with the `make` of the game, and then fills in what it was told. That asks a few things of a game:

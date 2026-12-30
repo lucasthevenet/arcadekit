@@ -406,7 +406,7 @@ Every player has one frame for each tick. A frame holds the buttons that are dow
 
 A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a message or a turn of the wheel. The delay is half the prediction window unless you set it. A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a message or a turn of the wheel. The delay is half the prediction window unless you set it, and one tick in a [game with secrets](/guides/secrets/#when-many-play). A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 

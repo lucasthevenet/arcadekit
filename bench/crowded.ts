@@ -1,6 +1,6 @@
 /**
  * A whole room with 100 links in the zone of `games/zone.ts`: input comes in as packets, the match runs, and every link is
- * told what its player may know. `LATE=0.01 node bench/crowded.ts [zone|crowd] [ticks]` lets one frame in a hundred come late.
+ * told what its player may know. `node bench/crowded.ts [zone|crowd] [ticks] [packets a second] [share of the frames that come late]`
  */
 import { Effect } from "effect"
 import { Transport } from "arcadekit/transport"
@@ -9,7 +9,7 @@ import { sessionProtocol } from "../packages/arcadekit/dist/internal/kernel/wire
 import { authority } from "../packages/arcadekit/dist/server/authority.js"
 import { Fight, Walk, ZoneGame } from "./games/zone.ts"
 
-const [which = "zone", count = "300"] = process.argv.slice(2), last = Number(count), late = Number(process.env.LATE ?? 0), links = 100
+const [which = "zone", count = "300", packets = "60", share = "0"] = process.argv.slice(2), last = Number(count), late = Number(share), links = 100
 const noise = (...words: number[]) => {
   let h = 2166136261
   for (const w of words) {
@@ -32,8 +32,7 @@ const stat = (all: readonly number[], digits = 2) => {
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const child = declare(ZoneGame as never, "online", { room: "zone", props: { monsters: 1000, gap: which === "crowd" ? 2 : 30 }, seats: 0, seed: 5 })
   const host = yield* authority(child, { match: "zone", places: links, fill: 0, grace: 0, saved: { next: 0, keys: [], players: 0 },
-    ...(process.env.PACKETS && { packets: Number(process.env.PACKETS) }),
-    ...(process.env.WAIT && { confirmationDelay: Number(process.env.WAIT) })
+    packets: Number(packets)
   } as never)
   const wire = sessionProtocol({ game: "Zone", rules: 0, dt: 1 / 60 })
   let bytes = 0
@@ -70,7 +69,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     yield* Effect.promise(() => new Promise(resolve => setImmediate(resolve)))
   }
   const { rollbacks } = host.session.progress()
-  console.log(`${which}: ${links} links, ${late * 100}% of the frames late, ${beats.length} ticks, ${rollbacks} rollbacks, ${host.peers.length} links left`)
+  console.log(`${which}: ${links} links, ${packets} packets a second, ${late * 100}% of the frames late, ${beats.length} ticks, ${rollbacks} rollbacks, ${host.peers.length} links left`)
   console.log(`A beat, ms        ${stat(beats)}`)
   console.log(`Taking input, ms  ${stat(input)}`)
   console.log(`Ticks behind      ${stat(behind, 1)}`)

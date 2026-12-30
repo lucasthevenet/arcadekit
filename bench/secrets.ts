@@ -1,6 +1,6 @@
 /**
  * What a match with secrets costs a room and a page, with every player on a link of 50 ms each way: a shooter for 64 players
- * and a zone with 100 heroes and 1,000 monsters. `node bench/secrets.ts [shooter|teams|zone|crowd] [ticks]`
+ * and a zone with 100 heroes and 1,000 monsters. `node bench/secrets.ts [shooter|teams|zone|crowd] [ticks] [ticks between two packets]`
  */
 import { Context, Effect } from "effect"
 import { Jolt2D } from "@arcadekit/jolt/2d"
@@ -15,8 +15,7 @@ import { Telling } from "../packages/arcadekit/dist/server/telling.js"
 import { Drive, Shooter } from "../packages/arcadekit/test/known-games.ts"
 import { Fight, Walk, ZoneGame } from "./games/zone.ts"
 
-const [which = "zone", ticks = "300"] = process.argv.slice(2), last = Number(ticks), warm = 90, delay = 3, dt = 1 / 60
-const every = Number(process.env.EVERY ?? 1)
+const [which = "zone", ticks = "300", between = "1"] = process.argv.slice(2), last = Number(ticks), every = Number(between), warm = 90, delay = 3, dt = 1 / 60
 
 const noise = (...words: number[]) => {
   let h = 2166136261
@@ -76,7 +75,7 @@ await Effect.runPromise(Effect.gen(function*() {
     state = run.tick(state, { players: present(ids), frames: Object.fromEntries(ids.map((id, slot) => [id, frame(slot, tick)])) } as never,
       { emitted: fact => void facts.push(fact) })
     const mid = performance.now()
-    const packets = process.env.RULES ? [] : links.map(({ id, slot, telling }) => {
+    const packets = links.map(({ id, slot, telling }) => {
       telling.hear([{ before, now: state, facts }])
       return (tick + slot) % every === 0 || tick === 1 ? telling.packet([id], state, tick) : undefined
     })
