@@ -1053,7 +1053,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a field that is gone stays", breaks: whatever, file: bytes,
     edits: [["before.filter((_, i) => !gone.has(i))", "before.filter((_, i) => !gone.has(i) || i >= 0)"]] },
   { rule: "a signal is heard with the wrong node", breaks: whatever, file: telling,
-    edits: [["this.said.filter(({ echo }) => !echo || this.places.has(echo.by) || freshly.has(echo.by))", "this.said.filter(({ echo }) => !echo)"]] },
+    edits: [["!echo || this.places.has(echo.by) || freshly.has(echo.by)", "!echo || freshly.has(echo.by)"]] },
   { rule: "a packet may go on after its end", breaks: byDamage, file: bytes,
     edits: [["if (this.at !== this.bytes.length) throw", "if (this.at > this.bytes.length) throw"]] },
   { rule: "a game that is made in another way is shown all the same", breaks: "says so when its game is made in another way", file: showing,

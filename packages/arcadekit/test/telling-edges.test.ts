@@ -40,13 +40,13 @@ describe("a page that is told of what seldom comes up", () => {
     expect(here.joined).toEqual([expect.any(Number), 2, 3])
   })
 
-  it.each([[0, 1], [12, 1], [12, 100]])("has nodes in their order that come into sight later than younger ones, with %i parts and %i at a time", (parts, atOnce) => {
+  it.each([[0, 1, "oldest"], [0, 1, "youngest"], [12, 1, "oldest"], [12, 100, "oldest"]])("has nodes in their order that come into sight later than younger ones, with %i parts and %i at a time, the %s first", (parts, atOnce, first) => {
     class Leaf extends Node.Service<Leaf>()("Leaf", { make: Effect.void }) {}
     class Mole extends Node.Service<Mole>()("Mole", { make: Effect.fnUntraced(function*({ n }: { readonly n: number }) {
       const up = yield* Node.state(n === 60)
       yield* Known.only(Effect.flatMap(up.get, up => up ? Known.everybody : Known.nobody))
       for (let i = 0; i < parts; i++) yield* Leaf.add(`Leaf${i}`)
-      yield* Node.process(Effect.flatMap(Node.tick, tick => tick > 5 + n / atOnce ? up.set(true) : Effect.void))
+      yield* Node.process(Effect.flatMap(Node.tick, tick => tick > 5 + (first === "oldest" ? n : 59 - n) / atOnce ? up.set(true) : Effect.void))
     }) }) {}
     class Field extends Node.Service<Field>()("Field", { make: Effect.gen(function*() {
       const moles = yield* Node.group("Moles", Mole)
