@@ -2,7 +2,7 @@
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { Input, Node, Node3D } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Draw3D, Three } from "@arcadekit/three"
 
@@ -50,6 +50,32 @@ it("leaves out what no camera in space sees, and brings its particles back as th
   yield* story.tick(1)
   expect(paint()).not.toContain("Sphere")
 }).pipe(Effect.provide([Three.layer, Input.layer()]))) as Effect.Effect<void>))
+
+it.each([false, true])("says for its own dimension alone whether it is in view, with something drawn in the plane too: %s", hud => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  class Orb extends Node.Service<Orb>()("Orb", {
+    make: Effect.gen(function*() {
+      const place = yield* Node3D.place({ x: 0, y: 0, z: 50 }), inView = yield* Draw3D.reach(1)
+      yield* Draw3D.Sphere.add("Body", { scale: 2 })
+      if (hud) yield* Draw2D.Rect.add("Label", { x: 0, y: 0, width: 10, height: 10, fill: "red" })
+      return { inView, come: place.set({ x: 0, y: 0, z: -10, rotation: { x: 0, y: 0, z: 0, w: 1 } }) }
+    })
+  }) {}
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      yield* Orb.add("Orb")
+      yield* Draw3D.Camera.add("Camera", { fov: 60, near: 0.1, far: 100 })
+      if (hud) yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 10, height: 10, fill: "red" })
+    })
+  }) {}
+  const view = Browser.surface(Page, { size: [400, 300] }), story = yield* Story.run(view)
+  yield* story.tick()
+  story.paint(view)
+  expect(yield* story.look(Orb, orb => orb.inView)).toBe(false)
+  yield* story.click(Orb, orb => orb.come)
+  yield* story.tick()
+  story.paint(view)
+  expect(yield* story.look(Orb, orb => orb.inView)).toBe(true)
+}).pipe(Effect.provide([Three.layer, Canvas.layer, Input.layer()]))) as Effect.Effect<void>))
 
 it("keeps lights and fog that are below what nobody sees, and lights from where they are", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   class Lamp extends Node.Service<Lamp>()("Lamp", {

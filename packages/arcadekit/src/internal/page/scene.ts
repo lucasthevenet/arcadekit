@@ -208,6 +208,19 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     }
     return undefined
   }
+  /** Whether it is for this renderer to say that a node is in the picture: the one of its reach, or else one that draws something of it. */
+  const tells = (node: Live): boolean => {
+    if (!tree.reaches) return false
+    let draws = false, other = false
+    for (const { _tag, by } of node.drawings) {
+      const ours = by.renderer.stage === stage
+      if (_tag === "Reach") {
+        if (ours) return true
+        other = true
+      } else draws ||= ours
+    }
+    return draws && !other
+  }
   /** Whether a drawing goes on out of sight: a camera looks, a light shines, and smoke can still be in the picture. */
   const lasts = (drawing: Drawing, { sees, at, radius }: Hidden) => drawing.by.renderer.stage === stage
     && (drawing._tag === "Camera" || drawing._tag === "Shapes" && drawing.lingers !== undefined && drawing.lingers(sees, at, radius))
@@ -228,7 +241,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     }
     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
-    if (!away && seen.opacity !== undefined) node.seen = tree.tick
+    if (!away && seen.opacity !== undefined && tells(node)) node.seen = tree.tick
     if (!node.control?.away) node.drawings.forEach((drawing, i) => {
       if (away) {
         if (!lasts(drawing, away)) return
