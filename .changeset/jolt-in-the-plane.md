@@ -30,5 +30,6 @@ What gets better:
 
 What to know:
 
-- A tick with 500 balls takes 3.4 ms and not 1.9 ms. With 500 boxes it takes 2.4 ms and not 2.0 ms.
+- A tick with 500 balls takes 3.5 ms and not 1.7 ms. With 500 boxes it takes 2.6 ms and not 2.2 ms.
 - A plank of 1 m that is 2 to 6 cm thin and flies at 45 m/s or more can, rarely, pass a floor of tiles.
+- Two ropes that cannot both hold throw what hangs on them. Give one of them slack, or use a spring.

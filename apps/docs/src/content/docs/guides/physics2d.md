@@ -119,7 +119,7 @@ const hook = Body.dynamic({
 - An outline has 3 to 1,024 points and does not cross or touch itself. The last point is not the first one again. When an outline is wrong, the error names the points.
 - A body turns around the middle of its mass, wherever its points are. Its `pose` is the place that the points are measured from.
 - Every kind of body can have a polygon, and so can an area, `slide` and the queries below.
-- A convex polygon costs about as much as a box. One with notches is cut into convex pieces, and each piece costs that much. A tick with 500 boxes takes 2.4 ms, and one with 500 bodies in the shape of an L takes 6.9 ms.
+- A convex polygon costs about as much as a box. One with notches is cut into convex pieces, and each piece costs that much. A tick with 500 boxes takes 2.6 ms, and one with 500 bodies in the shape of an L takes 6.8 ms.
 - Bodies slide over the seams between two bodies of the ground, so a floor can be a row of tiles or one polygon.
 - Thin tips, such as those of a star, can sink into each other in a pile.
 
@@ -270,12 +270,12 @@ Saves, checkpoints and replays from before do not load, and `Session.run` fails 
 | `slide` with steps of at most 30 cm | A capsule can stop at 20 cm, and climbs 31 cm when it is fast | Climbs 29 cm and stops at 31 cm |
 | Bytes of the solver in each saved tick, for 500 boxes | 514 kB | 131 kB |
 | A box under one that weighs 100 times as much | Sinks 0.9 cm | Sinks 1.2 cm |
-| A tick with 500 balls | 1.9 ms | 3.4 ms |
-| A tick with 500 boxes | 2.0 ms | 2.4 ms |
-| A tick with 500 bodies that have a notch | 8.0 ms | 6.9 ms |
+| A tick with 500 balls | 1.7 ms | 3.5 ms |
+| A tick with 500 boxes | 2.2 ms | 2.6 ms |
+| A tick with 500 bodies that have a notch | 8.1 ms | 6.8 ms |
 | Download, compressed | 1.3 MB | 0.5 MB, shared with 3D |
 
-The times were measured in Node on one machine, with one substep. [The limits of the adapter](../../../../../../packages/jolt/README.md) say what it does not do well.
+The times are medians of five runs in Node on one machine, with one substep. [The limits of the adapter](../../../../../../packages/jolt/README.md) say what it does not do well.
 
 ## Write a solver
 

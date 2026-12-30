@@ -636,7 +636,9 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 		Leaf own(a, r.mSubShapeID1, base), part(b, r.mSubShapeID2, base);
 		if (r.mFraction == 0) flatten(r, own, part);
 		else r.mPenetrationAxis.SetZ(0);
-		return b.IsDynamic() || Outline{ *plane, a, b, base, true }.mend(r, own, part, r.mFraction > 0);
+		// Two bodies that come apart, or slide past each other, would stop in the air. A slide is never exact, so it may be a little off.
+		if (Vec3 way = a.GetLinearVelocity() - b.GetLinearVelocity(); b.IsDynamic()) return way.Dot(r.mPenetrationAxis) > 0.01f * way.Length() * r.mPenetrationAxis.Length();
+		return Outline{ *plane, a, b, base, true }.mend(r, own, part, r.mFraction > 0);
 	};
 	std::set<uint64> touch;
 	for (int i = 0; i < pairs; i++) { uint32 a = r.u(), b = r.u(); touch.insert(pairOf(a, b)); }

@@ -323,8 +323,8 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     const save = story.checkpoint()
     const json = JSON.parse(save)
     const info = framesOf(json)[0]
-    assert.equal(info.solver, "jolt3d/5.6.0/1")
-    for (const patch of [{ solver: "rapier3d/0.21.0/1" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
+    assert.equal(info.solver, "jolt3d/5.6.0/3")
+    for (const patch of [{ solver: "rapier3d/0.21.0/1" }, { solver: "jolt3d/5.6.0/2" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
       framesOf(json)[0] = { ...info, ...patch }
       assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
     }

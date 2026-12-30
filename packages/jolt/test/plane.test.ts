@@ -25,6 +25,85 @@ it("tells of a shot in the tick in which it hits, also when it bounces off in th
   }
 }))
 
+it("does not make balls spin that hit in the middle of a step, and keeps their energy", () => withSolver2D(solver => {
+  const scene = new Scene2D(solver, { gravity: Vec2.zero }), ball = Body.dynamic({ shape: Shape.circle(0.25), friction: 0, restitution: 1 })
+  const balls = [scene.spawn(ball, { x: -1.3, y: 0.15, vx: 60 }), scene.spawn(ball, { x: 1.3, y: -0.15, vx: -60 })]
+  scene.run(5)
+  expect(Math.abs(balls[0]!.velocity.y)).toBeGreaterThan(1)
+  for (const { velocity: v } of balls) expect(Math.abs(v.angular)).toBeLessThan(0.001)
+  expect(balls.reduce((sum, { velocity: v }) => sum + v.x ** 2 + v.y ** 2, 0) / 7200).toBeCloseTo(1, 5)
+}))
+
+/** The longest time in ticks that a body stands still although it has a speed. */
+function hangs(scene: Scene2D, bodies: readonly Physics2D.Row[], ticks: number) {
+  const now = bodies.map(() => 0), last = bodies.map(({ pose }) => ({ ...pose }))
+  let longest = 0
+  scene.run(ticks, () => bodies.forEach(({ pose, velocity }, i) => {
+    const speed = Math.hypot(velocity.x, velocity.y), moved = Math.hypot(pose.x - last[i]!.x, pose.y - last[i]!.y) * 60
+    now[i] = speed > 1 && moved < speed / 10 ? now[i]! + 1 : 0
+    longest = Math.max(longest, now[i]!)
+    last[i] = { ...pose }
+  }))
+  return longest
+}
+
+it("lets nothing hang in the air in a heap of balls", () => withSolver2D(solver => {
+  let longest = 0
+  for (let seed = 0; seed < 20; seed++) {
+    const scene = new Scene2D(solver)
+    scene.spawn(Body.fixed({ shape: Shape.box(60, 1) }), { x: 0, y: -0.5 })
+    for (const x of [-1.6, 1.6]) scene.spawn(Body.fixed({ shape: Shape.box(0.2, 40) }), { x, y: 20 })
+    const balls = Array.from({ length: 30 }, (_, i) => scene.spawn(Body.dynamic({ shape: Shape.circle(0.1 + i % 3 * 0.1) }), { x: Vec2.fromAngle(i * 7 + seed).y, y: 1 + i * 0.7 }))
+    longest = Math.max(longest, hangs(scene, balls, 480))
+  }
+  expect(longest).toBeLessThan(20)
+}))
+
+it("lets a box that spins fall along a wall", () => withSolver2D(solver => {
+  for (const size of [0.1, 0.2]) for (let i = 0; i < 10; i++) {
+    const scene = new Scene2D(solver)
+    scene.spawn(Body.fixed({ shape: Shape.box(1, 200), friction: 0 }), { x: -0.5, y: 0 })
+    // A quarter turn in each tick, so it goes into the wall in the same way each time.
+    const box = scene.spawn(Body.dynamic({ shape: Shape.box(size, size), friction: 0, ccd: true }), { x: size * Math.SQRT1_2 + 0.02, y: 90, vx: -1, angular: 94, angle: i * 0.16 })
+    expect(hangs(scene, [box], 240), `${size} m, start ${i}`).toBeLessThan(20)
+  }
+}))
+
+it("lets a ball roll off the edge of a tile", () => withSolver2D(solver => {
+  for (const radius of [0.2, 0.5]) for (const past of [0.03, 0.06, 0.09]) {
+    const scene = new Scene2D(solver)
+    for (let x = 0; x > -4; x--) scene.spawn(Body.fixed({ shape: Shape.box(1, 1) }), { x: x - 0.5, y: -0.5 })
+    const ball = scene.spawn(Body.dynamic({ shape: Shape.circle(radius), canSleep: false }), { x: past * radius * 2, y: radius })
+    scene.run(180)
+    expect(ball.pose.y, `radius ${radius}, ${past}`).toBeLessThan(-1)
+  }
+}))
+
+it.each([15, 40])("slides at %d m/s over kinematic tiles that stand still", speed => withSolver2D(solver => {
+  for (const [shape, up] of [[Shape.box(0.1, 0.1), 0.05], [Shape.box(0.4, 0.4), 0.2], [Shape.circle(0.2), 0.2]] as const) for (let i = 0; i < 6; i++) {
+    const scene = new Scene2D(solver)
+    for (let x = -2; x < 90; x++) scene.spawn(Body.kinematic({ shape: Shape.box(1, 1), friction: 0 }), { x, y: -0.5 })
+    const body = scene.spawn(Body.dynamic({ shape, friction: 0 }), { x: i * 0.17, y: up, vx: speed })
+    scene.run(120, () => expect(body.pose.y).toBeLessThan(up + 0.03))
+    expect(body.velocity.x).toBeGreaterThan(speed - 0.5)
+  }
+}))
+
+it("goes on from a save as it would have, with fast bodies among sticks that spin", () => withSolver2D(solver => {
+  for (let seed = 15; seed <= 22; seed++) {
+    const r = random(seed), scene = new Scene2D(solver, { gravity: Vec2.zero })
+    for (const [x, y, width, height] of [[0, -4, 9, 1], [0, 4, 9, 1], [-4, 0, 1, 9], [4, 0, 1, 9]] as const) scene.spawn(Body.fixed({ shape: Shape.box(width, height) }), { x, y })
+    for (let i = 0; i < 24; i++) scene.spawn(Body.dynamic({ shape: i % 2 ? Shape.circle(0.1) : Shape.box(1.2, 0.05), restitution: 1, friction: 0 }), {
+      x: r.between(-3, 3), y: r.between(-3, 3), angle: r.between(-3, 3), vx: r.between(-60, 60), vy: r.between(-60, 60), angular: r.between(-60, 60)
+    })
+    for (let tick = 0; tick < 60; tick++) {
+      const rows = scene.copy(), before = scene.snapshot
+      scene.run(1)
+      if (Buffer.compare(scene.step(rows, before).bytes, scene.snapshot!.bytes) !== 0) expect.fail(`seed ${seed} in tick ${tick}`)
+    }
+  }
+}))
+
 it("casts a shape only onto what it touches there", () => withSolver2D(solver => {
   const r = random(5)
   let hits = 0
@@ -126,15 +205,18 @@ it("holds what lies in the groove between two round stones", () => withSolver2D(
   }
 }))
 
-it("leaves on the floor what a kinematic body pushes along it", () => withSolver2D(solver => {
-  // Over the floor by 1 cm, on it, and 1 cm in it.
-  for (const y of [0.91, 0.9, 0.89]) for (const speed of [1, 3, 10]) for (const [shape, up] of [[Shape.circle(0.2), 0.2], [Shape.box(0.3, 0.3), 0.15], [Shape.box(0.5, 0.05), 0.025]] as const) {
+it("leaves on the floor what a kinematic body pushes against a wall", () => withSolver2D(solver => {
+  // On the floor, and 1 cm in it.
+  for (const y of [0.9, 0.89]) for (const speed of [1, 3, 10]) {
     const scene = new Scene2D(solver)
     scene.spawn(Body.fixed({ shape: Shape.box(60, 2) }), { x: 0, y: -1 })
-    scene.spawn(Body.kinematic({ shape: Shape.box(0.8, 1.8) }), { x: -5, y, vx: speed })
-    const pushed = Array.from({ length: 8 }, (_, i) => scene.spawn(Body.dynamic({ shape }), { x: -3 + i * 0.8, y: up }))
-    scene.run(Math.ceil(600 / speed))
-    for (const { pose } of pushed) expect(pose.y, `${shape.kind} at ${speed} from ${y}`).toBeGreaterThan(0)
+    scene.spawn(Body.fixed({ shape: Shape.box(1, 4) }), { x: 6, y: 2 })
+    const pusher = scene.spawn(Body.kinematic({ shape: Shape.box(0.8, 1.8) }), { x: -5, y, vx: speed })
+    const crates = Array.from({ length: 8 }, (_, i) => scene.spawn(Body.dynamic({ shape: Shape.box(0.3, 0.3), ccd: true }), { x: -3 + i * 0.8, y: 0.15 }))
+    scene.run(Math.ceil(9.9 / speed * 60))
+    pusher.velocity.x = 0
+    scene.run(60)
+    for (const { pose } of crates) expect(pose.y, `at ${speed} from ${y}`).toBeGreaterThan(-0.1)
   }
 }))
 

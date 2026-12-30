@@ -50,7 +50,10 @@ export interface Start {
  * turn around z.
  */
 export interface Space<T extends Types> {
-  /** Part of every checkpoint: the release of Jolt, and the layout of the bytes and the ids of this package. */
+  /**
+   * Part of every checkpoint: the release of Jolt, and a number to raise when `native/` or this package changes how bodies move,
+   * the layout of the bytes or the ids. Pages with another one would go apart, so they refuse each other's checkpoints.
+   */
   readonly version: string
   readonly flat: boolean
   readonly world: (settings: T["settings"]) => Pick<Physics3D.Settings, "gravity" | "lengthUnit">

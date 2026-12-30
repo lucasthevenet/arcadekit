@@ -388,8 +388,14 @@
  				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
  				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
  				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
-@@ -2007,12 +2022,12 @@
- 				AABox bounds = body2.GetWorldSpaceBounds();
+@@ -2004,15 +2019,17 @@
+ 					return;
+ 
+ 				// Get the bounds of 2, widen it by the extent of 1 and test a ray to see if it hits earlier than the current early out fraction
+-				AABox bounds = body2.GetWorldSpaceBounds();
++				// (body 2 has turned in this step, but its own bounds are from before)
++				AABox bounds = body2.GetShape()->GetWorldSpaceBounds(body2.GetCenterOfMassTransform(), Vec3::sOne());
++				bounds.ExpandBy(Vec3::sReplicate(mShapeCastSettings.mCollisionTolerance));
  				bounds.mMin -= mBody1Extent;
  				bounds.mMax += mBody1Extent;
 -				float hit_fraction = RayAABox(Vec3(mShapeCast.mCenterOfMassStart.GetTranslation()), RayInvDirection(direction), bounds.mMin, bounds.mMax);
@@ -404,7 +410,7 @@
  				mCollector.mValidateBodyPair = true;
  				mCollector.mRejectAll = false;
  
-@@ -2026,11 +2041,13 @@
+@@ -2026,11 +2043,13 @@
  				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
  				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
  
@@ -420,6 +426,50 @@
  			const CCDBody &				mCCDBody;
  			const Body &				mBody1;
  			Vec3						mBody1Extent;
+@@ -2104,6 +2123,10 @@
+ 				}
+ 				else
+ 					ccd_body.mContactPointOn2 = manifold.mBaseOffset + cast_shape_result.mContactPointOn2;
++
++				// The contact point was moved along with body 2, and body 2 is not there. Take the arm from before that, and take it now:
++				// an earlier hit in this step may move body 2 before this one is resolved.
++				ccd_body.mR2 = Vec3(ccd_body.mContactPointOn2 - body2.GetCenterOfMassPosition()) - ccd_body.mFraction * sCalculateBodyMotion(body2, ioContext->mStepDeltaTime);
+ 			}
+ 		}
+ 	}
+@@ -2282,13 +2305,21 @@
+ 					if (body2.IsRigidBody())
+ 					{
+ 						// Calculate contact point velocity for body 2
+-						Vec3 r2 = Vec3(ccd_body->mContactPointOn2 - body2.GetCenterOfMassPosition());
++						Vec3 r2 = ccd_body->mR2;
+ 						Vec3 v2 = body2.GetPointVelocityCOM(r2);
+ 
+ 						// Calculate relative contact velocity
+ 						Vec3 relative_velocity = v2 - v1;
+ 						float normal_velocity = relative_velocity.Dot(ccd_body->mContactNormal);
+ 
++						// This step has turned body 1 into body 2. Its spin takes the contact point out again, but the body itself still moves in, so stop that
++						if (ccd_body->mFraction == 0.0f && normal_velocity > 0.0f)
++						{
++							r1_plus_u = r2 = Vec3::sZero();
++							relative_velocity = body2.GetLinearVelocity() - body1.GetLinearVelocity();
++							normal_velocity = relative_velocity.Dot(ccd_body->mContactNormal);
++						}
++
+ 						// Calculate velocity bias due to restitution
+ 						float normal_velocity_bias;
+ 						if (contact_settings.mCombinedRestitution > 0.0f && normal_velocity < -mPhysicsSettings.mMinVelocityForRestitution)
+@@ -2306,7 +2337,8 @@
+ 							sSolveCCDContact<EMotionType::Kinematic>,
+ 							sSolveCCDContact<EMotionType::Dynamic>
+ 						};
+-						table[(int)body2.GetMotionType()](body1, inv_m1, inv_i1, r1_plus_u, body2, r2, ccd_body->mContactNormal, normal_velocity_bias, friction_direction, contact_settings);
++						if (ccd_body->mFraction > 0.0f || normal_velocity < 0.0f)
++							table[(int)body2.GetMotionType()](body1, inv_m1, inv_i1, r1_plus_u, body2, r2, ccd_body->mContactNormal, normal_velocity_bias, friction_direction, contact_settings);
+ 					}
+ 					else
+ 					{
 --- a/Jolt/Physics/PhysicsSystem.h
 +++ b/Jolt/Physics/PhysicsSystem.h
 @@ -104,6 +104,9 @@
@@ -432,3 +482,13 @@
  	/// Advanced use only: Default function that is used to collide two bodies during simulation.
  	static void					sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body &inBody2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, CollideShapeSettings &ioCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter);
  
+--- a/Jolt/Physics/PhysicsUpdateContext.h
++++ b/Jolt/Physics/PhysicsUpdateContext.h
+@@ -104,6 +104,7 @@
+ 			Vec3			mDeltaPosition;											///< Desired rotation step
+ 			Vec3			mContactNormal;											///< World space normal of closest hit (only valid if mFractionPlusSlop < 1)
+ 			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
++			Vec3			mR2;													///< Arm of body 2 at the hit: from its center of mass to the contact point (only valid if mFractionPlusSlop < 1)
+ 			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
+ 			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
+ 			SubShapeID		mSubShapeID2;											///< Sub shape of body 2 that was hit (only valid if mFractionPlusSlop < 1)

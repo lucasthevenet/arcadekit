@@ -109,10 +109,10 @@ struct Outline {
 	const Body &a, &b;
 	/// The hits and all points here are relative to it.
 	RVec3 base;
-	/// In the middle of a step, kinematic bodies have moved and the tree of the bodies does not know it yet.
+	/// In the middle of a step, kinematic bodies that move have done so and the tree of the bodies does not know it yet.
 	bool moved;
-	/// How far to look along the line and over it. The second is more than the error of a coordinate up to about 2 km.
-	static constexpr float cAlong = 0.01f, cOver = 2e-4f, cInset = 1e-3f;
+	/// How far to look along the line and over it. The first is more than the corners of a tile are rounded, the second is more than the error of a coordinate up to about 2 km.
+	static constexpr float cAlong = 0.03f, cOver = 2e-4f, cInset = 1e-3f;
 	/// Also what lies this far behind a side hides it, so a gap of a millimetre between two tiles is none.
 	static constexpr float cGap = 1.5e-3f;
 	static constexpr float cSame = 0.99995f;
@@ -137,7 +137,8 @@ struct Outline {
 			bool ShouldCollideLocked(const Body &c) const override {
 				if (c.IsDynamic() || c.IsSensor() || !of.a.GetCollisionGroup().CanCollide(c.GetCollisionGroup())) return false;
 				if (c.IsStatic()) return true;
-				return !of.moved && (c.GetPointVelocity(at) - of.b.GetPointVelocity(at)).LengthSq() < Square(cAlike) && !met(c, of.a.GetCenterOfMassPosition());
+				if (of.moved && !(c.GetLinearVelocity().IsNearZero() && c.GetAngularVelocity().IsNearZero())) return false;
+				return (c.GetPointVelocity(at) - of.b.GetPointVelocity(at)).LengthSq() < Square(cAlike) && !met(c, of.a.GetCenterOfMassPosition());
 			}
 		} still(*this, base + at);
 		system.GetNarrowPhaseQueryNoLock().CollidePoint(base + at, any, {}, {}, still);
