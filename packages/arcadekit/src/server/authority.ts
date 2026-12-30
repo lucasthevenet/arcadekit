@@ -190,6 +190,9 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
   return Effect.gen(function*() {
     const { match, places, fill, grace, saved, maxPrediction, pause, replication, ...rest } = options
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
+    if (compiled.secrets && !replication) {
+      throw new TypeError(`${child.game.name} has secrets, and this room would send all of the match to everybody. Give it \`shows\``)
+    }
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction }),
@@ -445,7 +448,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         // the next confirmed tick sends. Only a peer that runs the game is given the checkpoint and the seed.
         if (projection === undefined) {
           yield* connection.send(wire.start(match, {
-            seed: session.confirmed.seed,
+            // Only a game with secrets has another one, and it does not come here.
+            seed: session.confirmed.seed as number,
             props: encodeProps(session.program.compiled, child.session.props),
             checkpoint: session.checkpoint(),
             mine: mineOf(peer),

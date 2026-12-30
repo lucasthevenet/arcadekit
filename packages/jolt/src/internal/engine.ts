@@ -6,35 +6,58 @@ import { native as load, type Native } from "./native.js"
 import { queries } from "./queries.js"
 import { Shapes } from "./shapes.js"
 import type { Link, Rows, Snapshot, Solver, Space, Types } from "./space.js"
-import { type Room, World } from "./world.js"
+import { type Room, slotOf, World } from "./world.js"
 
 /** Live worlds one solver keeps. Beyond it, the least recently used one takes on the state that is needed. */
 const capacity = 16
 
-/** Bits 23 to 30 of an id tell two bodies apart that had the same index. The highest bit is Jolt's. */
-const idOf = (index: number, sequence: number) => index + (sequence & 0xff) * 0x80_0000
+/** Bits 23 to 30 of an id tell two bodies apart that had the same slot. The highest bit is Jolt's. */
+const idOf = (slot: number, sequence: number) => slot + (sequence & 0xff) * 0x80_0000
 const sequenceOf = (id: number) => Math.floor(id / 0x80_0000)
 
-function roomFor(bodies: number, contacts = 0): Room {
+/** The first of 64, 128, 256 and so on that is enough. */
+function rounded(least: number) {
   let size = 64
-  while (size < bodies) size *= 2
-  return { bodies: size, contacts: Math.max(1024, size * 8, contacts) }
+  while (size < least) size *= 2
+  return size
+}
+
+/** Jolt has an entry for each slot up to the last one, whether a body is there or not. */
+function roomFor<T extends Types>(links: readonly Link<T>[], contacts = 0): Room {
+  const bodies = rounded(links.reduce((most, { body }) => Math.max(most, slotOf(body) + 1), 0))
+  return { bodies, contacts: Math.max(1024, bodies * 8, contacts) }
+}
+
+/**
+ * Where new bodies go. The index of an entity can be any whole number, and in a long match it only goes up, so it counts
+ * around. A slot of the last tick is not given away in this one, because Jolt still has the contacts that were there.
+ */
+function slots<T extends Types>(previous: readonly Link<T>[], bodies: number) {
+  const taken = new Set(previous.map(({ body }) => slotOf(body))), size = rounded(Math.max(1024, 2 * (previous.length + bodies)))
+  return (index: number) => {
+    let slot = index % size
+    while (taken.has(slot)) slot = (slot + 1) % size
+    taken.add(slot)
+    return slot
+  }
 }
 
 /** The links of a tick, and those of the tick before that it has no more. */
 function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>, check: (body: T["body"]) => void) {
-  const prior = new Map(previous.map(link => [link.entity.index, link]))
-  const links: Link<T>[] = [], retired = new Map(prior)
+  const retired = new Map(previous.map(link => [link.entity.index, link]))
+  const next: { readonly entity: Entity.Ref; readonly config: T["body"]; readonly old: Link<T> | undefined }[] = []
   rows.forEach(({ entity, body: config }) => {
-    const old = prior.get(entity.index)
-    if (old && old.entity.generation === entity.generation && Equal.equals(old.config, config)) {
-      retired.delete(entity.index)
-      links.push(old)
-      return
-    }
-    check(config)
-    const id = idOf(entity.index, old ? sequenceOf(old.body) + 1 : entity.generation)
-    links.push({ entity: Entity.ref(entity), config, body: id, collider: id })
+    const old = retired.get(entity.index)
+    if (old && old.entity.generation === entity.generation && Equal.equals(old.config, config)) retired.delete(entity.index)
+    else check(config)
+    next.push({ entity: Entity.ref(entity), config, old })
+  })
+  let free: ((index: number) => number) | undefined
+  const links = next.map(({ entity, config, old }): Link<T> => {
+    if (old && !retired.has(entity.index)) return old
+    const body = old ? idOf(slotOf(old.body), sequenceOf(old.body) + 1)
+      : idOf((free ??= slots(previous, next.length))(entity.index), entity.generation)
+    return { entity, config, body, collider: body }
   })
   return { links, retired }
 }
@@ -90,7 +113,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
   }
   function read(settings: T["settings"], snapshot: Snapshot<T>): World<T> {
     alive()
-    const world = take(settings, snapshot, roomFor((snapshot.links.at(-1)?.entity.index ?? 0) + 1))
+    const world = take(settings, snapshot, roomFor(snapshot.links))
     cache.set(snapshot, world)
     return world
   }
@@ -112,7 +135,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
         const byIndex = new Map(links.map(l => [l.entity.index, l]))
 
         const run = (contacts: number): Snapshot<T> => {
-          const world = take(settings, previous, roomFor((links.at(-1)?.entity.index ?? 0) + 1, contacts))
+          const world = take(settings, previous, roomFor([...links, ...retired.values()], contacts))
           const count = attempt(world, () => {
             const { words } = native, { pointer } = world
             for (const index of woken) native.wake(pointer, byIndex.get(index)!.body)
@@ -140,13 +163,13 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
             world.free()
             return run(contacts * 2)
           }
-          const last = finish(count)
+          const last = finish(world, count)
           const snapshot: Snapshot<T> = { solver: version, bytes: world.save(), links, contacts: last }
           cache.set(snapshot, world)
           return snapshot
         }
 
-        const finish = (count: number) => {
+        const finish = (world: World<T>, count: number) => {
           const size = links.length * space.size, out = native.floats(size)
           let at = 0
           rows.forEach(row => {
@@ -155,7 +178,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
           })
           const events = native.integers(size + count * 4)
           for (; at < events.length; at += 4) {
-            const [a, b] = [events[at]!, events[at + 1]!].map(id => byIndex.get(id % 0x80_0000)!).sort((x, y) => compare(x.entity, y.entity)) as [Link<T>, Link<T>]
+            const [a, b] = [events[at]!, events[at + 1]!].map(id => world.named(id)).sort((x, y) => compare(x.entity, y.entity)) as [Link<T>, Link<T>]
             changes.push(new Physics.Contact({
               phase: events[at + 2] ? "begin" : "end", a: a.entity, b: b.entity,
               sensor: !!(a.config.sensor || b.config.sensor), substep: events[at + 3]!

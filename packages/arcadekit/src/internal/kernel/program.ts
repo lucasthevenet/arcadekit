@@ -13,6 +13,7 @@ import { opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
 import { type Member, place, type Placed } from "./players.js"
+import { type Seed, secretOf } from "../secret.js"
 import { draw, type Fact, hash, type Input, type Probe, type State } from "./records.js"
 
 export interface Options {
@@ -44,7 +45,7 @@ function forward(view: View<unknown>): Tree {
 export function program(game: Game<Shape, unknown>, { services, dt: clock, props = {} }: Options) {
   const dt = stepOf(game, clock)
   const compiled: Compiled = compiledOf(game)
-  const { kind, actions, plays, globals, emits, accepts, shows } = compiled, solo = compiled.players === 1
+  const { secrets, kind, actions, plays, globals, emits, accepts, shows } = compiled, solo = compiled.players === 1
   const fits = shows && checkOf(shows.model)
 
   /** What the game shows at a commit. It is held to its schema, because a machine that does not run the game trusts it. */
@@ -59,10 +60,17 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     return now
   }
 
-  const commit = (tree: Tree, players: readonly Placed[], seed: number, last?: State): State => {
+  const commit = (tree: Tree, players: readonly Placed[], seed: Seed, last?: State): State => {
     const view = tree.at = new View<unknown>(tree, tree.save(), undefined, tree.echoes)
     const roster = last?.players === players ? last.roster : Object.freeze(players.map(({ id }) => id))
     return Object.freeze({ tick: tree.tick, seed, players, roster, game: view, model: model(view, last?.model) })
+  }
+
+  /** Where the random numbers of a match come from. */
+  function luck(seed: Seed) {
+    if (secrets) return { random: 0, secret: secretOf(game.name, seed) }
+    if (typeof seed === "string") throw new TypeError(`${game.name} has no secrets, so its seed is a number`)
+    return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32) }
   }
 
   return {
@@ -72,10 +80,9 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     services,
     props,
     /** The commit before the first tick. Whoever is there at the start joins the tree in that tick. */
-    start(players: readonly Member[], seed = 1): State {
+    start(players: readonly Member[], seed: Seed = 1): State {
       crowd(game, players.length)
-      const random = Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32)
-      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, tick: 0, random })
+      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, tick: 0, ...luck(seed) })
       return commit(tree, place([], players), seed)
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
@@ -127,11 +134,11 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     /** The tree of a commit as JSON. */
     encode: ({ game: view }: State): unknown => view.tree.lease(view).encode(),
     /** Read a tree that `encode` wrote. */
-    decode(data: unknown, players: readonly Placed[], seed: number): State {
+    decode(data: unknown, players: readonly Placed[], seed: Seed): State {
       const tree = parse(data), { root } = tree
       stepOf(game, tree.dt)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
-        dt: tree.dt, globals, actions, plays, solo, ...root.born!
+        dt: tree.dt, globals, actions, plays, solo, ...luck(seed), ...root.born!
       })
       live.restore(tree, true)
       return commit(live, freeze([...players]), seed)

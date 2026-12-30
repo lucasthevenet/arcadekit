@@ -73,7 +73,7 @@ describe("a replay recorded from a page", () => {
     expect((yield* Replay.run(Tallies, read)).read(tally => tally.score).pressed).toBe(3)
   }))
 
-  it.effect("refuses a tick the recording does not hold and a game the recording is not of", () => Effect.gen(function*() {
+  it.effect("refuses a tick the recording does not hold, and a game or a version the recording is not of", () => Effect.gen(function*() {
     const story = yield* open
     yield* story.tick(2)
     const read = yield* Replay.decode(yield* taken(story))
@@ -81,6 +81,8 @@ describe("a replay recorded from a page", () => {
 
     class Other extends Node.Service<Other>()("Other", { make: () => Effect.succeed({}) }) {}
     expect((yield* Effect.flip(Replay.run(Node.simulation(Other), read)))._tag).toBe("InvalidReplay")
+    const changed = yield* Effect.flip(Replay.run(Node.simulation(Tally, { input: [Pad], version: 2 }), read))
+    expect(String((changed as Replay.InvalidReplay).cause)).toContain("expected version 2 of Tally, found version 1")
   }))
 })
 

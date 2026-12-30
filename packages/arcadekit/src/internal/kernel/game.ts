@@ -75,6 +75,11 @@ export interface Compiled {
   readonly rate: number | undefined
   /** Machines with another one are refused. */
   readonly version: number
+  /**
+   * Whether players may not know all of it. Its random numbers and the ids of its nodes come from a secret then, so that
+   * those that a player sees say nothing about the others.
+   */
+  readonly secrets: boolean
 }
 
 export interface Options {
@@ -85,6 +90,7 @@ export interface Options {
   readonly players?: number
   readonly rate?: number
   readonly version?: number
+  readonly secrets?: boolean
 }
 
 const byTag = <M extends Message.Any>(messages: readonly M[], list: string): ReadonlyMap<string, M> => {
@@ -102,7 +108,7 @@ function whole(what: string, value: number, most = Number.MAX_SAFE_INTEGER) {
 }
 
 export function gameOf(
-  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1 }: Options
+  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1, secrets = false }: Options
 ): Game {
   if (players !== undefined) whole("players", players)
   if (rate !== undefined) whole("rate", rate, 1_000_000)
@@ -116,7 +122,7 @@ export function gameOf(
   return Object.freeze({
     name: kind.key,
     "~arcadekit/Game": Object.freeze({
-      kind, groups: Object.freeze([...input]), shows, players, rate, version, emits: byTag(emits, "emits"),
+      kind, groups: Object.freeze([...input]), shows, players, rate, version, secrets, emits: byTag(emits, "emits"),
       accepts: byTag(accepts.filter(message => !isFromPlayer(message)), "accepts"),
       plays: byTag(plays, "accepts"),
       actions: new Set(actions.map(({ id }) => id)),

@@ -61,9 +61,10 @@ A match without a page has the same two ends. Open it with `const session = yiel
 - The props of the game are in the checkpoint too, and `make` gets those again. The ones you pass beside `resume` do not change the match. A game with required props still needs them there, because the types ask for them with or without a checkpoint.
 - Input that waits for the next tick and a policy that still waits for its answer are not in a checkpoint. Let them finish before you save if you need them.
 - A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"refused"`, with the reason `"checkpoint"`. Without a page, `Session.run` fails with `InvalidCheckpoint`.
+- A checkpoint belongs to one `version` of the game, and another one refuses it. Raise it when the rules change, so that no match goes on by other rules than it began with.
 - A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
-This is checkpoint format 7. Earlier saves need the version of ArcadeKit that made them.
+This is checkpoint format 8. Earlier saves need the version of ArcadeKit that made them.
 
 ## Store progress across releases
 

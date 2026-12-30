@@ -156,7 +156,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
       measure: () => frame[PhysicsDebug](server.value as Frame),
       step: Effect.suspend(() => {
-        const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
+        const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
         const rows = nodes.map((node): Row<B> => {
           const { definition, velocity, impulse, time: { pace } } = partOf(node)!
           const at = flat(poseOf(node, space))

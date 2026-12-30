@@ -325,7 +325,7 @@ const rules: readonly Sabotage[] = [
 
   // Nodes of a page that follow the nodes of a game
   { rule: "a node of the game is known by its number", breaks: renumbered, file: follow,
-    edits: [["a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)",
+    edits: [["seqOf(a.saved) - seqOf(a.origin.saved) === seqOf(b.saved) - seqOf(b.origin.saved) && same(a.origin, b.origin)",
       "a.saved.id === b.saved.id && same(a.origin, b.origin)"]] },
   { rule: "a node is drawn on its way from the one that had its number", breaks: renumbered, file: follow,
     edits: [["id = this.was.at === at ? this.was.id : this.saved.id", "id = this.saved.id"]] },

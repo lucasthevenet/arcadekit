@@ -58,7 +58,7 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
     if (found?.root === root) return found.crowds
     const crowds = new Map<string, Crowd<P>>()
     // Those that end in this tick are still here, and those that joined in it were not saved yet.
-    const nodes = [...tree.byId.values()].filter(node => node.last && node.parts.has(name)).sort((a, b) => a.id - b.id)
+    const nodes = [...tree.byId.values()].filter(node => node.last && node.parts.has(name)).sort((a, b) => a.seq - b.seq)
     for (const node of nodes) {
       const pose = stood(node, space), radius = node.parts.get(name) as number
       if (pose === undefined) {

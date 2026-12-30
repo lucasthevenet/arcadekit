@@ -49,7 +49,6 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
     const link = world.links.get(entity.index)
     return link && compare(link.entity, entity) === 0 ? link : undefined
   }
-  const named = (world: World<T>, id: number) => world.links.get(id % 0x80_0000)!
   function filter(world: World<T>, { exclude = [], sensors = "include", groups }: Physics.Filter = {}) {
     groupsOf(groups, "Invalid collision groups")
     const left = Arr.ensure(exclude).flatMap(ref => find(world, ref)?.body ?? [])
@@ -68,13 +67,13 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
   function hit(world: World<T>, found: number): Option.Option<Physics.Hit<Vector>> {
     if (!found) return Option.none()
     const [, distance, x, y, z, nx, ny, nz] = native.floats(8) as unknown as readonly [number, number, number, number, number, number, number, number]
-    const { entity, config } = named(world, native.integers(1)[0]!)
+    const { entity, config } = world.named(native.integers(1)[0]!)
     return Option.some(freeze({
       entity, sensor: !!config.sensor, point: vector(x, y, z), normal: vector(nx, ny, nz), distance
     }))
   }
   const list = (world: World<T>, count: number) =>
-    Object.freeze(Array.from(native.integers(count), id => named(world, id).entity).sort(compare))
+    Object.freeze(Array.from(native.integers(count), id => world.named(id).entity).sort(compare))
 
   return {
     raycast(origin, direction, distance, options) {
@@ -151,7 +150,7 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
       return Option.some(freeze({
         movement: at(0), grounded: ids[3] === 1,
         collisions: Array.from({ length: count }, (_, i) => ({
-          entity: named(world, ids[4 + i * 7]!).entity, normal: at(5 + i * 7), point: at(8 + i * 7)
+          entity: world.named(ids[4 + i * 7]!).entity, normal: at(5 + i * 7), point: at(8 + i * 7)
         }))
       }))
     }

@@ -59,6 +59,11 @@ interface Knot {
 type Loose = Record<string, unknown> & { players: unknown, tree: Record<string, unknown> & { root: Knot } }
 
 describe("a checkpoint", () => {
+  it.effect("is refused by other rules than it was saved with", () => Effect.gen(function*() {
+    const save = (yield* saved).checkpoint(), next = yield* Story.simulate(Node.simulation(Board, { accepts: [Add, Later], emits: [Added], version: 2 }))
+    expect(() => next.restore(save)).toThrow("InvalidCheckpoint: expected version 2 of Board, found version 1")
+  }))
+
   it.effect("carries on exactly where it was saved, pending timers included", () => Effect.gen(function*() {
     const live = yield* saved, copy = yield* Story.simulate(Boards, { roster: [you, other] })
     copy.restore(live.checkpoint())

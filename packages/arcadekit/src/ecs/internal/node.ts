@@ -7,7 +7,6 @@ import {
 } from "../../internal/node/tree.js"
 import { worldKey } from "../../internal/node/look.js"
 import { deltaOf, paced } from "../../internal/node/time.js"
-import { draw, hash } from "../../internal/kernel/records.js"
 import type { Id } from "../../Player.js"
 import type { Frame, Needs, Plan, Transaction } from "../../internal/world.js"
 
@@ -23,18 +22,13 @@ export interface Held<out V, out W> {
   readonly heard: <M extends Message.Any>(message: M) => Signal<M["Type"]>
 }
 
-/** A stream per key, seeded anew in each tick. So it does not matter in which order the systems of a tick draw. */
-function streams(seed: string) {
+/** A stream per key. So it does not matter in which order the systems of a tick draw. */
+function streams(begin: (key: string) => () => number) {
   const open = new Map<string, () => number>()
   return (key: string) => {
     const found = open.get(key)
     if (found) return found
-    let state = hash(`${seed}/${key}`)
-    const made = () => {
-      const [value, next] = draw(state)
-      state = next
-      return value
-    }
+    const made = begin(key)
     open.set(key, made)
     return made
   }
@@ -86,7 +80,7 @@ export function hold<V, W>(
       const dice = tree.dice, frame: Frame = {
         services, tick: tree.tick, dt: deltaOf(node), seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
-          for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
+          for: streams(key => tree.stream(node, key))
         }),
         engine(type, read) { if (heard.has(type.tag)) read().forEach(tell) },
         send: tell

@@ -504,6 +504,15 @@ describe("a room that was saved", () => {
   }))
 })
 
+it.effect("does not go on with a match that was saved by other rules", () => Effect.gen(function*() {
+  const Town = (version: number) => Node.simulation(Club, { input: [Pad], players: 4, accepts: [Sign, Whistle], emits: [Tenth], version })
+  const resume = yield* Effect.scoped(Effect.flatMap(Room.open(Town(1), { name: "town" }), room => room.save))
+  expect(yield* Effect.flip(Effect.scoped(Room.open(Town(2), { name: "town", resume })))).toMatchObject({
+    _tag: "InvalidCheckpoint", message: "InvalidCheckpoint: expected version 2 of Club, found version 1"
+  })
+  yield* Effect.scoped(Room.open(Town(1), { name: "town", resume }))
+}))
+
 describe("a room", () => {
   it.effect("tells every link when it closes, and lets nobody in after that", () => Effect.gen(function*() {
     const { room, come, beat, close } = yield* club({ grace: 5 })
