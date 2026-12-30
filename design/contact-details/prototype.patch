@@ -1,9 +1,9 @@
 diff --git a/design/contact-details/check.ts b/design/contact-details/check.ts
 new file mode 100644
-index 0000000..fdfcb78
+index 0000000..7369939
 --- /dev/null
 +++ b/design/contact-details/check.ts
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,216 @@
 +/**
 + * Throws balls and boxes at each other through both solvers, and compares what a hit says with where geometry says it was.
 + *
@@ -117,10 +117,7 @@ index 0000000..fdfcb78
 +  }
 +}
 +
-+/**
-+ * Two balls of any size and weight that meet in the air. Rapier finds some only when they are deep in each other or have gone by.
-+ * Jolt puts the arm of a fast hit on the second ball from where that was before the step, which turns it and takes from the push.
-+ */
++/** Two balls of any size and weight that meet in the air. Rapier finds some only when they are deep in each other or have gone by. */
 +function balls(dim: Dim, solver: any) {
 +  const errors = new Errors(), r = random(7)
 +  for (let n = 0; n < 4000; n++) {
@@ -918,7 +915,7 @@ index 47a9548..64a279f 100644
  
  // --- Saves ---
 diff --git a/packages/jolt/native/jolt.patch b/packages/jolt/native/jolt.patch
-index 1cd60cf..597b7fa 100644
+index 8d53b48..1f5d14a 100644
 --- a/packages/jolt/native/jolt.patch
 +++ b/packages/jolt/native/jolt.patch
 @@ -193,7 +193,16 @@
@@ -975,17 +972,32 @@ index 1cd60cf..597b7fa 100644
   				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
   				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
   
-@@ -259,3 +268,36 @@
+@@ -259,7 +268,7 @@
   			const CCDBody &				mCCDBody;
   			const Body &				mBody1;
   			Vec3						mBody1Extent;
-+@@ -2289,6 +2302,10 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
+-@@ -2104,6 +2115,10 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
++@@ -2104,6 +2117,10 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
+  				}
+  				else
+  					ccd_body.mContactPointOn2 = manifold.mBaseOffset + cast_shape_result.mContactPointOn2;
+@@ -270,7 +279,7 @@
+  			}
+  		}
+  	}
+-@@ -2282,7 +2297,7 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
++@@ -2282,13 +2299,15 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
+  					if (body2.IsRigidBody())
+  					{
+  						// Calculate contact point velocity for body 2
+@@ -279,6 +288,36 @@
+  						Vec3 v2 = body2.GetPointVelocityCOM(r2);
+  
+  						// Calculate relative contact velocity
 + 						Vec3 relative_velocity = v2 - v1;
 + 						float normal_velocity = relative_velocity.Dot(ccd_body->mContactNormal);
 + 
-++						// A second body that is fast itself has not moved yet, so its arm goes from where it is by then
-++						Vec3 way2 = ccd_body2 != nullptr? ccd_body->mFraction * ccd_body2->mDeltaPosition : Vec3::sZero();
-++						mCCDHits.push_back({ ccd_body->mBodyID1, ccd_body->mBodyID2, Vec3(ccd_body->mContactPointOn2), ccd_body->mContactNormal, ccd_body->mFraction, (v1 - body2.GetPointVelocityCOM(r2 - way2)).Dot(ccd_body->mContactNormal) });
+++						mCCDHits.push_back({ ccd_body->mBodyID1, ccd_body->mBodyID2, Vec3(ccd_body->mContactPointOn2), ccd_body->mContactNormal, ccd_body->mFraction, -normal_velocity });
 ++
 + 						// Calculate velocity bias due to restitution
 + 						float normal_velocity_bias;
@@ -1012,6 +1024,9 @@ index 1cd60cf..597b7fa 100644
 + 	/// Helper struct that counts the number of bodies of each type
 + 	using BodyStats = BodyManager::BodyStats;
 + 
+ --- a/Jolt/Physics/PhysicsUpdateContext.h
+ +++ b/Jolt/Physics/PhysicsUpdateContext.h
+ @@ -104,6 +104,7 @@ public:
 diff --git a/packages/jolt/src/3d/internal/contacts.ts b/packages/jolt/src/3d/internal/contacts.ts
 index b817933..ecdf459 100644
 --- a/packages/jolt/src/3d/internal/contacts.ts
@@ -1051,7 +1066,7 @@ index b817933..ecdf459 100644
 +  return freeze(all.sort((x, y) => x.substep - y.substep || compare(x.a, y.a) || compare(x.b, y.b)))
  }
 diff --git a/packages/jolt/src/3d/internal/engine.ts b/packages/jolt/src/3d/internal/engine.ts
-index a17a7fe..e4ac1de 100644
+index 1c78811..cc731f3 100644
 --- a/packages/jolt/src/3d/internal/engine.ts
 +++ b/packages/jolt/src/3d/internal/engine.ts
 @@ -1,9 +1,8 @@
@@ -1065,7 +1080,7 @@ index a17a7fe..e4ac1de 100644
  import { native as load, type Native } from "./native.js"
  import { queries } from "./queries.js"
  import { Shapes } from "./shapes.js"
-@@ -107,12 +106,12 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
+@@ -110,12 +109,12 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
        step(settings, previous, rows, dt) {
          alive()
          const { links, retired } = reconcile(previous?.links ?? [], rows)
@@ -1080,7 +1095,7 @@ index a17a7fe..e4ac1de 100644
            if (!first || !second) woken.push(first ? b.index : a.index)
          }
          const byIndex = new Map(links.map(l => [l.entity.index, l]))
-@@ -178,13 +177,14 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
+@@ -181,13 +180,14 @@ function open(native: Native): { readonly solver: Physics3D.Solver; readonly clo
              impulse.x = impulse.y = impulse.z = 0
              impulse.angularX = impulse.angularY = impulse.angularZ = 0
            })
@@ -1253,51 +1268,51 @@ index 0000000..4cc0541
 +  }
 +}))
 diff --git a/packages/jolt/test/matches.json b/packages/jolt/test/matches.json
-index bc4dadf..6ca16e6 100644
+index 30c1c60..aac3f2a 100644
 --- a/packages/jolt/test/matches.json
 +++ b/packages/jolt/test/matches.json
 @@ -1,22 +1,22 @@
  [
--  "6a926623 acfa2d75",
--  "8a5ee661 db1a1805",
--  "db999fae eb09cbc1",
--  "c10abf9d af248cc7",
--  "54c3f5cb 1c9632a9",
--  "60d78901 e1c65909",
--  "8fa428d2 79a35e16",
--  "b47908de 62844d7e",
--  "ea0cb463 8e0ddbdc",
--  "b3a1184b ab2053c2",
--  "d70aae29 58721548",
--  "905d35ee dedb1fbf",
--  "3c0c9d22 ceace9ef",
--  "6a612fb7 535881c4",
--  "4ad9f33c 07577c60",
--  "0d2a1ddb 54eef406",
--  "6b5ad67c 5b7362f7",
--  "f403f53a 89d51c8b",
--  "296e47b0 8ff5569b",
--  "e3bc94b6 9a8ec7cd"
-+  "6a926623 7905f883",
-+  "8a5ee661 ba66042b",
-+  "db999fae ad84b35d",
-+  "c10abf9d 6bb9a801",
-+  "54c3f5cb eaf33fc1",
-+  "60d78901 cf188141",
-+  "8fa428d2 6daa69de",
-+  "b47908de 5c9ae54c",
-+  "ea0cb463 d4cea15e",
-+  "b3a1184b 4a2f86f8",
-+  "d70aae29 c7ddfa66",
-+  "905d35ee 55fcb0eb",
-+  "3c0c9d22 732d2575",
-+  "6a612fb7 68743962",
-+  "4ad9f33c 88dd7428",
-+  "0d2a1ddb 7f01ae1c",
-+  "6b5ad67c e908c059",
-+  "f403f53a 799c4c4b",
-+  "296e47b0 1bb6bae5",
-+  "e3bc94b6 687739f3"
+-  "d71a0366 16117065",
+-  "664ac836 105ff476",
+-  "b8310b82 785d3f20",
+-  "37ff5d88 26845e88",
+-  "008b0e6f 54e3d9ef",
+-  "2550b35d 78ce77d4",
+-  "813764fb 4daff3e4",
+-  "b614e905 9d203b88",
+-  "64f10522 d63a942a",
+-  "13cb7bdf 99ffa697",
+-  "e0df1194 3394e571",
+-  "f978aede 57efd057",
+-  "a12df114 b85e4dd8",
+-  "a3493b00 5b5d488b",
+-  "41453797 5978480d",
+-  "39242787 34e22311",
+-  "c57829ac 6523fa7d",
+-  "7e5b9b5e 1772ad35",
+-  "8225b16a ee7a7bdd",
+-  "8b7b5625 03d2a578"
++  "d71a0366 49c316e9",
++  "664ac836 8159560e",
++  "b8310b82 33ea1334",
++  "37ff5d88 cf30bd4e",
++  "008b0e6f a2fdde33",
++  "2550b35d 4324586c",
++  "813764fb bd2b61a4",
++  "b614e905 99fe598a",
++  "64f10522 c727b9da",
++  "13cb7bdf c75890fb",
++  "e0df1194 9115c8d9",
++  "f978aede 9a8238b1",
++  "a12df114 9e881f2e",
++  "a3493b00 a75a055b",
++  "41453797 7342a29f",
++  "39242787 a9ce71bb",
++  "c57829ac 0b6501f7",
++  "7e5b9b5e 6027f075",
++  "8225b16a 564c3a95",
++  "8b7b5625 ec819ce2"
  ]
 diff --git a/packages/jolt/test/rollback.test.ts b/packages/jolt/test/rollback.test.ts
 index 4c5bd0e..0dfdf83 100644

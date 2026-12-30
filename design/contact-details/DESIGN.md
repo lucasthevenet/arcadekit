@@ -1,6 +1,6 @@
 # A body hears what hit it, where and how hard
 
-Status: **proposed, with a prototype that works.** This is C11 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 0e908d2. [The prototype](prototype.patch) is a patch for 2D and 3D, with tests. Nothing in `packages/` changes yet.
+Status: **proposed, with a prototype that works.** This is C11 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is 0376771, after [#1050](https://github.com/lucasthevenet/arcadekit/pull/1050), and 0e908d2 where it says so. [The prototype](prototype.patch) is a patch for 2D and 3D, with tests. Nothing in `packages/` changes yet.
 
 ## In short
 
@@ -71,7 +71,7 @@ Before each substep the solver package notes how the bodies move. After it, for 
 
 **Rapier.** The step is in WASM, so TypeScript reads the motion of each body that can move before each substep.
 
-**Jolt.** This is C++ in `jolt.cpp`. Jolt stops a fast body with a sweep, outside of its contact cache. Only a contact listener hears of that, and it also hears of hits that Jolt then drops. So the patch of Jolt notes a hit where Jolt solves it. The set of touching pairs reads that note, and that is why hard bounces are told.
+**Jolt.** This is C++ in `jolt.cpp`. Jolt stops a fast body with a sweep, outside of its contact cache. Only a contact listener hears of that, and it also hears of hits that Jolt then drops. So the patch of Jolt notes a hit where Jolt solves it, with the speed that Jolt solves it for. The set of touching pairs reads that note, and that is why hard bounces are told.
 
 **A solver of somebody else** has to give every `begin` of two solids an `impact`. If it does not, the tick fails with a `TypeError` that names the solver.
 
@@ -125,7 +125,7 @@ A flat array in place of a `Map` for the motions was tried, and was not faster.
 
 ## What was checked
 
-All of this was measured on the prototype. `check.ts` in the patch compares both solvers with geometry of its own.
+All of this was measured on the prototype. `check.ts` in the patch compares both solvers with geometry of its own. #1050 changed how Jolt solves fast hits, so the 3D column of the second table was measured again on 0376771. 2D has not changed since 0e908d2, and its two balls gave the same again.
 
 | A ball of 1 kg on a floor | True push | `manifolds` today, 2D and 3D | `hit`, 2D and 3D |
 | --- | --- | --- | --- |
@@ -138,15 +138,17 @@ All of this was measured on the prototype. `check.ts` in the patch compares both
 | Their error in speed and impulse | below 0.01 % | below 0.01 % |
 | Two balls in the air, up to 50 m/s | 460, none left out | 182, none left out |
 | Their error in the point, for 19 of 20 | 5 cm | 3 cm |
-| Heaps of 60 bodies that fall, 20 seeds | 12,038 touches, each with a hit | 8,642 touches, each with a hit |
+| Their impulse against the push that the ball got, for 19 of 20 | below 0.01 % | 4 % |
+| Heaps of 60 bodies that fall, 20 seeds | 12,038 touches, each with a hit | 8,668 touches, each with a hit |
 | The same heaps, each tick again from a save | 0 of 6,000 ticks differ | 0 of 6,000 ticks differ |
 
-- In a box of 12 bouncing balls at 1 substep, 59 of 85 hard changes of speed in 3D were not heard today. Now all 85 are.
+- On 0e908d2, in a box of 12 bouncing balls at 1 substep, 59 of 85 hard changes of speed in 3D were not heard before. Now all 85 are.
 - In the same box at 1 and 4 substeps, 438 of 444 single hits have the impulse that the ball got.
-- A save of today's build loads in both dimensions. 60 ticks later the solver has the same bytes as today's build.
-- On 0e908d2 all 1,921 unit tests, the types and three e2e tests in Chromium pass. The other browser and e2e tests were not run.
+- A save of today's build loads in both dimensions. 60 ticks later the solver has the same bytes as today's build. 2D was checked on 0e908d2. So the solver stays `jolt3d/5.6.0/2`, and what #1050 refuses is still refused.
+- The 20 matches of `matches.json` have the same bytes of Jolt as on 0376771. Only the hash of the answers changes.
+- On 0376771 all 1,925 unit tests, the types and three e2e tests in Chromium pass. The other browser and e2e tests were not run.
 
-**Time of a tick** when all bodies move, which is the worst case. Median of 5 runs in turns, with the range, on 4 shared cores:
+**Time of a tick** when all bodies move, which is the worst case. Median of 5 runs in turns, with the range, on 4 shared cores, on 0e908d2:
 
 | Bodies, substeps | 2D today | 2D now | 3D today | 3D now |
 | --- | --- | --- | --- | --- |
