@@ -23,7 +23,7 @@ import type * as Scope from "effect/Scope"
 import { type Entry, type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
-import { delayed, fit, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
+import { delayed, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Paused, State } from "../internal/kernel/records.js"
@@ -376,7 +376,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
 
     const hear = (peer: Attached, voice: Voice, tick: number, sent: Frame) => {
       // A peer spreads what its wheel turned over its frames, so whatever one frame claims beyond a full step is dropped.
-      const [frame] = fit(honest(sent))
+      const frame = honest(sent)
       const { confirmed } = session, { player: from } = voice
       voice.from = Math.min(voice.from ?? tick, tick)
       const again = voice.ticks.has(tick)
