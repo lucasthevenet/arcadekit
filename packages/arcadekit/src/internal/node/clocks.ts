@@ -9,7 +9,7 @@ import type { Live, Run } from "./tree.js"
 export function scaledBy(node: Live, scale: Run<number> | number, tiers?: Scaled["tiers"]): Effect.Effect<number> {
   // It starts at the time around it, so it makes no difference what the node declared before this.
   const around = timeAround(node), time = timeOf(node)
-  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.rate, every: 1, whose: 0, owed: 0, tier: 0 }, jsonOf(Clock)).at, scale: 1, asked: [], asks: 0, next: 0 }
+  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.rate, every: 1, whose: 0, owed: 0, tier: 0, due: false }, jsonOf(Clock)).at, scale: 1, asked: [], asks: 0, next: 0 }
   if (Effect.isEffect(scale)) node.scaled.asked.push(scale)
   else node.scaled.scale *= scale
   if (tiers) node.scaled.tiers = tiers

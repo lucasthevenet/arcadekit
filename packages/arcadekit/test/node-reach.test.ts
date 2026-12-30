@@ -321,6 +321,30 @@ describe("how far a node reaches", () => {
     expect(yield* story.read(page => page.clip)).toBe("Walk")
   })))
 
+  it.each([[1.5, () => 1], [0.7, () => 1], [1, () => 0.3], [1, (tick: number) => [1, 0.3, 0, 2, 0.5][Math.floor(tick / 37) % 5]!]] as const)(
+    "has clips that follow each other where they would be, at speed %s and any pace", (speed, pace) => run(Effect.gen(function*() {
+      const Pair = Animation.sprites({
+        sheet: Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 }), initial: "A",
+        clips: { A: { frames: [0, 1], ticks: 5, next: "B" }, B: { frames: [2, 3], ticks: 5, blend: 3, next: "A" } }
+      })
+      class Page extends Node.Service<Page>()("Page", {
+        make: Effect.gen(function*() {
+          yield* Node.timeScale(Effect.map(Node.tick, pace))
+          const [awake, rested] = [yield* Animation.add("Awake", Pair, { speed: () => speed }), yield* Animation.add("Rested", Pair, { speed: () => speed })]
+          // Who listens keeps it awake.
+          yield* Node.connect(awake.ended, () => Effect.void)
+          return { both: Effect.all([awake.pose, rested.pose]) }
+        })
+      }) {}
+      const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+      for (const ticks of [3, 40, 200, 59, 61, 700, 1]) {
+        story.paint(view)
+        yield* story.tick(ticks)
+        const [awake, rested] = yield* story.read(page => page.both)
+        expect(rested, `after ${ticks}`).toEqual(awake)
+      }
+    })))
+
   it("goes by where a list has scrolled to, though not by what the list cuts off", () => run(Effect.gen(function*() {
     const asked = new Set<number>()
     class Page extends Node.Service<Page>()("Page", {

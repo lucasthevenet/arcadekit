@@ -44,7 +44,9 @@ export const Clock = Schema.Struct({
   /** How much of `at` has gone by since its last turn. */
   owed: Ticks,
   /** Which tier it is in, for a node that is awake near somebody. */
-  tier: Schema.Int
+  tier: Schema.Int,
+  /** One of its turns came while time stood still, so it has that in the first tick after `since`. */
+  due: Schema.Boolean
 })
 
 /**
@@ -54,8 +56,17 @@ export const Clock = Schema.Struct({
 export const turnsOf = (id: number): number => Math.imul(id, 0x9e3779b1) >>> 16
 
 /** The last tick in which it had its turn, or `since` when it had none after that. */
-export const turnAt = ({ since, every, whose, pace }: Clock, tick: number): number =>
-  pace === 0 ? since : Math.max(since, tick - (tick + whose) % every)
+export const turnAt = ({ since, every, whose, pace, due }: Clock, tick: number): number =>
+  pace === 0 || tick <= since ? since : Math.max(due ? since + 1 : since, tick - (tick + whose) % every)
+/** The next tick in which it has a turn, from this one on, which is one after `since`. */
+export const nextTurn = ({ since, every, whose, pace, due }: Clock, tick: number): number =>
+  pace === 0 ? Infinity : due && tick === since + 1 ? tick : tick + (every - (tick + whose) % every) % every
+/**
+ * Whether a turn came while time stood still, up to this tick. It has that as soon as time goes on. Otherwise a stop could
+ * take it away, and a node whose time stands still in every second tick might never have one.
+ */
+export const dueAt = ({ since, every, whose, pace, owed, due }: Clock, tick: number): boolean =>
+  pace === 0 && owed > 0 && (due || Math.floor((tick + whose) / every) > Math.floor((since + whose) / every))
 
 /** How far it goes in some ticks of the match. The parts are multiplied as whole numbers, so nothing is lost. */
 const wayIn = ({ pace }: Clock, ticks: number): number => Math.round(pace * parts) * ticks / parts
@@ -176,9 +187,9 @@ export function deltaOf(node: Live): number {
   if (!node.shape) return tree.dt
   const time = tree.apart === node ? timeAround(node) : timeOf(node), { pace } = time, clock = time.clock()
   if (!clock || clock.every === 1) return tree.dt * pace
-  // One that joined since the last turn was not there for all of this one.
-  const { tick } = bornOf(node), young = clock.since <= tick && turnAt(clock, tree.tick - 1) <= tick
-  return tree.dt * (young ? Math.min(pace, exact(wayIn(clock, tree.tick - tick))) : pace)
+  // One that joined between two turns was not there for all of its first one.
+  const { at } = bornOf(node)
+  return tree.dt * (at === undefined ? pace : Math.min(pace, exact(clockAt(clock, tree.tick) - at)))
 }
 
 /** How fast time goes for whoever asks, also between two turns. While a node is made it goes as fast as the match. */

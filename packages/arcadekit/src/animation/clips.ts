@@ -114,6 +114,8 @@ export interface Definition<K extends string, M extends string, L extends Layer<
   readonly initial: State<K>
   /** How many ticks a clip takes. */
   readonly duration: (clip: K) => number
+  /** Whether another clip plays after it. */
+  readonly follows: (clip: K) => boolean
   readonly play: (state: State<K>, clip: K, options?: PlayOptions) => State<K>
   /**
    * Go on by one tick, or by a part of one, or by several. `speed` says how fast that is for each clip, and does not
@@ -126,6 +128,11 @@ export interface Definition<K extends string, M extends string, L extends Layer<
     /** The clip that came to its end. One that starts over never does. */
     readonly ended: K | null
   }
+  /**
+   * How much of its time the newest clip has left until it ends, or until its next marker if that `marks`. Nothing when
+   * neither comes any more.
+   */
+  readonly ahead: (state: State<K>, marks?: boolean) => number | undefined
   /** What is seen. `dt` is how many seconds a tick stands for. */
   readonly pose: (state: State<K>, dt?: number) => Pose<L>
 }
@@ -197,7 +204,7 @@ function define<K extends string, M extends string, L extends Layer<K>>(
 
   return Object.freeze<Definition<K, M, L>>({
     clip: Schema.Literals(names), marker: Schema.Literals([...new Set([...rules.values()].flatMap(({ marks }) => marks.map(it => it.mark)))]),
-    schema: schema as never, initial: enter([], first, 0), duration: clip => rule(clip).ticks,
+    schema: schema as never, initial: enter([], first, 0), duration: clip => rule(clip).ticks, follows: clip => rule(clip).next !== undefined,
     play(state, clip, { blend, restart = false } = {}) {
       const { blend: own } = rule(clip), ticks = count(blend ?? own)
       return state[0].clip === clip && !restart ? state : enter(state, clip, ticks)
@@ -211,6 +218,12 @@ function define<K extends string, M extends string, L extends Layer<K>>(
         state: ended && next !== undefined ? enter(now, next, rule(next).blend) : freeze(now) as readonly Track<K>[] as State<K>,
         markers: Object.freeze(passed(clip, time, to)), ended: ended ? clip : null
       })
+    },
+    ahead([{ clip, time }], marked = false) {
+      const { loop, ticks, marks } = rule(clip), round = loop ? time % ticks : time
+      const next = marked ? marks.find(({ at }) => at > round)?.at : undefined
+      if (!loop) return time < ticks ? (next ?? ticks) - time : undefined
+      return marked && marks.length > 0 ? (next ?? ticks + marks[0]!.at) - round : undefined
     },
     pose(state, dt = 1 / 60) {
       let left = 1

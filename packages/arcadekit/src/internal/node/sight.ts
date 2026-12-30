@@ -25,6 +25,9 @@ export function sightOf(node: Live): () => boolean {
   }
 }
 
+/** How many ticks something rests for at most when others follow it. After an hour out of sight there would be thousands of them. */
+const Longest = 60
+
 /**
  * The time of something that is only there to be seen. It rests while its node is out of sight, and goes on to now at once
  * when somebody asks.
@@ -34,14 +37,21 @@ export class Resting {
   private asleep = false
   /** The moment of its node that it stands at, while it is asleep. */
   private at = 0
+  /** How long each tick was in which it rested. */
+  rate = 1
   /** The tick in which it has had its turn. */
   private turn: Beat | undefined
-  /** `busy` says why it has to go on although nobody sees it. */
-  constructor(private readonly node: Live, private readonly time: Time, inSight: () => boolean, busy: () => boolean, run: Run) {
+  /**
+   * `busy` says why it has to go on although nobody sees it. `follows` says whether something else comes after it. When
+   * that is depends on how long each tick was, so it rests only while they are equal, and not for long.
+   */
+  constructor(private readonly node: Live, private readonly time: Time, inSight: () => boolean, busy: () => boolean, follows: () => boolean, run: Run) {
     node.process(run, undefined, () => {
       this.turn = node.tree.beat
       if (inSight() || busy()) return false
+      if (this.asleep && follows() && (time.rate !== this.rate || this.behind >= Longest)) return false
       if (!this.asleep) this.at = exact(time.now - time.pace)
+      this.rate = time.rate
       return this.asleep = true
     })
   }

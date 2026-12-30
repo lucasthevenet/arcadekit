@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Node, Node2D, Player } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
+import { Animation } from "arcadekit/animation"
 import { Spatial2D } from "arcadekit/spatial"
 import { Timeline, Tween } from "arcadekit/timeline"
 import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
@@ -102,6 +103,116 @@ describe("what starts between two turns", () => {
     }
     expect(compared).toBeGreaterThan(30)
     everywhere(Hills, script)
+  })
+
+  it("has been there for no more than that when time stood still since it joined", () => {
+    const eight = 8
+    class Bolt extends Node.Service<Bolt>()("Bolt", {
+      make: Effect.gen(function*() {
+        const age = yield* Node.state(0)
+        yield* Node.process(Effect.flatMap(Node.delta, dt => age.update(n => n + Math.round(dt * 60))))
+        return { age: age.get }
+      })
+    }) {}
+    class Tower extends Node.Service<Tower>()("Tower", {
+      make: Effect.gen(function*() {
+        yield* Node2D.place({ x: 100, y: 0 })
+        yield* Spatial2D.awakeNear(Hero, [{ within: 200, every: eight }])
+        const bolts = yield* Node.group("Bolts", Bolt)
+        yield* Node.connect(hit, () => bolts.spawn({}))
+        return { ages: Effect.flatMap(bolts.all, all => Effect.all(all.map(it => it.age))) }
+      })
+    }) {}
+    class Hill extends Node.Service<Hill>()("Hill", {
+      make: Effect.gen(function*() {
+        const pace = yield* Node.state(1), life = yield* Node.state(0)
+        yield* Node.timeScale(pace.get)
+        yield* Node.process(life.update(n => n + 1))
+        yield* Node.connect(Player.anyone.pressed(Pad.Slow), () => pace.update(n => 1 - n))
+        yield* Hero.add("Hero")
+        const tower = yield* Tower.add("Tower")
+        return { all: Effect.all({ life: life.get, ages: tower.ages }) }
+      })
+    }) {}
+    const Hills = Node.simulation(Hill, { input: [Pad], players: 1 })
+    for (let phase = 0; phase < eight; phase++) {
+      const script = [...quiet(12 + phase), does(Pad.Hit), does(Pad.Slow), ...quiet(5), does(Pad.Slow), ...quiet(20)]
+      const seen = through(Hills, Hill, script, root => root.all), joined = seen[12 + phase]!.life
+      for (const { life, ages } of seen) if (ages.length > 0) expect(ages[0]).toBeLessThanOrEqual(life - joined)
+      expect(seen.at(-1)!.life - joined - seen.at(-1)!.ages[0]!).toBeLessThan(eight)
+      everywhere(Hills, script)
+    }
+  })
+
+  it("plays clips that follow each other as fast, and says what happens in them in order", () => {
+    const Moves = Animation.sprites({
+      sheet: Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 }), initial: "Swing",
+      clips: { Swing: { frames: [0, 1], ticks: 5, markers: { Hit: [3, 6] }, next: "Rest" }, Rest: { frames: [2], ticks: 4, next: "Swing" }, Jump: { frames: [3], ticks: 3, next: "Rest" } }
+    })
+    class Foe extends Node.Service<Foe>()("Foe", {
+      make: Effect.fnUntraced(function*({ every }: { readonly every: number }) {
+        yield* Node2D.place({ x: 100, y: 0 })
+        if (every > 1) yield* Spatial2D.awakeNear(Hero, [{ within: 200, every }])
+        const said = yield* Node.state<readonly string[]>([]), body = yield* Animation.add("Body", Moves), hits = yield* Node.state(0)
+        const say = (what: string) => said.update(all => [...all, what])
+        yield* Node.connect(body.ended, clip => say(clip))
+        // A clip that a marker begins has the rest of the turn too.
+        yield* Node.connect(body.markers.Hit, () => Effect.gen(function*() {
+          yield* say("Hit")
+          yield* hits.update(n => n + 1)
+          if ((yield* hits.get) % 3 === 0) yield* body.play("Jump")
+        }))
+        return { said: said.get }
+      })
+    }) {}
+    class Field extends Node.Service<Field>()("Field", {
+      make: Effect.gen(function*() {
+        yield* Hero.add("Hero")
+        const foes = yield* Node.group("Foes", Foe)
+        for (const every of [1, 2, 4, 8, 12]) yield* foes.spawn({ every })
+        return { all: Effect.flatMap(foes.all, all => Effect.all(all.map(it => it.said))) }
+      })
+    }) {}
+    const Fields = Node.simulation(Field, { players: 1 })
+    const [each, ...some] = through(Fields, Field, quiet(480), root => root.all).at(-1)!
+    expect(each!.length).toBeGreaterThan(100)
+    for (const said of some) {
+      expect(said).toEqual(each!.slice(0, said.length))
+      expect(each!.length - said.length).toBeLessThanOrEqual(4)
+    }
+    everywhere(Fields, quiet(40))
+  })
+
+  it("loses no turn to a time that stands still", () => {
+    class Foe extends Node.Service<Foe>()("Foe", {
+      make: Effect.gen(function*() {
+        yield* Node2D.place({ x: 100, y: 0 })
+        yield* Spatial2D.awakeNear(Hero, [{ within: 200, every }])
+        const age = yield* Node.state(0), most = yield* Node.state(0)
+        yield* Node.process(Effect.flatMap(Node.delta, dt => Effect.andThen(age.update(n => n + Math.round(dt * 60)), most.update(n => Math.max(n, Math.round(dt * 60))))))
+        return { age: age.get, most: most.get }
+      })
+    }) {}
+    for (const goes of [(tick: number) => tick % 2 === 0, (tick: number) => tick % 2 === 1, (tick: number) => tick % 4 !== 0, (tick: number) => tick % 7 > 4]) {
+      class Field extends Node.Service<Field>()("Field", {
+        make: Effect.gen(function*() {
+          const life = yield* Node.state(0)
+          yield* Node.timeScale(Effect.map(Node.tick, tick => goes(tick) ? 1 : 0))
+          yield* Node.process(life.update(n => n + 1))
+          yield* Hero.add("Hero")
+          const foes = yield* Node.group("Foes", Foe)
+          for (let n = 0; n < count; n++) yield* foes.spawn({})
+          return { all: Effect.all({ life: life.get, foes: Effect.flatMap(foes.all, all => Effect.all(all.map(it => Effect.all(it)))) }) }
+        })
+      }) {}
+      const Fields = Node.simulation(Field, { players: 1 })
+      for (const { life, foes } of through(Fields, Field, quiet(100), root => root.all)) for (const { age, most } of foes) {
+        expect(life - age).toBeGreaterThanOrEqual(0)
+        expect(life - age).toBeLessThan(every)
+        expect(most).toBeLessThanOrEqual(every)
+      }
+      everywhere(Fields, quiet(30))
+    }
   })
 
   it("loses no time of a node that has just joined when its time slows down", () => {

@@ -99,4 +99,14 @@ describe("a tick with nodes that have fewer turns", () => {
     expect(seen.at(-1)!.map(({ age }) => age)).toEqual(seen.at(-6)!.map(({ age }) => age))
     everywhere(Fields, script)
   })
+
+  it("stands still right after a turn, whenever its hero left, so nothing of its time is still to come", () => {
+    for (let phase = 0; phase < 4; phase++) {
+      const left = 60 + phase, seen = through(Fields, Field, [...quiet(left), does(Pad.Go), ...quiet(20)], root => root.all)
+      const stood = seen.at(-1)!.slice(3).map(({ age }) => age)
+      // It goes on up to its next turn, which is in the tick itself for some and three later for others.
+      for (const age of stood) expect(age).toBeGreaterThanOrEqual(left)
+      expect(new Set(stood).size).toBeGreaterThan(1)
+    }
+  })
 })

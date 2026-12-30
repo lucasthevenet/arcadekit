@@ -36,7 +36,7 @@ import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
-import { type Clock as Kept, clockAt, exact, lagAt, paceAt, type Scaled, Ticks, type Time, timeAround, turnsOf } from "./time.js"
+import { type Clock as Kept, clockAt, dueAt, exact, lagAt, nextTurn, paceAt, type Scaled, Ticks, type Time, timeAround, turnsOf } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
 
@@ -97,6 +97,8 @@ export interface Saved {
 export interface Born {
   readonly tick: number
   readonly random: number
+  /** The clock around it at that moment, for one that joined between two turns. */
+  readonly at?: number | undefined
 }
 
 /** A whole tree at one tick. */
@@ -344,7 +346,7 @@ export class Live {
   context: Context.Context<never> | undefined
   constructor(
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
-    readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
+    readonly parent: Live | undefined, readonly id: number, public born: Born | undefined,
     /** What was around it when it was added: the services of the program, and what a node above provides. */
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
@@ -864,6 +866,10 @@ export class Tree {
       this.byId.set(node.id, node)
       this.order = undefined
       this.making++
+      if (node.born && !this.page) {
+        const clock = timeAround(node).clock()
+        if (clock && lagAt(clock, this.tick) > 0) node.born = Object.freeze({ ...node.born, at: clockAt(clock, this.tick) })
+      }
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
         Context.make(Into, node), Context.make(Wiring, { owner: node })
@@ -1039,7 +1045,7 @@ export class Tree {
       const every = Math.max(own, above?.every ?? 1), whose = every === 1 ? 0 : own >= every ? turnsOf(node.id) : above!.whose
       if (pace === was.pace && every === was.every && whose === was.whose && tier === was.tier) return
       touch(node)
-      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace, every, whose, owed: lagAt(was, since), tier })
+      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace, every, whose, owed: lagAt(was, since), tier, due: dueAt(was, since) })
     }
     const known = fixed * (tiers?.rate(tier) ?? 1)
     if (asked.length === 0) {
@@ -1063,11 +1069,11 @@ export class Tree {
 
   /** Note when a clock that was just asked has its next turn, which can be now, and when it is asked again. */
   private plan(node: Live) {
-    const { tick } = this, scaled = node.scaled!, { every, whose, pace } = node.cells[scaled.cell] as Kept
-    const past = (tick + whose) % every, turn = past === 0 ? tick : tick + every - past
-    scaled.next = pace > 0 ? turn : Infinity
+    const { tick } = this, scaled = node.scaled!, clock = node.cells[scaled.cell] as Kept
+    scaled.next = nextTurn(clock, tick)
     // Before that turn nothing about it can change, unless something is asked in each tick or there is a clock around it.
-    scaled.asks = scaled.asked.length > 0 || timeAround(node).whose() !== null ? tick + 1 : turn + 1
+    // One that stands still asks at its turns too.
+    scaled.asks = scaled.asked.length > 0 || timeAround(node).whose() !== null ? tick + 1 : nextTurn({ ...clock, pace: 1 }, tick) + 1
   }
 
   /** The bots, in the order in which they joined. */
@@ -1403,6 +1409,8 @@ export class Tree {
     if (node.kind.key !== saved.type) throw new TypeError(`Expected ${node.kind.key} at ${pathOf(node)}, found ${saved.type}`)
     if (node.cells.length !== saved.cells.length) throw new TypeError(`${pathOf(node)} keeps other state than was saved`)
     if (node.id !== saved.id) throw new TypeError(`${pathOf(node)} is made in another way than it was`)
+    // When it is made again, the clocks above it are at another moment than when it joined.
+    node.born = saved.born
     node.cells = saved.cells.map((value, i) => {
       if (!decode) return value
       const codec = node.codecs[i]
@@ -1542,7 +1550,7 @@ const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_f
 const saved: Schema.Codec<Saved> = Schema.Struct({
   id: counter, type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
-  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })),
+  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32, at: Schema.optionalKey(Ticks) })),
   owner: Schema.optionalKey(Schema.Struct({ id: Schema.String, slot: counter })), freed: Schema.optionalKey(Schema.Literal(true))
 })
 const image = Schema.Struct({
