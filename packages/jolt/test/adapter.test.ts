@@ -21,7 +21,7 @@ describe("a solver of Jolt", () => {
     const scene = new Scene()
     scene.spawn(Body.dynamic({ shape: Shape.sphere(0.5) }), Vec3.zero)
     const good = run(solver, scene, 3)
-    expect(good.solver).toBe("jolt3d/5.6.0/1")
+    expect(good.solver).toBe("jolt3d/5.6.0/2")
     for (const bytes of [good.bytes.slice(0, -1), new Uint8Array(0), Uint8Array.from([...good.bytes, 0])]) {
       expect(() => solver.restore(world, { ...good, bytes })).toThrow(/do not fit/)
     }
@@ -135,6 +135,42 @@ describe("what 3D solvers often get wrong", () => {
     expect(height(Body.kinematic(slab), 1)).toBe(ground)
     expect(height(Body.dynamic(slab), 0)).toBe(ground)
   }))
+
+  describe("without friction, a hit in the middle of a step does not make a ball spin", () => {
+    const weightless = settings({ gravity: Vec3.zero })
+    const smooth = { friction: 0, restitution: 1 }, ball = Body.dynamic({ shape: Shape.sphere(0.25), ...smooth })
+    const play = (solver: Physics3D.Solver, scene: Scene) => {
+      let live: Physics3D.Snapshot | undefined
+      for (let i = 0; i < 5; i++) live = solver.step(weightless, live, rowsOf(scene.rows), dt)
+      for (const { velocity: v } of scene.rows) expect(Math.hypot(v.angularX, v.angularY, v.angularZ)).toBeLessThan(0.001)
+    }
+
+    // At 1.4 m/s Jolt moves the ball at once, and does not look for what is in its way.
+    it.each([
+      ["both are fast", { x: 1.3, y: -0.15, z: 0, vx: -60 }], ["they cross", { x: 0.1, y: -1.2, z: 0.1, vy: 60 }],
+      ["the other is slow", { x: 0.2, y: -0.15, z: 0, vx: -1.4 }]
+    ])("when %s, and energy and momentum stay", (_, other) => withSolver(solver => {
+      const scene = new Scene()
+      scene.spawn(ball, { x: -1.3, y: 0.15, z: 0, vx: 60 })
+      scene.spawn(ball, other)
+      const totals = () => (["x", "y", "z"] as const).map(k => scene.rows.reduce((sum, { velocity: v }) => sum + v[k], 0))
+      const energy = () => scene.rows.reduce((sum, { velocity: v }) => sum + v.x ** 2 + v.y ** 2 + v.z ** 2, 0)
+      const before = { energy: energy(), totals: totals(), y: scene.rows[0]!.velocity.y }
+      play(solver, scene)
+      expect(Math.abs(scene.rows[0]!.velocity.y - before.y)).toBeGreaterThan(1)
+      expect(energy() / before.energy).toBeCloseTo(1, 5)
+      totals().forEach((total, i) => expect(total).toBeCloseTo(before.totals[i]!, 3))
+    }))
+
+    it("when the floor has stopped it before that in the same step", () => withSolver(solver => {
+      const scene = new Scene()
+      scene.spawn(Body.fixed({ shape: Shape.box(10, 1, 10), ...smooth }), { x: 0, y: -0.5, z: 0 })
+      const pushing = scene.spawn(ball, { x: -0.49, y: 0.3, z: 0, vx: 1.6 })
+      scene.spawn(ball, { x: 0, y: 0.75, z: 0, vy: -60 })
+      play(solver, scene)
+      expect(Math.abs(pushing.velocity.x - 1.6)).toBeGreaterThan(1)
+    }))
+  })
 
   it.each([1, 0.03, 0.003])("makes a rock with many corners at a size of %d, and a ray finds it", size => withSolver(solver => {
     const r = random(3)
