@@ -120,6 +120,8 @@ The scale of a box reaches the nodes that you add in it. A timer or a process th
 
 To slow everything except one child, add the child with `Node.unscaled(Hero.add("Hero"))`. It goes with the time around the node, so a pause further up still stops it.
 
+To stop what is far away from every player, or let it think less often, use [`awakeNear`](/guides/out-of-view/#let-far-enemies-think-less-often).
+
 To stop a whole match from the page, use [`frozen`](/guides/page/#pause-a-match).
 
 ## Know what follows

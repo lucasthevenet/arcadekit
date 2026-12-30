@@ -8,6 +8,7 @@ A node of the page draws itself. To draw a node of a game, write one that **foll
 | --- | --- |
 | `Draw2D.Circle.add("Hull", { x, y, radius, fill })` | One shape, around the origin of the node that adds it. Each value is plain or an Effect. `Rect`, `Text`, `Image`, `Sprite`, `AnimatedSprite`, `Particles` and `Camera` work the same way. `Draw3D` of `@arcadekit/three` has those in space. |
 | `Canvas.paint(h => shapes)` | Many shapes from one list, asked for before each displayed frame. `Pixi`, `Three` and `Vgpu` from their own packages have a `paint` with the shapes of their library. |
+| `Draw2D.reach(40)` | How far everything in a view reaches from its node, so that it is left out while no camera shows it. Shapes with a size in plain numbers, animations and particles need none. Say it for text, a `paint` and sizes that are bound. |
 | `Node.follow(Boat, BoatView)` | A `BoatView` for every boat below the followed node. The page says which game: `Node.follow(Run, RunView, { in: run })`. |
 | `Browser.surface(Voyage, { size: [320, 180] })` | The canvas with everything that a voyage and the nodes below it draw. `size: "fill"` follows the element. |
 | `Browser.node(Voyage, (h, voyage) => ...)` | HTML. `h.div`, `h.button` and the other elements come from Effect UI. |

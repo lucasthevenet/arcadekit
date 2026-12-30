@@ -8,6 +8,7 @@
 | Things that fall, push, hit or notice each other | `Body2D` or `Body3D`, which make a node a body |
 | Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries over any list, such as `Spatial2D.grid(items, item => box, { cellSize })` |
 | The nearest enemy, pickup or player | `Spatial2D.member({ radius })` in `make` of its class, and `Spatial2D.nearest(Enemy, { within })` in a handler of the node that asks. It gives an `Option` of `{ node, part, pose, distance }` as of the last tick. `Spatial3D` has both too |
+| Enemies that stand still or think less often far from every player | `yield* Spatial2D.awakeNear(Hero, [{ within: 200 }, { within: 400, every: 4 }])` in `make` of the enemy, with `Hero` a member. Further away than the last tier it stands still. Choose distances larger than what a player can see, and multiply motion by `Node.delta`. See the [guide](https://arcadekit.dev/guides/out-of-view/). `Spatial3D` has it too |
 | Hundreds of equal things with one rule | An ECS world in one node, with `World.add` from `arcadekit/ecs` |
 
 ## Make a node a body

@@ -54,7 +54,7 @@ A controller is the exception to the rule that [a follower only reads](/guides/f
 
 Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail.
 
-A shape that is not in sight still costs time. `camera.visible` of a [`Draw2D.Camera`](/guides/camera/#ask-the-camera) is the box to test shapes against, and `camera.frustum` of a `Draw3D.Camera` tests balls and boxes. Ask for them once in a frame:
+Shapes with a known size are [left out by themselves](/guides/out-of-view/) while no camera shows them, and `Draw2D.reach` does it for the rest of a node. In a list that you paint by hand you leave them out yourself. `camera.visible` of a [`Draw2D.Camera`](/guides/camera/#ask-the-camera) is the box to test shapes against, and `camera.frustum` of a `Draw3D.Camera` tests balls and boxes. Ask for them once in a frame:
 
 ```ts
 import { Draw2D } from "arcadekit/browser"

@@ -1,6 +1,6 @@
 # Out of view: what nobody sees is left out by itself, and far nodes of a game have fewer turns
 
-Status: **proposed, with a prototype that works.** This is C19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). "Today" below is fe83f91. [The prototype](prototype.patch) is a patch with tests and a benchmark, for the plane and for three. Nothing in `packages/` changes yet.
+Status: **built.** This is C19 of [#973](https://github.com/lucasthevenet/arcadekit/issues/973). The [guide](../../apps/docs/src/content/docs/guides/out-of-view.md) says how to use it, and this says why it is so. "Today" below is fe83f91, before it was built. "The prototype" is the patch on top of that, with which the numbers were taken.
 
 ## In short
 
@@ -54,7 +54,7 @@ yield* Draw2D.Rect.add("Health", { x: -8, y: -12, width: health, height: 2, fill
 | Certain | Not certain, so asked for as today |
 | --- | --- |
 | `Circle`, `Rect`, `Image`, `Sprite`, `AnimatedSprite` | `Text`, everything in a `paint` |
-| `Particles`. Their speed and lifetime say how far they get | |
+| `Particles`. Their speed and lifetime say how far they get | A picture with a shader that is bound, or that draws beyond it |
 | `Box`, `Sphere`, `Plane` in three | `Mesh`, `Instances`, `Model`, and whatever has `castShadow` |
 
 It follows the scales around it, and is tested with the camera of its own picture. A renderer says it with `shape(draw, { size: { from, radius } })`.
@@ -89,6 +89,7 @@ class Slime extends Node.Service<Slime>()("Slime", {
 | What a tween, a timeline, a cooldown or `timer.left` says | Goes on in each tick | Stands still |
 | What begins there, as a stun when it is hit | Counts from that moment. It is never over too early, and is over with the first turn after its time | Waits |
 | Bodies | Move in each tick, at their own speed | Stand still, and are in the way |
+| Units that [steer around each other](../avoidance/DESIGN.md) | Go as fast as from turn to turn for the others, which make way as before | Are in the way |
 | Signals, presses, messages | Are heard at once, so it can be hit. `Node.delta` is 0 there | The same |
 | What a page draws of its place | Glides to where the last turn took it, at an even speed. What it carries stays on it | Stands still |
 
@@ -251,7 +252,9 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 | `page/cameras.ts`, `camera2d.ts`, `camera3d.ts` | `sees`. A frame asks each camera once |
 | `page/particles.ts`, `particles/pool.ts` | Noting what is born, catching up, and where all particles are |
 | `animation/Animation.ts` | On a page it rests and catches up. In a game it never rests |
-| `Draw2D.ts`, `three/Draw3D.ts` | The API, and `everywhere` for three lights and fog |
+| `Draw2D.ts`, `three/Draw3D.ts` | The API, and `everywhere` for lights and fog |
+| `navigation/Avoidance.ts` | The velocity of a unit is measured from turn to turn, and it looks as far ahead as its next one |
+| `node/controls.ts` | How long ago a press was goes by how fast the node goes, also between its turns |
 
 `sight.ts` must not be the first file that loads. `tree.ts` and `time.ts` import each other, and `@arcadekit/gpu` does not load when it is.
 
@@ -311,7 +314,7 @@ A reach adds nothing to the last row. In another set of 5 runs it was 8.8 and 5.
 
 **Why a cut costs what it does.** About 20,000 particles are born and moved in that one frame, and 1,000 clips go on. Their way is worked out from a formula, so no tick is played again. A picture at 60 a second has 16.7 ms, so a cut to 1,000 smoking units drops a frame or two. A cut to 100 adds 2 to 4 ms.
 
-To run it again, apply the patch, then `pnpm run build:core` and `node bench/offscreen.ts anim+rect+dust+reach`.
+`pnpm run bench:offscreen` measures the same cases now. `node bench/offscreen.ts page` is the part that runs on earlier versions too.
 
 ## How it was chosen
 
@@ -384,6 +387,5 @@ Not checked: a real game played by a person, a frame rate in a browser, phones, 
 
 1. **The frame of a cut.** With smoke it is dearer than in the first prototype, because smoke now rests everywhere. Going lower means to bring back less than there was, or to spread it over some frames. Both can be seen, so neither is proposed. Noting births only below some number of emitters would be a way back.
 2. **The name.** Since [#1039](https://github.com/lucasthevenet/arcadekit/pull/1039) a light has a `reach` too, for how far it shines. Both are a distance from a node, but one is a prop of a light and this is a call. If that reads badly, `extent` is free.
-3. **The patch is for fe83f91.** On 0376771 it conflicts in `Draw2D.ts`, `three/Draw3D.ts` and `audio/sound.ts`. The spot light that came with #1039 needs `everywhere` as the other lights have. 3D physics runs on Jolt there, and bodies with fewer turns were only tried on Rapier.
-4. **Tweens and timelines** could rest in the same way. Signals hang on their ends, so they go on for now.
-5. **A distance that fits the screen.** `awakeNear` takes a number, and nothing compares it with what a camera shows. The devtools could draw both.
+3. **Tweens and timelines** could rest in the same way. Signals hang on their ends, so they go on for now.
+4. **A distance that fits the screen.** `awakeNear` takes a number, and nothing compares it with what a camera shows. The devtools could draw both.

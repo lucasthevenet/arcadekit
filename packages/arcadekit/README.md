@@ -114,6 +114,8 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 [`Draw2D.Particles`](https://arcadekit.dev/guides/particles/) is a node that emits sparks and smoke, and `Draw3D.Particles` from `@arcadekit/three` does so in space. `Particles`, `Particles3D` and `Trail` from `arcadekit/particles` run the same bounded effects for a picture you draw by hand.
 
+What no camera shows is [left out](https://arcadekit.dev/guides/out-of-view/) while its size is known, and `Draw2D.reach` says how far the rest of a node draws. `Spatial2D.awakeNear` lets enemies far from every player stand still or have fewer turns.
+
 `Quality` from `arcadekit/quality` provides browser capability checks and adaptive resolution.
 
 `arcadekit/ui` has [controls](https://arcadekit.dev/guides/controls/): labels, bars, buttons, sliders and the containers that lay them out, drawn with any 2D renderer and used with a pointer, a gamepad or a screen reader.

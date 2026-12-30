@@ -383,6 +383,7 @@ An answer has the `node` to remember, its `part`, which is what the node offers,
 - Of two at one distance it is the one that joined first.
 - `member` belongs in the class you ask for. In a mode, it holds as long as the mode does.
 - Nothing of it is in a checkpoint, and a rollback gives the same answers again.
+- `Spatial2D.awakeNear(Hero, 400)` lets a node [stand still while no member is near](/guides/out-of-view/#let-far-enemies-think-less-often).
 
 A class cannot infer its own type from a question about itself. When an enemy looks for the nearest enemy, write the question beside the class and give it a type:
 
