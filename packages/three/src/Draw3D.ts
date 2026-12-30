@@ -48,11 +48,13 @@
  * ```
  */
 import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
 import type * as T from "three"
 import { Node, type Node3D } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
-import { Quat } from "arcadekit/math"
+import { type Bounds3, Quat } from "arcadekit/math"
 import { Particles3D } from "arcadekit/particles"
+import { lamp, meshed, modelled, solid, sun } from "./extents.js"
 import type * as Three from "./Three.js"
 
 /** What draws the nodes of this module. The program provides it, as `Three.layer`. */
@@ -89,20 +91,20 @@ export interface JointsProps extends Omit<Three.ModelProps, "clips"> {
 
 /** A box that is 1 wide, high and deep. `scale` gives it another size. */
 export class Box extends Node.Service<Box>()("Box", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.box(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.box(key, props), solid)
 }) {}
 /** A sphere with a diameter of 1. */
 export class Sphere extends Node.Service<Sphere>()("Sphere", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.sphere(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.sphere(key, props), solid)
 }) {}
 /** A square with sides of 1 that faces along z. */
 export class Plane extends Node.Service<Plane>()("Plane", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.plane(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.plane(key, props), solid)
 }) {}
 /** A geometry and a material of your own. Whoever made them disposes of them, so nodes can share them. */
 export class Mesh extends Node.Service<Mesh>()("Mesh", {
   make: nodes.shape<MeshProps>(({ draw }, key, { geometry, material, ...props }) =>
-    geometry && material ? draw.mesh(key, geometry, material, props) : null)
+    geometry && material ? draw.mesh(key, geometry, material, props) : null, meshed)
 }) {}
 /** Many copies of one mesh, for a crowd that is no node each. */
 export class Instances extends Node.Service<Instances>()("Instances", {
@@ -118,7 +120,7 @@ export class Model extends Node.Service<Model>()("Model", {
     }
     const { model, joints: _, ...props } = all
     return model ? draw.model(key, model, props) : null
-  })
+  }, modelled)
 }) {}
 
 export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
@@ -207,18 +209,18 @@ export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
  * ```
  */
 export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
-  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props))
+  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props), sun)
 }) {}
 /** Light from one point into all directions, as far as its `reach`. It needs one to throw a shadow. */
 export class PointLight extends Node.Service<PointLight>()("PointLight", {
-  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props))
+  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props), lamp)
 }) {}
 /**
  * Light in a cone, such as that of a torch or of a lamp on a ceiling. It shines along -z of its node, as a camera looks, or
  * at a point of the world with `lookAt`.
  */
 export class SpotLight extends Node.Service<SpotLight>()("SpotLight", {
-  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props))
+  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props), lamp)
 }) {}
 /**
  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
@@ -285,3 +287,90 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
+
+/**
+ * Say in which box this node and all below it are drawn, with the shadows they throw left out, as it is seen from the node.
+ * While no camera shows any of that, none of them is asked what it draws, whatever they are and wherever they move in it.
+ *
+ * Without it that is decided for each node that moves, from the sizes of its shapes, meshes and models. What
+ * {@link paint} draws, {@link Instances}, lights and a model with `joints` have no size to go by, so a node with one of
+ * those is asked in each frame until it has bounds.
+ *
+ * Give `"everywhere"` to what has to be drawn wherever it is, such as what a mirror shows that you draw yourself.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Bounds3, Vec3 } from "arcadekit/math"
+ * import { Draw3D, Three } from "@arcadekit/three"
+ *
+ * export class GuardView extends Node.Service<GuardView>()("GuardView", {
+ *   make: Effect.gen(function*() {
+ *     yield* Draw3D.bounds(Bounds3.make(Vec3.make(-1, 0, -1), Vec3.make(1, 2.2, 1)))
+ *     const model = yield* Node.load(Three.gltf("/guard.glb"))
+ *     yield* Draw3D.Model.add("Body", { joints: Effect.map(model, model => model && Three.joints(model)) })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const bounds: (box: Bounds3.Bounds3 | "everywhere") => Effect.Effect<void, never, Node.Making | Node.OnPage | Renderer3D> = nodes.bounds
+
+/**
+ * Know whether the picture that this node is in shows some of a box, as it is seen from the node. `now` is true or false,
+ * and `entered` and `left` are heard at the first tick after a frame that changed it. It is false before the first frame.
+ * What stands in front of the box is not taken into account, and a shadow does not count.
+ *
+ * It belongs to the page, so it is for what a player sees. A game cannot ask, because each player looks at something else.
+ * There, use `Node.active` with `Spatial3D.within`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Bounds3, Vec3 } from "arcadekit/math"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * export class FountainView extends Node.Service<FountainView>()("FountainView", {
+ *   make: Effect.gen(function*() {
+ *     const screen = yield* Draw3D.onScreen(Bounds3.make(Vec3.make(-2, 0, -2), Vec3.make(2, 5, 2)))
+ *     // The water stands still while nobody sees it.
+ *     yield* Node.active(screen.now)
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const onScreen: (box: Bounds3.Bounds3) => Effect.Effect<Renderer.OnScreen, never, Node.Making | Node.OnPage | Renderer3D> = nodes.onScreen
+
+/**
+ * Draw this node and all below it only while it is this far from the camera: at `from` or more, and closer than `to`. Without
+ * one of them there is no limit on that side. Give a detailed model and a simple one ranges that meet, and only one of them
+ * is there at any distance.
+ *
+ * What is not drawn stays loaded, so going back and forth does not make it again. Without a camera all is drawn.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw3D, Three } from "@arcadekit/three"
+ *
+ * export class TreeView extends Node.Service<TreeView>()("TreeView", {
+ *   make: Effect.gen(function*() {
+ *     const near = yield* Node.load(Three.gltf("/tree.glb")), far = yield* Node.load(Three.gltf("/tree-far.glb"))
+ *     yield* Node.box("Near", Draw3D.range({ to: 40 }), Draw3D.Model.add("Tree", { model: near }))
+ *     yield* Node.box("Far", Draw3D.range({ from: 40, to: 400 }), Draw3D.Model.add("Tree", { model: far }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const range: (range: { readonly from?: number; readonly to?: number }) => Effect.Effect<void, never, Node.Making | Node.OnPage | Renderer3D> = nodes.range

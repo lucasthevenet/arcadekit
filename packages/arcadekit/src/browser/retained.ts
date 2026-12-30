@@ -2,6 +2,8 @@ export interface Keyed<N> {
   readonly key: string
   readonly _tag: string
   readonly children?: readonly N[]
+  /** It is kept with all below it as it was, and not shown. */
+  readonly hidden?: boolean
 }
 
 export interface Item<N, T> {
@@ -17,9 +19,12 @@ interface Slot<N, T> {
   node: N
 }
 
-/** Keys are local to one parent. A native object has exactly one owner until retirement. */
+/**
+ * Keys are local to one parent. A native object has exactly one owner until retirement. `take` removes the object of a
+ * hidden node from its parent, and `place` puts it back.
+ */
 export function tree<N extends Keyed<N>, T>(
-  root: T, create: (node: N) => Item<N, T>, place: (parent: T, child: T, index: number) => void
+  root: T, create: (node: N) => Item<N, T>, place: (parent: T, child: T, index: number) => void, take?: (child: T) => void
 ) {
   type Slots = Map<string, Slot<N, T>>
   const roots: Slots = new Map()
@@ -40,8 +45,8 @@ export function tree<N extends Keyed<N>, T>(
       slots.delete(key)
       retire(slot)
     }
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i]!
+    let index = 0
+    for (const node of nodes) {
       let slot = slots.get(node.key)
       if (slot && (slot.node._tag !== node._tag || slot.item.compatible?.(node) === false)) {
         slots.delete(node.key)
@@ -54,7 +59,10 @@ export function tree<N extends Keyed<N>, T>(
         slots.set(node.key, slot)
       }
       const item = slot.item
-      place(parent, item.object, i)
+      if (!node.hidden) place(parent, item.object, index++)
+      // One that stays hidden is the very same node.
+      else if (previous === node) continue
+      else take?.(item.object)
       item.update(node, previous)
       slot.node = node
       if (node.children || slot.children.size) sync(item.object, slot.children, node.children ?? [])

@@ -6,6 +6,7 @@ import type { Content, Device, Props, Size } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import type { Unavailable } from "../errors.js"
 import { type By, Making, pageOf, type Seen, type Space } from "../node/tree.js"
+import type { Decided } from "./culling.js"
 
 /** How a renderer puts shapes somewhere. */
 export interface Stage<N, P> {
@@ -19,6 +20,11 @@ export interface Stage<N, P> {
   readonly camera: (key: string, view: any, look: any, nodes: readonly N[]) => readonly N[]
   /** A picture over what comes before it, which shares neither camera nor depth with that. */
   readonly layer: (key: string, nodes: readonly N[]) => N
+  /**
+   * The same shape, which stays as it is and is not shown until it is given without this again. It keeps what was expensive
+   * to make for something that is out of view. Leave this out when a shape holds nothing, and it is not drawn at all.
+   */
+  readonly hide?: (node: N) => N
 }
 
 /**
@@ -46,15 +52,21 @@ export function reading<P extends object>(props: Props<P>): () => P | Effect.Eff
   }
 }
 
+/** How far something reaches from its node, as an `Extent`, and where it throws shadows as a light, as a `Shade`. */
+export interface Reach {
+  readonly extent?: Decided | undefined
+  readonly shade?: Decided | undefined
+}
+
 /**
  * Draw something for the node that is being made. `make` runs before each displayed frame. `key` is a name that nothing
  * else on the surface has. What `stays` is drawn from the origin of the picture, whatever carries the node.
  */
 export const drawing = <I, S>(service: Context.Service<I, S>, stays = false) => <N, R = never>(
-  make: (renderer: S, key: string, at: Seen) => Content<N> | Effect.Effect<Content<N>, never, R>
+  make: (renderer: S, key: string, at: Seen) => Content<N> | Effect.Effect<Content<N>, never, R>, reach: Reach = {}
 ): Effect.Effect<void, never, Making | OnPage | I | Deferred<R>> => Effect.gen(function*() {
   const renderer = yield* service, node = yield* Making, by: By = { name: service.key, renderer }
   pageOf(node)
   const key = `${node.id}/${node.drawings.length}`
-  node.drawings.push({ _tag: "Shapes", by, stays, draw: at => make(renderer, key, at) })
+  node.drawings.push({ _tag: "Shapes", by, stays, draw: at => make(renderer, key, at), ...reach })
 }) as never

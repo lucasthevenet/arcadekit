@@ -172,7 +172,7 @@ class Lookout extends Node.Service<Lookout>()("Lookout", {
 - **`camera.ray(point)`** starts at the near plane, and its `direction` is 1 long. A raycast of the physics takes both as they are.
 - **`camera.screenToWorld(point, distance)`** is the point that is seen there, that far in front of the camera.
 - **`camera.worldToScreen(point)`** gives nothing for a point behind the camera, so a mark on it is not drawn.
-- **`camera.frustum`** is all that is in sight, for leaving out the rest: `(yield* camera.frustum).sphere(center, radius)`, or `.box(bounds)`.
+- **`camera.frustum`** is all that is in sight: `(yield* camera.frustum).sphere(center, radius)`, or `.box(bounds)`. Nodes [are left out without it](/guides/quality/#draw-only-what-is-in-view), so you need it only for what you draw by hand.
 
 To steer in the direction the camera looks, [turn the stick](/guides/input/#turn-a-stick-by-the-camera) before the simulation gets it.
 

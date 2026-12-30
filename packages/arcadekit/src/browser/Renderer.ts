@@ -9,7 +9,7 @@ export { type Answers3D, type Frustum, type Look3D, optics3D, type Ray, type Vie
 export type { Looking, Optics } from "../internal/page/cameras.js"
 export type { Drawer, Stage } from "../internal/page/drawing.js"
 export type { Emitting } from "../internal/page/particles.js"
-export { nodes, type Nodes } from "../internal/page/scene.js"
+export { nodes, type Nodes, type OnScreen, type Reaches } from "../internal/page/scene.js"
 
 export type { Seen }
 

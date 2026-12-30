@@ -49,6 +49,7 @@ class Lamp extends Node.Service<Lamp>()("Lamp", {
 }) {}
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
+    yield* Draw2D.bounds("everywhere")
     const match = yield* Session.add("Match", Node.simulation(Rail, { input: [Pad] }))
     yield* Effect.provideService(Node.follow(Cart, CartView, { in: match }), Track, { radius: 100 })
   })

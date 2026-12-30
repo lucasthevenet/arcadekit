@@ -62,7 +62,7 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, loadings, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
 import {
@@ -765,9 +765,13 @@ export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undef
     let loaded: Exit.Exit<A, LoadError> | undefined
     pageOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
       loaded = exit
+      // How large something is can follow from it.
+      node.tree.changed(node)
       return Exit.isSuccess(exit) ? Effect.never : Effect.void
     }))
-    return Effect.suspend(() => loaded ? Effect.orDie(loaded) : Effect.undefined)
+    const now = Effect.suspend(() => loaded ? Effect.orDie(loaded) : Effect.undefined)
+    loadings.set(now, () => loaded && Exit.isSuccess(loaded) ? loaded.value : undefined)
+    return now
   }) as never
 
 /** Whether a value has nodes in it, which could be told to change. */

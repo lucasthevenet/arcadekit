@@ -50,16 +50,81 @@ WebGL runs one timer at once. While a `TIME_ELAPSED_EXT` query of your own is op
 
 A controller is the exception to the rule that [a follower only reads](/guides/first-node/#a-follower-only-reads). It changes how sharp the picture is and never the game.
 
-## Choose a renderer and cull
+## Choose a renderer
 
 Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail.
 
-A shape that is not in sight still costs time. `camera.visible` of a [`Draw2D.Camera`](/guides/camera/#ask-the-camera) is the box to test shapes against, and `camera.frustum` of a `Draw3D.Camera` tests balls and boxes. Ask for them once in a frame:
+## Draw only what is in view
+
+A node that no camera shows is not asked what it draws. You write nothing for that. The library knows how large the circles, rectangles, pictures and sprites of `Draw2D` are, and the shapes, meshes and models of `Draw3D`. It draws what is out of view once, so nothing has to be made when a camera cuts to it. In space, a shape stays while its shadow falls into the picture. The game itself never notices.
+
+Some things have no size to go by, and a node with one of them is asked in each frame:
+
+- `Draw2D.Text`, particles, and what `paint` draws by hand
+- `Draw3D.Instances`, lights, a mesh whose points change, and a model with `joints`, `morphs` or clips that add to its pose
+
+Say in which box such a node stays, as it is seen from the node. The box counts for everything below the node too.
 
 ```ts
-import { Draw2D } from "arcadekit/browser"
-import { Bounds2 } from "arcadekit/math"
+import { Bounds2, Vec2 } from "arcadekit/math"
 
+export class SlimeView extends Node.Service<SlimeView>()("SlimeView", {
+  make: Effect.gen(function*() {
+    yield* Draw2D.bounds(Bounds2.make(Vec2.make(-40, -30), Vec2.make(40, 16)))
+    yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 16, fill: "tomato" })
+    yield* Draw2D.Text.add("Name", { value: "Slime", x: -20, y: -20, font: "12px sans-serif", fill: "white" })
+  })
+}) {}
+```
+
+- **Bounds are also the fastest.** Without them, a size that is bound to the game has to be asked for before it can be tested. In a crowd whose health bars change, only bounds save much.
+- **Make the box large enough.** What gets out of it disappears with the rest as soon as the box is out of view.
+- **`"everywhere"` turns it off** for a node and all below it. Use it when a picture of your own shows the scene from another place, such as a mirror that you draw in `beforeRender`.
+
+### Know what is on the screen
+
+`Draw2D.onScreen` tells a node of the page whether some of a box is in view. `now` says it, and `entered` and `left` are signals. `Draw3D` has the same.
+
+```ts
+export class TorchView extends Node.Service<TorchView>()("TorchView", {
+  make: Effect.gen(function*() {
+    const screen = yield* Draw2D.onScreen(Bounds2.make(Vec2.make(-40, -90), Vec2.make(40, 10)))
+    yield* Node.active(screen.now)
+    yield* Draw2D.Particles.add("Sparks", {
+      capacity: 60, rate: 1, lifetime: [20, 50], speed: [1, 3], size: [3, 0], colors: [0xffaa33]
+    })
+  })
+}) {}
+```
+
+The sparks of this torch rest while nobody sees them, and go on from there. Particles and animations of the page do not rest on their own, because only you know whether anybody would notice.
+
+A game has no `onScreen`, because each player looks at something else. Let its nodes [rest until a player comes near](/guides/time-scale/#rest-until-a-player-comes-near).
+
+### Draw a simple model far away
+
+`Draw3D.range` draws a node only between two distances from the camera. Give a detailed model and a simple one ranges that meet:
+
+```ts
+import { Draw3D, Three } from "@arcadekit/three"
+
+export class TreeView extends Node.Service<TreeView>()("TreeView", {
+  make: Effect.gen(function*() {
+    const near = yield* Node.load(Three.gltf("/tree.glb"))
+    const far = yield* Node.load(Three.gltf("/tree-far.glb"))
+    yield* Node.box("Near", Draw3D.range({ to: 40 }), Draw3D.Model.add("Tree", { model: near }))
+    yield* Node.box("Far", Draw3D.range({ from: 40, to: 400 }), Draw3D.Model.add("Tree", { model: far }))
+  })
+}) {}
+```
+
+Both models are loaded from the start, so nothing has to be made when they change places. Beyond 400 no tree is drawn. The distance goes from the camera to the node.
+
+### Test shapes yourself
+
+A node that draws many things by hand can leave some out. `camera.visible` of a [`Draw2D.Camera`](/guides/camera/#ask-the-camera) is the box to test them against, and `camera.frustum` of a `Draw3D.Camera` tests balls and boxes. Ask for them once in a frame:
+
+```ts
 interface Star { readonly x: number; readonly y: number; readonly box: Bounds2.Bounds2 }
 
 /** Only the stars that the camera sees. */

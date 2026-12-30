@@ -28,6 +28,7 @@ import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
+import type { Decided, Extent, Still } from "../page/culling.js"
 import type { Cursors } from "../page/cursors.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
@@ -294,6 +295,8 @@ export class Live {
   readonly turns: Turn[] = []
   /** How many signals it declared. */
   signals = 0
+  /** What stays where it is below this node, for each kind of picture. A page keeps it until a node comes or leaves there. */
+  still: Map<object, Still> | undefined
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
   readonly drawings: Drawing[] = []
   /** What runs before each displayed frame, with the seconds since the last one. */
@@ -341,8 +344,23 @@ export class Live {
 export type Drawing = { readonly by: By } & (
   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
-  /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
+  /**
+   * What `stays` is drawn from the origin of the picture, whatever carries the node. `extent` says how far it reaches from
+   * the node, as an `Extent`, and `shade` where it throws shadows as a light, as a `Shade`. Without an extent it is always
+   * drawn.
+   */
+  | {
+    readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown
+    readonly extent?: Decided | undefined; readonly shade?: Decided | undefined
+    /** What was drawn last, and the same as a renderer hides it. */
+    last?: { readonly shapes: readonly unknown[]; hidden?: readonly unknown[] } | undefined
+  }
+  /** The box that the node and all below it never leave. Those that are `"everywhere"` are always drawn. */
+  | { readonly _tag: "Bounds"; readonly box: Extent | "everywhere" }
+  /** Hears after each picture whether some of a box was in view. */
+  | { readonly _tag: "Watch"; readonly box: Extent; readonly tell: (seen: boolean) => void }
+  /** The node and all below it are only drawn this far from the camera. */
+  | { readonly _tag: "Range"; readonly from: number; readonly to: number }
   /**
    * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
    * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
@@ -821,7 +839,7 @@ export class Tree {
         if (parent.shape) touch(parent)
       } else this.root = node
       this.byId.set(node.id, node)
-      this.order = undefined
+      this.changed(parent)
       this.making++
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
@@ -832,6 +850,8 @@ export class Tree {
       const made = kind.mode ? this.connecting(node, make) : make
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
+        // A picture that was drawn while it was being made did not know all that it draws.
+        if (this.page) this.changed(node)
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
         if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
@@ -870,7 +890,7 @@ export class Tree {
     if (node.freed) return
     if (!node.parent) throw new TypeError(`${pathOf(node)} is the root of the game, and a game without it is over`)
     touch(node.parent)
-    this.order = undefined
+    this.changed(node.parent)
     const part = (at: Live) => {
       if (at.freed) return
       at.parting?.forEach(last => last())
@@ -913,7 +933,7 @@ export class Tree {
       if (this.page && this.beat) this.ended.set(at.id, at)
     }
     close(node, gone)
-    this.order = undefined
+    this.changed(node.parent)
     if (node.parent?.join) node.parent.children = node.parent.children.filter(it => it !== node)
   }
 
@@ -930,7 +950,13 @@ export class Tree {
   /** Put the members of a group in another order. */
   arrange(group: Live, by: (a: Live, b: Live) => number) {
     group.children.sort(by)
+    this.changed(group)
+  }
+
+  /** What is below a node is not what it was. */
+  changed(node: Live | undefined) {
     this.order = undefined
+    for (let at = node; at; at = at.parent) at.still = undefined
   }
 
   /** Every node, each before those below it and in the order they were added. */
@@ -1491,3 +1517,6 @@ export function pageOf(node: Live): Page {
   if (!node.tree.page) throw new TypeError(`${pathOf(node)} is part of a game, and only a page can do this`)
   return node.tree.page
 }
+
+/** What is there of something that a page node loads. Once it is there it stays the same. */
+export const loadings = new WeakMap<object, () => unknown>()

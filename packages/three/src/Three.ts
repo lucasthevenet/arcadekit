@@ -98,7 +98,7 @@ export function lod<A>(distance: number, bands: readonly (readonly [number, A])[
 }
 
 type Face = (out: Particles3D.Billboard, index: number) => void
-export type Node = { readonly key: string } & (
+export type Node = { readonly key: string; readonly hidden?: boolean } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
   | Lit
@@ -361,7 +361,7 @@ function picture(name: string, plan: Plan) {
   scene.name = name
   const fallback = new T.PerspectiveCamera()
   const view: Viewport = { camera: undefined, panel: undefined, fog: undefined, aspect: 1 }
-  const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
+  const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place, object => object.removeFromParent())
   return {
     update(nodes: readonly Node[], aspect: number): View {
       view.panel = undefined
@@ -525,7 +525,8 @@ export function configure(settings: Settings = {}): Configured {
         space: Node3D.space, place: (key, pose, nodes) => draw.group(key, at(pose), ...nodes),
         camera: (key, { pose }: Renderer.View3D, { lookAt, smoothing, offset, ...lens }: Renderer.Look3D, nodes) =>
           [draw.camera(key, { ...lens, ...at(pose) }), ...nodes],
-        layer: (key, nodes) => draw.layer(key, ...nodes)
+        layer: (key, nodes) => draw.layer(key, ...nodes),
+        hide: node => ({ ...node, hidden: true })
       }
     })
   }
