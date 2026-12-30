@@ -93,7 +93,7 @@
     "test:outbox": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/outbox.e2e.mjs",
     "test:server": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/server.e2e.mjs",
     "test:rooms": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/rooms.e2e.mjs",
-    "test:replication": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/replication.e2e.mjs",
+    "test:secrets": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/secrets.e2e.mjs",
     "test:testing": "pnpm run build:core && vitest run --project e2e packages/arcadekit/test/testing.e2e.mjs",
     "test:profiling": "pnpm run build:physics && pnpm run build:devtools && vitest run --project e2e packages/devtools/test/profiling.e2e.mjs",
     "test:physics3d": "pnpm run build && vitest run --project e2e packages/jolt/test/physics3d.e2e.mjs",

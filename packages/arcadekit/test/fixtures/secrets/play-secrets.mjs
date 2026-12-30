@@ -1,6 +1,6 @@
 import { standalone } from "../shared/standalone.mjs"
 
-await standalone("replication", "Lantern Reef", `<main id="reef"></main>`, `
+await standalone("secrets", "Lantern Reef", `<main id="reef"></main>`, `
 :root{color-scheme:dark;--ink:#071921;--foam:#edfaf6;--muted:#a2bfc4;--mint:#72ecce;--gold:#ffcd6a;--hair:#9cd6df32}
 body{background:radial-gradient(ellipse at top,#0f333e 0%,var(--ink) 75%);min-height:100dvh;color:var(--foam);
 font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums;display:grid;place-items:center;padding:20px}

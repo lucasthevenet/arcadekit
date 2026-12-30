@@ -4,21 +4,17 @@ import { Effect, FiberSet } from "effect"
 import { WebSocketServer } from "ws"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ReefGame, room, survey } from "./replication.ts"
+import { ReefGame, room } from "./secrets.ts"
 
 export async function onlinePage() {
-  const file = await readFile("dist/replication.html", "utf8")
+  const file = await readFile("dist/secrets.html", "utf8")
   return file.replace("<title>", '<meta name="reef-server" content="/dive"><title>')
 }
 
-/**
- * One survey. `shows: survey` is what keeps it secret: the room never sends the game itself, only the chart it made for the
- * pilot of each page. A page that comes to watch, or that finds both stations taken, is told nothing of either pilot's
- * orders.
- */
+/** One survey. Each page is told what its own pilot may know, and one that only watches what everybody may. */
 export const listen = (http: Server) =>
   Effect.gen(function*() {
-    const reef = yield* Room.open(ReefGame, { name: room, shows: survey, confirmationDelay: 2, record: true })
+    const reef = yield* Room.open(ReefGame, { name: room, confirmationDelay: 2, record: true })
     yield* Effect.forkScoped(Effect.orDie(Room.pace(reef)))
     const run = yield* FiberSet.makeRuntime()
     const sockets = yield* Effect.acquireRelease(
