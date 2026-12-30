@@ -1,4 +1,4 @@
-/** Units that steer around each other, as a game sees them. The rules are those of design/avoidance/DESIGN.md. */
+/** Units that steer around each other, as a game sees them. */
 import { Context, Effect, Exit } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"

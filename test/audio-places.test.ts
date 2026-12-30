@@ -240,7 +240,7 @@ describe("the ears of the plane", () => {
 })
 
 describe("the ears of a space", () => {
-  /** Circles around the origin and looks at it, as the camera of the design does. */
+  /** Circles around the origin and looks at it. */
   it("move and turn with the camera, and nobody moves a sound", () => {
     const angle = box(0), z = box(0)
     return listen(Effect.gen(function*() {
