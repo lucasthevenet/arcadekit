@@ -8,7 +8,7 @@
 import * as Effect from "effect/Effect"
 import { cellOf } from "../internal/node/cell.js"
 import { poseOf, stood } from "../internal/node/place.js"
-import { deltaOf, rateOf, timeOf, turnAt } from "../internal/node/time.js"
+import { deltaOf, rateOf, timeAround, timeOf, turnAt } from "../internal/node/time.js"
 import { actor, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec2 from "../math/Vec2.js"
@@ -59,6 +59,8 @@ interface Kept extends Vec2.Vec2 {
   readonly steered: number
   readonly turn: Turn
   readonly goal: Vec2.Vec2 | null
+  /** How much of it is its own, for one with fewer turns. The rest is that of what carries it, which moves in each tick. */
+  readonly own?: Vec2.Vec2
 }
 interface Part {
   readonly at: number
@@ -168,11 +170,22 @@ function rides(node: Live, on: Live) {
   return false
 }
 
-/** Whether a body takes a node along, which moves in each tick. */
-function rolls(node: Live) {
-  for (let at: Live | undefined = node; at; at = at.parent) if (at.place) return at.place.free
-  return false
+/** What takes a node with fewer turns along in each tick: a body, or what is above the node that has fewer turns than that. */
+function carrierOf(node: Live): Live | undefined {
+  for (let at: Live | undefined = node; at; at = at.parent) {
+    if (at.place?.free) return at
+    if (at.scaled && (timeAround(at).clock()?.every ?? 1) === 1) return standsOn(at.parent)
+  }
+  return undefined
 }
+/** The nearest node from here up that has a place. */
+const standsOn = (node: Live | undefined): Live | undefined => !node || node.place ? node : standsOn(node.parent)
+/** Where a unit would be by now if only what carries it had moved. */
+const takenBy = (node: Live, carrier: Live) => ground(node, space => {
+  const from = stood(carrier, space) ?? space.identity, to = poseOf(carrier, space), at = stood(node, space)
+  // One that stands still leaves no rounding behind.
+  return at && (JSON.stringify(from) === JSON.stringify(to) ? at : space.compose(to, space.relative(from, at)))
+})
 
 /** Whoever may matter to a unit, the nearest ones first. Who runs first in a tick does not change the order. */
 function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number, span: number): readonly Mover[] {
@@ -256,18 +269,23 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   // After everything has moved, whatever moved it. So a body and what is carried have a velocity like the others.
   const measure = Effect.sync(() => {
     if (!node.last) return
-    const from = then(node), to = now(node), before = kept(), clock = timeOf(node).clock()
-    // One with fewer turns walks for all the ticks since the last one at once, and stands until the next. A body goes on.
-    const strides = clock !== undefined && clock.every > 1 && clock.pace > 0 && !rolls(node), turn = strides ? deltaOf(node) : 0
-    if (strides && turn === 0 && from.x === to.x && from.y === to.y) return
-    const span = turn > 0 ? turn / clock!.pace : tree.dt, far = magnitude(to.x - from.x, to.y - from.y)
-    // Farther than its own width, and than it was told, is no walk but a jump to somewhere else.
+    const from = then(node), to = now(node), before = kept(), clock = timeOf(node).clock(), { dt } = tree
+    // One with fewer turns walks for all the ticks since the last one at once, and stands until the next.
+    const strides = clock !== undefined && clock.every > 1, turn = strides ? deltaOf(node) : 0, span = turn > 0 ? turn / clock!.pace : dt
+    const carrier = strides ? carrierOf(node) : undefined, left = carrier ? takenBy(node, carrier) : from
+    const carried = Vec2.make((left.x - from.x) / dt, (left.y - from.y) / dt), way = magnitude(to.x - left.x, to.y - left.y)
+    // Farther than its own width in a tick, and than it was told, is no walk but a jump to somewhere else.
     // A tick that runs again after a rollback may not ask, so the cell says whether what it was told is of this run.
-    const jump = far > 2 * radius && !(before.steered === tree.tick && told.tick === tree.tick && far <= told.far * 1.01)
-    const x = jump ? 0 : (to.x - from.x) / span, y = jump ? 0 : (to.y - from.y) / span
+    const jump = magnitude(left.x - from.x, left.y - from.y) > 2 * radius || way > 2 * radius * Math.max(1, span / dt)
+      && !(before.steered === tree.tick && told.tick === tree.tick && way <= told.far * 1.01)
+    // Between two turns it goes on as it did, unless its time stands still or something else moves it.
+    const goesOn = strides && turn === 0 && way === 0 && clock.pace > 0
+    const own = jump ? still : goesOn ? before.own ?? Vec2.make(before.x - carried.x, before.y - carried.y) : Vec2.make((to.x - left.x) / span, (to.y - left.y) / span)
     // It adds zero, because a checkpoint has no negative one.
-    const goal = jump ? null : before.goal
-    if (x !== before.x || y !== before.y || goal !== before.goal) keep({ ...before, x: x + 0, y: y + 0, goal })
+    const x = jump ? 0 : own.x + carried.x + 0, y = jump ? 0 : own.y + carried.y + 0, goal = jump ? null : before.goal
+    const { own: was, ...rest } = before
+    if (x === before.x && y === before.y && goal === before.goal && (strides ? was?.x === own.x && was.y === own.y : !was)) return
+    keep({ ...rest, x, y, goal, ...(strides && { own: Vec2.make(own.x + 0, own.y + 0) }) })
   })
   const late = { node, step: measure }
   tree.late.add(late)

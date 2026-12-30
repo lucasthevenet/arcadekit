@@ -426,6 +426,45 @@ describe("units with fewer turns", () => {
     const turns = (frames: Frames) => frames.slice(1).filter((frame, i) => far(frame[0]!.velocity ?? p(0, 0), frames[i]![0]!.velocity ?? p(0, 0)) > 0.5).length
     expect(turns(some)).toBeLessThanOrEqual(turns(all) + 2)
   })
+
+  it.each([[7, 8], [8, 8], [5, 12], [10, 12]])("that ask nobody are seen to come, at a speed of %s with a turn in each %sth tick", (speed, every) => {
+    // It gets further in one turn than it is wide, and is no less on its way for that.
+    const frames = play([{ at: p(-10, 0), go: charges(p(speed, 0)), every }, { at: p(0, -20 / speed - 0.2), go: steers(p(0, 2), { speed: 3 }) }], 300)
+    const nearest = Math.min(...frames.map(([, walker], tick) => far(walker!, p(-10 + speed * (tick + 1) / 60, 0))))
+    expect(nearest).toBeGreaterThan(0.8 - Hair)
+  })
+
+  it("go as fast as what carries them, with whatever they walk on top of it", () => {
+    const meets = (every: number | undefined, walk: number) => {
+      class Rider extends Node.Service<Rider>()("Rider", {
+        make: Effect.gen(function*() {
+          const place = yield* Node2D.place({ x: 0, y: 0 })
+          yield* Avoidance.unit({ radius: 0.4 })
+          if (every) yield* Spatial2D.awakeNear(Camp, [{ within: 1e6, every }])
+          yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x + walk * dt }))))
+        })
+      }) {}
+      class Cart extends Node.Service<Cart>()("Cart", {
+        make: Effect.gen(function*() {
+          const place = yield* Node2D.place({ x: -10, y: 0 })
+          yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x + 2 * dt }))))
+          yield* Rider.add("Rider")
+        })
+      }) {}
+      class Root extends Node.Service<Root>()("Root", {
+        make: Effect.gen(function*() {
+          yield* Camp.add("Camp")
+          yield* Cart.add("Cart")
+          return { now: (yield* Walker.add("Walker", { at: p(0, -20 / (2 + walk) - 0.2), go: steers(p(0, 2), { speed: 3 }), alone: true })).now }
+        })
+      }) {}
+      return through(Node.simulation(Root), Root, 400, root => root.now)
+    }
+    const sudden = (frames: readonly Seen[]) => frames.slice(1).filter((it, i) => far(it.velocity ?? p(0, 0), frames[i]!.velocity ?? p(0, 0)) > 0.5).length
+    expect(spot(meets(4, 0).at(-1)!)).toEqual(spot(meets(undefined, 0).at(-1)!))
+    // Who walks as well is seen at the places of its turns, but nobody takes it for one that stops and starts.
+    expect(sudden(meets(4, 1))).toBeLessThan(sudden(meets(undefined, 1)) + 8)
+  })
 })
 
 describe("no obstacle", () => {
