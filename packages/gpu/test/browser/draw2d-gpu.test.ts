@@ -223,6 +223,22 @@ it.live("draws on a card without `indirect-first-instance`, also on the next dev
   expect(opens.map(({ features }) => features.has("indirect-first-instance"))).toEqual([false, false])
 })))
 
+it.live("goes on after a loss when the game has caught that a picture is refused", () => inBrowser(Effect.gen(function*() {
+  const opens = devices(), broken = Gpu.thing({ shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(nothing)` })
+  const refusal = yield* Effect.flip(Gpu.load(Gpu.picture({ given: world, sees: { camera: [broken] }, show: world.camera })))
+  expect(refusal._tag).toBe("RendererUnavailable")
+  let x = 0
+  const { at, handle } = yield* opened(Browser.surface(page(
+    Draw2D.Rect.add("Bar", { x: Effect.sync(() => x), y: 0, width: 100, height: 160, fill: "lime" })
+  ), { size }))
+  const first = opens[0]!
+  first.destroy()
+  yield* Effect.promise(() => first.lost)
+  x = 100
+  yield* presentUntil(handle, () => at(150, 80)[1] === 255)
+  expect(opens).toHaveLength(2)
+})))
+
 it.live("does not take what a score costs for what the world costs", () => inBrowser(Effect.gen(function*() {
   let samples = 0, x = 0, turn = 0
   const rows = [[{ at: [0, 0, 0], color: 0xff0000 }], [{ at: [0, 0, 0], color: 0x0000ff }]] as const
