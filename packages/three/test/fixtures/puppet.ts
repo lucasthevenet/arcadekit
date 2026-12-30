@@ -58,13 +58,17 @@ const animations = [
   clip("Twin", HAND, "translation", seconds(0), data("VEC3", [2, 0, 0]))
 ]
 
-/** The hand rests one unit above the hip. The square is red and has no lighting. */
-export const puppet = model({
+const { targets, ...plain } = primitive
+const made = (mesh: object, clips: readonly object[]) => model({
   asset: { version: "2.0" }, extensionsUsed: ["KHR_materials_unlit"],
   scene: 0, scenes: [{ nodes: [HIP, BODY] }],
   nodes: [{ children: [HAND] }, { name: "Hand", translation: [0, 1, 0] }, { name: "Body", mesh: 0, skin: 0 }],
-  meshes: [{ primitives: [primitive], weights: [0.25], extras: { targetNames: ["Smile"] } }],
+  meshes: [mesh],
   materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] }, extensions: { KHR_materials_unlit: {} } }],
-  skins: [skin], animations, accessors, bufferViews: views,
+  skins: [skin], animations: clips, accessors, bufferViews: views,
   buffers: [{ byteLength: bytes.length, uri: "data:application/octet-stream;base64," + btoa(String.fromCharCode(...bytes)) }]
 })
+/** The hand rests one unit above the hip. The square is red and has no lighting. */
+export const puppet = made({ primitives: [primitive], weights: [0.25], extras: { targetNames: ["Smile"] } }, animations)
+/** The same without a smile, so its clips say how far it reaches. */
+export const dancer = made({ primitives: [plain] }, animations.filter(({ name }) => name !== "Grin"))

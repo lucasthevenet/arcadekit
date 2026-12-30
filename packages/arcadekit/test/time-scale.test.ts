@@ -180,6 +180,31 @@ describe("a time scale", () => {
       .toEqual({ top: 3, free: 3, before: 0.3, leaf: 0.3 })
   })
 
+  it("is 0 while a condition of the node, or of one above it, does not hold", () => {
+    class Leaf extends Node.Service<Leaf>()("Leaf", {
+      make: Effect.gen(function*() {
+        const b = yield* Node.state(false), runs = yield* Node.state(0)
+        yield* Node.connect(Input.pressed(Pad.B), () => b.update(b => !b))
+        yield* Node.active(b.get)
+        yield* Node.timeScale(0.5)
+        yield* Node.process(runs.update(n => n + 1))
+        return { now: Effect.all([yield* Node.active(Effect.succeed(true)), runs.get]) }
+      })
+    }) {}
+    class Branch extends Node.Service<Branch>()("Branch", {
+      make: Effect.gen(function*() {
+        const a = yield* Node.state(true)
+        yield* Node.connect(Input.pressed(Pad.A), () => a.update(a => !a))
+        yield* Node.active(a.get)
+        return yield* Leaf.add("Leaf")
+      })
+    }) {}
+    const Game = Node.simulation(Branch, { input: [Pad], players: 1 })
+    const script = [...quiet(1), does(Pad.B), ...quiet(2), does(Pad.A), ...quiet(2), does(Pad.A), ...quiet(1)]
+    expect(through(Game, Branch, script, root => root.now)).toEqual([[0, 0], [0, 0], [0.5, 1], [0.5, 2], [0.5, 3], [0, 3], [0, 3], [0, 3], [0.5, 4]])
+    everywhere(Game, script)
+  })
+
   it("counts from when its node joins, wherever in the node it was said", () => {
     class Late extends Node.Service<Late>()("Late", {
       make: Effect.fnUntraced(function*({ first }: { readonly first: boolean }) {

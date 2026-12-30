@@ -28,6 +28,7 @@ import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
+import type { Decided, Extent, Traits } from "../page/culling.js"
 import type { Cursors } from "../page/cursors.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
@@ -238,6 +239,13 @@ export interface Control<P = any> {
   away?: boolean
 }
 
+/** What runs in each tick, or only in those in which `time` goes on. */
+export interface Process {
+  readonly run: Run
+  readonly time?: Time
+}
+const goes = ({ time }: Process) => !time || time.quiet.pace > 0
+
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -278,7 +286,7 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
@@ -287,6 +295,8 @@ export class Live {
   readonly turns: Turn[] = []
   /** How many signals it declared. */
   signals = 0
+  /** What stays where it is below this node, for each kind of picture. A page keeps it until a node comes or leaves there. */
+  traits: Traits | undefined
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
   readonly drawings: Drawing[] = []
   /** What runs before each displayed frame, with the seconds since the last one. */
@@ -334,8 +344,25 @@ export class Live {
 export type Drawing = { readonly by: By } & (
   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
-  /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
+  /**
+   * What `stays` is drawn from the origin of the picture, whatever carries the node. `extent` says how far it reaches from
+   * the node, as an `Extent`, and `shade` where it throws shadows as a light, as a `Shade`. Without an extent it is always
+   * drawn.
+   */
+  | {
+    readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown
+    readonly extent?: Decided | undefined; readonly shade?: Decided | undefined; readonly due?: boolean
+    /** What was drawn last, and the same as a renderer hides it. */
+    last?: { readonly shapes: readonly unknown[]; hidden?: readonly unknown[] } | undefined
+    /** Whether there was a light with a shadow in it that it does not say itself. */
+    shines?: boolean
+  }
+  /** The box that the node and all below it never leave. Those that are `"everywhere"` are always drawn. */
+  | { readonly _tag: "Bounds"; readonly box: Extent | "everywhere" }
+  /** Hears after each picture whether some of a box was in view, and on which surface. */
+  | { readonly _tag: "Watch"; readonly box: Extent; readonly tell: (on: object, seen: boolean) => void }
+  /** The node and all below it are only drawn this far from the camera. */
+  | { readonly _tag: "Range"; readonly from: number; readonly to: number }
   /**
    * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
    * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
@@ -814,7 +841,7 @@ export class Tree {
         if (parent.shape) touch(parent)
       } else this.root = node
       this.byId.set(node.id, node)
-      this.order = undefined
+      this.changed(parent)
       this.making++
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
@@ -825,6 +852,8 @@ export class Tree {
       const made = kind.mode ? this.connecting(node, make) : make
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
+        // A picture that was drawn while it was being made did not know all that it draws.
+        if (this.page) this.changed(node)
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
         if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
@@ -863,7 +892,7 @@ export class Tree {
     if (node.freed) return
     if (!node.parent) throw new TypeError(`${pathOf(node)} is the root of the game, and a game without it is over`)
     touch(node.parent)
-    this.order = undefined
+    this.changed(node.parent)
     const part = (at: Live) => {
       if (at.freed) return
       at.parting?.forEach(last => last())
@@ -906,7 +935,7 @@ export class Tree {
       if (this.page && this.beat) this.ended.set(at.id, at)
     }
     close(node, gone)
-    this.order = undefined
+    this.changed(node.parent)
     if (node.parent?.join) node.parent.children = node.parent.children.filter(it => it !== node)
   }
 
@@ -923,7 +952,13 @@ export class Tree {
   /** Put the members of a group in another order. */
   arrange(group: Live, by: (a: Live, b: Live) => number) {
     group.children.sort(by)
+    this.changed(group)
+  }
+
+  /** What is below a node is not what it was. */
+  changed(node: Live | undefined) {
     this.order = undefined
+    for (let at = node; at; at = at.parent) at.traits = undefined
   }
 
   /** Every node, each before those below it and in the order they were added. */
@@ -962,24 +997,35 @@ export class Tree {
    * Let the clock of a node go on by this tick. How fast it goes is asked before anything happens in the tick, so it is
    * the same for all of it. Whatever is around the node has gone on by then.
    */
-  private wind(node: Live): Run {
-    const { cell, scales } = node.scaled!
+  private wind(node: Live): Run | undefined {
+    const { cell, scales } = node.scaled!, asked: Run<number>[] = []
+    let scale = 1
+    for (const one of scales) if ("ask" in one) asked.push(one.ask)
+    else scale *= one.now()
+    const set = (pace: number) => {
+      const was = node.cells[cell] as Kept
+      if (pace === was.pace) return
+      const since = this.tick - 1
+      touch(node)
+      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+    }
+    if (asked.length === 0) {
+      const { pace, guessed } = timeAround(node).quiet
+      if (guessed || node.guesses) mark(node, cell, guessed)
+      set(paceAt(pace, scale))
+      return undefined
+    }
     const read = within(node, () => {
-      const around = timeAround(node).pace, reading = this.reading
-      let scale = 1
+      const { reading } = this, around = timeAround(node).pace
       this.reading = true
       return Effect.ensuring(
-        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
+        Effect.map(Effect.forEach(asked, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
         Effect.sync(() => { this.reading = reading })
       )
     })
     return Effect.map(read, pace => {
-      const was = node.cells[cell] as Kept
       mark(node, cell, this.learned)
-      if (pace === undefined || pace === was.pace) return
-      const since = this.tick - 1
-      touch(node)
-      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
+      if (pace !== undefined) set(pace)
     })
   }
 
@@ -1057,14 +1103,17 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (readonly [Live, Clocked, NonNullable<Countdown>])[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown
-      if (now) running.push(() => this.count(node, timer, now))
+      if (now) running.push([node, timer, now])
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
-        for (const node of clocks) yield* this.wind(node)
+        for (const node of clocks) {
+          const asked = this.wind(node)
+          if (asked) yield* asked
+        }
         if (this.bots().length > 0) {
           const frames = yield* this.think(sent)
           done = beat.read(frames)
@@ -1087,11 +1136,15 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const count of running) yield* count()
+        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)
         for (const node of there) {
-          if (node.processes.length === 0) continue
+          if (!node.processes.some(goes)) continue
           const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
+          for (const process of node.processes) if (goes(process)) yield* within(node, () => {
+            // What it does follows from how fast time goes, which can be a prediction.
+            void process.time?.pace
+            return process.run
+          })
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -1110,8 +1163,7 @@ export class Tree {
   private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
-    const { pace } = time, { left, every } = now
-    if (pace === 0) return Effect.void
+    const { pace } = time.quiet, { left, every } = now
     touch(node)
     if (left > pace) {
       write(node, cell, { every, left: exact(left - pace) })
@@ -1123,6 +1175,7 @@ export class Tree {
       write(node, cell, next)
       const told = within(node, () => {
         recall(node, cell)
+        void time.pace
         return run
       })
       if (every === 0 || ago < every) return told
@@ -1472,3 +1525,6 @@ export function pageOf(node: Live): Page {
   if (!node.tree.page) throw new TypeError(`${pathOf(node)} is part of a game, and only a page can do this`)
   return node.tree.page
 }
+
+/** What is there of something that a page node loads. Once it is there it stays the same. */
+export const loadings = new WeakMap<object, () => Exit.Exit<unknown, unknown> | undefined>()

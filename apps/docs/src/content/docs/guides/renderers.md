@@ -375,7 +375,7 @@ export class HikerView extends Node.Service<HikerView>()("HikerView", {
 - What `Node.load` gives has the `name` and the `duration` of every clip in its `animations`. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.
 - To turn a bone yourself, such as a head that follows something, [pose the joints](#pose-the-joints-of-a-model).
-- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`camera.frustum`](/guides/camera/#look-into-space).
+- A model that no camera shows is not drawn, in any pose of its clips. With `morphs`, or clips that add to its pose, nobody knows how large it gets. If there are many, [give their nodes bounds](/guides/quality/#draw-only-what-is-in-view).
 
 ## Pose the joints of a model
 

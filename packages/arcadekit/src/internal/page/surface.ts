@@ -19,6 +19,7 @@ import { elements, type Mounts } from "./elements.js"
 import type { Settled } from "./layout.js"
 import { controls, type Sheet, sheets } from "./scene.js"
 import { Shading } from "./shading.js"
+import { closed } from "./culling.js"
 import { type Given, type HtmlView, type Labelled, Props, Raised, type Showing, type Shower } from "./screen.js"
 import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
 
@@ -75,7 +76,7 @@ const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts
       controls = all
       hands?.show(on ?? live, live, size, all)
     }
-    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed, inside)), controls, hands }
+    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed, on ?? live, inside)), controls, hands }
   }) ?? { ready: true, sheets: [], controls: [], hands: undefined }
 
 /** How many pieces of HTML were shown so far. Each needs a name of its own on the page. */
@@ -95,6 +96,7 @@ const Surface = Mount.make(
         const shading = new Shading()
         yield* Effect.addFinalizer(() => Effect.sync(() => {
           end()
+          closed.add(box)
           stop()
           shading.close()
         }))

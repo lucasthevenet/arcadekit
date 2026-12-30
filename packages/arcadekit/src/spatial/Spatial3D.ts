@@ -66,3 +66,26 @@ export const member: (options?: { readonly radius?: number }) => Effect.Effect<v
 export const nearest = <Self, Shape>(
   type: Context.Service<Self, Shape>, options?: { readonly within?: number }
 ): Reading<Option.Option<Near<Shape>>> => nodes.nearest(type, options?.within) as Reading<Option.Option<Near<Shape>>>
+
+/**
+ * Whether a {@link member} of a class is within a distance from this node, by the rules of {@link nearest}. With several
+ * players in a match, one that is near is enough. While the class has no member it is false.
+ *
+ * Give it to `Node.active`, and a node rests until somebody comes near. It costs less there than `nearest` does.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Spatial3D } from "arcadekit/spatial"
+ *
+ * class Hero extends Node.Service<Hero>()("Hero", {
+ *   make: Effect.andThen(Node3D.place({ x: 0, y: 0, z: 0 }), Spatial3D.member())
+ * }) {}
+ *
+ * export class Guard extends Node.Service<Guard>()("Guard", {
+ *   make: Effect.andThen(Node3D.place({ x: 90, y: 0, z: 0 }), Node.active(Spatial3D.within(Hero, 200)))
+ * }) {}
+ * ```
+ */
+export const within = <Self, Shape>(type: Context.Service<Self, Shape>, distance: number): Reading<boolean> => nodes.within(type, distance)

@@ -5,6 +5,7 @@ import { vi } from "vitest"
 import { cdp } from "vitest/browser"
 import { Input, Node, Node2D, Node3D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
+import { Bounds2, Vec2 } from "arcadekit/math"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Pixi } from "@arcadekit/pixi"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
@@ -274,4 +275,34 @@ it.live("draws the game as it was, for a tool that shows an earlier tick", () =>
   expect(colors(50, 60)).toEqual([red, black, blue, red])
   handle.clock.resume()
   expect(colors(50, 60)).toEqual([black, red, blue, red])
+})))
+
+it.live("a node is on the screen while one of its surfaces shows it", () => inBrowser(Effect.gen(function*() {
+  let open = true, screen!: Renderer.OnScreen
+  const heard: string[] = []
+  class Dot extends Node.Service<Dot>()("Dot", {
+    make: Effect.gen(function*() {
+      yield* Node2D.place({ x: 80, y: 50 })
+      screen = yield* Draw2D.onScreen(Bounds2.make(Vec2.make(-5, -5), Vec2.make(5, 5)))
+      yield* Node.connect(screen.entered, () => Effect.sync(() => heard.push("entered")))
+      yield* Node.connect(screen.left, () => Effect.sync(() => heard.push("left")))
+    })
+  }) {}
+  class Room extends Node.Service<Room>()("Room", { make: () => Dot.add("Dot") }) {}
+  class Screens extends Node.Service<Screens>()("Screens", { make: () => Effect.asVoid(Room.add("Room")) }) {}
+  // The second one is too small to show it, and is drawn last.
+  const wide = Browser.surface(Room, { size, label: "Wide" }), narrow = Browser.surface(Room, { size: [40, 100], label: "Narrow" })
+  const { element, handle } = yield* opened(
+    Browser.node(Screens, h => h.main(h.div(...open ? h.nodes(wide) : []), h.p(...h.nodes(narrow)))), Canvas.layer)
+  const surfaces = () => element.querySelectorAll("[data-arcadekit-surface]").length
+  yield* presentUntil(handle, () => surfaces() === 2 && Effect.runSync(screen.now))
+  yield* handle.tick
+  yield* handle.tick
+  expect([Effect.runSync(screen.now), heard]).toEqual([true, ["entered"]])
+  open = false
+  yield* handle.tick
+  yield* presentUntil(handle, () => surfaces() === 1)
+  yield* handle.tick
+  yield* handle.tick
+  expect([Effect.runSync(screen.now), heard]).toEqual([false, ["entered", "left"]])
 })))

@@ -70,6 +70,9 @@ export function given(source: Source, numbers: Readonly<Record<string, Kinds[key
   return { source, numbers: Float32Array.from(row) } satisfies Shaded as unknown as Opaque
 }
 
+/** How many pixels of its picture a shader draws beyond each side of a sprite. */
+export const beyond = (by: Opaque | undefined) => by ? (by as unknown as Shaded).source.reach : 0
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What is compiled
 // ---------------------------------------------------------------------------------------------------------------------

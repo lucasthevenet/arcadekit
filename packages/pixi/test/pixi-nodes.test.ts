@@ -2,7 +2,8 @@
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D } from "arcadekit"
-import { Browser, Draw2D } from "arcadekit/browser"
+import { Bounds2, Vec2 } from "arcadekit/math"
+import { Browser, Draw2D, Retained } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Story } from "arcadekit/testing"
 
@@ -72,4 +73,54 @@ it.each(["before", "after"])("cuts a viewport to its box when its page paints by
     { _tag: "Container", children: [{ _tag: "Circle", props: { fill: "red" } }] },
     { children: [{ _tag: "Container", clip: part, children: [{ children: [{ _tag: "Circle", props: { fill: "blue" } }] }] }] }
   ])
+})).pipe(Effect.provide(Pixi.layer))))
+
+it("keeps the objects of what is out of view, and has them before it is first seen", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  let x = 0
+  class Buoy extends Node.Service<Buoy>()("Buoy", {
+    make: Effect.fnUntraced(function*({ at }: { readonly at: number }) {
+      yield* Node2D.place({ x: at, y: 10 })
+      yield* Draw2D.bounds(Bounds2.make(Vec2.make(-30, -10), Vec2.make(30, 10)))
+      yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red" })
+      yield* Draw2D.Text.add("Name", { value: "Buoy", x: 0, y: 0, font: "12px serif", fill: "white" })
+    })
+  }) {}
+  class Sea extends Node.Service<Sea>()("Sea", {
+    make: Effect.gen(function*() {
+      for (const at of [0, 1000]) yield* Buoy.add(`${at}`, { at })
+      yield* Node.box("Eye", Node2D.bind(Effect.sync(() => ({ x, y: 0, angle: 0 }))), Draw2D.Camera.add("Camera"))
+    })
+  }) {}
+  const SeaView = Browser.surface(Sea, { size }), story = yield* Story.run(SeaView)
+  interface Host { readonly name: string; readonly children: Host[] }
+  const root: Host = { name: "root", children: [] }, told: string[] = []
+  const tree = Retained.tree<Pixi.Node, Host>(root, ({ key, _tag }) => ({
+    object: { name: _tag, children: [] },
+    update: () => { told.push(key) }, destroy: () => { told.push(`end ${key}`) }
+  }), (parent, child, index) => { if (parent.children[index] !== child) parent.children.splice(index, 0, child) }, child => {
+    const drop = (from: Host) => {
+      if (from.children.includes(child)) from.children.splice(from.children.indexOf(child), 1)
+      else from.children.forEach(drop)
+    }
+    drop(root)
+  })
+  const look = (to: number) => {
+    x = to
+    told.length = 0
+    tree.update(story.paint(SeaView) as readonly Pixi.Node[])
+    return root.children[0]!.children
+  }
+  const both = [...look(0)]
+  expect(both).toHaveLength(2)
+  expect(look(0)).toEqual([both[0]])
+  look(0)
+  // The camera and what is in view, and nothing of the other one.
+  expect(told).toHaveLength(4)
+  look(1000)
+  expect(look(1000)).toHaveLength(1)
+  expect(look(1000)[0]).toBe(both[1])
+  look(500)
+  expect(look(500)).toEqual([])
+  expect(look(0)[0]).toBe(both[0])
+  expect(told.filter(what => what.startsWith("end"))).toEqual([])
 })).pipe(Effect.provide(Pixi.layer))))

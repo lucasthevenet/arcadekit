@@ -15,6 +15,7 @@ const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
 const attention = "internal/page/attention.ts"
 const cameras = "internal/page/cameras.ts"
+const culling = "internal/page/culling.ts"
 const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
 const tree = "internal/node/tree.ts"
@@ -45,6 +46,10 @@ const hides = "hides a node with all below it, or lets what is behind them throu
 const layered = "draws a layer over the rest, where the camera does not move it"
 const current = "is the one that was chosen last, and the one before it when that is gone or nowhere"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
+const crowd = "shows the same as one that asks for everything"
+const once = "is drawn once and then not asked again until it is back"
+const pixels = "draws the same picture as when nothing is left out"
+const painted = "is there for its shadow when a light is painted by hand"
 const placedOnce = "has one place, and is part of a page"
 
 const rules: readonly Sabotage[] = [
@@ -350,17 +355,16 @@ const rules: readonly Sabotage[] = [
     breaks: "draws each part where the game has it, and lets the chase camera ride along", file: standing,
     edits: [["inside ? space.relative(stands, pose) : pose", "pose"]] },
   { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
-    edits: [["    const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)\n",
-      "    const base: unknown[] = picture === outer ? into : [], inner = moved && !around ? [] : base, seen = seeing(node, shown)\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, base))\n"]] },
+    edits: [["paint(node, traits, own, picture, picture.nodes,", "paint(node, traits, own, picture, (list => (picture.nodes.push(stage.place(\"moved\", above.here, list)), list))([] as unknown[]),"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera in the tree is current", breaks: current, file: scene,
-    edits: [["chosen <= picture.camera.chosen", "chosen < picture.camera.chosen"]] },
+    edits: [["if (chosen <= last) continue", "if (chosen < last) continue"]] },
   { rule: "a camera that was chosen does not know it", breaks: current, file: cameras,
     edits: [["drawing.chosen() <= last", "drawing.chosen() < last && last < 0"]] },
   { rule: "a camera moves before what it looks at", breaks: "goes after everything else has moved", file: "internal/node/tree.ts",
     edits: [["        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n", ""],
-      ["        for (const count of running) yield* count()\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const count of running) yield* count()\n"]] },
+      ["        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n"]] },
   { rule: "smoothing forgets that the goal moved during the tick", breaks: "lags behind an even way", file: camera,
     edits: [["lagOf(look.smoothing), dt, was.goal)", "lagOf(look.smoothing), dt)"]] },
   { rule: "a snap is as slow as the smoothing", breaks: "goes there at once after a snap", file: cameras,
@@ -379,15 +383,15 @@ const rules: readonly Sabotage[] = [
   { rule: "a part of the surface is drawn at its corner", breaks: "is drawn from its corner without a camera", file: scene,
     edits: [["{ x: part.box.x, y: part.box.y, angle: 0 } satisfies", "{ x: 0 * part.box.x, y: 0, angle: 0 } satisfies"]] },
   { rule: "what draws first cuts the parts of the surface", breaks: "is cut to its box when its page paints by hand", file: scene,
-    edits: [["function contents({ renderer: { stage } }: Painter", "function contents({ renderer: { stage, draw } }: Painter"],
+    edits: [["  const { stage } = by.renderer", "  const { stage, draw } = by.renderer"],
       ["part.clip(", "(draw as unknown as typeof part).clip("]] },
   { rule: "the opacity of a node replaces that of what is around it", breaks: hides, file: scene,
     edits: [["seen.opacity * own", "own"]] },
   { rule: "a node in a hidden one is drawn", breaks: hides, file: scene,
     edits: [["seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own", "own === undefined ? undefined : (seen.opacity ?? 1) * own"]] },
   { rule: "a node fades only what it says after that", breaks: hides, file: scene,
-    edits: [["seen = seeing(node, shown)", "seen = seeing(node, shown), first = shown"],
-      ["picture, inner, seen, bent))\n", "picture, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first, bent))\n"]] },
+    edits: [["i, inner, seen, bent, own, tested.here)\n",
+      "i, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : around, bent, own, tested.here)\n"]] },
   { rule: "a hidden node is asked what it draws", breaks: hides, file: scene,
     edits: [["        if (opacity === undefined) return\n", ""], ["opacity === 1 ? all : all.map(", "opacity === undefined ? [] : opacity === 1 ? all : all.map("]] },
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
@@ -410,7 +414,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node reads the cost of another surface", breaks: "is the one that is drawn now", file: "browser/Browser.ts",
     edits: [["if (node.tree.screen) return node.tree.screen", ""]] },
   { rule: "a node draws with what is not loaded yet", breaks: "shows nothing, and asks for nothing, until", file: scene,
-    edits: [["ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }"]] },
+    edits: [["ready ? contents(painter, root, at, over, on) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, over, on) : { nodes: [], behind: undefined }"]] },
   { rule: "the layer of a space holds the plane as well", breaks: "does not move the plane with what stands in space", file: standing,
     edits: [[" && drawing.by.renderer.stage.space === space)", " && drawing.by.renderer.stage.space !== undefined && space !== undefined)"]] },
   { rule: "what is said first is behind, whether it is flat or not", breaks: "draws the plane over what is in space", file: scene,
@@ -429,9 +433,66 @@ const rules: readonly Sabotage[] = [
     edits: [["if (placed === undefined) return undefined\n    moved = moved ? space.compose(moved, placed) : placed",
       "if (placed !== undefined) moved = moved ? space.compose(moved, placed) : placed"]] },
 
+  // What is out of view
+  { rule: "what is a bit in view is out of it", breaks: crowd, file: culling, edits: [["min.x <= at.max.x && at.min.y", "min.x <= at.min.x && at.min.y"]] },
+  { rule: "a turned box is as large as before", breaks: "reaches as far as it does when it is turned", file: culling,
+    edits: [["h = Math.abs(s) * wide + Math.abs(c) * high", "h = high"]] },
+  { rule: "a scaled box is as large as before", breaks: crowd, file: culling, edits: [["if (frame) return", "if (frame && !here) return"]] },
+  { rule: "a map shows what the camera of the page does", breaks: crowd, file: scene,
+    edits: [["everywhere(node, stage) ? all : picture.tests.part", "everywhere(node, stage) ? all : outer.tests.part"]] },
+  { rule: "a picture of its own leaves out what has to be everywhere", breaks: crowd, file: scene,
+    edits: [["everywhere(node, stage) ? all : picture.tests.part", "everywhere(node, stage) && !root ? all : picture.tests.part"]] },
+  { rule: "what moves below a node is in the box of that node", breaks: "moves by itself below one that is out of view", file: culling,
+    edits: [["if (moves(child, stage.space)) moving = true\n", "if (moves(child, stage.space) && open) moving = true\n"]] },
+  { rule: "a place in space moves a node in the plane", breaks: "is not one that has a place in space", file: culling,
+    edits: [["if (moves(child, stage.space)) moving", "if (moves(child, stage.space) || child.place) moving"]] },
+  { rule: "a size is read once to test it and once more to draw it", breaks: "is asked once how large it is and what it looks like", file: scene,
+    edits: [["known = { at, props }", "known = { at: { ...at }, props }"]] },
+  { rule: "what is out of view is asked in each frame", breaks: once, file: scene, 
+    edits: [["if (unseen && kept) {", "if (unseen && kept && beyond) {"], ["          if (last) {", "          if (last && !field) {"]] },
+  { rule: "what is out of view is not drawn before it is seen", breaks: "keeps the objects of what is out of view, and has them before", file: scene,
+    edits: [["if (kept || beyond) into.splice", "if (kept || unseen) into.splice"]] },
+  { rule: "a size that changes counts as it was", breaks: "is as large as what is in it now", file: scene,
+    edits: [["bound.some(([, prop]) => !loadings.has(prop))", "bound.length < 0"]] },
+  { rule: "who joins what is out of view is not seen", breaks: "is drawn when somebody joins it who is in view", file: tree,
+    edits: [["for (let at = node; at; at = at.parent) at.traits = undefined", "for (let at = node; at; at = at.parent) if (this.page === undefined) at.traits = undefined"]] },
+  { rule: "what has no size is out of view", breaks: "is always drawn with what has no size, unless it has bounds", file: culling,
+    edits: [["    else open = true\n", ""]] },
+  { rule: "what is everywhere is only where its shapes are", breaks: crowd, file: scene,
+    edits: [["bounds?.box === \"everywhere\" ? all : tests.part", "bounds?.box === \"everywhere\" && !node ? all : tests.part"]] },
+  { rule: "a node hears at once what a frame shows", breaks: "knows it after a frame, and hears it at the next tick", file: scene,
+    edits: [["if (seen === told) return Effect.void", "if (seen === told && !seen) return Effect.void"]] },
+  { rule: "a node that rests does not hear that it is back", breaks: "can rest until it is seen", file: scene,
+    edits: [["      node.processes.push({ run: Effect.suspend(() => {\n        const seen", "      node.processes.push({ time: { pace: 0 } as never, run: Effect.suspend(() => {\n        const seen"]] },
+  { rule: "a node is in view of the page and not of its own picture", breaks: "goes by the picture that it is in", file: scene,
+    edits: [["one.holder === holder)", "one.holder === root || one.holder === holder)"]] },
+  { rule: "one of two that meet is there twice", breaks: "shows one of two that meet, and keeps the other one", file: scene,
+    edits: [["away < range!.to", "away <= range!.to"]] },
+  { rule: "what is too far away is made again", breaks: "shows one of two that meet, and keeps the other one", file: scene,
+    edits: [["if (kept || beyond) into.splice(start, Infinity, ...nodes)", "if (kept || beyond) into.splice(start, Infinity)"]] },
+  { rule: "a shadow is gone with what throws it", breaks: pixels, file: culling, page: true, edits: [["all.some(lamp", "all.slice(1).some(lamp"]] },
+  { rule: "a shadow of a lamp is gone with what throws it", breaks: pixels, file: culling, page: true, edits: [["all.some(lamp", "all.slice(0, 1).some(lamp"]] },
+  { rule: "a light that is painted throws no shadow from out of view", breaks: painted, file: scene, edits: [["if (others.some(", "if (others.length < 0 && others.some("]] },
+  { rule: "the first picture of a painted light lacks shadows", breaks: painted, file: scene, edits: [["if (more && asked) return", "if (more && !asked) return"]] },
+  { rule: "a mesh that grows is as large as before", breaks: "is shown when the points of its mesh get into the view", file: scene,
+    edits: [["known ? changed() : there", "known ? undefined : there"]] },
+  { rule: "fog that is kept is in the picture once", breaks: "shows no fog that is out of range, not even once", file: "browser/retained.ts", page: true,
+    edits: [["seen = shown && !node.hidden", "seen = shown || node.hidden === true"]] },
+  { rule: "who is hidden is asked how large it is", breaks: "is not asked how large it is while it is hidden", file: scene,
+    edits: [["      if (hidden(holder, node)) return false\n", "      if (hidden(holder, node) && !holder) return false\n"]] },
+  { rule: "what was not loaded yet is kept as nothing", breaks: "is drawn once more when what it loads is there, with bounds: true", file: scene,
+    edits: [["missing > lacking ? undefined : {", "missing < lacking ? undefined : {"]] },
+  { rule: "what stands still below a node has one size for good", breaks: "is shown when the points of its mesh get into the view", file: culling,
+    edits: [["!known.outdated.some(changed => changed())", "known.outdated.length > 0"]] },
+  { rule: "a surface that closed still shows its nodes", breaks: "a node is on the screen while one of its surfaces shows it", file: "internal/page/surface.ts", page: true,
+    edits: [["          closed.add(box)\n", "          void closed\n"]] },
+  { rule: "only the last surface says what is on the screen", breaks: "a node is on the screen while one of its surfaces shows it", file: scene, page: true,
+    edits: [["void shown.set(on, seen)", "void shown.set(shown, seen && !!on)"]] },
+  { rule: "a ball is only where its middle is", breaks: pixels, file: culling, page: true, edits: [["if (depth >= -radius - 1e-9) return", "if (depth >= 0) return"]] },
+
   // Particles
   { rule: "particles go where their node goes", breaks: "are born where the game has it, and stay there while it goes on", file: scene,
-    edits: [["if (drawing.stays) into.push", "if (drawing.stays && shapes.length === 0) into.push"]] },
+    edits: [["const drawn = drawing.stays ? staying", "const drawn = drawing.stays && shapes.length === 0 ? staying"]] },
   { rule: "particles are drawn from the corner of whatever surface shows them",
     breaks: "are where they were on a surface that shows only a part of the page", file: scene,
     edits: [["bent ? bent.list() : spotted(space, node, at.alpha)", "bent ? bent.list() : stand(space, node, outside(space), at.alpha, true)"]] },
@@ -452,7 +513,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the rounding of a flat node says where its particles go", breaks: "leave a scaled node the way that it is drawn", file: standing,
     edits: [["Math.hypot(matrix[0], matrix[1]) < 1e-12", "Math.hypot(matrix[0], matrix[1]) === 0"]] },
   { rule: "a scaled node takes along what stays in the picture", breaks: "leaves particles in the picture as they are", file: scene,
-    edits: [["if (drawing.stays) into.push", "if (drawing.stays && (!bent || shapes.length === 0)) into.push"]] },
+    edits: [["const drawn = drawing.stays ? staying", "const drawn = drawing.stays && (!bent || shapes.length === 0) ? staying"]] },
   { rule: "a surface that shows a part has what stays where the part would have it", breaks: "know their place on a surface that shows a part of what is scaled",
     file: scene, edits: [["spotted(space, node, at.alpha)?.carried", "stand(space, node, outside(space), at.alpha, true)?.carried"]] },
   { rule: "what stays does not know what scales the page around its surface", breaks: "know their place on a surface that shows a part of what is scaled",
@@ -462,7 +523,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a renderer is given what is scaled to nothing", breaks: "shows nothing at 0", file: scene,
     edits: [["Math.abs(areaOf(matrix)) > nothing", "Math.abs(areaOf(matrix)) >= 0 * nothing"]] },
   { rule: "a layer is scaled by what is around it", breaks: "leaves a layer below it alone", file: scene,
-    edits: [["layer ? undefined : held, bent", "held, bent"]] },
+    edits: [["picture.nodes, around, undefined,", "picture.nodes, around, held,"]] },
   { rule: "a camera is turned over by what is scaled", breaks: "moves a camera and does not turn it over", file: standing,
     edits: [["{ ...spot.here, angle: spot.frame.turn }", "spot.here"]] },
   { rule: "a camera looks at where the game has its node, whatever scales the match", breaks: "is around a match whose camera", file: standing,
@@ -693,6 +754,10 @@ const rules: readonly Sabotage[] = [
   { rule: "one guess makes a guess of everything after it", breaks: "is not taken for one: a press at this machine", file: "internal/node/tree.ts",
     edits: [["      tree.learned = tree.guess\n      tree.guess = guess\n", "      tree.learned = tree.guess\n"],
       ["      this.guess = true\n      return Effect.ensuring(run, Effect.sync(() => { this.guess = before }))", "      this.guess = before || true\n      return run"]] },
+  { rule: "a guess of how fast time goes is lost below another scale", breaks: "does not pass for confirmed: how fast time goes above it", file: "internal/node/tree.ts",
+    edits: [["if (guessed || node.guesses) mark(node, cell, guessed)", "if (guessed || node.guesses) mark(node, cell, false)"]] },
+  { rule: "to know whether time goes on makes a guess of the rest", breaks: "is not taken for one: beside a node whose time goes by a guess", file: "internal/node/tree.ts",
+    edits: [["!time || time.quiet.pace > 0", "!time || time.pace > 0"]] },
   { rule: "a fact does not replace a guess", breaks: "is not taken for one: a guess that a fact replaced", file: "internal/node/tree.ts",
     edits: [["  else node.guesses?.delete(at)\n", ""]] },
   { rule: "a node that is made after a prediction is a guess", breaks: "is not taken for one: a node that reads the prediction while it is made",
@@ -870,7 +935,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot keeps its voice", breaks: "plays to its end when its node is gone", file: desk,
     edits: [["      this.shots.delete(holder)\n      this.give(holder)\n    }\n    for", "      this.shots.delete(holder)\n    }\n    for"]] },
   { rule: "nobody looks after a shot whose node is gone", breaks: "plays to its end when its node is gone", file: desk,
-    edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
+    edits: [["    root.processes.push({ run: Effect.sync(() => this.beat(tree)) })\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,
@@ -961,7 +1026,8 @@ const suites = [
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
-  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts"
+  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts",
+  "packages/arcadekit/test/culling.test.ts", "packages/pixi/test/pixi-nodes.test.ts", "packages/three/test/range.test.ts"
 ]
 
 const pages = [
@@ -973,7 +1039,7 @@ const pages = [
   "packages/arcadekit/test/browser/audio-position.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
-  "packages/arcadekit/test/browser/confirmed.test.ts"
+  "packages/arcadekit/test/browser/confirmed.test.ts", "packages/three/test/browser/culling.test.ts"
 ]
 
 sabotage({ name: "page", rules, suites, pages })

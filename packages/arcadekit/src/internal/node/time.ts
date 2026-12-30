@@ -6,7 +6,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { recall } from "./tree.js"
-import type { Live, Run, Tree } from "./tree.js"
+import type { Live, Process, Run, Tree } from "./tree.js"
 
 /** A duration in ticks of this tree. Anything that takes time takes one tick or more. */
 export function ticksIn({ dt }: Pick<Tree, "dt">, duration: Duration.Input): number {
@@ -41,26 +41,37 @@ export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
 /** What a node declared about its time: the cell of its clock, and what says how fast it goes. */
 export interface Scaled {
   readonly cell: number
-  readonly scales: Run<number>[]
+  readonly scales: Scale[]
 }
+/** How fast time goes: something to run, or plain code for what a thousand nodes ask in each tick. */
+export type Scale = { readonly ask: Run<number> } | { readonly now: () => number }
+/** Conditions of the library that are plain code. Running an Effect for each node would cost more than most nodes that rest do. */
+export const plain = new WeakMap<object, (node: Live) => boolean>()
 
 /** The node whose clock counts for what is around this one. Nothing is the clock of the match. */
 const keeperAround = ({ parent, beside }: Live): Live | undefined =>
   parent && (beside ? keeperAround(parent) : keeperOf(parent))
 const keeperOf = (node: Live): Live | undefined => node.scaled ? node : keeperAround(node)
 
+const steady = { pace: 1, guessed: false }
+
 /** The time of one node, or the time around it. */
 export class Time {
   /** It never changes once the nodes above are made. Null is the match. */
   private keeper: Live | null | undefined
   constructor(private readonly node: Live, private readonly around: boolean) {}
-  private clock(): Clock | undefined {
+  /** The node whose clock counts here, or null for the match. */
+  private kept(): Live | null {
     const { node } = this
     let { keeper } = this
     if (keeper === undefined) {
       keeper = (this.around ? keeperAround(node) : keeperOf(node)) ?? null
       if (node.tree.making === 0) this.keeper = keeper
     }
+    return keeper
+  }
+  private clock(): Clock | undefined {
+    const keeper = this.kept()
     if (keeper === null) return undefined
     const { cell } = keeper.scaled!
     recall(keeper, cell)
@@ -75,6 +86,13 @@ export class Time {
   /** How many ticks the last tick of the match was, which is 1 without a scale and 0 while time stands still. */
   get pace(): number {
     return this.clock()?.pace ?? 1
+  }
+  /** The same for the library itself, which can ask outside of what a node does. It does not count as asking for a prediction. */
+  get quiet(): { readonly pace: number; readonly guessed: boolean } {
+    const keeper = this.kept()
+    if (keeper === null) return steady
+    const { cell } = keeper.scaled!
+    return { pace: (keeper.cells[cell] as Clock).pace, guessed: keeper.guesses?.has(cell) === true }
   }
 }
 
@@ -95,10 +113,7 @@ export const inTime = (node: Live, apart: boolean, run: Run): Run => Effect.susp
 export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, true, run) : run
 
 /** Run something in each tick in which time goes on for what declares it. */
-export function paced(node: Live, run: Run): Run {
-  const time = timeIn(node), own = timed(node, run)
-  return Effect.suspend(() => time.pace === 0 ? Effect.void : own)
-}
+export const paced = (node: Live, run: Run): Process => ({ run: timed(node, run), time: timeIn(node) })
 
 /** Seconds that go by for a node in one tick of the match. While it is made that is a whole tick, whenever that is. */
 export function deltaOf(node: Live): number {

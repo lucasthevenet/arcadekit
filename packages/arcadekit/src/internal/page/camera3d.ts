@@ -44,6 +44,10 @@ export interface Ray {
 export interface Frustum {
   /** Whether some of a ball may be in it. */
   readonly sphere: (center: Vec3.Vec3, radius?: number) => boolean
+  /** How far a point is inside of all its planes. Below 0 it is outside of one. */
+  readonly depth: (point: Vec3.Vec3) => number
+  /** The six planes around it. A point is on the inner side where `x * point.x + y * point.y + z * point.z + d` is above 0. */
+  readonly planes: readonly { readonly x: number; readonly y: number; readonly z: number; readonly d: number }[]
   /** Whether some of a box may be in it. */
   readonly box: (box: Bounds3) => boolean
 }
@@ -80,6 +84,7 @@ function frustumOf(m: Mat4.Mat4): Frustum {
   }
   const planes = [plane(0, 1), plane(0, -1), plane(1, 1), plane(1, -1), plane(2, 1, 0), plane(2, -1)]
   return {
+    planes, depth: point => Math.min(...planes.map(({ x, y, z, d }) => x * point.x + y * point.y + z * point.z + d)),
     sphere(center, radius = 0) {
       if (!(radius >= 0 && Number.isFinite(radius))) throw new RangeError("Invalid bounding radius")
       return planes.every(({ x, y, z, d }) => x * center.x + y * center.y + z * center.z + d >= -radius - 1e-9)

@@ -9,6 +9,7 @@ import { type BillboardProps, billboards } from "./billboards.js"
 import * as Passes from "./passes.js"
 import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
+import { shines } from "./extents.js"
 import type { Joints } from "./joints.js"
 import { instancedMesh, type Write } from "./instances.js"
 import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight, throws } from "./lights.js"
@@ -37,6 +38,9 @@ export interface Settings extends WebGL.Options {
   /**
    * Runs before each frame, after reconciliation: once for what is in no layer, and once for every layer. The name of
    * the scene is the key of its layer.
+   *
+   * A light that this adds does not count when it is decided what is out of view. When it throws shadows, give the nodes
+   * whose shadows can fall into the view `Draw3D.bounds("everywhere")`.
    */
   readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
 }
@@ -98,7 +102,7 @@ export function lod<A>(distance: number, bands: readonly (readonly [number, A])[
 }
 
 type Face = (out: Particles3D.Billboard, index: number) => void
-export type Node = { readonly key: string } & (
+export type Node = { readonly key: string; readonly hidden?: boolean } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
   | Lit
@@ -230,7 +234,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   let object: T.Object3D
   let release: (() => void) | undefined
   let compatible: ((next: Node) => boolean) | undefined
-  let update: ((next: Node) => void) | undefined
+  let update: ((next: Node, shown: boolean) => void) | undefined
   switch (node._tag) {
     case "Group":
       object = new T.Group()
@@ -266,7 +270,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       // Fog belongs to the scene. This only keeps its place among the objects.
       object = new T.Object3D()
       compatible = next => next._tag === "Fog" && (next.props.density !== undefined) === dense
-      update = next => {
+      update = (next, shown) => {
         if (next._tag !== "Fog") return
         const { color, density, near, far } = next.props
         fog.color.setHex(color)
@@ -275,7 +279,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
           fog.near = near!
           fog.far = far!
         }
-        view.fog ??= fog
+        if (shown) view.fog ??= fog
       }
       break
     }
@@ -334,10 +338,10 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   object.name = node.key
   return {
     object, ...(compatible && { compatible }),
-    update(next) {
+    update(next, _, shown) {
       // These four are at no place of their own.
       if (next._tag !== "Layer" && next._tag !== "Fog" && next._tag !== "Ambient" && next._tag !== "Directional") transform(object, next.props)
-      update?.(next)
+      update?.(next, shown)
     },
     destroy() {
       object.removeFromParent()
@@ -361,7 +365,7 @@ function picture(name: string, plan: Plan) {
   scene.name = name
   const fallback = new T.PerspectiveCamera()
   const view: Viewport = { camera: undefined, panel: undefined, fog: undefined, aspect: 1 }
-  const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
+  const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place, object => object.removeFromParent())
   return {
     update(nodes: readonly Node[], aspect: number): View {
       view.panel = undefined
@@ -525,7 +529,8 @@ export function configure(settings: Settings = {}): Configured {
         space: Node3D.space, place: (key, pose, nodes) => draw.group(key, at(pose), ...nodes),
         camera: (key, { pose }: Renderer.View3D, { lookAt, smoothing, offset, ...lens }: Renderer.Look3D, nodes) =>
           [draw.camera(key, { ...lens, ...at(pose) }), ...nodes],
-        layer: (key, nodes) => draw.layer(key, ...nodes)
+        layer: (key, nodes) => draw.layer(key, ...nodes),
+        hide: node => ({ ...node, hidden: true }), shines
       }
     })
   }

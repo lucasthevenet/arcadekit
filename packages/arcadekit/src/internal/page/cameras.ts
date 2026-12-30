@@ -57,12 +57,15 @@ export function pictureOf(space: Space<any>, node: Live): Live {
   return at
 }
 
-/** The part of its surface that a picture fills. Before the surface was drawn it has no size. */
-export const partOf = (space: Space<any>, picture: Live): Run<Box> => {
-  let at = picture
+/** The root of the surface that a node is drawn on. */
+export function surfaceOf(node: Live): Live {
+  let at = node
   while (at.parent && !at.screen) at = at.parent
-  return areaOf(space, picture, at.screen?.size ?? [0, 0])
+  return at
 }
+
+/** The part of its surface that a picture fills. Before the surface was drawn it has no size. */
+export const partOf = (space: Space<any>, picture: Live): Run<Box> => areaOf(space, picture, surfaceOf(picture).screen?.size ?? [0, 0])
 
 type Eye = Extract<Drawing, { readonly _tag: "Camera" }>
 /** The camera of a picture that was made current last, or the first one when none was. */

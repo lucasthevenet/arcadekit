@@ -61,7 +61,7 @@ export interface Text extends Transform {
 }
 
 type Write = (particle: P.Particle, index: number) => void
-export type Node = { readonly key: string } & (
+export type Node = { readonly key: string; readonly hidden?: boolean } & (
   | {
     readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[]
     /** Where it is, when a turn and a scale cannot say it. */
@@ -418,9 +418,9 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   if (own) sized.add(own)
   return {
     object, ...(compatible && { compatible }),
-    update(next, previous) {
+    update(next, previous, shown) {
       transform(object, next.props)
-      update?.(next, previous)
+      update?.(next, previous, shown)
     },
     destroy() {
       if (own) sized.delete(own)
@@ -520,7 +520,7 @@ export function configure(settings: Settings = {}): Configured {
     const stage = new P.Container()
     const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
     const sized = new Set<Sized>()
-    const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
+    const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert, object => object.removeFromParent())
     return {
       setRatio: (next, [width, height]) => renderer.resize(width, height, next),
       resize: ([width, height]) => renderer.resize(width, height),
@@ -546,7 +546,8 @@ export function configure(settings: Settings = {}): Configured {
     // The next camera to take over keeps the objects of this one.
     camera: (_, { placed: { x, y, angle, scale } }: Renderer.View2D, __, nodes) =>
       [draw.container("camera", { x, y, rotation: angle, scale }, ...nodes)],
-    layer: (key, nodes) => draw.container(key, ...nodes)
+    layer: (key, nodes) => draw.container(key, ...nodes),
+    hide: node => ({ ...node, hidden: true })
   }
   const drawer = { stage, open, opaque }
   return {

@@ -43,7 +43,8 @@ import * as Effect from "effect/Effect"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import { type Look2D, optics2D } from "../internal/page/camera2d.js"
 import { scales, viewports } from "../internal/page/scene.js"
-import { define, given, shaded } from "../internal/page/shading.js"
+import { beyond, define, given, shaded } from "../internal/page/shading.js"
+import type { Bounds2 } from "../math/Bounds2.js"
 import type { Mat3 } from "../math/Mat3.js"
 import type { Vec2 } from "../math/Vec2.js"
 import * as Node from "../Node.js"
@@ -233,22 +234,32 @@ function opacityOf({ visible = true, opacity = 1 }: Seen) {
   if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
   return visible ? opacity : undefined
 }
-const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
+const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown, reaches?: Renderer.Reaches<P>) =>
   nodes.shape<P & Seen>(({ draw: vocabulary }, key, props) => {
     const { visible: _, opacity: __, ...own } = props, opacity = opacityOf(props)
     const made = opacity === undefined ? null : draw(vocabulary, key, own as unknown as P)
     return made === null || opacity === undefined || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
-  })
-const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
-  shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P))
+  }, reaches as Renderer.Reaches<P & Seen> | undefined)
+/** Below zero, a width reaches to the left and a height up. */
+const boxOf = ({ x, y, width, height }: Box): Bounds2 =>
+  ({ min: { x: Math.min(x, x + width), y: Math.min(y, y + height) }, max: { x: Math.max(x, x + width), y: Math.max(y, y + height) } })
+/** How many pixels of its picture a shader draws beyond a sprite says nothing before that picture is there. */
+const framed = {
+  of: ["x", "y", "width", "height", "shader"], extent: (props: Box & Shades) => beyond(props.shader) ? undefined : boxOf(props)
+} as const
+const pictured = <P extends Box & Shades & { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
+  shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P),
+    framed as unknown as Renderer.Reaches<Pictured<P>>)
 
 /** A filled circle. */
 export class Circle extends Node.Service<Circle>()("Circle", {
-  make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
+  make: shape<CircleShape>((draw, key, props) => draw.circle(key, props), {
+    of: ["x", "y", "radius"], extent: ({ x, y, radius }) => boxOf({ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius })
+  })
 }) {}
 /** A filled rectangle. `radius` rounds its corners, and `stroke` is a line inside its edge. */
 export class Rect extends Node.Service<Rect>()("Rect", {
-  make: shape<RectShape>((draw, key, props) => draw.rect(key, props))
+  make: shape<RectShape>((draw, key, props) => draw.rect(key, props), { of: ["x", "y", "width", "height"], extent: boxOf })
 }) {}
 /** A line of text. */
 export class Text extends Node.Service<Text>()("Text", {
@@ -306,7 +317,7 @@ export class AnimatedSprite extends Node.Service<AnimatedSprite>()("AnimatedSpri
       const sprite = draw.sprite(own, shaded(shader, part) ?? part)
       return seen === 1 ? sprite : draw.fade(`${own}/fade`, seen, sprite)
     })
-  })
+  }, framed)
 }) {}
 
 export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
@@ -425,6 +436,67 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
+
+/**
+ * Say in which box this node and all below it are drawn, as it is seen from the node. While no camera shows that box, none
+ * of them is asked what it draws, whatever they are and wherever they move in it.
+ *
+ * Without it that is decided for each node that moves, from the sizes of its circles, rectangles and pictures. A text and
+ * what {@link paint} draws have no size to go by, so a node with one of those is asked in each frame until it has bounds.
+ *
+ * Give `"everywhere"` to what has to be drawn wherever it is.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * export class SlimeView extends Node.Service<SlimeView>()("SlimeView", {
+ *   make: Effect.gen(function*() {
+ *     yield* Draw2D.bounds(Bounds2.make(Vec2.make(-40, -30), Vec2.make(40, 16)))
+ *     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 16, fill: "tomato" })
+ *     yield* Draw2D.Text.add("Name", { value: "Slime", x: -20, y: -20, font: "12px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const bounds: (box: Bounds2 | "everywhere") => Effect.Effect<void, never, Node.Making | Node.OnPage | Renderer2D> = nodes.bounds
+
+/**
+ * Know whether the picture that this node is in shows some of a box, as it is seen from the node. `now` is true or false,
+ * and `entered` and `left` are heard at the first tick after a frame that changed it. It is false before the first frame.
+ * A node that is hidden or see-through counts as if it were not.
+ *
+ * It belongs to the page, so it is for what a player sees: rest an animation, stop particles, or point to a goal that is
+ * not in view. A game cannot ask, because each player looks at something else. There, use {@link Node.active} with
+ * `Spatial2D.within`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * export class TorchView extends Node.Service<TorchView>()("TorchView", {
+ *   make: Effect.gen(function*() {
+ *     const screen = yield* Draw2D.onScreen(Bounds2.make(Vec2.make(-40, -90), Vec2.make(40, 10)))
+ *     // The sparks stand still while nobody sees them.
+ *     yield* Node.active(screen.now)
+ *     yield* Draw2D.Particles.add("Sparks", { capacity: 60, rate: 30, lifetime: [300, 900], speed: [20, 60], size: [1, 3], colors: [0xffaa33] })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const onScreen: (box: Bounds2) => Effect.Effect<Renderer.OnScreen, never, Node.Making | Node.OnPage | Renderer2D> = nodes.onScreen
 
 /**
  * Make what this node and those below it draw a picture of its own in this part of the surface, for a split screen or a map.
