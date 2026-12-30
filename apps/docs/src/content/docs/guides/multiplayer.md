@@ -170,7 +170,7 @@ const rallies = Effect.gen(function*() {
 
 ## Show what is confirmed or predicted
 
-A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it.
+A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it. In a [game with secrets](/guides/secrets/#what-a-page-does-ahead-of-the-room) the confirmed state is what the room told this page.
 
 | Who reads | Confirmed | Predicted |
 | --- | --- | --- |
