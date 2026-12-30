@@ -226,7 +226,7 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
     close(Quat.rotate(Body.rotation(third.pose), Vec3.unitX).y, 1)
   }).pipe(Effect.provide(Jolt3D.layer)))
 
-it.effect("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
+it.effect("3D recycled entity slots end old contacts before starting new ones, and a new shape keeps them", () =>
   Effect.gen(function*() {
     const physics = Physics3D.define(zero)
     const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
@@ -263,7 +263,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
       story = yield* Story.simulate(game)
       story.restore(saved)
     }
-    assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "end", 2], [4, "begin", 2], [5, "stay", 2]])
+    assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "stay", 2], [5, "stay", 2]])
   }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
