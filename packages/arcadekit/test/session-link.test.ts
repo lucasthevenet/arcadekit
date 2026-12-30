@@ -129,7 +129,7 @@ function room(options: {
         served = host
         mine = there
         const send: typeof here.send = packet => {
-          packets.push(packet)
+          packets.push(String(packet))
           return here.send(packet)
         }
         return { ...here, send }

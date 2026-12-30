@@ -33,7 +33,7 @@ import type { Publisher } from "../replication/model.js"
 import type { Projector } from "../replication/session.js"
 import { streamOf } from "../replication/wire.js"
 import * as Tick from "../Tick.js"
-import { closed, pressure } from "../transport/connection.js"
+import { closed, listen, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { pauses } from "./pause.js"
 
@@ -462,7 +462,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
             startImmediately: true
           })
-        const read = yield* guard(Effect.forever(Effect.flatMap(connection.receive, packet =>
+        const read = yield* guard(Effect.forever(Effect.flatMap(listen(connection), packet =>
           Effect.sync(() => absorb(peer, packet)))))
         // It takes all that waits in one go, so a link that accepts at once has everything by the end of the tick.
         const write = yield* guard(Effect.forever(Effect.flatMap(Queue.take(peer.outbox), connection.send), {

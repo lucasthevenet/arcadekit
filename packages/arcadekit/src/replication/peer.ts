@@ -14,7 +14,7 @@ import { fit, paced } from "../internal/input.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { wishes } from "../server/pause.js"
-import { say } from "../transport/connection.js"
+import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
 import { receiver, type Receiver } from "./receiver.js"
@@ -98,7 +98,7 @@ export function receive<S, V, O>(
 
     /** One packet: apply it, then answer the publisher, which is what keeps the deltas flowing. */
     const read = Effect.gen(function*() {
-      const packet = yield* connection.receive
+      const packet = yield* listen(connection)
       const reply = yield* Effect.try({
         try: () => {
           const no = receiveRefusal(packet)

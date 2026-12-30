@@ -180,7 +180,7 @@ peers("a WebRTC link carries text both ways and delivers all it was given before
   ])
   assert.deepEqual(sent, { heard: "from the guest", refused: "oversized" })
   assert.deepEqual(received, {
-    heard: "from the host", numbers: Array.from({ length: count }, (_, i) => i), ended: "closed"
+    heard: "from the host", bytes: [1, 0, 255], numbers: Array.from({ length: count }, (_, i) => i), ended: "closed"
   })
 })
 

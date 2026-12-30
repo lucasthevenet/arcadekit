@@ -20,7 +20,7 @@ const tap = Effect.gen(function*() {
   const [here, there] = yield* Transport.pair()
   const seen: string[] = []
   yield* Effect.forkScoped(
-    Effect.forever(Effect.flatMap(here.receive, packet => Effect.sync(() => void seen.push(packet))))
+    Effect.forever(Effect.flatMap(here.receive, packet => Effect.sync(() => void seen.push(String(packet)))))
       .pipe(Effect.catchCause(() => Effect.void))
   )
   return { here, there, seen }
@@ -93,7 +93,7 @@ function reefRoom() {
         const connection: Transport.Connection = {
           ...here,
           send: packet => {
-            const { _tag, tick, seats } = JSON.parse(packet) as {
+            const { _tag, tick, seats } = JSON.parse(String(packet)) as {
               readonly _tag: string; readonly tick: number; readonly seats: readonly number[]
             }
             if (_tag === "Greet") served.asked = seats.length
@@ -129,7 +129,7 @@ const sub = (chart: Chart | undefined) => chart!.entities.find(row => row.value.
 
 /** The packets that a projection sent. */
 const views = (seen: readonly string[]) =>
-  seen.filter(packet => ["Full", "Delta"].includes((JSON.parse(packet) as { readonly _tag: string })._tag))
+  seen.filter(packet => ["Full", "Delta"].includes((JSON.parse(String(packet)) as { readonly _tag: string })._tag))
 
 describe("a replicated peer", () => {
   it("is told its own part of the survey and nothing of another member's", () =>
@@ -143,7 +143,7 @@ describe("a replicated peer", () => {
           for (const word of authorityOnly) expect(packet, `${who} was told ${word}`).not.toContain(word)
           // Only whom this machine plays, what a projection sends and why the link ends, so the checkpoint and the commits of
           // the game are not among them.
-          expect(["Link", "Full", "Delta", "Refused"], who).toContain((JSON.parse(packet) as { _tag: string })._tag)
+          expect(["Link", "Full", "Delta", "Refused"], who).toContain((JSON.parse(String(packet)) as { _tag: string })._tag)
         }
       }
 
@@ -320,7 +320,7 @@ const seated = Effect.gen(function*() {
       const [here, there] = yield* Transport.pair()
       yield* host.meet("1", there)
       const send: typeof here.send = packet => {
-        packets.push(packet)
+        packets.push(String(packet))
         return here.send(packet)
       }
       return { ...here, send }

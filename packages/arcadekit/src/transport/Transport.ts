@@ -5,9 +5,9 @@ import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import type { Socket } from "effect/socket"
 import { capacity } from "../internal/runtime.js"
-import { closed, Failure, pressure, size, type Connection, type Limits } from "./connection.js"
+import { closed, Failure, type Packet, packetOf, pressure, size, type Connection, type Limits } from "./connection.js"
 
-export { Failure, type Connection, type Limits } from "./connection.js"
+export { Failure, type Connection, type Limits, type Packet } from "./connection.js"
 export { multiplex } from "./multiplex.js"
 
 export interface WebSocketOptions extends Limits {
@@ -25,17 +25,18 @@ function inbox(options: Limits) {
   return Effect.gen(function*() {
     const packetLimit = capacity(options.maxPacketBytes ?? 1_048_576)
     const byteLimit = capacity(options.maxQueuedBytes ?? 2_097_152)
-    const queue = yield* Queue.dropping<{ packet: string; bytes: number }, Failure>(capacity(options.capacity ?? 64))
+    const queue = yield* Queue.dropping<{ packet: Packet; bytes: number }, Failure>(capacity(options.capacity ?? 64))
     let queued = 0
     let failure: Failure | undefined
     return {
       packetLimit,
       get failure() { return failure },
-      offer(packet: unknown) {
+      offer(data: unknown) {
         if (failure) return failure
+        const packet = packetOf(data)
         const bytes = size(packet, packetLimit, "inbound")
         if (bytes instanceof Failure) return bytes
-        if (queued + bytes > byteLimit || !Queue.offerUnsafe(queue, { packet: packet as string, bytes })) {
+        if (queued + bytes > byteLimit || !Queue.offerUnsafe(queue, { packet: packet!, bytes })) {
           return pressure("inbound")
         }
         queued += bytes
@@ -95,6 +96,8 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
     const drainTimeout = capacity(options.drainTimeoutMs ?? 2_000)
     const ready = Deferred.makeUnsafe<void, Failure>()
     const socket = yield* Effect.try({ try: acquire, catch: cause => new Failure({ reason: "open", cause }) })
+    // A browser hands bytes over as a Blob otherwise, which takes a while to read.
+    ;(socket as { binaryType?: string }).binaryType = "arraybuffer"
     function end(error: Failure, unread?: "keep") {
       if (incoming.failure) return
       incoming.end(error, unread)
@@ -129,7 +132,7 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
     else if (socket.readyState !== 0) end(closed())
 
     let sending = false
-    const send = (packet: string) => Effect.suspend(() => {
+    const send = (packet: Packet) => Effect.suspend(() => {
       if (incoming.failure) return Effect.fail(incoming.failure)
       if (sending) return Effect.fail(pressure("outbound"))
       const bytes = size(packet, incoming.packetLimit, "outbound")
@@ -138,7 +141,7 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
       const write = Effect.try({
         try: () => {
           if (incoming.failure || socket.readyState !== 1) throw incoming.failure ?? closed()
-          socket.send(packet)
+          socket.send(packet as string | Uint8Array<ArrayBuffer>)
         },
         catch: cause => cause instanceof Failure ? cause : new Failure({ reason: "io", cause })
       })
@@ -201,6 +204,7 @@ function peerSocket(pc: RTCPeerConnection, role: Role): WebSocketLike {
   const commits = pc.createDataChannel("commits", { negotiated: true, id: 0 })
   const frames = pc.createDataChannel("frames", { negotiated: true, id: 1, ordered: false })
   const channels = [commits, frames]
+  for (const channel of channels) channel.binaryType = "arraybuffer"
   const [outgoing, incoming] = role === "host" ? [commits, frames] : [frames, commits]
   const events = new EventTarget()
   let readyState = 0
@@ -245,7 +249,7 @@ function peerSocket(pc: RTCPeerConnection, role: Role): WebSocketLike {
     addEventListener: (type, listener, options) => events.addEventListener(type, listener, options),
     removeEventListener: (type, listener) => events.removeEventListener(type, listener),
     send(data) {
-      if (outgoing.readyState === "open") outgoing.send(data as string)
+      if (outgoing.readyState === "open") outgoing.send(data as never)
     },
     close
   }
@@ -346,8 +350,8 @@ export interface PortLike {
 }
 
 /**
- * A connection over a `MessagePort`, which is how a worker serves or joins a session without a network. Only text
- * packets cross it, so the same wire codec answers for a worker, a WebSocket and a test link.
+ * A connection over a `MessagePort`, which is how a worker serves or joins a session without a network. The same packets
+ * cross it as a WebSocket and a test link.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
@@ -369,7 +373,7 @@ export function port(target: PortLike, options: Limits = {}): Effect.Effect<Conn
     return {
       close,
       receive: box.receive,
-      send: (packet: string) => Effect.suspend(() => {
+      send: (packet: Packet) => Effect.suspend(() => {
         if (box.failure) return Effect.fail(box.failure)
         const bytes = size(packet, box.packetLimit, "outbound")
         if (bytes instanceof Failure) return Effect.fail(bytes)

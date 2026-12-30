@@ -376,7 +376,7 @@ describe("a room with a world", () => {
       const [there, packets] = [yield* TestNetwork.pair({ capacity: 1024, latency: 0 }), [] as string[]]
       yield* there.client.send(greeting(LandView, "land", { view: true }))
       yield* Effect.forkScoped(Effect.flatMap(Room.greet(there.server), caller => room.admit(caller, { key: "ada" })), { startImmediately: true })
-      yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.map(there.client.receive, packet => { packets.push(packet) }))))
+      yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.map(there.client.receive, packet => { packets.push(String(packet)) }))))
       for (let i = 0; i < 10; i++) {
         yield* room.advance
         yield* settle

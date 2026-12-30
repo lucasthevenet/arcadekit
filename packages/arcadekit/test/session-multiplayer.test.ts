@@ -56,7 +56,7 @@ describe("a session over the wire", () => {
 
         // The authority takes what has arrived, runs its own tick, and confirms every tick it has heard in full.
         for (const packet of yield* link.server.drain) {
-          const { tick, frames } = wire.receiveInput(match, packet)
+          const { tick, frames } = wire.receiveInput(match, String(packet))
           for (const [player, frame] of Object.entries(frames)) host.line.submit(tick, player, frame)
         }
         host.line.enroll(at, present(members))
@@ -75,7 +75,7 @@ describe("a session over the wire", () => {
         link.advance()
 
         for (const packet of yield* link.client.drain) {
-          const commit = wire.receiveCommit(match, packet)
+          const commit = wire.receiveCommit(match, String(packet))
           if (commit.players) guest.line.enroll(commit.tick, commit.players)
           for (const [player, frame] of Object.entries(commit.frames)) guest.line.submit(commit.tick, player, frame)
           yield* guest.confirm(commit.tick)

@@ -16,7 +16,7 @@ import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape, stepOf
 import type { Paused } from "../internal/kernel/records.js"
 import { declare, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
 import { type Mine, receiveRefusal, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { say } from "../transport/connection.js"
+import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
 import { lead } from "./lead.js"
 import { wishes } from "./pause.js"
@@ -58,7 +58,7 @@ export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R
 
 /** One packet of the room, or a failure that has its reason when the room says that this machine is out. */
 const hear = (connection: Transport.Connection): Effect.Effect<string, Transport.Failure | Refused> =>
-  Effect.flatMap(connection.receive, packet => Effect.suspend(() => {
+  Effect.flatMap(listen(connection), packet => Effect.suspend(() => {
     const no = receiveRefusal(packet)
     return no === undefined ? Effect.succeed(packet) : Effect.fail(no)
   }))

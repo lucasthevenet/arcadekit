@@ -292,7 +292,7 @@ describe("a pause that a member asks for", () => {
     client.freeze(true)
     yield* beat(302)
     const told = (yield* watching.client.drain)
-      .map(packet => JSON.parse(packet) as { readonly _tag: string; readonly pause: unknown })
+      .map(packet => JSON.parse(String(packet)) as { readonly _tag: string; readonly pause: unknown })
       .filter(({ _tag }) => _tag === "Link").map(({ pause }) => pause)
     expect(told).toMatchObject([30, 29, 28, 27, 26, 25].map(left => ({ by: "0", left })))
   }))
@@ -569,7 +569,7 @@ describe("whoever comes and goes during a pause", () => {
     Effect.gen(function*() {
       const { host, connect, beat, stopped } = yield* hosted({ maxPlayers: 3, replication: board }, 1)
       const heard = (link: TestNetwork.Link) => Effect.map(link.client.drain, packets => packets.map(packet =>
-        JSON.parse(packet) as { readonly _tag: string; readonly tick?: number; readonly owner?: number }))
+        JSON.parse(String(packet)) as { readonly _tag: string; readonly tick?: number; readonly owner?: number }))
       const holder = yield* connect("0")
       yield* beat(30, undefined, { "1": go })
       yield* holder.client.send(host.wire.ask("track", { order: 1, frozen: true }))

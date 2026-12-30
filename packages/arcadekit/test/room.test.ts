@@ -138,7 +138,7 @@ describe("a machine at the door", () => {
     return { theirs, ours }
   })
   const told = (theirs: Transport.Connection) => Effect.gen(function*() {
-    const said = JSON.parse(yield* theirs.receive)
+    const said = JSON.parse(String(yield* theirs.receive))
     expect((yield* Effect.flip(theirs.receive)).reason).toBe("closed")
     return said
   })
@@ -216,7 +216,7 @@ describe("a caller that was let in", () => {
     const [theirs, ours] = yield* Transport.pair()
     yield* theirs.send(hello())
     expect(yield* Effect.flip(room.admit(yield* Room.greet(ours), { key: "dee" }))).toMatchObject({ reason: "full" })
-    expect(JSON.parse(yield* theirs.receive)).toMatchObject({ _tag: "Refused", reason: "full" })
+    expect(JSON.parse(String(yield* theirs.receive))).toMatchObject({ _tag: "Refused", reason: "full" })
     const patient = yield* come("cy", [0], { wait: true })
     yield* beat(20)
     expect(mine(patient)).toEqual({})

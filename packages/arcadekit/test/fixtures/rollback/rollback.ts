@@ -37,14 +37,14 @@ interface Reading {
 /** A packet a client has sent that the room has not been given yet, so a late frame arrives after its tick. */
 interface Held {
   readonly due: number
-  readonly packet: string
+  readonly packet: Transport.Packet
 }
 
 /** The client's end of the link, with its sends held back by the delay the slider asks for. */
 const holding = (link: Transport.Connection, held: Held[], now: () => number, lag: () => number): Transport.Connection =>
   Object.freeze({
     receive: link.receive,
-    send: (packet: string) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
+    send: (packet: Transport.Packet) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
     close: link.close
   })
 

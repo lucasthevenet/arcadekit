@@ -29,6 +29,21 @@ it.effect("routes opaque text in FIFO order and keeps the party open after a gam
     yield* Effect.all([left.social.close, right.social.close], { concurrency: 2 })
   }))
 
+it.effect("routes bytes as bytes, in order with the texts of the route", () =>
+  Effect.gen(function*() {
+    const { left, right } = yield* split, some = Uint8Array.of(1, 0, 255)
+    yield* left.social.send(some)
+    yield* left.game.send("a")
+    yield* left.game.send(some)
+    yield* left.game.send(new Uint8Array(0))
+    yield* left.game.send("b")
+    assert.deepEqual([
+      yield* right.game.receive, yield* right.game.receive, yield* right.game.receive, yield* right.game.receive
+    ], ["a", some, new Uint8Array(0), "b"])
+    assert.deepEqual(yield* right.social.receive, some)
+    assert.equal((yield* Effect.flip(left.game.send(new Uint8Array(1_048_575)))).reason, "oversized")
+  }))
+
 it.effect("fails invalid, inconsistent, timed-out and interrupted handshakes and releases the link", () =>
   Effect.gen(function*() {
     for (const labels of [["", "x"], ["x", "x"], ["x".repeat(4096)]] as const) {
@@ -37,7 +52,7 @@ it.effect("fails invalid, inconsistent, timed-out and interrupted handshakes and
       assert.equal((yield* Effect.flip(b.receive)).reason, "closed")
     }
     const [a, b] = yield* Transport.pair()
-    yield* b.send(JSON.stringify({ _tag: "Hello", version: 1, names: ["social", "game"] }))
+    yield* b.send(JSON.stringify({ _tag: "Hello", version: 2, names: ["social", "game"] }))
     assert.equal((yield* Effect.flip(Transport.multiplex(a, names))).reason, "protocol")
     const [c, d] = yield* Transport.pair()
     const waiting = yield* Effect.forkScoped(Effect.flip(Transport.multiplex(c, names)))
@@ -68,7 +83,7 @@ it.effect("enforces UTF-8 framing and isolates an undrained route", () =>
 
 it.effect("rejects malformed packets or unknown routes and wakes all endpoints on disconnect", () =>
   Effect.gen(function*() {
-    for (const text of ["not json", '{"_tag":"Data","route":2,"payload":"x"}', '{"_tag":"Close","route":0}', undefined]) {
+    for (const text of ["not json", '{"_tag":"Data","route":2,"payload":"x"}', '{"_tag":"Close","route":0}', Uint8Array.of(0), Uint8Array.of(0, 2, 1), undefined]) {
       const { left, b } = yield* split
       const waiting = yield* Effect.forkScoped(Effect.flip(left.game.receive))
       if (text) yield* b.send(text)
@@ -85,7 +100,7 @@ it.effect("bounds outgoing data during a stalled write and releases the writer w
     const link = yield* Effect.scoped(Effect.gen(function*() {
       const [a, b] = yield* Transport.pair()
       const block: Transport.Connection = {
-        ...a, send: packet => JSON.parse(packet)._tag === "Hello" ? a.send(packet)
+        ...a, send: packet => JSON.parse(String(packet))._tag === "Hello" ? a.send(packet)
           : Effect.andThen(entered.open, Effect.never).pipe(Effect.ensuring(stopped.open))
       }
       const [client] = yield* Effect.all([Transport.multiplex(block, names), Transport.multiplex(b, names)], { concurrency: 2 })
@@ -106,7 +121,7 @@ it.effect("an active bulk writer yields a turn to the game and drains data befor
     const order: number[] = []
     const traced: Transport.Connection = {
       ...a, send: text => Effect.suspend(() => {
-        const packet = JSON.parse(text)
+        const packet = JSON.parse(String(text))
         if (packet._tag === "Data") order.push(packet.route)
         return a.send(text)
       })

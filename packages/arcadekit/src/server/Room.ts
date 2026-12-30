@@ -24,6 +24,7 @@ import type * as Policy from "../Policy.js"
 import type { Recording } from "../replay/recording.js"
 import type { Projector } from "../replication/session.js"
 import type * as Tick from "../Tick.js"
+import { listen } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { authority, type Host, paced, part, type Saved } from "./authority.js"
 
@@ -168,7 +169,7 @@ const callerOf = (connection: Transport.Connection, greeting: Greeting): Caller 
  * @since 1.0.0-alpha.3
  */
 export const greet = (connection: Transport.Connection): Effect.Effect<Caller, Transport.Failure> =>
-  Effect.flatMap(connection.receive, packet => Effect.suspend(() => {
+  Effect.flatMap(listen(connection), packet => Effect.suspend(() => {
     try {
       return Effect.succeed(callerOf(connection, receiveGreeting(packet)))
     } catch (cause) {

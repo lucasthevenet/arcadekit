@@ -201,8 +201,8 @@ it.effect("a server, a replica and player input use the link through the public 
     const wire = sessionProtocol({ game: "Reef" })
     const read = Effect.gen(function*() {
       // The room says over the same link whom it plays, which is no view.
-      const views = (yield* link.client.drain).filter(packet => JSON.parse(packet)._tag !== "Link")
-      for (const packet of views) yield* link.client.send(receiver.receive(packet).reply)
+      const views = (yield* link.client.drain).filter(packet => JSON.parse(String(packet))._tag !== "Link")
+      for (const packet of views) yield* link.client.send(receiver.receive(String(packet)).reply)
       return receiver.latest
     })
     // The first confirmed tick sends the opening chart. A member cannot speak before it, so no frame is waited for.
@@ -237,12 +237,12 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
     for (let tick = 1; tick <= 600; tick++) {
       if (tick === 120 || tick === 160) link.partition(tick === 120)
       link.advance()
-      for (const ack of yield* link.server.drain) publisher.control(ack)
+      for (const ack of yield* link.server.drain) publisher.control(String(ack))
       truth.push(yield* session.tick({ 0: pushing(tick % 100 < 50 ? 1 : -1) }))
       const packet = publisher.snapshot(session.confirmed)
       if (packet) yield* link.server.send(packet)
       for (const delivery of yield* link.client.drain) {
-        const update = receiver.receive(delivery)
+        const update = receiver.receive(String(delivery))
         if (update._tag === "Stale") stale++
         if (update._tag === "Resync") resync++
         yield* link.client.send(update.reply)

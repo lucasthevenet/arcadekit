@@ -8,7 +8,8 @@ import { Transport } from "arcadekit/transport"
 class SocketStub implements Transport.WebSocketLike {
   readyState = 1
   bufferedAmount = 0
-  sent: string[] = []
+  binaryType = "blob"
+  sent: unknown[] = []
   closes = 0
   handlers = new Map<string, (event: Socket.WebSocketEvent) => void>()
   addEventListener(type: string, fn: (event: Socket.WebSocketEvent) => void) { this.handlers.set(type, fn) }
@@ -16,7 +17,7 @@ class SocketStub implements Transport.WebSocketLike {
     if (this.handlers.get(type) === fn) this.handlers.delete(type)
   }
   emit(type: string, data?: unknown) { this.handlers.get(type)?.({ type, data }) }
-  send(data: string) { this.sent.push(data) }
+  send(data: unknown) { this.sent.push(data) }
   close() {
     this.closes++
     this.readyState = 3
@@ -43,11 +44,11 @@ it.live("bounded pairs preserve packet boundaries and close both ways on overflo
     assert.equal((yield* Effect.flip(x.send("three"))).reason, "backpressure")
   }), 5000)
 
-it.live("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes waiting readers", () =>
+it.live("socket ingress bounds count and UTF-8 bytes, rejects what is neither text nor bytes, and wakes waiting readers", () =>
   Effect.gen(function*() {
     for (const [data, reason] of [
       [["a", "b", "c"], "backpressure"], [["é", "🐧"], "backpressure"],
-      [[new Uint8Array(2)], "binary"], [["🐧!"], "oversized"]
+      [[new Blob(["ab"])], "binary"], [[new Uint8Array(5)], "oversized"], [[new Uint8Array(3), new ArrayBuffer(3)], "backpressure"], [["🐧!"], "oversized"]
     ] as const) {
       const socket = new SocketStub()
       const link = yield* Transport.webSocket(socket, { capacity: 2, maxQueuedBytes: 5, maxPacketBytes: 4 })
@@ -64,6 +65,28 @@ it.live("socket ingress bounds count and UTF-8 bytes, rejects binary and wakes w
     const reader = yield* Effect.forkScoped(link.receive, { startImmediately: true })
     socket.close()
     assert.equal((yield* Effect.flip(Fiber.join(reader))).reason, "closed")
+  }), 5000)
+
+it.live("bytes cross a socket, a port and a pair as bytes, between texts", () =>
+  Effect.gen(function*() {
+    const some = Uint8Array.of(0, 7, 255)
+    const socket = new SocketStub()
+    const link = yield* Transport.webSocket(socket)
+    assert.equal(socket.binaryType, "arraybuffer")
+    yield* link.send(some)
+    assert.deepEqual(socket.sent, [some])
+    for (const data of ["a", some.buffer, some]) socket.emit("message", data)
+    assert.deepEqual([yield* link.receive, yield* link.receive, yield* link.receive], ["a", some, some])
+    const { port1, port2 } = new MessageChannel()
+    yield* Effect.addFinalizer(() => Effect.sync(() => port1.close()))
+    const ends = [
+      yield* Transport.pair(), yield* Effect.all([Transport.port(port1 as never), Transport.port(port2 as never)])
+    ] as const
+    for (const [a, b] of ends) {
+      yield* a.send("a")
+      yield* a.send(some)
+      assert.deepEqual([yield* b.receive, yield* b.receive], ["a", some])
+    }
   }), 5000)
 
 it.live("a socket that the other end closes still delivers what had arrived", () =>
