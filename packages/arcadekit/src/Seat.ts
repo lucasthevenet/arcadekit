@@ -52,8 +52,6 @@ export const all: Effect.Effect<readonly Id[], never, Current | OnPage> =
 
 /** A match that says whom the seats of this machine play. */
 type Played = Pick<Match<any>, "~arcadekit/Match" | "mine">
-/** One whose game runs on this machine, alone or together with others, so its nodes are here. */
-type Opened = Pick<Match<any>, "~arcadekit/Match" | "mine" | "read">
 type Wire<Shape, R> = { readonly wire?: (branch: Shape, seat: Id) => Effect.Effect<void, never, R> & Connects<R> }
 type Given<Props> = {} extends Props ? { readonly props?: (seat: Id) => Props } : { readonly props: (seat: Id) => Props }
 /** What a branch still asks for, below something that gives it a seat. */
@@ -161,7 +159,7 @@ type Alone = { readonly in?: never }
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Opened }
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played }
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Playing<Self, R>, OnPage>> =>
   following(type.key, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
 

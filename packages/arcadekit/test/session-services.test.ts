@@ -1,10 +1,9 @@
-/** A match gets the services around `Session.add` and `Session.watch`, at home and in a room, and nothing else of the page. */
-import { Clock, Context, Effect, Layer, Option, Random, Schema, type Scope } from "effect"
+/** A match gets the services around `Session.add`, at home and in a room, and nothing else of the page. */
+import { Clock, Context, Effect, Layer, Option, Random, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Body, Body2D, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -26,21 +25,24 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-const Told = Replica.define({ name: "Told", version: 1, shared: Schema.Struct({ name: Schema.String, heard: Schema.NullOr(Schema.String) }) })
-const told = Told.project(Game, { shared: commit => commit.read(cave => Effect.map(cave.all, ({ name, heard }) => ({ name, heard }))) })
+const Dark = Node.simulation(Cave, { players: 2, secrets: true })
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
+interface Where {
+  readonly at: Session.Place
+  readonly game: typeof Game
+}
 /** It is in the branch of a seat and of the player there, which are those of another match. */
 class Booth extends Node.Service<Booth>()("Booth", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Session.Place }) {
-    const match = yield* Effect.provideService(Session.add("Match", Game, { at }), Name, "cave")
+  make: Effect.fnUntraced(function*({ at, game }: Where) {
+    const match = yield* Effect.provideService(Session.add("Match", game, { at }), Name, "cave")
     return { seen: match.predicted(cave => cave.all) }
   })
 }) {}
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Session.Place }) {
+  make: Effect.fnUntraced(function*(where: Where) {
     const lobby = yield* Session.add("Lobby", Node.simulation(Lobby))
-    const booths = yield* Seat.each("Booths", Booth, { in: lobby, props: () => ({ at }) })
+    const booths = yield* Seat.each("Booths", Booth, { in: lobby, props: () => where })
     return { seen: Effect.flatMap(booths.all, ([booth]) => booth!.seen) }
   })
 }) {}
@@ -50,7 +52,7 @@ const view = Browser.node(Page, h => h.main())
 const Rooms = Layer.effect(Session.Transport, Effect.map(Effect.scope, scope => Session.Transport.of({
   connect: name => Effect.gen(function*() {
     const [here, there] = yield* Transport.pair({ capacity: 512 })
-    const room = yield* Effect.orDie(Effect.provideService(Room.open(Game, { name }), Name, "hall"))
+    const room = yield* Effect.orDie(Effect.provideService(Room.open(name === "cave" ? Game : Dark, { name }), Name, "hall"))
     yield* Effect.forkIn(Effect.flatMap(Room.greet(there), caller => room.admit(caller, { players: 2 })), scope)
     yield* Effect.forkIn(Effect.forever(Effect.andThen(room.advance, Effect.sleep("5 millis"))), scope)
     return here
@@ -63,31 +65,21 @@ const settle = Effect.fnUntraced(function*(tick: Effect.Effect<void, unknown, Sc
   }
 })
 
-describe.each([["at home", Session.here()], ["in a room", Session.room("cave")]] as const)("a match %s", (_, at) => {
+describe.each([
+  ["at home", Session.here(), Game], ["in a room", Session.room("cave"), Game], ["in a room, with secrets", Session.room("dark cave"), Dark]
+] as const)("a match %s", (_, at, game) => {
   it.live("gets a service that is around it, and nothing that belongs to the page", () => Effect.gen(function*() {
-    const story = yield* Story.run(view, { props: { at } })
+    const story = yield* Story.run(view, { props: { at, game } })
     yield* settle(story.tick())
     expect(yield* story.read(page => page.seen)).toEqual(Option.some({ name: "cave", heard: "cave", strange: [false, false, false] }))
   }).pipe(Effect.scoped, Effect.provide(Rooms)))
 
   it.live("gets the nearest one, and not that of the program", () => Effect.gen(function*() {
-    const story = yield* Story.run(view, { props: { at } })
+    const story = yield* Story.run(view, { props: { at, game } })
     yield* settle(story.tick())
     expect(yield* story.read(page => page.seen)).toMatchObject(Option.some({ name: "cave", heard: "cave" }))
   }).pipe(Effect.scoped, Effect.provide(Rooms), Effect.provideService(Name, "program")))
 })
-
-it.effect("a match that is seen through a view gets them as well", () => Effect.gen(function*() {
-  class Stand extends Node.Service<Stand>()("Stand", {
-    make: Effect.gen(function*() {
-      const match = yield* Effect.provideService(Session.watch("Match", told), Name, "cave")
-      return { views: match.views }
-    })
-  }) {}
-  const story = yield* Story.run(Browser.node(Stand, h => h.main()))
-  yield* story.tick(2)
-  expect((yield* story.read(stand => stand.views)).map(({ shared }) => shared)).toEqual([{ name: "cave", heard: "cave" }])
-}).pipe(Effect.scoped))
 
 it.effect("a match keeps its own time and chance", () => Effect.gen(function*() {
   class Dice extends Node.Service<Dice>()("Dice", {

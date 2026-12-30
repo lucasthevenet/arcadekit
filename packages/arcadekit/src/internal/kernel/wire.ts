@@ -63,10 +63,8 @@ const ask = Schema.TaggedStruct("Ask", {
 const greet = Schema.TaggedStruct("Greet", {
   version: Schema.Literal(wireFormat),
   room: Schema.String,
-  /** The name of the game, or of the view by which the machine wants to be shown it. */
   game: text,
-  view: Schema.Boolean,
-  /** The version of the game or of the view. */
+  /** The version of its rules. */
   rules: tick,
   props: Schema.Json,
   pass: Schema.NullOr(Schema.Json),

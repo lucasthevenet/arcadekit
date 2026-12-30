@@ -6,7 +6,7 @@
 
 Build a game as a tree of nodes. Nodes replace scenes, and every game needs edits. [The upgrade guide](https://arcadekit.dev/guides/migration/) lists each old name beside its replacement.
 
-Saves, recordings and packets from earlier versions are refused. Checkpoints use format 8, recordings use format 13 and peers speak wire version 15. Upgrade all peers together.
+Saves, recordings and packets from earlier versions are refused. Checkpoints use format 8, recordings use format 13 and peers speak wire version 18. Upgrade all peers together.
 
 **Nodes.** Each thing in a game owns its behavior. A node is an Effect service with its own state, children, signals and timers, and a scene is a node that adds other nodes. `yield* Match` in a car finds the match the car is in, and a game in which something is missing does not compile. `Effect.provideService` around a node gives a service to everything below it. [The guide](https://arcadekit.dev/guides/nodes/) builds a small game.
 

@@ -1,29 +1,23 @@
 /**
  * What runs a match for one machine, whether at home or in a room. A page asks every match the same few things, so only
- * this file knows that a match can run here, be predicted here, or merely be shown here, in whole or in part.
+ * this file knows that a match can run here, or in a room that tells this machine all of it or a part.
  */
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { Frame } from "../../input/frame.js"
-import type { View } from "../../replication/model.js"
-import type { Peer } from "../../replication/peer.js"
 import type { Attending } from "../../server/attend.js"
 import type { Client } from "../../server/client.js"
 import type { Beat } from "../../server/showing.js"
 import type { Mine } from "../kernel/wire.js"
-import type { Paused, State } from "../kernel/records.js"
+import type { Paused } from "../kernel/records.js"
 import type { Running } from "../kernel/session.js"
 import type { Progress } from "../kernel/timeline.js"
 
-type Shown = View<unknown, unknown, unknown>
-
 export interface Driver<E, R> {
-  /** The simulation this machine runs. A match that is only shown has none. */
+  /** The simulation this machine runs. A game with secrets has none in a room. */
   readonly running: Running<E, R> | undefined
   /** The seats of this machine that play, and whom. It is the same list until that changes. */
   readonly mine: Mine
-  /** What this machine may see of a match that is shown to it, or nothing for one that it can ask itself. */
-  readonly views: readonly Shown[] | undefined
   /** What the players here may know of a game with secrets that runs in a room. */
   readonly told?: Beat | undefined
   readonly progress?: (() => Progress) | undefined
@@ -34,29 +28,19 @@ export interface Driver<E, R> {
   readonly advance: (frames: readonly Frame[]) => Effect.Effect<unknown, unknown, Scope.Scope | R>
 }
 
-/** A match that this machine runs alone. With `look` its page sees it only as a room would show it. */
-export function alone<E, R>(
-  running: Running<E, R>, look?: (state: State, players: readonly string[]) => readonly Shown[]
-): Driver<E, R> {
-  const see = () => look?.(running.confirmed, running.stations.map(({ player }) => player))
-  let views = see()
-  return {
-    running, paused: undefined,
-    get mine() { return running.stations },
-    get views() { return views },
-    play: seats => running.seat(seats),
-    freeze: running.freeze,
-    advance: frames => Effect.gen(function*() {
-      const given = Object.fromEntries(running.stations.flatMap(({ seat, player }) => frames[seat] ? [[player, frames[seat]]] : []))
-      yield* running.tick(given, yield* Effect.scope)
-      views = see()
-    })
-  }
-}
+/** A match that this machine runs alone. */
+export const alone = <E, R>(running: Running<E, R>): Driver<E, R> => ({
+  running, paused: undefined,
+  get mine() { return running.stations },
+  play: seats => running.seat(seats),
+  freeze: running.freeze,
+  advance: frames => Effect.flatMap(Effect.scope, scope => running.tick(
+    Object.fromEntries(running.stations.flatMap(({ seat, player }) => frames[seat] ? [[player, frames[seat]]] : [])), scope))
+})
 
 /** A match in a room, predicted here. */
 export const joined = <E, R>(client: Client<E, R>): Driver<E, R> => ({
-  running: client.session, views: undefined,
+  running: client.session,
   get mine() { return client.mine },
   get paused() { return client.paused },
   play: client.play, freeze: client.freeze, advance: client.advance
@@ -67,7 +51,7 @@ export function attended(room: Attending): Driver<never, never> {
   // Packets arrive between two beats of the page, so a frame of it never sees the game change.
   let told = room.beat(), { mine } = room
   return {
-    running: undefined, views: undefined,
+    running: undefined,
     get mine() { return mine },
     get told() { return told },
     get paused() { return room.paused },
@@ -77,23 +61,5 @@ export function attended(room: Attending): Driver<never, never> {
       told = room.beat()
       mine = room.mine
     }))
-  }
-}
-
-/** A match in a room that this machine may not run. */
-export function watched(peer: Peer<unknown, unknown, unknown>): Driver<never, never> {
-  // Packets arrive between two beats of the page, so a frame of it never sees a view change.
-  let views = peer.latest(), { mine } = peer
-  return {
-    running: undefined,
-    get mine() { return mine },
-    get views() { return views },
-    get paused() { return peer.paused },
-    play: peer.play, freeze: peer.freeze,
-    advance: frames => Effect.suspend(() => {
-      views = peer.latest()
-      mine = peer.mine
-      return peer.send(frames)
-    })
   }
 }

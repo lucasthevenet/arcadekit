@@ -30,8 +30,7 @@ import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
 /** How a session runs, as data. */
 export interface Plan {
-  /** No machine but the authority runs a `"replica"`: its peers are sent a projection and never the game itself. */
-  readonly mode: "local" | "online" | "replica"
+  readonly mode: "local" | "online"
   /** Stations of this machine that play. A room opens its match without any. */
   readonly seats: number
   /** Local only: which stations play, when they are not the first ones. */
@@ -44,8 +43,6 @@ export interface Plan {
   readonly room: string | undefined
   /** What the person at this machine shows the room, as JSON. */
   readonly pass: Schema.Json | undefined
-  /** Replica only: how far ahead of the newest view received this peer sends its frames. */
-  readonly lead: number | undefined
   /** A checkpoint to start from. */
   readonly resume: string | undefined
   readonly props: unknown
@@ -53,7 +50,6 @@ export interface Plan {
 
 /** A session that nothing runs yet. */
 export interface Child<out S extends Shape = Shape, out R = unknown> {
-  /** The game it runs, or the view of one that another machine runs. */
   readonly game: Game<S, R>
   readonly session: Plan
 }
@@ -179,7 +175,6 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   child: Child<S>, services: Context.Context<never>, options: OpenOptions<E, R> = {}
 ): Running<E, R, S> {
   const plan = child.session
-  if (plan.mode === "replica") throw new TypeError("A replicated session runs on its authority alone")
   const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, maxTold = Infinity, retain, dt } = options
   const window = maxPrediction ?? defaultWindow
   const grace = options.confirmationDelay ?? Math.max(1, Math.floor(window / 2))
@@ -428,14 +423,13 @@ function stationed(seats: number, fill: number) {
   if (!Number.isSafeInteger(seats) || seats < (fill > 0 ? 0 : 1)) throw new RangeError("Expected at least one seat")
 }
 
-/** Say how a game is to run, on this machine alone or with others. A `"replica"` has no game, only the view of one. */
+/** Say how a game is to run, on this machine alone or with others. */
 export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"], options: {
   readonly seats?: number
   readonly fill?: number
   readonly seed?: number
   readonly room?: string
   readonly pass?: Schema.Json
-  readonly lead?: number
   readonly resume?: string
   readonly props?: unknown
 }): Child<S, R> {
@@ -443,12 +437,11 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   if (mode === "local") stationed(seats, fill)
   // A room may open its match before anyone has come, and admit every member as they arrive.
   else if (!Number.isSafeInteger(seats) || seats < 0) throw new RangeError("Expected at least one seat")
-  // A replica has the view of a game and not the game.
-  if (mode !== "replica") crowd(game, Math.max(seats, fill))
+  crowd(game, Math.max(seats, fill))
   return Object.freeze({
     game,
     session: freeze({
-      mode, seats, fill, seed: options.seed, room: options.room, pass: options.pass, lead: options.lead,
+      mode, seats, fill, seed: options.seed, room: options.room, pass: options.pass,
       resume: options.resume, props: options.props ?? {}
     })
   })

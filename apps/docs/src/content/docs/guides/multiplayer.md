@@ -398,7 +398,7 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 - Declare what a player can do as [input](/guides/input/), and [what carries data](/guides/input/#send-what-carries-data) as a `Message.player`. That is all a client can send. It cannot call a method, emit a signal or speak for the authority.
 - Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
-- Every peer of a rollback match can run the whole game, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
+- Every peer of a rollback match can run the whole game, so it holds the whole state. Make it a [game with secrets](/guides/secrets/) when a player must not know something.
 
 ## How input travels
 
@@ -653,7 +653,7 @@ A host also has an advantage without cheating. Their own input takes no trip ove
 
 The guest's page still applies the rules itself to the input the host confirms. A host whose state no longer follows from that input makes the link `desynced`, unless their changed code hides it.
 
-Every player of a rollback match can read its whole state, whoever hosts. A [game with secrets](/guides/secrets/) and [replication](/guides/replication/) hide state from the guest, but never from the host.
+Every player of a rollback match can read its whole state, whoever hosts. A [game with secrets](/guides/secrets/) hides state from the guest, but never from the host.
 
 Use a direct link for matches between friends. Run the host on [your own server](/guides/server/) for rankings, prizes and matches between strangers.
 

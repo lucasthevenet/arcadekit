@@ -2,10 +2,9 @@
  * What the types of seats and of a page's `input` refuse. Every case is a compile error, so checking the types is the test:
  * a line under `@ts-expect-error` that starts to compile fails it.
  */
-import { Context, Effect, Schema, type Scope } from "effect"
+import { Effect, Schema, type Scope } from "effect"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
 
 declare const element: Element
@@ -102,23 +101,6 @@ const RaceView = Browser.node(Track, h => h.p("race"))
 runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Input.layer(PadKeys))))
 // @ts-expect-error the game listens to actions that no layer has
 runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Input.layer(DefaultKeys))))
-
-// A match that is only shown.
-const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Boost: Pad.Boost }, accepts: [Pick] })
-class Shown extends Node.Service<Shown>()("Shown", {
-  make: Effect.gen(function*() {
-    const match = yield* Session.watch("Race", Watch, { at: Session.room("harbor") })
-    return { model: match.model }
-  })
-}) {}
-const ShownView = Browser.node(Shown, h => h.p("race"))
-declare const transport: Context.Service.Shape<typeof Session.Transport>
-const online = Effect.provideService(Session.Transport, transport)
-runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(PadKeys)), online))
-// @ts-expect-error the view lists a button that no layer has
-runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(DefaultKeys)), online))
-// @ts-expect-error the program still has to provide the way to the room
-runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(PadKeys))))
 
 /** A menu for one person. */
 class Menu extends Node.Service<Menu>()("Menu", {

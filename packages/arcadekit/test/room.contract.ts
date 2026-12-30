@@ -4,7 +4,6 @@
  */
 import { Effect, Layer, Schema, type Scope } from "effect"
 import { Input, Message, Node, type Policy, Session } from "arcadekit"
-import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 
@@ -23,9 +22,6 @@ const Chess = Node.simulation(Board)
 class Lost extends Node.Service<Lost>()("Lost", { make: Effect.map(Track, ({ laps }) => ({ laps })) }) {}
 const LostGame = Node.simulation(Lost)
 
-const View = Replica.define({ name: "View", version: 1, input: Pad, shared: Schema.Int })
-const raced = View.project(Race, { shared: ({ tick }) => tick })
-
 interface Unavailable { readonly _tag: "Unavailable" }
 interface Scores { readonly scores: unique symbol }
 declare const ranking: Policy.Authority<Unavailable, Scores>
@@ -34,7 +30,7 @@ type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A
 
 export const opened = Effect.gen(function*() {
-  const room = yield* Room.open(Race, { name: "harbor", props: { laps: 3 }, fill: 2, grace: 30, shows: raced, policies: [ranking] })
+  const room = yield* Room.open(Race, { name: "harbor", props: { laps: 3 }, fill: 2, grace: 30, policies: [ranking] })
   const caller = yield* Room.greet(connection)
   yield* room.admit(caller)
   yield* room.admit(caller, { key: "ada", players: 2, wait: true })
@@ -63,8 +59,6 @@ export type Checks = [
 void Room.open(Race, { name: "harbor" })
 // @ts-expect-error callers ask for a room by its name
 void Room.open(Chess, {})
-// @ts-expect-error the projection is of another game
-void Room.open(Chess, { name: "board", shows: raced })
 // @ts-expect-error `Lost` is a part of a track, so it is no game by itself
 void Room.open(LostGame, { name: "lost" })
 // @ts-expect-error the rate is that of the game

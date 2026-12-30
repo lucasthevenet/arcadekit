@@ -15,7 +15,7 @@ yield* room.admit(caller, { key: account, players: 2 })
 
 - **`Room.greet(link)`** reads what a machine wants to play, with how many people, and its `pass`. **`caller.refuse(reason)`** says no.
 - **`room.admit(caller, { key, players, wait })`** lets it in and serves it until its link ends. The same `key` gets the same players back within the `grace`, and a newer link takes the place of an older one. With `wait`, the machine watches a full match until there is a place.
-- **`Room.open`** takes `fill`, which keeps a number of players in the match, `reserve`, which keeps the places of a lobby by slot, and `resume`, which goes on from `room.save` with everybody's players. `shows` takes a `Replica` projection.
+- **`Room.open`** takes `fill`, which keeps a number of players in the match, `reserve`, which keeps the places of a lobby by slot, and `resume`, which goes on from `room.save` with everybody's players.
 - **`caller.game` and `caller.props`** say what the page would open the match with. A server can open the right match for its first player with them. They come from a client, so validate them.
 - **`room.members`, `room.read`, `room.tell`, `room.drop`** and `room.recording` are for the server around it.
 

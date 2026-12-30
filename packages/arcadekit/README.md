@@ -227,7 +227,7 @@ What follows the game draws what the page predicts. The page around it reads wha
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking and invitations in application code, and open a `Room` for each lobby that starts. `reserve` gives everybody the place they had in the lobby.
 
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Give the projection to `Room.open` as `shows`. Every link then gets the view of its own players and never the game itself. Show what arrives with `Session.watch`, which also plays the game at home behind the same view.
+Use `Known` when a player must not know something, such as a hand of cards or a monster around the corner. A value or a node says who may know it, and the game says `secrets: true`. The room then sends each page only the part that its players may know, and the page runs ahead on that part. Read [Secrets of a game](https://arcadekit.dev/guides/secrets/).
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 

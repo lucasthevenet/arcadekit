@@ -26,7 +26,7 @@ Name the things in the playthrough. A thing with state or behavior of its own is
 | Does it require loading before the rules can run? | Load it on the page first, then pass it as a prop of the game. Supply a fixture in tests. |
 | Must a future tick remember it? | A `Node.state` of the node that owns it |
 | Can it be computed from the current state? | An Effect the node offers. Do not store it as well. |
-| Does the page or HTML need it? | `match.read(root => ...)`, or `shows` when it has to leave the machine |
+| Does the page or HTML need it? | `match.read(root => ...)`, or `shows` when a tool or a test reads it by itself |
 
 Beacon Run has fixed courses and three kinds of nodes.
 

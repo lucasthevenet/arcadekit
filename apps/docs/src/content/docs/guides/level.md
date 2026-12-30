@@ -154,42 +154,69 @@ A map is part of the match while its section is there. It is in checkpoints, in 
 - In a room, one packet holds maps of 139,264 characters together. Several maps are spread over several ticks. A map that is larger by itself never arrives, and the log of the server says so. A map of 128×128 tiles has about 65,000 characters when its tile IDs have three digits.
 - A game on one machine has no packets and no such limit.
 
-### Show a world to many players
+### Give each player their own part of the world
 
-By default every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. For many players, show them the match with [`shows`](/guides/replication/) of `Room.open`. The game does not change, and no map goes over the wire. Tell each player which sections are near, and let the page load those with `Node.load` as it loads a picture.
+By default every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. For many players, make it a [game with secrets](/guides/secrets/), and say in the section who may know it:
 
 ```ts
-import { Browser } from "arcadekit/browser"
-import { Replica } from "arcadekit/replication"
+import { Known } from "arcadekit"
 
-const Id = Schema.Literals(["mine", "lake"])
-const LandView = Replica.define({
-  name: "LandView", version: 1, shared: Schema.Null, owner: Schema.Struct({ near: Schema.Array(Id) })
-})
-const shown = LandView.project(LandGame, {
-  shared: () => null,
-  owner: ({ read }) => ({ near: Id.literals.filter(id => read(world => world.isThere(id))) })
-})
-const serveMany = Room.open(LandGame, { name: "land", shows: shown, policies: [Land.load(LandGame)] })
-  .pipe(Effect.provide(Asset.layer()))
+type Place = keyof typeof places
 
-class Floor extends Node.Service<Floor>()("Floor", {
-  make: Effect.fn(function*(id: Node.Reading<typeof Id.Type>) {
-    return { map: yield* Node.load(places[yield* id].map) }
-  })
-}) {}
-class Client extends Node.Service<Client>()("Client", {
+class Frontier extends Node.Contract<Frontier, {
+  readonly near: (id: Place) => Effect.Effect<readonly Player.Id[]>
+}>()("Frontier") {}
+
+class Scout extends Node.Service<Scout>()("Scout", {
   make: Effect.gen(function*() {
-    const land = yield* Session.watch("Land", LandView, { at: Session.room("land") })
-    yield* Node.each("Floors", Floor, Effect.map(land.views, ([seen]) => seen?.owner?.near ?? []), id => id)
-    return { floors: Node.all(Floor) }
+    const { id } = yield* Player.Me
+    yield* Known.only(Known.owner)
+    const at = yield* Node.state(Vec2.make(100, 100))
+    yield* Node.process(Effect.gen(function*() {
+      const { Walk } = yield* Input.read(Pad), dt = yield* Node.delta
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Walk, 240 * dt)))
+    }))
+    return { id, sight: Effect.map(at.get, at => Bounds2.fromCenter(at, Vec2.make(800, 600))) }
   })
 }) {}
-const ClientView = Browser.node(Client, Effect.fn(function*(h, { floors }) {
-  const maps = yield* Effect.forEach(yield* floors, floor => floor.map)
-  return h.p(`${maps.filter(map => map !== undefined).length} of ${maps.length} maps are here`)
-}))
+
+class Area extends Node.Service<Area>()("Area", {
+  props: Schema.Struct(Land.props),
+  make: Effect.fn(function*({ id, map }) {
+    yield* Known.only(Effect.flatMap(Frontier, world => world.near(id)))
+    yield* Node2D.place(places[id].bounds.min)
+    return { map }
+  })
+}) {}
+
+const FrontierScene = Node.implement(Frontier, {
+  make: Effect.gen(function*() {
+    const scouts = yield* Player.each("Scouts", Scout)
+    const areas = yield* Land.stream("Areas", Area, {
+      around: Effect.flatMap(scouts.all, Effect.forEach(scout => scout.sight))
+    })
+    return {
+      near: Effect.fnUntraced(function*(id) {
+        const here = yield* Effect.filter(yield* scouts.known, ({ sight }) =>
+          Effect.map(sight, sight => Bounds2.intersects(sight, places[id].bounds)))
+        return here.map(({ id }) => id)
+      }),
+      areas: areas.known
+    }
+  })
+})
+const FrontierGame = Node.simulation(FrontierScene, {
+  input: [Pad], players: 100, emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true
+})
+
+const serveMany = Room.open(FrontierGame, { name: "frontier", packets: 20, policies: [Land.load(FrontierGame)] })
+  .pipe(Effect.provide(Asset.layer()))
 ```
+
+The server works out which sections there are and loads their maps. A page gets the maps of the sections that its player may know, and hears of no others. What the game waits for stays on the server too, because it says where the players are.
+
+- `areas.known` gives the sections that this machine knows. `areas.all` and `areas.of` can fail with `Unknown`, because a page cannot say that a section is not there. [Say what happens then](/guides/secrets/#say-what-happens-where-it-is-not-known).
+- Everything a page is told goes in one packet, so the limit of 139,264 characters does not apply. What the link takes does: 1 MiB over a WebSocket and 256 KiB over WebRTC, unless you [set it](/guides/server/#bound-network-work). A page that gets more loses its link. Leave room for all the sections that a player can come to know at once, because somebody who joins or is put somewhere else gets all of them together.
 
 ## Fill an ECS world
 

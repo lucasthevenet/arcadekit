@@ -22,4 +22,4 @@ const colours = Effect.map(Player.all, all => all.map(({ slot }) => palette[slot
 - A frame has no `messages`. Send with a policy, with `room.tell(message)`, or with `session.submit(message)` in `Session.run`.
 - A recording has `players` in place of `roster`, `told` in the ticks where the authority said something, and no `authority`.
 
-Checkpoints now use format 8, recordings format 13 and the wire version 15. Earlier saves, recordings and clients are refused.
+Checkpoints now use format 8, recordings format 13 and the wire version 18. Earlier saves, recordings and clients are refused.

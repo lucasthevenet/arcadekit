@@ -8,7 +8,6 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player, Policy, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
-import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -167,7 +166,6 @@ describe("a machine at the door", () => {
     const cases: readonly (readonly [Said, object])[] = [
       [{ room: "pub" }, { reason: "closed", detail: "This is the room club, not pub" }],
       [{ game: "Chess" }, { reason: "game", detail: "Expected Club, not Chess" }],
-      [{ view: true }, { reason: "game", detail: "Expected Club, not the view Club" }],
       [{ rules: 2 }, { reason: "version", detail: "Expected version 3 of Club, not 2" }]
     ]
     for (const [said, reason] of cases) {
@@ -582,13 +580,6 @@ describe("a room", () => {
 // The same from a page, which never says a word of the protocol itself.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const ClubView = Replica.define({
-  name: "ClubView", version: 2, input: Pad, shared: Schema.Array(Schema.String), owner: Schema.Array(Schema.String)
-})
-const shown = ClubView.project(ClubGame, {
-  shared: commit => commit.read(club => club.log),
-  owner: (commit, { member }) => commit.read(club => club.walkers).find(({ id }) => id === member)?.signed ?? []
-})
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
     const match = yield* Session.add("Match", ClubGame, {
@@ -597,12 +588,7 @@ class Screen extends Node.Service<Screen>()("Screen", {
     return { match }
   })
 }) {}
-class Stand extends Node.Service<Stand>()("Stand", {
-  make: Effect.gen(function*() {
-    return { match: yield* Session.watch("Match", shown, { at: Session.room("club") }) }
-  })
-}) {}
-const screen = Browser.node(Screen, h => h.main()), stand = Browser.node(Stand, h => h.main())
+const screen = Browser.node(Screen, h => h.main())
 const devices = Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))
 
 /** A server with one room, to which a page has a link. */
@@ -663,35 +649,6 @@ describe("a page in a room", () => {
       yield* kind.beat(story.tick())
       expect(yield* story.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "denied" })
     }).pipe(Effect.provide(kind.layer))
-  }))
-
-  it.effect("sees what each of its players may see, and nothing of the game, when the room only shows it", () => Effect.gen(function*() {
-    const room = yield* Room.open(ClubGame, { name: "club", shows: shown, grace: 5 })
-    const { layer, beat, callers } = server(room, caller => room.admit(caller, { key: "ada" }))
-    yield* Effect.gen(function*() {
-      const views = yield* Effect.scoped(Effect.gen(function*() {
-        const story = yield* Story.run(stand).pipe(devices)
-        yield* beat(story.tick())
-        return yield* story.read(({ match }) => match.views)
-      }))
-      expect(callers).toMatchObject([{ game: "ClubView", seats: 2 }])
-      expect(views.map(({ player, shared }) => ({ player, shared }))).toEqual([
-        { player: { id: "0", slot: 0 }, shared: ["+0", "+1"] }, { player: { id: "1", slot: 1 }, shared: ["+0", "+1"] }
-      ])
-      yield* room.advance
-      expect((yield* room.members).map(({ here }) => here)).toEqual([false, false])
-      // The same key sees the same players again.
-      const story = yield* Story.run(stand).pipe(devices)
-      yield* beat(story.tick())
-      expect((yield* story.read(({ match }) => match.views)).map(({ player }) => player?.id)).toEqual(["0", "1"])
-      yield* room.drop("ada")
-      yield* beat(story.tick())
-      expect(yield* story.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "denied" })
-      // A page that wants to run the game itself does not get it from this room.
-      const nosy = yield* Story.run(screen).pipe(devices)
-      yield* beat(nosy.tick())
-      expect(yield* nosy.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "game", detail: "Expected the view ClubView, not Club" })
-    }).pipe(Effect.provide(layer))
   }))
 })
 

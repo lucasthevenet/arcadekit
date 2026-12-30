@@ -35,7 +35,7 @@ const asked = "internal/node/controls.ts"
 const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
-const world = "ecs/internal/node.ts"
+const world = "ecs/internal/node.ts", sections = "level/world.ts"
 const secrets = "internal/secret.ts"
 const session = "internal/kernel/session.ts"
 const authority = "server/authority.ts", lead = "server/lead.ts"
@@ -50,6 +50,7 @@ const scalar = "math/Scalar.ts"
 const quat = "math/Quat.ts"
 
 /** Titles that several rules name. */
+const ownMaps = "gives each machine the maps around its own player"
 const whatever = "knows what its player may know, whatever comes, goes, hides and changes"
 const tanksInFog = "knows of tanks in fog what its player may know"
 const noPlace = "holds no place of a tank that is not seen, no number of a node, and not the secret"
@@ -1061,7 +1062,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a page has no answer about the bodies that it knows", breaks: "answers rays by the bodies that it knows", file: bodies,
     edits: [["rows.length === 0 ? frame.initial()", "rows.length >= 0 ? frame.initial()"]] },
   { rule: "who gets two players by default sees for both sides", breaks: onePlayer, file: "server/Room.ts",
-    edits: [["compiledOf(game).secrets && !shows ? 1 : Infinity", "compiledOf(game).secrets && !shows ? Infinity : Infinity"]] },
+    edits: [[", secrets ? 1 : Infinity)", ", secrets ? Infinity : Infinity)"]] },
   { rule: "what is drawn for a whole machine shows what one player knows", breaks: onePlayer, file: telling,
     edits: [["[...playing.map(id => [id]), playing]", "[...playing.map(id => [id]), [playing[0]!]]"]] },
   { rule: "each seat of a machine sees what they all may see together", breaks: onePlayer, file: matches,
@@ -1078,8 +1079,12 @@ const rules: readonly Sabotage[] = [
     edits: [["              telling!.hear(now, ", "              if (!waits) telling!.hear(now, "]] },
   { rule: "a link that takes nothing is kept for ever", breaks: slowLink, file: authority,
     edits: [["if (peer.stuck > lateness) {", "if (peer.stuck > Infinity) {"]] },
+  { rule: "a page that a room lets go of does not hear why", breaks: "tells a page that it has let go why", file: attend,
+    edits: [["if (no !== undefined) throw no", "if (no === null) throw no"]] },
+  { rule: "what cannot be told to one player ends the match", breaks: "a room ends the link of a player whom it cannot tell", file: authority,
+    edits: [["yield* Effect.logError(`${match} could not tell a player what they may know`, cause)", "yield* Effect.die(cause)"]] },
   { rule: "a room gives a page of a game with secrets a checkpoint", breaks: eachHand, file: authority,
-    edits: [["if (projection === undefined && !tells) {", "if (projection === undefined) {"]] },
+    edits: [["if (!tells) {", "if (tells || !tells) {"]] },
   { rule: "a page whose clock stands still falls behind until its link breaks", breaks: "goes on with the room while its page stands still", file: attend,
     edits: [["if (unattended <= Math.max(rate / 2, apart)) return", "if (unattended <= Infinity * apart) return"]] },
   { rule: "nodes with no number left between them keep the old ones", breaks: "has nodes in their order that come into sight later than younger ones", file: showing,
@@ -1223,14 +1228,23 @@ const rules: readonly Sabotage[] = [
   { rule: "a page draws what was put somewhere on its way there", breaks: "puts it where it is at once", file: slip,
     edits: [["if (error > 2 * (depth + 1) * step)", "if (error > Infinity * (depth + 1) * step)"]] },
   { rule: "a page never gets to the right place", breaks: "draws it on its way to the right place", file: slip,
-    edits: [["Math.exp(-seconds / fading)", "Math.exp(0 * -seconds / fading)"]] }
+    edits: [["Math.exp(-seconds / fading)", "Math.exp(0 * -seconds / fading)"]] },
+
+  // The sections of a world in a game with secrets
+  { rule: "a page hears which sections others wait for", breaks: ownMaps, file: sections,
+    edits: [["yield* Node.announce(new Wanted({ ids: next }), secret || undefined)", "yield* Node.announce(new Wanted({ ids: next }), secret ? { known: Known.everybody } : undefined)"]] },
+  { rule: "a page is told since when others wait for a section", breaks: ownMaps, file: sections,
+    edits: [["{ schema: Asked, ...secret }", "{ schema: Asked, ...(secret && { known: Known.everybody }) }"]] },
+  { rule: "a page says that a section it was not told of is not there", breaks: ownMaps, file: sections,
+    edits: [["of: (id: string) => some(tree, type.key, Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered)))",
+      "of: (id: string) => some.length < 0 ? Effect.void : Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))"]] }
 ]
 
 sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

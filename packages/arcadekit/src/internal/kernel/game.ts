@@ -14,7 +14,7 @@ export interface Shape {
   /** What the root node offers. */
   readonly root: unknown
   readonly props: unknown
-  /** What it `shows` to a machine that does not run it. */
+  /** What it `shows` to the program around it. */
   readonly model: unknown
   /** What it announces. */
   readonly sent: { readonly _tag: string }

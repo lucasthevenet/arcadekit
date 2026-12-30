@@ -75,7 +75,7 @@ interface Coming {
 }
 
 type Served = Effect.Success<ReturnType<typeof serve>>
-const serve = (options: Partial<Room.Options<never, never, typeof Cards>> = {}) => Room.open(Cards, { name: "table", grace: 10, seed: 5, ...options })
+const serve = (options: Partial<Room.Options<never, never>> = {}) => Room.open(Cards, { name: "table", grace: 10, seed: 5, ...options })
 
 type Page = Effect.Success<ReturnType<typeof enter>>
 const enter = (room: Served, { key, seats: count = 1, playing = count === 1 ? [0] : [0, 1], admission, gate = Effect.void, spoil = packet => packet }: Coming) =>
@@ -105,7 +105,7 @@ const enter = (room: Served, { key, seats: count = 1, playing = count === 1 ? [0
   })
 
 /** A room, and the pages that come and go. */
-const table = (options: Partial<Room.Options<never, never, typeof Cards>> = {}) => Effect.gen(function*() {
+const table = (options: Partial<Room.Options<never, never>> = {}) => Effect.gen(function*() {
   const room = yield* serve(options), pages: Page[] = []
   const come = (coming: Coming = {}) => Effect.tap(enter(room, coming), page => Effect.sync(() => void pages.push(page)))
   /** Beats of every page that is there, and of the room. */
@@ -239,6 +239,17 @@ describe("a room of a card game", () => {
     yield* play(12)
     expect(yield* two.link).toMatchObject({ status: "lost", reason: expect.stringContaining("damaged") })
     expect(yield* two.hands).toBeUndefined()
+    yield* press(one, 0, Pad.Draw)
+    expect((yield* one.hands)![0]).toHaveLength(1)
+  }))
+
+  it.effect("tells a page that it has let go why, and plays on with the others", () => Effect.gen(function*() {
+    const { room, come, play, press } = yield* table()
+    const one = yield* come(), two = yield* come({ key: "two" })
+    yield* play(4)
+    yield* room.drop("two")
+    yield* play(4)
+    expect(yield* two.link).toMatchObject({ status: "refused", reason: "denied" })
     yield* press(one, 0, Pad.Draw)
     expect((yield* one.hands)![0]).toHaveLength(1)
   }))

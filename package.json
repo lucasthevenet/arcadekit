@@ -45,7 +45,6 @@
     "bench:rooms": "pnpm run build:core && node bench/rooms.ts",
     "bench:secrets": "pnpm run build:physics && node bench/secrets.ts",
     "bench:crowded": "pnpm run build:core && node bench/crowded.ts",
-    "bench:replication": "pnpm run build:core && node bench/replication.ts",
     "bench:testing": "pnpm run build:core && node bench/testing.ts",
     "bench:profiling": "pnpm run build:physics && pnpm run build:devtools && node bench/profiling.ts",
     "bench:physics": "pnpm run build:physics && node bench/run-physics2d.ts",

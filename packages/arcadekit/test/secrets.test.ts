@@ -6,7 +6,6 @@ import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit
 import type { Vec2 } from "arcadekit/math"
 import { Avoidance, Nav } from "arcadekit/navigation"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Story } from "arcadekit/testing"
@@ -335,11 +334,9 @@ describe("a game with secrets", () => {
     expect(seeds.size).toBe(3)
   }))
 
-  it.effect("begins a match in a room with a secret of its own, also when the room has `shows`", () => Effect.gen(function*() {
+  it.effect("begins a match in a room with a secret of its own", () => Effect.gen(function*() {
     const game = secret(arena(0))
-    const Shown = Replica.define({ name: "Shown", version: 1, shared: Schema.Int, owner: Schema.Null })
-    const shows = Shown.project(game, { shared: commit => commit.tick, owner: () => null })
-    const room = yield* Room.open(game, { name: "arena", shows })
+    const room = yield* Room.open(game, { name: "arena" })
     yield* room.advance
     expect(JSON.parse(JSON.parse(yield* room.save).checkpoint).seed).toMatch(/^[0-9a-f]{64}$/)
   }))

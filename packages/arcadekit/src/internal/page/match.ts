@@ -18,26 +18,22 @@ import type * as Policy from "../../Policy.js"
 import { type Id as PlayerId, type Info, Me } from "../../Player.js"
 import type { Id as SeatId } from "../../Seat.js"
 import type { Recording } from "../../replay/recording.js"
-import type { Contract, View } from "../../replication/model.js"
-import { mirror } from "../../replication/mirror.js"
-import { receive } from "../../replication/peer.js"
-import type { Projector } from "../../replication/session.js"
 import { attend } from "../../server/attend.js"
 import { join as joinMatch } from "../../server/client.js"
 import type { Beat } from "../../server/showing.js"
 import { Transport } from "../../Session.js"
 import { freeze } from "../data.js"
 import { Refused, type TickFailed } from "../errors.js"
-import { compiledOf, encodeProps, type Game, type Shape, stepOf } from "../kernel/game.js"
+import { compiledOf, encodeProps, type Shape, stepOf } from "../kernel/game.js"
 import type { Fact, Link, Seat, State } from "../kernel/records.js"
-import { open, type Plan, type Running } from "../kernel/session.js"
+import { type Child, open, type Running } from "../kernel/session.js"
 import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { ask, Part, type Speaking } from "../node/part.js"
 import { Channel, Current, type Echo, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
-import { alone, attended, type Driver, joined, watched } from "./driver.js"
+import { alone, attended, type Driver, joined } from "./driver.js"
 import { seatOf, unknownSeat } from "./seats.js"
 import { Smoothing } from "./slip.js"
 import { find, pathIn, sourceOf } from "./views.js"
@@ -59,34 +55,18 @@ export interface Playing {
   readonly player: Info
 }
 
-/** What a page knows of any match it holds. */
-export interface Held {
+/**
+ * What a page knows of a session it holds. All but `predicted` is confirmed, so no rollback takes it back.
+ *
+ * There is no game to read while the room has not answered, and none once the link is lost.
+ */
+export interface Match<out S extends Shape = Shape> {
   /** How this machine stands with the room. A match at home is `live` from the start. */
   readonly link: Effect.Effect<Link>
   /** The seats of this machine that play, and whom. One that waits for its room is not in it. */
   readonly mine: Effect.Effect<readonly Playing[]>
   /** The confirmed tick. */
   readonly tick: Effect.Effect<number>
-  /** @internal */
-  readonly "~arcadekit/Match": Live
-}
-
-/** A match that this page sees only through a view of it, such as one with secrets. */
-export interface Watched<out S, out V, out O> extends Held {
-  /** What the player of this branch may know. Nothing, while the room has not answered or once the link is lost. */
-  readonly view: Effect.Effect<Option.Option<View<S, V, O>>, never, Me>
-  /** One for each player of this machine, or that of a spectator. For a node that draws the whole screen. */
-  readonly views: Effect.Effect<readonly View<S, V, O>[]>
-  /** The first of `views`. */
-  readonly model: Effect.Effect<Option.Option<View<S, V, O>>>
-}
-
-/**
- * What a page knows of a session it holds. All but `predicted` is confirmed, so no rollback takes it back.
- *
- * There is no game to read while the room has not answered, and none once the link is lost.
- */
-export interface Match<out S extends Shape = Shape> extends Held {
   /**
    * Ask the root of the game something. What may not be known where this is asked is nothing, too: in the branch of a seat
    * by the player of that seat, and elsewhere by any one of those who sit at this machine.
@@ -106,6 +86,8 @@ export interface Match<out S extends Shape = Shape> extends Held {
   readonly checkpoint: Effect.Effect<Option.Option<string>>
   /** Everything that happened so far, for a replay. Only a page that records has it. */
   readonly recording: Effect.Effect<Option.Option<Recording>>
+  /** @internal */
+  readonly "~arcadekit/Match": Live
 }
 
 export interface MatchHost<E, R> {
@@ -141,7 +123,7 @@ export interface Seen {
 export interface Driven<E = never, R = never> extends Seen {
   readonly name: string
   readonly link: Link
-  /** The simulation this machine runs. A replicated match has none, and neither has one whose room is silent. */
+  /** The simulation this machine runs. A game with secrets has none in a room, and nor has a match whose room is silent. */
   readonly running: Running<E, R> | undefined
   /** The messages that the match takes from a player, by tag. */
   readonly accepts: ReadonlyMap<string, Message.FromPlayer>
@@ -181,7 +163,6 @@ export interface Moment {
   readonly told?: Beat
   /** Whether it is what the room told, and not what this machine makes of it. */
   readonly sure?: boolean
-  readonly views?: readonly View<unknown, unknown, unknown>[]
 }
 /** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
 export interface Shown {
@@ -191,28 +172,17 @@ export interface Shown {
   readonly before?: { readonly now: Moment; readonly confirmed: Moment } | undefined
 }
 
-/** A match that a node adds: a game, a view of one, or a game that this page sees only through a view. */
-export interface Opened {
-  readonly session: Plan
-  readonly game?: Game | undefined
-  readonly view?: Contract<unknown, unknown, unknown> | undefined
-  readonly through?: Projector<unknown> | undefined
-}
-
 const nobody: readonly never[] = Object.freeze([])
 
 export function held<E, R>(
-  host: MatchHost<E, R>, node: Live, opened: Opened, live: Following<any>
-): Match & Watched<unknown, unknown, unknown> {
+  host: MatchHost<E, R>, node: Live, { game, session: plan }: Child, live: Following<any>
+): Match {
   const { dt, policies, record: keep, stations, matches } = host
-  const { session: plan, view, through } = opened
   // What is around the node that holds the match. A game knows no page, so it does not get whose branch of one it is in.
   const services = Context.omit(Me, Here, Plays)(givenTo(node) as Context.Context<any>) as Context.Context<never>
-  // What is shown of a room needs the game of a projection no more than any other peer does.
-  const game = plan.mode === "replica" ? undefined : opened.game
-  const { name } = game ?? view!
+  const { name } = game, compiled = compiledOf(game)
   // A page beats all its sessions at once, so it cannot run one that wants another rate.
-  if (game) stepOf(game, dt)
+  stepOf(game, dt)
   const path = placeOf(node)
   const channels = new Map<string, Channel>()
   const channel = (tag: string) => {
@@ -244,11 +214,8 @@ export function held<E, R>(
   let echoes: ReturnType<Running["echoes"]> | undefined
 
   function look() {
-    const { running, views, told } = driver ?? {}
-    if (views) {
-      const now = { tick: views[0]?.tick ?? 0, model: views[0], views }
-      latest = { now, confirmed: now }
-    } else if (told) {
+    const { running, told } = driver ?? {}
+    if (told) {
       latest = { now: { tick: told.tick, model: undefined, told }, confirmed: { tick: told.sure, model: undefined, told, sure: true } }
     } else if (running) latest = { now: running.state, confirmed: running.confirmed }
     else latest = undefined
@@ -277,15 +244,9 @@ export function held<E, R>(
     const room = plan.room ?? "", connection = yield* transport.connect(room)
     // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
     yield* connection.send(greeting({
-      room, game: name, view: game === undefined, rules: game ? compiledOf(game).version : view!.version,
-      props: game ? encodeProps(compiledOf(game), plan.props) : {}, pass: plan.pass ?? null, seats: playing()
+      room, game: name, rules: compiled.version, props: encodeProps(compiled, plan.props), pass: plan.pass ?? null, seats: playing()
     }))
-    if (!game) {
-      const peer = yield* receive(view!, connection, { match: room, dt, ...(plan.lead !== undefined && { lead: plan.lead }) })
-      enter(watched(peer))
-      return yield* Effect.raceFirst(peer.run, Deferred.await(over))
-    }
-    if (compiledOf(game).secrets) {
+    if (compiled.secrets) {
       enter(attended(yield* attend(game, connection, services, { match: room, dt })))
       return yield* Deferred.await(over)
     }
@@ -298,8 +259,7 @@ export function held<E, R>(
   function start(seats: readonly number[]) {
     // A checkpoint may belong to another game. That leaves the match closed and says why, and the page goes on.
     try {
-      const running = open<E, R>({ game: game!, session: { ...plan, stations: seats } }, services, options)
-      enter(alone(running, through && mirror(through, name)))
+      enter(alone(open<E, R>({ game, session: { ...plan, stations: seats } }, services, options)))
     } catch (cause) {
       if (plan.resume === undefined) throw cause
       ended(Cause.fail(new Refused({ reason: "checkpoint", detail: cause instanceof Error ? cause.message : String(cause) })))
@@ -346,8 +306,7 @@ export function held<E, R>(
   let mine: readonly Playing[] = nobody
   /** A seat plays once its player is in the tick that is shown, because only that tick knows the slot. */
   const whose = () => {
-    const there: readonly Info[] = driver?.views?.flatMap(({ player }) => player ?? [])
-      ?? (driver?.told?.players ?? driver?.running?.state.players) as readonly Info[] | undefined ?? nobody
+    const there = (driver?.told?.players ?? driver?.running?.state.players ?? nobody) as readonly { readonly id: string; readonly slot: number }[]
     const now = (driver?.mine ?? nobody).flatMap(({ seat, player }) => {
       const found = there.find(({ id }) => id === player)
       return found ? [{ seat: seat as SeatId, player: found }] : []
@@ -355,7 +314,7 @@ export function held<E, R>(
     if (now.length !== mine.length || now.some(({ seat, player: { id, slot } }, i) =>
       seat !== mine[i]!.seat || id !== mine[i]!.player.id || slot !== mine[i]!.player.slot)) {
       mine = Object.freeze(now.map(({ seat, player: { id, slot } }) =>
-        Object.freeze({ seat, player: Object.freeze({ id, slot }) })))
+        Object.freeze({ seat, player: Object.freeze({ id: id as PlayerId, slot }) })))
     }
     return mine
   }
@@ -367,7 +326,7 @@ export function held<E, R>(
     return match.past ?? (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
-  const shows = game && compiledOf(game).shows, models = new WeakMap<Nodes<unknown>, { readonly of: unknown }>()
+  const { shows } = compiled, models = new WeakMap<Nodes<unknown>, { readonly of: unknown }>()
   /** What the game shows, read from what may be known of it. */
   function modelOf(view: Nodes<unknown>) {
     const known = models.get(view) ?? { of: shows && freeze(view.read(shows.read as never)) }
@@ -436,7 +395,7 @@ export function held<E, R>(
   }
   // A machine with one seat has one side, whatever branch asks.
   const several = stations.length > 1, sideOf = (by: Live) => several ? seatOf(by) : undefined
-  const parts = new Map(game && compiledOf(game).secrets
+  const parts = new Map(compiled.secrets
     ? [undefined, ...several ? stations.map(({ seat }) => seat) : []].map(seat => [seat, side(seat)] as const) : [])
 
   const match: Driven<E, R> = {
@@ -451,7 +410,7 @@ export function held<E, R>(
       return own && several && seat === undefined ? stations.map(({ seat }) => parts.get(seat)!.seen) : [parts.get(seat)!.seen]
     },
     sides: () => parts.size === 0 ? [match] : [...parts.values()].map(({ seen }) => seen),
-    accepts: game ? compiledOf(game).plays : new Map(view!.accepts?.map(message => [message.tag, message])),
+    accepts: compiled.plays,
     given: [],
     get link() { return link },
     get running() { return driver?.running },
@@ -508,15 +467,13 @@ export function held<E, R>(
     predicted: read("now"),
     model: Effect.map(here("confirmed"), asked => Option.map(Option.fromUndefinedOr(asked), ({ model }) => model)) as never,
     heard(message) {
-      if (game && !compiledOf(game).emits.has(message.tag)) {
-        throw new TypeError(`${game.name} does not list ${message.tag} in emits`)
+      if (!compiled.emits.has(message.tag)) {
+        throw new TypeError(`${name} does not list ${message.tag} in emits`)
       }
       return signalOf(channel(message.tag))
     },
     players: Effect.sync(() => (driver?.told?.players ?? driver?.running?.confirmed.players ?? nobody) as readonly (Info & { readonly here: boolean })[]),
     mine: Effect.sync(whose),
-    view: Effect.map(Me, ({ id }) => Option.fromUndefinedOr(moment("confirmed")?.views?.find(({ player }) => player?.id === id))),
-    views: Effect.sync(() => moment("confirmed")?.views ?? nobody),
     tick: Effect.sync(() => latest?.confirmed.tick ?? 0),
     progress: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.progress() ?? driver?.progress?.())),
     checkpoint: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.checkpoint())),

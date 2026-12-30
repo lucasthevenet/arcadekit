@@ -96,6 +96,8 @@ export const ZoneGame = Node.simulation(Zone, { secrets: true })
 
 `monsters.known` gives those that this machine knows, which is what a view draws and what a rule about the nearest one asks. `monsters.all` cannot be answered on a page, so it can fail with `Unknown`. The same goes for `find`, for `of` of `Player.each`, and for `Node.known(Monster)` beside `Node.all(Monster)`.
 
+The sections of a [streamed world](/guides/level/#give-each-player-their-own-part-of-the-world) can be hidden in the same way, so a page gets only the maps around its own player.
+
 `Sight2D.eye` says where a player sees from and how far. `for` makes it the eye of a whole team. `Sight2D.near` are the players with an eye that reaches the node. `Sight2D.seen({ past })` are those of them with no body in between, for walls. Let an eye reach a little further than the screen, because something comes into sight a moment after the server has seen it.
 
 ## Say what happens where it is not known
@@ -177,7 +179,9 @@ export class Online extends Node.Service<Online>()("Online", {
 }) {}
 ```
 
-The room runs the game. It sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. How others steer does, once the game [says so](#show-others-where-they-are-now). A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
+The room runs the game, and the page has its rules. So a player can read the rules in the code of the page, and nothing of the match that they may not know. Keep a rule that is a secret itself, such as the odds of a loot table, in a service that only the server has, and ask for it in `Known.server`.
+
+The room sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. How others steer does, once the game [says so](#show-others-where-they-are-now). A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
 
 `checkpoint` and `recording` of such a match give nothing on a page, because the page does not have the match.
 
