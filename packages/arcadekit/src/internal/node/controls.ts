@@ -8,7 +8,7 @@ import { partsOf, strongest } from "../parts.js"
 import { acting, isFromPlayer } from "../said.js"
 import { type Doing, doing, sending } from "./bots.js"
 import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
-import { deltaOf } from "./time.js"
+import { rateOf } from "./time.js"
 import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest, type Run } from "./tree.js"
 
 /** Whose controls a node asks for, as the player's id. Nothing stands for everybody. */
@@ -61,7 +61,7 @@ export const didAny = (name: string): Effect.Effect<Heard<Did>> => asking(node =
  * When a button was pressed, in seconds of the node that hears it. A press says nothing of it when no device made it,
  * such as that of a bot, and then it was at the end of this tick.
  */
-const whenOf = (ticks: unknown, node: Live) => ({ ago: (ticks as number | undefined ?? 0) * deltaOf(node) || 0 })
+const whenOf = (ticks: unknown, node: Live) => ({ ago: (ticks as number | undefined ?? 0) * node.tree.dt * rateOf(node) || 0 })
 
 /** One player presses this button. */
 export const pressed = ({ id }: Action<string, Button>, whose: Whose): Effect.Effect<Heard<unknown>> =>

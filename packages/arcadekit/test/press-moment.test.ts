@@ -4,8 +4,9 @@
  */
 import { Effect, Schema, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session, Tick } from "arcadekit"
+import { Input, Node, Node2D, Player, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
+import { Spatial2D } from "arcadekit/spatial"
 import { Transport } from "arcadekit/transport"
 import { agoOf, beside } from "../dist/internal/input.js"
 import { raiseAt } from "../dist/internal/page/acted.js"
@@ -350,4 +351,24 @@ it.effect("a slowed branch hears a press at its own time, and a stopped one at t
   expect(full! * 60).toBeCloseTo(4.5)
   expect(half! * 60).toBeCloseTo(10 + 4.5 / 2)
   expect(stopped! * 60).toBeCloseTo(15)
+}))
+
+it.effect("a node with a turn in each fourth tick hears how long ago a press was in every tick", () => Effect.gen(function*() {
+  class Post extends Node.Service<Post>()("MomentPost", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
+  class Far extends Node.Service<Far>()("MomentFar", {
+    make: Effect.gen(function*() {
+      const agos = yield* Node.state<readonly number[]>([])
+      yield* Node2D.place({ x: 100, y: 0 })
+      yield* Spatial2D.awakeNear(Post, [{ within: 1000, every: 4 }])
+      yield* Node.connect(Player.anyone.pressed(Frets.Green), ({ ago }) => agos.update(all => [...all, ago]))
+      return agos.get
+    })
+  }) {}
+  class Hill extends Node.Service<Hill>()("MomentHill", { make: Effect.andThen(Post.add("Post"), Far.add("Far")) }) {}
+  const match = yield* Session.run(Node.simulation(Hill, { input: [Frets] }))
+  for (let tick = 0; tick < 8; tick++) {
+    yield* match.tick({ "0": pressing(0.5) })
+    yield* match.tick({ "0": Input.neutral })
+  }
+  expect(match.read(agos => agos)).toEqual(Array.from({ length: 8 }, () => 0.5 / 60))
 }))

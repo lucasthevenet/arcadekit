@@ -6,6 +6,7 @@ import { Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Avoidance, Nav } from "arcadekit/navigation"
 import { Body, Body2D, Groups, Shape } from "arcadekit/physics/2d"
+import { Spatial2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
@@ -41,6 +42,8 @@ interface Props {
   /** How fast its time goes in a tick. */
   readonly pace?: (tick: number) => number
   readonly go?: Go
+  /** It has a turn in each of this many ticks. */
+  readonly every?: number
 }
 
 /** It is there and asks nobody. */
@@ -61,11 +64,13 @@ const walks = (goal: Point, { speed = 2, map }: { readonly speed?: number; reado
   })
 const until = (tick: number, go: Go, then: Go): Go => self => self.tick < tick ? go(self) : then(self)
 
+class Camp extends Node.Service<Camp>()("Camp", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
 class Walker extends Node.Service<Walker>()("Walker", {
-  make: Effect.fnUntraced(function*({ at, radius = 0.4, groups, pace, go = stands, alone }: Props & { readonly alone: boolean }) {
+  make: Effect.fnUntraced(function*({ at, radius = 0.4, groups, pace, go = stands, every, alone }: Props & { readonly alone: boolean }) {
     const place = yield* Node2D.place(at), unit = yield* Avoidance.unit({ radius, ...(groups !== undefined && { groups }) })
     const route = yield* Node.state<readonly Point[] | null>(null), said = yield* Node.state<Point | Avoidance.Step | null>(null)
     if (pace) yield* Node.timeScale(Effect.map(Node.tick, pace))
+    if (every) yield* Spatial2D.awakeNear(Camp, [{ within: 1e6, every }])
     const step = Effect.gen(function*() {
       const pose = yield* place.get, delta = yield* Node.delta
       const answer = yield* go({ unit, at: p(pose.x, pose.y), tick: yield* Node.tick, radius, route })
@@ -92,6 +97,7 @@ const crowd = (units: readonly Props[], order?: "forwards" | "backwards") => {
   class Root extends Node.Service<Root>()("Root", {
     make: Effect.gen(function*() {
       const all: Effect.Success<ReturnType<typeof Walker.add>>[] = []
+      if (units.some(({ every }) => every)) yield* Camp.add("Camp")
       for (const [i, unit] of units.entries()) all.push(yield* Walker.add(`unit${i}`, { ...unit, alone: !order }))
       if (order) yield* Node.process(Effect.forEach(order === "forwards" ? all : all.toReversed(), it => it.step, { discard: true }))
       return { all: Effect.all(all.map(it => it.now)) }
@@ -399,6 +405,26 @@ describe("what a unit knows of the others", () => {
       })
     }) {}
     corrected(Node.simulation(Root, { input: [Pad], players: 1 }), 1)
+  })
+})
+
+describe("units with fewer turns", () => {
+  it.each([4, 8])("walk through each other as others do, with a turn in each %sth tick", every => {
+    const units = ring(8, 5), all = play(units, 700), some = play(units.map(it => ({ ...it, every })), 700)
+    expect(overlap(some)).toBeLessThan(Hair)
+    some.at(-1)!.forEach((at, i) => expect(far(at, Vec2.scale(units[i]!.at, -1))).toBeLessThan(0.05))
+    const there = (frames: Frames) => since(frames, frame => frame.every(it => it.arrived))
+    expect(there(some)).toBeLessThan(there(all) * 1.3)
+  })
+
+  it("are made way for as if they had all of their turns", () => {
+    const meets = (every?: number) => play([{ at: p(-5, 0), go: walks(p(5, 0)) }, { at: p(5, 0), go: walks(p(-5, 0)), ...(every && { every }) }], 420)
+    const all = meets(), some = meets(4)
+    expect(overlap(some)).toBeLessThan(Hair)
+    // Both go aside by as much, and neither shies away from a sudden dash.
+    for (const i of [0, 1]) expect(Math.abs(aside(some, i) - aside(all, i))).toBeLessThan(0.1)
+    const turns = (frames: Frames) => frames.slice(1).filter((frame, i) => far(frame[0]!.velocity ?? p(0, 0), frames[i]![0]!.velocity ?? p(0, 0)) > 0.5).length
+    expect(turns(some)).toBeLessThanOrEqual(turns(all) + 2)
   })
 })
 

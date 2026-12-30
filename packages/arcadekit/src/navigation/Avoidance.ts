@@ -8,7 +8,7 @@
 import * as Effect from "effect/Effect"
 import { cellOf } from "../internal/node/cell.js"
 import { poseOf, stood } from "../internal/node/place.js"
-import { deltaOf, timeOf } from "../internal/node/time.js"
+import { deltaOf, rateOf, timeOf, turnAt } from "../internal/node/time.js"
 import { actor, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec2 from "../math/Vec2.js"
@@ -106,6 +106,12 @@ function ground(node: Live, pose: <P>(space: { readonly identity: P } & Paramete
 const now = (node: Live) => ground(node, space => poseOf(node, space))
 const then = (node: Live) => ground(node, space => stood(node, space))
 
+/** The last tick before this one in which a unit could steer. */
+function lastTurn(node: Live) {
+  const { tick } = node.tree, clock = timeOf(node).clock()
+  return clock && clock.pace > 0 && clock.every > 1 ? turnAt(clock, tick - 1) : tick - 1
+}
+
 /** The units of the last commit. A tick in which nothing changes keeps the root, but who steered in the last tick is another matter. */
 const known = new WeakMap<Tree, { readonly root: Saved; readonly tick: number; readonly crowd: Crowd }>()
 
@@ -119,17 +125,17 @@ function crowdOf(tree: Tree): Crowd {
   // which changes their order in the map.
   let way = 0, fastest = 0
   const members = [...tree.byId.values()].filter(node => node.last && partOf(node)).sort((a, b) => a.id - b.id).map((node, i): Member => {
-    const { radius, groups, at: cell } = partOf(node)!, kept = node.last!.cells[cell] as Kept, { pace } = timeOf(node)
+    const { radius, groups, at: cell } = partOf(node)!, kept = node.last!.cells[cell] as Kept, { rate } = timeOf(node)
     const { x, y, height } = then(node)
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError(`${pathOf(node)} is at ${x}, ${y}, which is no place`)
-    const speed = magnitude(kept.x, kept.y), its = pace > 0 ? Ahead / pace * speed : 0
+    const speed = magnitude(kept.x, kept.y), its = rate > 0 ? Ahead / rate * speed : 0
     way = Math.max(way, its)
     fastest = Math.max(fastest, speed)
     return {
       at: i, min: [x - radius, y - radius, 0], max: [x + radius, y + radius, 0], way: its, groups, height,
       mover: {
         id: node.id, x, y, vx: kept.x, vy: kept.y, radius,
-        steers: kept.steered === tree.tick - 1, turn: kept.turn, goal: kept.goal ?? undefined
+        steers: kept.steered >= lastTurn(node), turn: kept.turn, goal: kept.goal ?? undefined
       }
     }
   })
@@ -162,11 +168,17 @@ function rides(node: Live, on: Live) {
   return false
 }
 
+/** Whether a body takes a node along, which moves in each tick. */
+function rolls(node: Live) {
+  for (let at: Live | undefined = node; at; at = at.parent) if (at.place) return at.place.free
+  return false
+}
+
 /** Whoever may matter to a unit, the nearest ones first. Who runs first in a tick does not change the order. */
-function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number): readonly Mover[] {
+function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number, span: number): readonly Mover[] {
   const { tree } = node, { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
-  // From the edge of the other one to the middle of this one. Farther than `touch`, neither gets to the line between them in one tick.
-  const touch = (its: number) => radius + 3 * speed * dt + its * tree.dt, sight = radius + speed * Ahead
+  // From the edge of the other one to the middle of this one. Farther than `touch`, neither gets to the line between them before its next turn.
+  const touch = (its: number) => radius + 3 * speed * dt + its * span, sight = radius + speed * Ahead
   const most = Math.max(sight + way, touch(fastest))
   const distance = ({ min, max }: Box) => magnitude(Math.max(0, min[0] - at.x, at.x - max[0]), Math.max(0, min[1] - at.y, at.y - max[1]))
   search(undefined, distance, most, ({ mover, way: its, height, groups: minds }) => {
@@ -244,11 +256,15 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   // After everything has moved, whatever moved it. So a body and what is carried have a velocity like the others.
   const measure = Effect.sync(() => {
     if (!node.last) return
-    const from = then(node), to = now(node), before = kept(), far = magnitude(to.x - from.x, to.y - from.y)
+    const from = then(node), to = now(node), before = kept(), clock = timeOf(node).clock()
+    // One with fewer turns walks for all the ticks since the last one at once, and stands until the next. A body goes on.
+    const strides = clock !== undefined && clock.every > 1 && clock.pace > 0 && !rolls(node), turn = strides ? deltaOf(node) : 0
+    if (strides && turn === 0 && from.x === to.x && from.y === to.y) return
+    const span = turn > 0 ? turn / clock!.pace : tree.dt, far = magnitude(to.x - from.x, to.y - from.y)
     // Farther than its own width, and than it was told, is no walk but a jump to somewhere else.
     // A tick that runs again after a rollback may not ask, so the cell says whether what it was told is of this run.
     const jump = far > 2 * radius && !(before.steered === tree.tick && told.tick === tree.tick && far <= told.far * 1.01)
-    const x = jump ? 0 : (to.x - from.x) / tree.dt, y = jump ? 0 : (to.y - from.y) / tree.dt
+    const x = jump ? 0 : (to.x - from.x) / span, y = jump ? 0 : (to.y - from.y) / span
     // It adds zero, because a checkpoint has no negative one.
     const goal = jump ? null : before.goal
     if (x !== before.x || y !== before.y || goal !== before.goal) keep({ ...before, x: x + 0, y: y + 0, goal })
@@ -263,16 +279,16 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   }): Vec2.Vec2 {
     reach(node)
     rest(node)
-    const dt = deltaOf(node), pace = dt / tree.dt, at = now(node), rows = rowsOf(map)
+    const dt = deltaOf(node), pace = rateOf(node), at = now(node), rows = rowsOf(map)
     // Nobody can look out for a unit that joined in this tick.
     if (dt === 0 || !node.last) return still
     // What the others know of it, however often it asks in this tick.
     const before = node.last.cells[cell.at] as Kept
     const me: Mover = {
       x: at.x, y: at.y, id, radius, vx: before.x / pace, vy: before.y / pace, turn: before.turn,
-      steers: before.steered >= tree.tick - 1
+      steers: before.steered >= lastTurn(node)
     }
-    const others = around(node, at, radius, groups, speed, dt).map(other => paced(other, pace))
+    const others = around(node, at, radius, groups, speed, dt, dt / pace).map(other => paced(other, pace))
     const { wanted, left, goal, lost } = plan(at, dt, goal => taken(me, others, goal, speed))
     if (lost || speed === 0) return still
     const { velocity, turn } = solve(me, others, { wanted, speed, dt, rows, rank: goal ? id + Later : id, ...(left !== undefined && { left }) })
