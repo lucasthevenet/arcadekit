@@ -418,6 +418,8 @@ const rules: readonly Sabotage[] = [
     edits: [["{ onExcessProperty: \"error\" }", "{ onExcessProperty: \"ignore\" }"]] },
   { rule: "a checkpoint may belong to another game", breaks: "refuses another game", file: checkpoint,
     edits: [["if (game !== program.name) throw", "if (game === \"\") throw"]] },
+  { rule: "a checkpoint may be of other rules", breaks: "is refused by other rules", file: checkpoint,
+    edits: [["if (version !== own) throw", "if (version < 0) throw"]] },
   { rule: "a checkpoint may be of another tick than its nodes", breaks: "refuses a tick that is not the tree's",
     file: checkpoint, edits: [["if (state.tick !== tick) throw", "if (state.tick < 0) throw"]] },
   { rule: "a checkpoint may list a player twice", breaks: "refuses a player twice", file: players,

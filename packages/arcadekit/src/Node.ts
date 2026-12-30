@@ -1101,8 +1101,8 @@ export interface SimulationOptions<
    */
   readonly rate?: number
   /**
-   * Raise it when rules or content change. A machine that runs another version is refused when it joins, and told so. 1
-   * by default. Checkpoints and recordings do not hold it.
+   * Raise it when rules or content change. A machine that runs another version is refused when it joins, and told so. So
+   * is a checkpoint or a recording of another version. 1 by default.
    */
   readonly version?: number
 }

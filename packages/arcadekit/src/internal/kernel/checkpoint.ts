@@ -10,6 +10,8 @@ import type { State } from "./records.js"
 const envelope = Schema.Struct({
   format: Schema.Literal(checkpointFormat),
   game: Schema.String.check(Schema.isNonEmpty()),
+  /** The version of the rules. Other rules would go on from here in another way than the match did. */
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
   tick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 })),
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   /** Whoever is in the match, in slot order. */
@@ -27,8 +29,8 @@ const parse = Schema.decodeUnknownSync(envelope, { onExcessProperty: "error" })
  * @since 1.0.0-alpha.3
  */
 export const save = (program: Program, state: State): string => JSON.stringify({
-  format: checkpointFormat, game: program.name, tick: state.tick, seed: state.seed, players: state.players,
-  tree: program.encode(state)
+  format: checkpointFormat, game: program.name, version: program.compiled.version, tick: state.tick, seed: state.seed,
+  players: state.players, tree: program.encode(state)
 })
 
 /**
@@ -39,8 +41,10 @@ export const save = (program: Program, state: State): string => JSON.stringify({
  */
 export function load(program: Program, checkpoint: string): State {
   try {
-    const { game, tick, seed, players, tree } = parse(JSON.parse(checkpoint))
+    const { game, version, tick, seed, players, tree } = parse(JSON.parse(checkpoint))
     if (game !== program.name) throw new TypeError(`expected ${program.name}, found ${game}`)
+    const { version: own } = program.compiled
+    if (version !== own) throw new TypeError(`expected version ${own} of ${game}, found version ${version}`)
     const state = program.decode(tree, players, seed)
     if (state.tick !== tick) throw new TypeError(`the tree is of tick ${state.tick}, not ${tick}`)
     // Everyone who is there at the start joins the tree on the first tick.
