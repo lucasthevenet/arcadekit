@@ -278,7 +278,7 @@ describe("a page that is told of a game with secrets", () => {
       for (const [slot, page] of pages.entries()) {
         page.take()
         const { sure } = page.showing.eye(page.ids)!
-        expect(sure.read((desk: any) => Effect.all({ cards: desk.cards, moths: desk.moths })), `page ${slot}`).toEqual({ cards: [slot], moths: [slot, slot] })
+        expect(sure.read((desk: any) => Effect.all([desk.cards, desk.moths]) as Effect.Effect<unknown>), `page ${slot}`).toEqual([[slot], [slot, slot]])
       }
     }
   }))
