@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { LandingGame } from "./fixtures/landing/landing.ts"
 import { PadKeys, RinkView } from "./fixtures/rink/rink.ts"
 import { services, stage } from "./surfaces.ts"
@@ -12,7 +12,7 @@ export function verify(json: string) {
   return Effect.runPromise(Effect.gen(function*() {
     const end = yield* Replay.verify(LandingGame, yield* Replay.decode(json))
     return { hash: end.hash, model: end.state.model }
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 }
 
 export function record() {

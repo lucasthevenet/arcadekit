@@ -1,6 +1,5 @@
 ---
 "arcadekit": minor
-"@arcadekit/rapier": minor
 ---
 
 A physics query can leave out several bodies. `exclude` takes one reference, as before, or a list of them. A ray can skip a whole team, or go on past its first hit.

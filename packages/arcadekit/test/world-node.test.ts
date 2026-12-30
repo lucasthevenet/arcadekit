@@ -5,7 +5,7 @@ import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -204,5 +204,5 @@ describe("an ECS world in a node", () => {
     again.restore(checkpoint)
     again.tick(80)
     expect(again.checkpoint()).toBe(story.checkpoint())
-  }), Rapier2D.layer)))
+  }), Jolt2D.layer)))
 })

@@ -5,6 +5,8 @@ import { Node, Player, Session } from "arcadekit"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
+import { rowsOf, Scene, settings, withSolver } from "./scene.ts"
+
 
 /** A pile of dumbbells, whose parts touch each other all the time. The button throws one of them up. */
 const dumbbell = Body.dynamic({
@@ -45,3 +47,14 @@ it.effect("a world of compounds restored from a checkpoint keeps simulating the 
       assert.equal(second.checkpoint(), first.checkpoint(), `tick ${tick}`)
     }
   }).pipe(Effect.provide(Jolt3D.layer)))
+
+it("draws the lines of every part", () => withSolver(solver => {
+  const count = (shape: Shape.Shape) => {
+    const scene = new Scene()
+    scene.spawn(Body.fixed({ shape }), { x: 0, y: 0, z: 0 })
+    return solver.restore(settings(), solver.step(settings(), undefined, rowsOf(scene.rows), 1 / 60)).lines().length
+  }
+  const box = Shape.box(1, 1, 1), sphere = Shape.sphere(0.5)
+  assert.ok(count(box) > 0)
+  assert.equal(count(Shape.compound([{ shape: box }, { shape: sphere, position: { x: 1, y: 0, z: 0 } }])), count(box) + count(sphere))
+}))

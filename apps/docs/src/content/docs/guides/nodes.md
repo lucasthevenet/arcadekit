@@ -223,17 +223,17 @@ The shell uses `Node.part` to find out what it hit. It does not care whether tha
 
 ```ts
 import { Session } from "arcadekit"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 const Game = Node.simulation(MatchScene, { input: [Drive], emits: [Wrecked] })
 
 const run = Effect.gen(function*() {
   const session = yield* Session.run(Game)
   yield* session.tick()
-}).pipe(Effect.provide(Rapier2D.layer))
+}).pipe(Effect.provide(Jolt2D.layer))
 ```
 
-The same `Game` works in a room, in a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
+The same `Game` works in a room, in a replay, a save and a server. `Jolt2D.layer` is the physics solver. A game with a body does not compile without one.
 
 A root with props takes them next to the other options, as in `Session.run(Game, { props: { laps: 3 } })`.
 
@@ -303,7 +303,7 @@ const DriveKeys = Input.bind(Drive, {
 
 export const play = (element: Element) => Effect.runFork(
   Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element).pipe(
-    Effect.provide([Rapier2D.layer, Canvas.layer, Input.layer(DriveKeys)]), Effect.scoped
+    Effect.provide([Jolt2D.layer, Canvas.layer, Input.layer(DriveKeys)]), Effect.scoped
   )
 )
 ```

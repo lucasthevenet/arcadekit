@@ -8,7 +8,7 @@
  * import { Effect } from "effect"
  * import { Node, Session } from "arcadekit"
  * import { Body, Body2D, Shape } from "arcadekit/physics/2d"
- * import { Rapier2D } from "@arcadekit/rapier/2d"
+ * import { Jolt2D } from "@arcadekit/jolt/2d"
  *
  * class Ball extends Node.Service<Ball>()("Ball", {
  *   make: Effect.gen(function*() {
@@ -21,7 +21,7 @@
  * export const program = Effect.gen(function*() {
  *   const session = yield* Session.run(Node.simulation(Ball))
  *   yield* session.tick()
- * }).pipe(Effect.provide(Rapier2D.layer))
+ * }).pipe(Effect.provide(Jolt2D.layer))
  * ```
  */
 import type * as Effect from "effect/Effect"

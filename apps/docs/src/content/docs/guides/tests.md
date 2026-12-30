@@ -2,7 +2,7 @@
 title: "Run the tests"
 ---
 
-`pnpm test` builds all five library packages, checks the TypeScript contracts and runs the Vitest `unit` project in Node. Use `it.effect` from `@effect/vitest` for scoped tests with a test clock. Use `it.live` when the test depends on real timers or browser events. For a focused run after building, use `pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts`, or `packages/rapier` in place of the file for every unit test of that package.
+`pnpm test` builds the library packages, checks the TypeScript contracts and runs the Vitest `unit` project in Node. Use `it.effect` from `@effect/vitest` for scoped tests with a test clock. Use `it.live` when the test depends on real timers or browser events. For a focused run after building, use `pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts`, or `packages/jolt` in place of the file for every unit test of that package.
 
 A test lives in the `test` folder of the package whose behavior it checks. The root `test` folder holds only the tests that compare renderers and the validation that runs in every browser. Helpers and fixtures that several packages use live with the core, in `packages/arcadekit/test`.
 

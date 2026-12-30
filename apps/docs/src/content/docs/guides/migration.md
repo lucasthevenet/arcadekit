@@ -433,13 +433,13 @@ const play = Browser.run(PracticeView, element).pipe(
 
 ## Physics
 
-A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and the solver is a layer that the program provides once: Rapier in 2D and Jolt in 3D.
+A node is a physics body when it calls `Body2D.make` or `Body3D.make`. The core describes the physics, and the solver is a layer that the program provides once. It is Jolt, in 2D and in 3D.
 
 ```ts
 import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 // Was: const physics = yield* Rapier2D.make({ substeps: 2 }), with the scene and its world built after it
 class Ball extends Node.Service<Ball>()("Ball", {
@@ -454,23 +454,23 @@ export const fall = Effect.gen(function*() {
   const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
   return session.read(ball => ball.pose)
-}).pipe(Effect.provide(Rapier2D.layer))
+}).pipe(Effect.provide(Jolt2D.layer))
 ```
 
 For a crowd of equal bodies, keep the [ECS world](/guides/physics2d/#hundreds-of-bodies):
 
 1. Replace each `Rapier2D.make(options)`, `Rapier2D.define(options)` and `yield* Physics2D.Engine` with `Physics2D.define(options)`, and pass it to `World.define`.
 2. Add the world to a node with `World.add`. Move the node and its views to the top of the module.
-3. Provide `Rapier2D.layer` where the program runs. It takes no options.
+3. Provide `Jolt2D.layer` where the program runs. It takes no options.
 4. Rename `"Rapier2D"` to `"Physics2D"` in the `before` and `after` of your systems.
 
-The same steps apply to 3D, with `Jolt3D.layer` from `@arcadekit/jolt/3d` in place of Rapier. [Move from Rapier](/guides/physics3d/#move-from-rapier) says what else changes there. These names changed as well.
+The same steps apply to 3D, with `Jolt3D.layer` from `@arcadekit/jolt/3d`. Move from Rapier says what else changes [in 2D](/guides/physics2d/#move-from-rapier) and [in 3D](/guides/physics3d/#move-from-rapier). These names changed as well.
 
 | Before | Now |
 | --- | --- |
 | `Physics2D.Integration` | `Physics2D.Definition` |
 | `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
-| A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
+| A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#write-a-solver) |
 | `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` of `Session.run` and `Session.here`. |
 | `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
 | `messages` on an ECS system | `sends` |

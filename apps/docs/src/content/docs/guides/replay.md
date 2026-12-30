@@ -80,4 +80,4 @@ await Effect.runPromise(branch)
 
 This is replay format 12, which carries checkpoint format 7. Earlier recordings need the version of ArcadeKit that made them.
 
-Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and a browser keyboard run in Node.
+Run `pnpm run test:replay` to replay a Node recording with physics in Chromium and a browser keyboard run in Node.

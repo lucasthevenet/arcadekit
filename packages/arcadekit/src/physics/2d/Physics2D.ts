@@ -53,8 +53,8 @@ export type Restored = Physics.Restored<Vector, Pose, Shape.Shape>
 export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pose, Shape.Shape>
 
 /**
- * The solver that runs 2D physics. A solver package provides it as a layer, such as `Rapier2D.layer`. One layer serves
- * every game of the program, whatever its settings.
+ * The solver that runs 2D physics. A solver package provides it as a layer, such as `Jolt2D.layer`.
+ * One layer serves every game of the program, whatever its settings.
  */
 export class Engine extends Context.Service<Engine, Solver>()("arcadekit/Physics2D/Engine") {}
 
@@ -97,7 +97,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Optio
  * import { Node, Session } from "arcadekit"
  * import { World } from "arcadekit/ecs"
  * import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
- * import { Rapier2D } from "@arcadekit/rapier/2d"
+ * import { Jolt2D } from "@arcadekit/jolt/2d"
  *
  * const physics = Physics2D.define({ gravity: { x: 0, y: -20 }, substeps: 2 })
  * const Hail = World.define(physics)
@@ -111,7 +111,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Optio
  *   const session = yield* Session.run(Node.simulation(Storm))
  *   yield* session.tick()
  * })
- * export const run = program.pipe(Effect.provide(Rapier2D.layer))
+ * export const run = program.pipe(Effect.provide(Jolt2D.layer))
  * ```
  *
  * @category Constructors

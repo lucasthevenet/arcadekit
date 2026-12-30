@@ -3,7 +3,6 @@
 "@arcadekit/pixi": minor
 "@arcadekit/three": minor
 "@arcadekit/vgpu": minor
-"@arcadekit/rapier": minor
 ---
 
 Build a game as a tree of nodes. Nodes replace scenes, and every game needs edits. [The upgrade guide](https://arcadekit.dev/guides/migration/) lists each old name beside its replacement.

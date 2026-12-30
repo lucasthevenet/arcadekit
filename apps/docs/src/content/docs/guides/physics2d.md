@@ -1,23 +1,21 @@
 ---
 title: "2D physics and collisions"
-topics: [physics/2d, rapier/2d, physics]
+topics: [physics/2d, jolt/2d, physics]
 ---
 
-Define bodies and shapes with `arcadekit/physics/2d`. To simulate them with Rapier, install the matching version of [`@arcadekit/rapier`](../../../../../../packages/rapier/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
-
-Add the 2D solver to your project.
+Define bodies and shapes with `arcadekit/physics/2d`. To simulate them with [Jolt](https://github.com/jrouwe/JoltPhysics), install the matching version of [`@arcadekit/jolt`](../../../../../../packages/jolt/README.md) alongside `arcadekit` and `effect`. For a PR snapshot, use the core and adapter URLs from the same commit.
 
 ```sh
-pnpm add @dimforge/rapier2d-compat@0.21.0
+pnpm add @arcadekit/jolt
 ```
 
-`Body2D.make` turns the node that is being made into a body. Provide `Rapier2D.layer` once, to the program that runs the game.
+`Body2D.make` turns the node that is being made into a body. Provide `Jolt2D.layer` once, to the program that runs the game.
 
 ```ts
 import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 class Floor extends Node.Service<Floor>()("Floor", {
   make: Effect.gen(function*() {
@@ -52,7 +50,7 @@ const run = Effect.gen(function*() {
   console.log(session.read(ball => ball.pose).y.toFixed(2)) // 0.25
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier2D.layer)))
+await Effect.runPromise(run.pipe(Effect.provide(Jolt2D.layer)))
 ```
 
 A body names no solver, so you can declare the nodes and the views at the top of a module. A game with a body requires the service `Physics2D.Engine`, which the layer provides. `Session.run`, `Browser.run`, `Story.simulate` and `Replay.run` pass that requirement on to your program. If you forget the layer, the program does not compile.
@@ -121,10 +119,9 @@ const hook = Body.dynamic({
 - An outline has 3 to 1,024 points and does not cross or touch itself. The last point is not the first one again. When an outline is wrong, the error names the points.
 - A body turns around the middle of its mass, wherever its points are. Its `pose` is the place that the points are measured from.
 - Every kind of body can have a polygon, and so can an area, `slide` and the queries below.
-- A convex polygon costs about as much as a box. Rapier cuts any other one into triangles, and then restores the whole world on each tick, so that a match stays in sync. With 50 boxes on hills of 62 points, a tick takes 1.1 ms and not 0.5. With 200 boxes it takes 2.8 ms and not 1.6.
-- Make the ground one polygon, not a row of bodies. A ball that rolls over the seam between two bodies can catch on it. A fixed or kinematic polygon has no seams inside.
-- A dynamic polygon with notches can still catch a ball that rolls over it, and thin tips sink a few centimetres into each other in a pile.
-- Give a character that climbs with the `step` option of `slide` a capsule, a box or a convex polygon. One with notches can stop at a step.
+- A convex polygon costs about as much as a box. One with notches is cut into convex pieces, and each piece costs that much. A tick with 500 boxes takes 2.6 ms, and one with 500 bodies in the shape of an L takes 6.8 ms.
+- Bodies slide over the seams between two bodies of the ground, so a floor can be a row of tiles or one polygon.
+- Thin tips, such as those of a star, can sink into each other in a pile.
 
 ## Notice what comes near
 
@@ -250,15 +247,39 @@ const level = World.define({
 
 ## Checkpoints and lifetime
 
-Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 Rapier worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.here` or `Session.run` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
+Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.here` or `Session.run` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
 
 Before the first tick, a checkpoint holds only the settings of the physics.
 
 A session uses the solver of the program that opened it. When that program ends, the solver is freed. `session.checkpoint()` still works, but ticks and queries throw. To continue, open the checkpoint in a program that has the layer. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay from a checkpoint. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
 
-## Use another solver
+## Move from Rapier
 
-`Physics2D.Engine` is an Effect service, and `Rapier2D.layer` is one layer that provides it. Your own layer needs three members.
+2D physics ran on Rapier before. A game keeps its bodies, shapes, joints, queries and settings, and changes where the program provides the layer.
+
+1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @arcadekit/rapier @dimforge/rapier2d-compat`.
+2. Replace `Rapier2D` from `@arcadekit/rapier/2d` with `Jolt2D` from `@arcadekit/jolt/2d`.
+3. Play the game. Bodies fall, slide and stack a little differently, so a jump or a tower that was tuned to the centimetre can need new numbers.
+
+Saves, checkpoints and replays from before do not load, and `Session.run` fails with `InvalidCheckpoint`. They hold [the private memory of the solver](/guides/physics3d/#move-from-rapier), which only that solver can read.
+
+| | Rapier | Jolt |
+| --- | --- | --- |
+| Boxes that slide over a floor of tiles | Catch on the seams and stop or tumble | Slide on |
+| Planks of 2 cm dropped on a polygon of hills | 61 of 300 fall through | None falls through |
+| `slide` with steps of at most 30 cm | A capsule can stop at 20 cm, and climbs 31 cm when it is fast | Climbs 29 cm and stops at 31 cm |
+| Bytes of the solver in each saved tick, for 500 boxes | 514 kB | 131 kB |
+| A box under one that weighs 100 times as much | Sinks 0.9 cm | Sinks 1.2 cm |
+| A tick with 500 balls | 1.7 ms | 3.5 ms |
+| A tick with 500 boxes | 2.2 ms | 2.6 ms |
+| A tick with 500 bodies that have a notch | 8.1 ms | 6.8 ms |
+| Download, compressed | 1.3 MB | 0.5 MB, shared with 3D |
+
+The times are medians of five runs in Node on one machine, with one substep. [The limits of the adapter](../../../../../../packages/jolt/README.md) say what it does not do well.
+
+## Write a solver
+
+`Physics2D.Engine` is an Effect service, and `Jolt2D.layer` provides it. Your own layer needs three members.
 
 | Member | What it does |
 | --- | --- |

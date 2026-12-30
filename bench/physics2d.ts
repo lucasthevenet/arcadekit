@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 const push = System.define("Push", {
   phase: Phase.intent, query: Query.make({ write: { impulse: Body.Impulse } })
@@ -67,4 +67,4 @@ export const benchmark = Effect.gen(function*() {
     p95ms: percentile(0.95),
     p99ms: percentile(0.99)
   }
-}).pipe(Effect.provide(Rapier2D.layer))
+}).pipe(Effect.provide(Jolt2D.layer))
