@@ -53,13 +53,18 @@ function queries(gl: WebGL2RenderingContext, timer: Timer) {
 }
 
 /**
- * For Safari, Firefox and phones, which have no timer. A fence after each draw says when the card is done with it. The card
- * began when it was given the draw, or when it was done with the one before. The page looks every few milliseconds, so
- * it can see several draws end at once, and then each took its share.
+ * For Safari, Firefox and phones, which have no timer. A fence after each draw says when the card is done with it. The page
+ * looks every few milliseconds, and later when it is held up or the browser is slow to tell. So a draw can seem to end
+ * long after it did, and the next one right after it. Draws that wait for each other therefore share the time since the
+ * card began with the first of them.
  */
 function fences(gl: WebGL2RenderingContext) {
   const waiting: { readonly fence: WebGLSync; readonly since: number }[] = []
+  /** How many of the draws before count as much as a new one. With more, a scene that turns slow is noticed later. */
+  const kept = 4
   let closed = false, free = 0
+  /** The card has worked since `began` on `shared` draws, and was last seen to be done with one at `free`. */
+  let began = 0, shared = 0
   let cost: number | undefined
   const passed = ({ fence }: { readonly fence: WebGLSync }) => gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED
   // A browser says what the card has passed only between two tasks.
@@ -67,8 +72,17 @@ function fences(gl: WebGL2RenderingContext) {
     if (closed) return
     const open = waiting.findIndex(one => !passed(one)), done = waiting.splice(0, open < 0 ? waiting.length : open)
     if (done.length > 0) {
-      const now = performance.now()
-      cost = (now - Math.max(free, done[0]!.since)) / done.length
+      const now = performance.now(), { since } = done[0]!
+      // The card rested before these draws. Or even the time since they were given is less than their share would be, so
+      // some of what came before was not theirs.
+      if (since >= free || (now - since) / done.length < (now - began) / (shared + done.length)) {
+        began = since
+        shared = 0
+      }
+      shared += done.length
+      cost = (now - began) / shared
+      shared = Math.min(shared, kept)
+      began = now - cost * shared
       free = now
       for (const { fence } of done) gl.deleteSync(fence)
     }
