@@ -101,6 +101,8 @@ export const particles = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
     }
     // It rests once nothing of it can be in the picture. Until then it is drawn, also when its node is not.
     const lingers: Lingers = (sees, at, radius) => {
+      // Its first picture asks for it wherever it is, so a renderer that has no place for it says so at once.
+      if (read < 0) return true
       const { far, slept } = emitter
       if (flowing && !drained && sees(at, radius + far) || emitter.owes(sees, far)) return true
       const all = slept < longest ? emitter.extent() : undefined

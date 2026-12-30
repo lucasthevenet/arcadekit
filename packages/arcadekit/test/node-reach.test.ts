@@ -216,6 +216,23 @@ describe("how far a node reaches", () => {
     expect(yield* ask(thing => thing.count)).toBe(30)
   })))
 
+  it("asks once for an emitter that is still empty and out of view, so what is wrong with it shows at once", () => run(Effect.gen(function*() {
+    let asked = 0
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.gen(function*() {
+        yield* Draw2D.Camera.add("Camera", {})
+        yield* Node2D.place({ x: 9000, y: 0 })
+        yield* Draw2D.Particles.add("Smoke", { capacity: 9, lifetime: [5, 9], speed: [0, 1], size: [1, 1], visible: Effect.sync(() => ++asked > 0) })
+      })
+    }) {}
+    const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+    for (let i = 0; i < 5; i++) {
+      story.paint(view)
+      yield* story.tick(1)
+    }
+    expect(asked).toBe(1)
+  })))
+
   it("lets a dead node go after its last smoke, when nobody sees that", () => run(Effect.gen(function*() {
     let drained = false
     const { story, to, paint } = yield* still(5, Effect.gen(function*() {
