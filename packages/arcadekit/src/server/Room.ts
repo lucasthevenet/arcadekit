@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type { Unknown } from "../Known.js"
 import { InvalidCheckpoint, type Refusal, Refused, type TickFailed } from "../internal/errors.js"
 import { room as roomFormat } from "../internal/formats.js"
 import { type Closed, compiledOf, type Game, type Placement, type ServicesOf, type Shape } from "../internal/kernel/game.js"
@@ -111,7 +112,7 @@ export interface Room<E = never, R = never, out S extends Shape = Shape> {
   /** The players of the newest tick, by slot. */
   readonly members: Effect.Effect<readonly Member[]>
   /** Ask the root of the game something, as of the confirmed tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<A>
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<A>
   /**
    * Let a caller in, and serve it until its link ends. Interrupting it ends the link. It fails for a caller that cannot be
    * in the match, which has been told why by then.

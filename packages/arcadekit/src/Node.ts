@@ -71,8 +71,10 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
+import { hide, secretive } from "./internal/node/known.js"
 import type { Match } from "./internal/page/match.js"
 import { following } from "./internal/page/seats.js"
+import type { Unknown, Who } from "./Known.js"
 import type * as Message from "./Message.js"
 
 export { NodeFailed } from "./internal/errors.js"
@@ -147,6 +149,23 @@ export interface InMatch {
 /** Asks for a tick that runs. A handler has one. `make` has none, because it may run again when the match has gone on. */
 export interface InTick {
   readonly "~arcadekit/Node": "a handler"
+}
+/** Asks for a game that says that it hides something. A room and a page know it before the match, and so does whoever reads the game. */
+export interface Secrets {
+  readonly "~arcadekit/Node": "Node.simulation with `secrets: true`"
+}
+/** Asks for a place that a node may be missing from, because whether a node with `Known.only` is there is a secret. */
+export interface Hides {
+  readonly "~arcadekit/Node": "Node.group, Player.each or Player.group"
+}
+/**
+ * Takes only a class with `Known.only`, by what its `make` asks for. `any` says nothing of it. Neither does a class that a
+ * helper takes as a type parameter, so what the helper makes of it still asks for {@link Hides}.
+ */
+export type Hiding<R> = 0 extends 1 & R ? never : [Extract<R, Hides>] extends [never] ? never : unknown
+/** Asks for a service that only the machine that runs all of the game needs, such as a loot table. */
+export interface OnServer<out R> {
+  readonly "~arcadekit/OnServer": R
 }
 /** What `make` asks for itself, and what its handlers ask for. */
 export type Either<R> = R | (R extends unknown ? Later<R> : never)
@@ -273,13 +292,33 @@ const kindOf = (type: unknown) => type as Kind
  *
  * Values are plain, frozen data. One that JSON does not hold needs a `schema`.
  *
+ * With `known`, only those players may know the value. Whoever reads it then says what happens where it is not known, as
+ * `Known` explains.
+ *
  * @category State
  * @since 1.0.0-alpha.3
  */
-export const state = <A>(
-  initial: A, options: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown> } = {}
-): Effect.Effect<State<A>, never, Making> =>
-  Effect.map(Making, node => cellOf(node, initial, options.schema && jsonOf(options.schema)))
+export function state<A, R = never>(
+  initial: A, options: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown>; readonly known: Who<R> }
+): Effect.Effect<HiddenState<A>, never, Making | Secrets | Deferred<R>>
+export function state<A>(
+  initial: A, options?: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown> }
+): Effect.Effect<State<A>, never, Making>
+export function state(
+  initial: unknown, { schema, known }: { readonly schema?: Schema.ConstraintCodec<any, unknown>; readonly known?: Who<any> } = {}
+): Effect.Effect<any, never, any> {
+  return Effect.map(Making, node => {
+    const cell = cellOf(node, initial, schema && jsonOf(schema))
+    if (known) hide(node, { cell: cell.at, who: known })
+    return cell
+  })
+}
+
+/** A value that some players may not know. The server always knows it. */
+export interface HiddenState<in out A> extends Omit<State<A>, "get" | "update"> {
+  readonly get: Effect.Effect<A, Unknown>
+  readonly update: (change: (value: A) => A) => Effect.Effect<void, Unknown>
+}
 
 /**
  * Declare something other nodes can hear. The node that declares it does not know who listens.
@@ -424,18 +463,24 @@ export interface Timer {
   /** Seconds until it is due, and zero when it is stopped. */
   readonly left: Effect.Effect<number>
 }
+/** A countdown of which some players may not know how long it still takes. */
+export interface HiddenTimer extends Omit<Timer, "left"> {
+  readonly left: Effect.Effect<number, Unknown>
+}
 
 const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
   readonly duration?: Duration.Input
   readonly every?: boolean
   readonly started?: boolean
+  readonly known?: Who<any> | undefined
 }): Effect.Effect<Timer, never, Making | Deferred<R>> => Effect.map(Making, node => {
-  const { tree } = node, { duration = 0, every = false, started = false } = given
+  const { tree } = node, { duration = 0, every = false, started = false, known } = given
   const from = (time: Duration.Input): Countdown => {
     const left = ticksIn(tree, time)
     return { left, every: every ? left : 0 }
   }
   const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
+  if (known) hide(node, { cell: cell.at, who: known })
   node.timers.push({ cell: cell.at, run: timed(node, Effect.asVoid(effect) as Effect.Effect<void>), time: timeIn(node) })
   return {
     start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
@@ -465,11 +510,23 @@ export const every = <R>(duration: Duration.Input, effect: Effect.Effect<unknown
 /**
  * A timer that waits until it is started, such as the time before a weapon can fire again.
  *
+ * With `known`, only those players may know how long it still takes. A shell that comes into sight should not say how old
+ * it is, because its age times its speed is the way back to the gun.
+ *
  * @category Time
  * @since 1.0.0-alpha.3
  */
-export const timer = <R = never>(duration: Duration.Input, effect: Effect.Effect<unknown, never, R> = Effect.void) =>
-  countdown(effect, { duration })
+export function timer<R, R2>(
+  duration: Duration.Input, effect: Effect.Effect<unknown, never, R>, options: { readonly known: Who<R2> }
+): Effect.Effect<HiddenTimer, never, Making | Secrets | Deferred<R> | Deferred<R2>>
+export function timer<R = never>(
+  duration: Duration.Input, effect?: Effect.Effect<unknown, never, R>
+): Effect.Effect<Timer, never, Making | Deferred<R>>
+export function timer(
+  duration: Duration.Input, effect: Effect.Effect<unknown, never, any> = Effect.void, { known }: { readonly known?: Who<any> } = {}
+): Effect.Effect<any, never, any> {
+  return countdown(effect, { duration, known })
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The tree
@@ -505,18 +562,33 @@ export const part = <Self, Shape>(
 })
 
 /**
- * Every node of this class in the game, in tree order. On a page, one that is still being made is not in it.
+ * Every node of this class that this machine knows of, in tree order. The server knows all of them. A page may miss some
+ * of a class with `Known.only`, so what it works out from this can differ until the server has answered.
  *
  * @category Tree
  * @since 1.0.0-alpha.3
  */
-export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
+export const known = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
   Effect.map(Current, node => {
     const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
     const guess = tree.page && those.find(it => it.guessed || followedOf(it))
     if (guess) heed(guess)
     return those.map(it => it.shape!.of as Shape)
   })
+
+/**
+ * Every node of this class in the game, in tree order. On a page, one that is still being made is not in it.
+ *
+ * Of a class with `Known.only` a page cannot say that, so the answer may be `Unknown`. {@link known} gives those that it
+ * knows of.
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const all: {
+  <Self, Shape, Props, R, Made extends Shape>(type: Class<Self, Shape, Props, R, string, Made> & Hiding<R>): Effect.Effect<readonly Shape[], Unknown, Current>
+  <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current>
+} = known
 
 /**
  * Put a part of this node into a box. `own` says what the box is, such as `Node2D.place`, `Draw2D.item` or
@@ -564,6 +636,16 @@ export interface Group<Props, Shape> {
   readonly free: (test?: (props: Props) => boolean) => Effect.Effect<void>
 }
 
+/** Nodes of a class with `Known.only`. A page may know only some of them. */
+export interface HiddenGroup<Props, Shape> extends Omit<Group<Props, Shape>, "all" | "find"> {
+  /** The members that this machine knows of, in the order they joined. On the server that is all of them. */
+  readonly known: Effect.Effect<readonly Shape[]>
+  /** All of them, which a page cannot say. */
+  readonly all: Effect.Effect<readonly Shape[], Unknown>
+  /** The first member whose props pass. A page cannot say that there is none. */
+  readonly find: (test: (props: Props) => boolean) => Effect.Effect<Option.Option<Shape>, Unknown>
+}
+
 /**
  * Add a child that holds nodes which come and go, such as the shells in the air or the cars of the players. `each` runs
  * for every member that joins, and connects to its signals. It runs again after a rollback, so it cannot read or change
@@ -575,20 +657,32 @@ export interface Group<Props, Shape> {
  * @category Tree
  * @since 1.0.0-alpha.3
  */
-export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never>(
-  name: string, type: Class<Self, Offered, Props, R, string, Shape>,
-  each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2> & Connects<R2>
-): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2> =>
-  gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (holder, living): Group<Props, Shape> => {
+export const group: {
+  <Self, Offered, Shape extends Offered, Props, R, R2 = never>(
+    name: string, type: Class<Self, Offered, Props, R, string, Shape> & Hiding<R>,
+    each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2> & Connects<R2>
+  ): Effect.Effect<HiddenGroup<Props, Shape>, never, Current | Making | Wiring | Exclude<Open<Self, R>, Hides> | R2>
+  <Self, Offered, Shape extends Offered, Props, R, R2 = never>(
+    name: string, type: Class<Self, Offered, Props, R, string, Shape>,
+    each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2> & Connects<R2>
+  ): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2>
+} = <Self, Shape, Props, R>(
+  name: string, type: Class<Self, any, Props, R, string, any>, each?: (member: Shape, props: Props) => Effect.Effect<void, never, any>
+) =>
+  gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (
+    holder, living
+  ): Group<Props, Shape> & Pick<HiddenGroup<Props, Shape>, "known"> => {
     const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
     const known = (members: readonly Live[]) => {
       const guess = members.find(it => it.guessed)
       if (guess) heed(guess)
       return members
     }
+    const all = Effect.sync(() => known(living()).map(offered<Shape>))
     return {
       spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>),
-      all: Effect.sync(() => known(living()).map(offered<Shape>)),
+      // Whether a class hides is known once one is made. The types offer this only where it does.
+      all, known: all,
       find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>)),
       free: (test = () => true) => Effect.sync(() => those(test).forEach(it => holder.tree.free(it)))
     }
@@ -645,16 +739,22 @@ export function told(message: Message.FromPlayer | Message.FromAuthority): Effec
  * Tell everything outside the game that something happened: the page that plays a sound for it, or a policy on the
  * server. Each announcement leaves once, when the tick is confirmed.
  *
+ * With `known`, it is only for the pages of those players. The machine that runs all of the game always hears it.
+ *
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const announce = <T extends string>(
-  message: { readonly _tag: T }
-): Effect.Effect<void, never, Current | EachAnnounces<T>> => Effect.map(Current, node => {
+export const announce = <T extends string, O extends { readonly known: Who<any> } = never>(
+  message: { readonly _tag: T }, options?: O
+): Effect.Effect<void, never, Current | EachAnnounces<T> | Told<O>> => Effect.map(Current, node => {
   const { beat } = rest(node)
   if (!beat) throw new TypeError("A game announces something only while it ticks")
+  // Every session runs all of its game for now, so there is no page yet that it has to be kept from.
+  if (options?.known) secretive(node)
   beat.announce(message)
 }) as never
+/** What it asks for to tell only some players. */
+type Told<O> = [O] extends [never] ? never : O extends { readonly known: Who<infer R> } ? Secrets | R : never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pages
@@ -1072,7 +1172,7 @@ type By<A extends readonly unknown[], S> = { readonly [K in keyof A]: A[K] exten
 
 export interface SimulationOptions<
   Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromOutside[],
-  N extends number = number
+  N extends number = number, X extends boolean = boolean
 > {
   /** Every group of actions a node of this game reads. */
   readonly input?: G
@@ -1105,6 +1205,13 @@ export interface SimulationOptions<
    * is a checkpoint or a recording of another version. 1 by default.
    */
   readonly version?: number
+  /**
+   * Some players may not know all of this game. One that hides something with `Known` does not compile without it.
+   *
+   * Its random numbers and the ids of its nodes come from a secret of the match then, so what a player sees says nothing
+   * about the rest. `Room.open` refuses such a game for now, unless it is given `shows`.
+   */
+  readonly secrets?: X
 }
 
 /** The types of the game a class of nodes makes. */
@@ -1128,13 +1235,13 @@ export interface Simulated<Shape, Props, Model, Sent, Heard, Plays, Listens exte
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly FromOutside[] = readonly [], const N extends number = number
+  const A extends readonly FromOutside[] = readonly [], const N extends number = number, const X extends boolean = false
 >(
-  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N> = {}
+  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N, X> = {}
 ): Game<
   Simulated<Shape, Props, Model, TypeOf<E>, By<A, Message.FromAuthority>, By<A, Message.FromPlayer>, IdsOf<G[number]>>,
   Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
-    | ([N] extends [1] ? Either<Owned> : never)>>
+    | ([N] extends [1] ? Either<Owned> : never) | ([X] extends [true] ? Either<Secrets> : never)>>
 > {
   return gameOf(kindOf(type), options as never) as never
 }

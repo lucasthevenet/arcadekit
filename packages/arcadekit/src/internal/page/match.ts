@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
+import type { Unknown } from "../../Known.js"
 import type { Frame } from "../../input/frame.js"
 import type * as Message from "../../Message.js"
 import type * as Policy from "../../Policy.js"
@@ -81,10 +82,10 @@ export interface Watched<out S, out V, out O> extends Held {
  * There is no game to read while the room has not answered, and none once the link is lost.
  */
 export interface Match<out S extends Shape = Shape> extends Held {
-  /** Ask the root of the game something. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<Option.Option<A>>
+  /** Ask the root of the game something. What the player may not know is nothing, too. */
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<Option.Option<A>>
   /** The same question about the tick the player is shown, which a rollback may still change. */
-  readonly predicted: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<Option.Option<A>>
+  readonly predicted: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<Option.Option<A>>
   /** What the game `shows`. */
   readonly model: Effect.Effect<Option.Option<S["model"]>>
   /** The game announces this. A page hears it once, when it is confirmed. */

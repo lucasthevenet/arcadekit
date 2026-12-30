@@ -10,6 +10,7 @@ import type * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type { Unknown } from "../Known.js"
 import { Frame as FrameCodec } from "../input/frame.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
@@ -200,7 +201,7 @@ export interface Position<S extends Shape = Shape> {
   readonly tick: number
   readonly state: State<S["root"], S["model"]>
   /** Ask the root of the game something, as of this tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
   readonly checkpoint: string
   readonly hash: string
   /** What the game announced in the last replayed tick. */

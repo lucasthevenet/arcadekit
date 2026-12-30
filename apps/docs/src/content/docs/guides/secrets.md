@@ -1,0 +1,137 @@
+---
+title: "Secrets of a game"
+topics: [core, spatial]
+---
+
+A hand of cards, a mine, a monster around the corner: a player must not know them, and neither must the page of that player, because whoever owns the machine can read all that is on it. `Known` says who may know something, right where the game makes it.
+
+:::caution[Nothing is hidden yet]
+Today `Known` is only what a game says. The types and the errors are there, so you can write a game with it and test its rules. Every session still runs all of the game, so nothing is unknown to anybody. `Room.open` refuses a game with secrets, because the room would send all of it to every page. To hide something in an online game today, give the room a [projection](/guides/replication/).
+:::
+
+The server will hold all of a game and have the last word. The page of a player will hold the part that this player may know, and run the same rules on that. So a game answers two questions: who may know it, and what a rule does where it is not known.
+
+## Hide a value
+
+`known` of `Node.state` names the players who may know the value. This hand is known to its owner, and to everybody once the player shows it.
+
+```ts
+import { Context, Effect, Random } from "effect"
+import { Input, Known, Node, Node2D, Player } from "arcadekit"
+
+const Moves = Input.actions("Moves", { Draw: Input.button(), Show: Input.button() })
+
+class Hand extends Node.Service<Hand>()("Hand", {
+  make: Effect.gen(function*() {
+    const open = yield* Node.state(false)
+    const cards = yield* Node.state([] as readonly number[], {
+      known: Effect.flatMap(open.get, open => open ? Known.everybody : Known.owner)
+    })
+    const count = yield* Known.reveal(Effect.map(cards.get, cards => cards.length))
+    yield* Node.connect(Input.pressed(Moves.Draw), () => Known.wait(Effect.gen(function*() {
+      const card = yield* Random.nextIntBetween(1, 13)
+      yield* cards.update(cards => [...cards, card])
+    })))
+    yield* Node.connect(Input.pressed(Moves.Show), () => open.set(true))
+    return { cards: cards.get, count }
+  })
+}) {}
+
+class Table extends Node.Service<Table>()("Table", {
+  make: Effect.gen(function*() {
+    const hands = yield* Player.each("Hands", Hand)
+    return { hands: hands.all }
+  })
+}) {}
+export const CardGame = Node.simulation(Table, { input: [Moves], secrets: true })
+```
+
+`secrets: true` belongs to every game that hides something. Without it the game does not compile. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either.
+
+Give an empty list its type with `as`, as above. In `Node.state<readonly number[]>([], { known })` TypeScript can no longer work out what `known` asks for, so it takes only a name that asks for nothing.
+
+`Node.timer` takes `known` too, for how long it still runs. `Node.announce` takes it for who hears the message.
+
+## Name the players
+
+| Name | Who that is |
+| --- | --- |
+| `Known.everybody` | All players, and whoever only watches |
+| `Known.nobody` | Only the server |
+| `Known.owner` | The player whose [branch](/guides/multiplayer/) this is |
+| `Known.those(({ slot }) => slot % 2 === 0)` | The players that pass, such as a team |
+| `Known.any(Known.owner, team)` | Everybody whom one of these names |
+
+Each of them is an Effect that gives players, so your own can read the game, as the hand does with `open`.
+
+## Hide a node
+
+`Known.only` in `make` hides a node with all below it. The others do not even know that it is there. So only what may be empty can hold such a node: `Node.group`, `Player.each` and `Player.group`. A child that `add` adds is always there, and hiding it does not compile.
+
+```ts
+import { Sight2D } from "arcadekit/spatial"
+
+class Monster extends Node.Service<Monster>()("Monster", {
+  make: Effect.fn(function*(home: { readonly x: number; readonly y: number }) {
+    yield* Known.only(Sight2D.near)
+    const at = yield* Node2D.place(home), health = yield* Node.state(30)
+    return { at: at.get, hurt: health.update(health => health - 10) }
+  })
+}) {}
+
+class Hero extends Node.Service<Hero>()("Hero", {
+  make: Effect.gen(function*() {
+    yield* Sight2D.eye({ range: 25 })
+    const { slot } = yield* Player.Me
+    yield* Node2D.place({ x: slot * 40, y: 0 })
+  })
+}) {}
+
+class Zone extends Node.Service<Zone>()("Zone", {
+  make: Effect.gen(function*() {
+    yield* Player.each("Heroes", Hero)
+    const monsters = yield* Node.group("Monsters", Monster)
+    yield* Node.after("1 second", monsters.spawn({ x: 10, y: 0 }))
+    return { monsters: monsters.known }
+  })
+}) {}
+export const ZoneGame = Node.simulation(Zone, { secrets: true })
+```
+
+`monsters.known` gives those that this machine knows, which is what a view draws and what a rule about the nearest one asks. `monsters.all` cannot be answered on a page, so it can fail with `Unknown`. The same goes for `find`, for `of` of `Player.each`, and for `Node.known(Monster)` beside `Node.all(Monster)`.
+
+`Sight2D.eye` says where a player sees from and how far. `for` makes it the eye of a whole team. `Sight2D.near` are the players with an eye that reaches the node. `Sight2D.seen({ past })` are those of them with no body in between, for walls. Let an eye reach a little further than the screen, because something comes into sight a moment after the server has seen it.
+
+## Say what happens where it is not known
+
+Reading what `known` hides can fail with `Unknown`, and a rule with an error does not compile. Say one of these:
+
+- **`Known.wait(rule)`** does it where all is known. Elsewhere the rule waits for the server. Drawing a card is one of those.
+- **`Effect.catchTag(rule, "Unknown", () => …)`** does something else, such as drawing the back of a card.
+- **`Known.server(rule)`** leaves it to the server. The rule can ask for services that no page has, such as a loot table, and a page that joins a room compiles without them.
+
+```ts
+class Loot extends Context.Service<Loot, { readonly roll: (luck: number) => string }>()("Loot") {}
+
+export class Chest extends Node.Service<Chest>()("Chest", {
+  make: Effect.gen(function*() {
+    const item = yield* Node.state("")
+    yield* Node.after("2 seconds", Known.server(Effect.gen(function*() {
+      yield* item.set((yield* Loot).roll(yield* Random.next))
+    })))
+    return { item: item.get }
+  })
+}) {}
+```
+
+Setting a value reads nothing, so `cards.set([])` needs none of them. `cards.update` reads, so it does.
+
+## Make something public of a secret
+
+`Known.reveal` works something out from a secret and tells it to everybody who knows the node, such as how many cards a hand has. It is the one way in which a secret gets out, so search for `reveal` to see all that a game gives away.
+
+The value is worked out when the node is there and again at the end of every tick. Within a tick it says what the last one left. It only reads the game. Give it a `schema` when JSON cannot hold the value.
+
+## Test it
+
+A [story](/guides/testing/) runs all of a game and reads all of it, secrets included. `story.read(table => table.hands)` needs nothing said about `Unknown`.

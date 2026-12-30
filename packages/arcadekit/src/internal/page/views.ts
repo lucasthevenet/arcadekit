@@ -1,6 +1,7 @@
 /** What a view is, whatever draws it: a class of nodes, and how one of them looks. A game never learns what draws it. */
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
+import type { Unknown } from "../../Known.js"
 import type { Id as PlayerId } from "../../Player.js"
 import type { Seat, State } from "../kernel/records.js"
 import type { Current, Live, Tree, View } from "../node/tree.js"
@@ -38,7 +39,7 @@ export interface Around<Shape = unknown> {
    * Ask this node something as of the last tick that every machine agrees on. Views of a session draw what is predicted,
    * which a rollback may still change. Nothing, when the node was not there at that tick.
    */
-  readonly confirmed: <A>(read: (node: Shape) => A | Effect.Effect<A, never, any>) => A | undefined
+  readonly confirmed: <A>(read: (node: Shape) => A | Effect.Effect<A, Unknown, any>) => A | undefined
 }
 
 /** `confirmed` of one node. */

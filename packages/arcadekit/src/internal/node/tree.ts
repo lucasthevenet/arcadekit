@@ -22,6 +22,7 @@ import * as Option from "effect/Option"
 import * as Random from "effect/Random"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
+import type { Unknown } from "../../Known.js"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
 import { jsonOf, textOf } from "../json.js"
@@ -38,6 +39,7 @@ import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
+import type { Hidden } from "./known.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
@@ -295,6 +297,10 @@ export class Live {
   readonly drives: Drive[] = []
   /** What it does with the axes that a match is sent. */
   readonly turns: Turn[] = []
+  /** What of it some players may not know. */
+  readonly hidden: Hidden[] = []
+  /** What it works out after each tick. */
+  readonly reveals: Run[] = []
   /** How many signals it declared. */
   signals = 0
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
@@ -734,6 +740,7 @@ export class Tree {
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
   private wound: readonly Live[] | undefined
+  private revealing: readonly Live[] | undefined
   /** The node of which something runs that goes with the time around it. */
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
@@ -999,7 +1006,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = this.wound = undefined
+    this.held = this.tended = this.driving = this.wound = this.revealing = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -1028,6 +1035,21 @@ export class Tree {
     return this.wound = this.nodes().filter(node => node.scaled !== undefined)
   }
 
+  /** The nodes that work something out after each tick, in tree order. */
+  private revealers(): readonly Live[] {
+    if (this.order && this.revealing) return this.revealing
+    return this.revealing = this.nodes().filter(node => node.reveals.length > 0)
+  }
+
+  /** Run something that may read the game and not change it. */
+  asking<A>(run: Run<A>): Run<A> {
+    return Effect.suspend(() => {
+      const { reading } = this
+      this.reading = true
+      return Effect.ensuring(run, Effect.sync(() => { this.reading = reading }))
+    })
+  }
+
   /**
    * Let the clock of a node go on by this tick. How fast it goes is asked before anything happens in the tick, so it is
    * the same for all of it. Whatever is around the node has gone on by then.
@@ -1035,13 +1057,11 @@ export class Tree {
   private wind(node: Live): Run {
     const { cell, scales } = node.scaled!
     const read = within(node, () => {
-      const around = timeAround(node).pace, reading = this.reading
+      const around = timeAround(node).pace
       let scale = 1
-      this.reading = true
-      return Effect.ensuring(
-        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
-        Effect.sync(() => { this.reading = reading })
-      )
+      return this.asking(Effect.map(
+        Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)
+      ))
     })
     return Effect.map(read, pace => {
       const was = node.cells[cell] as Kept
@@ -1112,7 +1132,7 @@ export class Tree {
   /**
    * Clocks go on. Bots work their controls. Players leave, their branches end, new players get theirs, and players join.
    * Then messages and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick
-   * has its first turn in the next one, whatever it was that added it.
+   * has its first turn in the next one, whatever it was that added it. What nodes reveal of their secrets is worked out last.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -1172,6 +1192,7 @@ export class Tree {
           timer?.system(name, "after", started!, timer.now())
         }
         for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)
+        for (const node of this.revealers()) for (const reveal of node.reveals) yield* within(node, () => reveal)
       }))
       this.bury()
     } finally {
@@ -1488,7 +1509,7 @@ export class View<out Shape> {
   /**
    * Read what the root offers, as it was at this tick. Reading cannot change the game.
    */
-  read<A>(what: (root: Shape) => A | Effect.Effect<A, never, any>): A {
+  read<A>(what: (root: Shape) => A | Effect.Effect<A, Unknown, any>): A {
     const tree = this.tree.lease(this)
     return tree.read(this.part ?? tree.root, what as never)
   }

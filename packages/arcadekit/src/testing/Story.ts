@@ -1,6 +1,7 @@
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
+import type { Unknown } from "../Known.js"
 import * as Browser from "../browser/Browser.js"
 import type { Size } from "../browser/Renderer.js"
 import type { Action, ButtonSource, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
@@ -74,7 +75,7 @@ export interface Story<out S extends Shape = Shape> {
   /** The last commit. */
   readonly state: State<S["root"], S["model"]>
   /** Ask the root of the game something, as of the last tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
   readonly tick: (ticks?: number) => void
   /** Hold a control until it is set again. A button is pressed on the first tick and held after it. */
   readonly hold: <const A extends Action>(player: Player.Id, action: A, value: Value<A>) => void

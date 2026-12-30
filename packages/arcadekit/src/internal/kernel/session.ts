@@ -9,6 +9,7 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type { Unknown } from "../../Known.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Sent } from "../../Message.js"
 import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
@@ -104,7 +105,7 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
   readonly line: Timeline
   /** Ask the root of the game something, as of the predicted commit. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
   /** The predicted commit, which is what the player is shown. */
   readonly state: State<S["root"], S["model"]>
   /** The newest commit whose whole past is known. */
