@@ -3,7 +3,9 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { InvalidCheckpoint, type Refused } from "./internal/errors.js"
-import { type Args, type Closed, compiledOf, type Game, type ServicesOf, type Shape, type ShapeOf } from "./internal/kernel/game.js"
+import {
+  type Args, type Closed, compiledOf, type Game, type PageServicesOf, type ServicesOf, type Shape, type ShapeOf
+} from "./internal/kernel/game.js"
 import * as Kernel from "./internal/kernel/session.js"
 import { adopt, type Current, type Kind, type Live, Making, pageOf } from "./internal/node/tree.js"
 import type { Following, Match, Opened, Watched } from "./internal/page/match.js"
@@ -127,6 +129,8 @@ export const room = (name: string, options: { readonly pass?: Schema.Json } = {}
 
 /** Asks for the way to a room, when the match may be in one. */
 type Way<P> = P extends InRoom ? Transport : never
+/** What the game asks of the page. In a room it is the room that runs what `Known.server` leaves to it. */
+type Asked<P, G> = P extends InRoom ? PageServicesOf<G> : ServicesOf<G>
 
 const session = (node: Live, game: Game | undefined, at: Place, options: {
   readonly props?: unknown; readonly lead?: number; readonly playing?: unknown
@@ -187,7 +191,7 @@ export const add: {
   <S extends Shape, R, P extends Place = Here, R2 = never>(
     name: string, game: Game<S, R> & Closed<R>, ...options: Args<S, Following<R2> & { readonly at?: P }>
   ): Effect.Effect<Match<S>, never,
-    Making | Current | OnPage | Samples<S["listens"]> | ServicesOf<Game<S, R>> | Deferred<R2> | Way<P>>
+    Making | Current | OnPage | Samples<S["listens"]> | Asked<P, Game<S, R>> | Deferred<R2> | Way<P>>
 } = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) =>
   hold(name, node => ({ game, session: session(node, game, options.at ?? here(), options) }), options)) as never
 

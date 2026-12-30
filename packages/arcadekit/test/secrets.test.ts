@@ -1,4 +1,4 @@
-/** A game whose players may not know all of it. No public option makes one yet. */
+/** A game whose players may not know all of it: its ids, its draws and its saves. */
 import { Context, Effect, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node2D, Player, Session } from "arcadekit"

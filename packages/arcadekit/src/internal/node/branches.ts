@@ -63,8 +63,9 @@ export const kept = (
     return Effect.andThen(served.set(players.map(({ id }) => id)),
       Effect.forEach(players.filter(({ id }) => !had.includes(id)), give, { discard: true }))
   })
+  const all = Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered))
   return {
-    all: Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered)),
+    all, known: all,
     of: (player: string) => Effect.sync(() =>
       Option.map(Option.fromUndefinedOr(living().find(it => it.owner!.id === player)), offered)),
     renew: (player: string): Run => Effect.flatMap(served.get, had => {
@@ -83,8 +84,9 @@ export const picked = (name: string, kind: Kind) =>
     holder.tend = players => Effect.sync(() => {
       for (const it of living()) if (!players.some(({ id }) => id === it.owner!.id)) holder.tree.free(it)
     })
+    const all = Effect.sync(() => living().map(offered))
     return {
-      all: Effect.sync(() => living().map(offered)),
+      all, known: all,
       spawn: (player: string, props: unknown = {}): Run => Effect.suspend(() => {
         const there = of(holder, player)
         return there ? Effect.asVoid(holder.join!(props, ownerOf(there))) : Effect.void

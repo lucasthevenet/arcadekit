@@ -3,6 +3,7 @@ import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { Group } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
+import type { OnServer } from "../../Node.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
 import { partsOf } from "../parts.js"
@@ -44,9 +45,11 @@ export interface Game<out S extends Shape = Shape, out R = unknown> {
 
 export type ShapeOf<G> = G extends Game<infer S, unknown> ? S : never
 type RequirementsOf<G> = G extends { readonly "~arcadekit/Requirements"?: (_: never) => infer R } ? R : never
-/** What the program that runs a game provides, such as `Physics2D.Engine` for a game with 2D bodies. */
-export type ServicesOf<G> = unknown extends RequirementsOf<G> ? never
-  : Exclude<RequirementsOf<G>, { readonly "~arcadekit/InScope": unknown }>
+type Provided<G> = unknown extends RequirementsOf<G> ? never : Exclude<RequirementsOf<G>, { readonly "~arcadekit/InScope": unknown }>
+/** What the program that runs all of a game provides, such as `Physics2D.Engine` for a game with 2D bodies. */
+export type ServicesOf<G> = Provided<G> extends infer R ? R extends OnServer<infer S> ? S : R : never
+/** What a page provides for a game that a room runs: all but what only `Known.server` asks for. */
+export type PageServicesOf<G> = Exclude<Provided<G>, OnServer<unknown>>
 
 /** The props of a game, which are optional when all of them are. */
 export type Placement<S extends Shape> = {} extends S["props"] ? { readonly props?: S["props"] }

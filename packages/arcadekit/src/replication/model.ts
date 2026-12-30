@@ -1,6 +1,7 @@
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
+import type { Unknown } from "../Known.js"
 import type { Action } from "../input/actions.js"
 import type { FromPlayer } from "../Message.js"
 import type * as Player from "../Player.js"
@@ -94,7 +95,7 @@ export interface Commit<out G extends Shape = Shape> {
    * Ask the root of the game something. The authority sees all of it, private parts included: deciding what leaves it is
    * what the projection is for.
    */
-  readonly read: <A>(what: (root: G["root"]) => A | Effect.Effect<A, never, any>) => A
+  readonly read: <A>(what: (root: G["root"]) => A | Effect.Effect<A, Unknown, any>) => A
 }
 
 /** A single connection's encoder. Control packets can acknowledge a sent snapshot or request a full refresh. */
