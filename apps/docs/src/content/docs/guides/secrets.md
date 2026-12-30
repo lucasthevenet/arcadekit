@@ -5,11 +5,11 @@ topics: [core, spatial]
 
 A hand of cards, a mine, a monster around the corner: a player must not know them, and neither must the page of that player, because whoever owns the machine can read all that is on it. `Known` says who may know something, right where the game makes it.
 
-:::caution[Nothing is hidden yet]
-Today `Known` is only what a game says. The types and the errors are there, so you can write a game with it and test its rules. Every session still runs all of the game, so nothing is unknown to anybody. `Room.open` refuses a game with secrets, because the room would send all of it to every page. To hide something in an online game today, give the room a [projection](/guides/replication/).
+:::caution[Not online yet]
+Today this works on one machine: each seat sees what its player may know. The machine itself still runs all of the game. `Room.open` refuses a game with secrets, because the room would send all of it to every page. To hide something in an online game today, give the room a [projection](/guides/replication/).
 :::
 
-The server will hold all of a game and have the last word. The page of a player will hold the part that this player may know, and run the same rules on that. So a game answers two questions: who may know it, and what a rule does where it is not known.
+The server holds all of a game and has the last word. The page of a player shows the part that this player may know. So a game answers two questions: who may know it, and what a rule does where it is not known.
 
 ## Hide a value
 
@@ -132,6 +132,57 @@ Setting a value reads nothing, so `cards.set([])` needs none of them. `cards.upd
 
 The value is worked out when the node is there and again at the end of every tick. Within a tick it says what the last one left. It only reads the game. Give it a `schema` when JSON cannot hold the value.
 
+## Show it
+
+A page reads a match as whoever asks may see it. In the branch of a seat that is the player of this seat. So two people at one screen each get a view with their own hand:
+
+```ts
+import { Seat, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
+  const cards = yield* Effect.catchTag(hand.cards, "Unknown", () => Effect.succeed([]))
+  return h.li(cards.length > 0 ? cards.join(" ") : `${yield* hand.count} cards face down`)
+}))
+const TableView = Browser.node(Table, h => h.ul(...h.nodes(HandView)))
+
+class Half extends Node.Service<Half>()("Half", {
+  make: ({ match }: { readonly match: Session.MatchOf<typeof CardGame> }) => Effect.succeed({ match })
+}) {}
+const HalfView = Browser.node(Half, (h, { match }) => h.section(h.session(match, TableView)))
+
+class Couch extends Node.Service<Couch>()("Couch", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.add("Match", CardGame)
+    yield* Seat.each("Halves", Half, { in: match, props: () => ({ match }) })
+  })
+}) {}
+export const CouchView = Browser.node(Couch, h => h.main(...h.nodes(HalfView)))
+```
+
+Outside of the branches everybody looks at the same picture, so it shows only what all who sit here may know. With one player on the machine that is all this player may know, wherever the view is.
+
+- `match.read`, `match.predicted` and `match.model` give nothing when what they ask for is unknown. Catch `Unknown` inside of them to show something else.
+- `Node.follow(Monster, MonsterView, { in: match })` in the branch of a seat makes a node for each monster that this player knows. It ends when the monster goes out of sight.
+- A signal of a hidden node and a message that is for others are not heard.
+- A `Node.Ref` to a hidden node says nothing of which one it is. A ray and `touching` pass over hidden bodies.
+
 ## Test it
 
 A [story](/guides/testing/) runs all of a game and reads all of it, secrets included. `story.read(table => table.hands)` needs nothing said about `Unknown`.
+
+The types say what a rule reads, and not what it writes. So a rule can still copy a secret to where everybody sees it. `Story.twins` finds that. It plays two matches that differ only in what one player may not know, and gives the first thing by which this player can tell them apart, or nothing.
+
+```ts
+import { Story } from "arcadekit/testing"
+
+const [me, them] = [Player.Id.make("0"), Player.Id.make("1")]
+const leak = Story.twins(CardGame, {
+  roster: [me, them], blind: me, ticks: 60,
+  one: (hands, tick) => { if (tick === 10) hands.raise(them, Moves.Draw) },
+  other: (hands, tick) => { if (tick === 12) hands.raise(them, Moves.Draw) }
+})
+// { tick: 10, what: "count of a Hand of player 1", one: 1, other: 0 }
+```
+
+Here it finds the count, which is public on purpose. Let the second match do something that nobody may notice, such as a monster that walks where no hero sees it, and expect `undefined`. It finds only what happens in these two matches, and not a constant that `make` works out and offers.
