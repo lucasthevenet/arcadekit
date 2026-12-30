@@ -8,23 +8,23 @@ There are three parts, as in Godot.
 
 | | What it leaves out | What you write | Godot |
 | --- | --- | --- | --- |
-| **By itself** | Shapes with a certain size, animations that no picture asks for, and emitters that only burst | Nothing | Culling of canvas items |
-| **`Draw2D.reach(12)`** | Text, what you paint by hand, steady smoke, and everything else below the node | How far it draws | `visibility_rect` |
+| **By itself** | Shapes with a certain size, animations that no picture asks for, and particles | Nothing | Culling of canvas items |
+| **`Draw2D.reach(12)`** | Text, what you paint by hand, and everything else below the node | How far it draws | `visibility_rect` |
 | **`Spatial2D.awakeNear(Hero, 400)`** | Turns of the whole node in the game: its processes, timers and tweens | How near somebody has to be, and how often it has a turn further away | `VisibleOnScreenEnabler2D` |
 
-1. The first two change only the picture. What comes back is where it would be if it had never rested. Only steady smoke of a node that moved is not, and that takes a reach.
+1. The first two change only the picture. What comes back is where it would be if it had never rested, and so is the smoke that a chimney or a cart left along its way.
 2. The third changes the game, so the game decides it, and not a camera. It is the same on every machine.
 
-Measured with 1,000 units of which 100 are in view, or near:
+Measured with 1,000 units of which 100 are in view, and with 1,000 enemies that are all far away:
 
-| | Today, tick and frame | Then |
+| | Today | Then |
 | --- | --- | --- |
-| Sprites and bars, with nothing written | 8.4 and 9.6 ms | 4.2 and 4.0 ms |
-| The same with particles, and a reach | 17.8 and 15.8 ms | 7.0 and 4.8 ms |
-| A game of enemies, each with `awakeNear`, the far ones never | 3.1 to 4.9 ms a tick | 1.0 to 1.5 ms |
-| The same with all 1,000 far, and a turn in each 4th tick | 3.2 to 4.9 ms a tick | 2.3 to 2.8 ms |
+| Sprites and bars, with nothing written, tick and frame | 8.4 and 9.5 ms | 3.9 and 4.2 ms |
+| The same with steady smoke, with nothing written | 17.6 and 15.6 ms | 9.7 and 7.2 ms |
+| Enemies with `awakeNear`, a turn in each 4th tick | 2.9 to 4.7 ms a tick | 1.7 to 2.1 ms |
+| The same enemies, further than the last tier | 2.9 to 4.7 ms a tick | 0.5 ms |
 
-**What it costs.** With all 1,000 in view a frame takes 9.6 ms and not 8.9. When a camera cuts to a crowd that was resting, that frame is dearer too. See [the numbers](#what-it-costs).
+**What it costs.** With all 1,000 in view a frame takes 11.0 ms and not 9.2, and with smoke 18.6 and not 15.7. When a camera cuts to a crowd that was resting, that one frame takes two to three times as long as today. See [the numbers](#what-it-costs).
 
 ## The cause
 
@@ -61,7 +61,9 @@ It follows the scales around it, and is tested with the camera of its own pictur
 
 **An animation rests when the last picture did not ask for it.** It catches up as soon as anybody does, so this needs no size. One goes on when somebody listens to its markers, or when its `speed` is an Effect. Nobody can say later how fast that went. With a reach that one rests too, and comes back in another step of its walk.
 
-**An emitter that only bursts rests as well.** It is empty until something bursts, and comes back exactly. One with a `rate` is not drawn out of view, but still goes on. What flows from a node that moves is left along its way, and nobody knows that way afterwards. Its smoke would be born where the node is now. That can be seen after a cut, so it takes a `reach` to accept it.
+**Particles rest as well, also steady smoke.** While nobody sees an emitter, it only notes what is born: when, where, and with which random numbers. When it comes back, they are born with those numbers and moved to now in one step. So they are the same particles as if it had never rested, along whatever way the node took. A bound `rate` works too, because it is still asked for in each tick.
+
+Think of a cart with a smoking chimney. It drives around a corner out of view. When the camera finds it again, the smoke lies around the corner, and not in a heap at the cart.
 
 Godot keeps what a node drew last and has its size from that. Here a node is asked anew in each frame, and that is the cost to avoid, so the size has to be known before.
 
@@ -83,10 +85,12 @@ class Slime extends Node.Service<Slime>()("Slime", {
 | | Between two turns | Further than the last tier |
 | --- | --- | --- |
 | Time | Is made up. `Node.delta` is that of all the ticks since the last turn | Stands still, as with `Node.timeScale(0)`, and is not made up |
-| Processes, timers, tweens, game animations, abilities, behavior trees | Go on at the turn | Stand still |
+| Processes, timers, game animations, abilities, behavior trees | Go on at the turn | Stand still |
+| What a tween, a timeline, a cooldown or `timer.left` says | Goes on in each tick | Stands still |
+| What begins there, as a stun when it is hit | Counts from that moment. It is never over too early, and is over with the first turn after its time | Waits |
 | Bodies | Move in each tick, at their own speed | Stand still, and are in the way |
 | Signals, presses, messages | Are heard at once, so it can be hit. `Node.delta` is 0 there | The same |
-| What a page draws of its place | Glides to where the last turn took it | Stands still |
+| What a page draws of its place | Glides to where the last turn took it, at an even speed. What it carries stays on it | Stands still |
 
 - **They take turns.** The number of a node says which tick is its own, scattered so that a crowd of any make is spread. No tick has all of them.
 - **The nearest member counts**, so with several players it is as awake as the nearest one makes it.
@@ -98,21 +102,19 @@ class Slime extends Node.Service<Slime>()("Slime", {
 
 So the distance has to be larger than what a player can see. Otherwise enemies stand still in the picture. Nothing warns of that.
 
-**This works today, but it saves nothing.** `Node.timeScale` with `Spatial2D.nearest` freezes in the same way. The core enters each node that stands still to find that out, and asks each its question as an Effect. The prototype looks before it enters, which helps every `Node.timeScale(0)`.
+**This works today, but it saves nothing.** `Node.timeScale` with `Spatial2D.nearest` freezes in the same way. The core enters each node that stands still to find that out, and asks each its question as an Effect. With light enemies, 100 of 1,000 near, that took 4.7 ms a tick, and 3.1 with nothing said. That was measured on the first prototype.
 
-| 1,000 enemies, 100 near, ms a tick, 28 samples | Light ones | With five times the work |
+| 1,000 enemies, ms a tick, medians of 3 runs | Light ones | With five times the work |
 | --- | --- | --- |
-| Nothing stands still, today | 3.1 (2.9 to 3.4) | 4.9 (4.5 to 6.0) |
-| Nothing stands still, prototype | 3.1 (2.8 to 3.8) | 4.9 (4.7 to 7.4) |
-| `timeScale` with `nearest`, today | 4.7 (4.3 to 5.6) | 4.3 (3.8 to 4.8) |
-| `awakeNear` on each enemy | 1.5 (1.3 to 1.9) | 1.0 (0.8 to 1.6) |
-| All 1,000 far, a turn in each 4th tick, 8 samples | 2.3 (2.2 to 2.5) | 2.8 (2.6 to 3.1) |
-| One question for each area of 50, today | 1.7 (1.6 to 2.0) | 1.9 (1.7 to 2.1) |
-| The same, prototype | 0.9 (0.8 to 1.3) | 1.1 (1.0 to 1.4) |
+| Nothing said, today | 2.9 (2.8 to 3.0) | 4.7 (4.6 to 4.7) |
+| Nothing said, prototype, 6 runs | 2.9 (2.9 to 3.4) | 4.8 (4.6 to 4.9) |
+| All in a tier with a turn in each tick | 3.9 (3.8 to 3.9) | 5.8 (5.6 to 6.1) |
+| All in a tier with a turn in each 4th tick | 1.7 (1.7 to 1.8) | 2.1 (2.1 to 2.3) |
+| The same, while something spawns and goes in each tick | 2.0 (2.0 to 2.0) | 2.5 (2.5 to 2.6) |
+| All in a tier with a turn in each 8th tick | 1.0 (1.0 to 1.1) | 1.2 (1.2 to 1.4) |
+| Nobody near | 0.5 (0.5 to 0.5) | 0.5 (0.5 to 0.5) |
 
-The light ones ran first in each process, while its code was still cold, so the two columns do not compare with each other.
-
-A turn in each 4th tick saves 28 to 42% and not 75%. The rest is the look at each clock in each tick, and the game around them. How that divides was not measured.
+A turn in each 4th tick saves 41 to 56% and not 75%. What is left is mostly real work: a fourth of the turns, their question of who is near, and the commit. **That question costs about 1 ms for 1,000 enemies in a tick**, so `awakeNear` only pays off for a game in which many are far away.
 
 For rooms and areas that should be gone and not only still, `Land.stream` already adds and frees sections.
 
@@ -163,23 +165,25 @@ It is a radius because that does not change when a node turns, and because it is
 | How far a node reaches | The view of that node | Once, when it is made |
 | The tick of the last picture that showed it | The node | By the page, as it draws |
 | The tick of the last picture | The page | As it draws |
-| Up to when an animation or an emitter has played | That one | When it steps or catches up |
+| Up to when an animation or an emitter has played, and what was born since then | That one | When it steps, rests or catches up |
 | How fast a node goes, how often it has a turn, and what it is owed | The clock of that node, in the game | When one of them changes, and not at a turn |
-| The way from one turn to the next in the picture | The page node that follows it | As it is drawn |
+| When a clock has its next turn | The clock. It follows from the row above, so it is in no commit and counts for nothing after a rollback | When it is asked how fast it goes |
+| The way from one turn to the next in the picture | The page, once for each match and each place | As it is drawn |
 
 A node is in view when its tick is not before that of the page. **This mark never decides what is drawn.** Each frame tests that anew, with its own camera. The mark only says whether an animation works now or later, so a wrong mark costs time and shows nothing wrong.
 
 ## What a page writes
 
-A sheep that rests while nobody sees it. Only the first line is new, and it is there for the dust:
+A sheep that rests while nobody sees it. Its sprite and its dust need nothing. Only the first line is new, and it is there for the name, because nobody knows how wide a text is:
 
 ```ts
 class SheepView extends Node.Service<SheepView>()("SheepView", {
   make: Effect.fn(function*(_: Node.Observed<typeof Sheep>) {
-    yield* Draw2D.reach(12)
+    yield* Draw2D.reach(40)
     const { pose } = yield* Animation.add("Walk", Walk)
     yield* Draw2D.AnimatedSprite.add("Body", { image, pose, x: -8, y: -8, width: 16, height: 16 })
     yield* Draw2D.Particles.add("Dust", { capacity: 40, rate: 0.5, lifetime: [20, 40], speed: [0.2, 1], size: [1, 2] })
+    yield* Draw2D.Text.add("Name", { x: 0, y: -12, value: "Dolly", font: "8px sans-serif", fill: "white" })
   })
 }) {}
 ```
@@ -201,8 +205,7 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 | --- | --- |
 | Shapes and all their props | Not asked for, where the size is certain or a reach says it |
 | `Animation.add` | Rests, unless somebody listens to its markers or to `ended` |
-| Particles without a `rate` | Rest once none can be in the picture, unless a burst or a `drain` waits |
-| Particles with a `rate` | Not drawn, and go on. With a reach they rest |
+| Particles | Rest once none can be in the picture, and note what is born. A burst or a `drain` wakes them |
 | `Node.process`, `Node.frame`, tweens, timelines, timers, signals, sounds | Go on |
 | Cameras, a `layer` or a `viewport` below | Go on. Those pictures have their own view |
 | Lights and fog in three | Go on, because they reach the picture from anywhere |
@@ -211,7 +214,7 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 **What comes back**
 
 1. **Animations** are at the frame where they would be. A strike that began and ended meanwhile is over. `pose`, `clip` and `play` catch up first, so nobody meets an old one.
-2. **Particles** look as if the emitter had never stopped. What is older than the longest life is dropped, and what was born since then is worked out in one pass, from where the node is now. They are the same particles as if each tick had been played, but may lie in another order over each other. An emitter that is so full that it drops some may keep other ones.
+2. **Particles** are the same ones as if each tick had been played. They may lie in another order over each other. An emitter that is so full that it drops some may keep other ones.
 3. **Smoke** stays in the picture until it has left as well, also when its chimney is gone. A chimney just outside still smokes into the picture.
 
 | Case | What happens |
@@ -238,14 +241,15 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 | File | Change |
 | --- | --- |
 | `node/near.ts`, `node/clocks.ts` (new), `Spatial2D.ts`, `Spatial3D.ts` | `awakeNear`, and one function that gives a node its own time |
-| `node/time.ts` | A clock knows its turns and what it is owed. A process says that its time stands still, before its node is entered |
+| `node/time.ts` | A clock goes on between two turns, and knows its next one. `Node.delta` of a node that has just joined has no time from before that |
 | `physics/internal/nodes.ts` | A body goes by how fast its node goes, and not by its turns |
-| `page/poses.ts`, `page/follow.ts` | A place glides between two turns |
+| `Node.ts`, `Tween.ts`, `Behavior.ts`, `playback.ts` | What begins between two turns is timed from there |
+| `page/poses.ts`, `page/follow.ts`, `page/origin.ts` (new) | A place glides between two turns, once for each match. A correction can give the number of a node to another one, and `origin.ts` tells them apart |
 | `node/sight.ts` (new) | Whether a node was in the last picture, and the time of something that rests |
-| `node/tree.ts` | A drawing `Reach`, the marks, a count of what goes on below a node, and which processes may rest |
+| `node/tree.ts` | A drawing `Reach`, the marks, a count of what goes on below a node, and which processes may rest. A tick passes over a node between two turns after one comparison |
 | `page/scene.ts` | Tests a node before anything in it is asked. Below one that is out of view it only goes where the count says so. Leaves out a shape whose size is certain |
 | `page/cameras.ts`, `camera2d.ts`, `camera3d.ts` | `sees`. A frame asks each camera once |
-| `page/particles.ts`, `particles/pool.ts` | Catching up, and where all particles are |
+| `page/particles.ts`, `particles/pool.ts` | Noting what is born, catching up, and where all particles are |
 | `animation/Animation.ts` | On a page it rests and catches up. In a game it never rests |
 | `Draw2D.ts`, `three/Draw3D.ts` | The API, and `everywhere` for three lights and fog |
 
@@ -261,10 +265,14 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 - **A long thin thing** has a large circle, so it is asked for more often than it is seen. A box can be added to the call later without a break.
 - **A shadow** reaches as far as it falls. A thing whose reach leaves that out loses its shadow at the edge.
 - **`Gpu.show` gets nothing.** It has its own cameras. `Draw2D` on a page of `@arcadekit/gpu` goes through the core as elsewhere.
-- **Smoke of a node that moved while out of view** is born where the node is now, and not along its way. That is only so with a reach.
+- **A full emitter** may show other particles after a rest than without one. With drag or gravity and a time scale other than 1, a particle is a little off, because its way is worked out in one step.
+- **After a jump** into view the smoke lies where the node came from, and builds up anew where it is. That is how it would be if it had never rested. One test of the first prototype wanted a full plume there.
 - **A thing that a process moves by hand takes one long step at a turn**, and can pass through a thin wall. At 300 a second and every 4th tick that step is 20. A body does not, and `slide` looks at all of the way.
 - **What is drawn far away is late** by up to `every` ticks, because it glides to where it is already. Only the place glides. A number that a view reads changes at the turns.
-- **A timer that starts between two turns**, as when it is hit, counts from the last turn. So it is up to `every - 1` ticks early. This is read from the code and has no test.
+- **A timer is late** by up to `every - 1` ticks, because it can only end at a turn. A timer of 10 ends after 10 to 13 ticks with a turn in each 4th, and after 10 to 17 with one in each 8th. An `Animation` clip of the game that is played between two turns still counts from the last turn, so it can be early.
+- **A jump is drawn as a very fast way** of up to `every` ticks. Nothing tells a teleport from a fast enemy. With an `every` of 30 that is half a second, and a push by a hit takes as long.
+- **A place that something `unscaled` moves** in each tick, in a node with fewer turns, is drawn late as well.
+- **`every` and `within` change a game**, so a recording made with other tiers does not play back the same.
 - **The clock in a checkpoint has more fields**, so an old checkpoint of a game with a `timeScale` does not load. That follows from its schema and was not tried.
 - **`inView` is about the last picture**, so in a `Node.frame` it is late by one after a cut.
 - **three makes its objects again.** A model that comes back is cloned. In a script without a graphics card that took about 0.2 ms for 30 bones.
@@ -272,32 +280,36 @@ A part with a reach of its own is `Node.box("Flag", Draw2D.reach(20), flag)`. Th
 
 ## What it costs
 
-All in Node, without a renderer. 1,000 units with an animated sprite, a bar and an emitter each. Medians in ms, with the range over the runs. The builds took turns.
+All in Node, without a renderer, on a machine that others share. 1,000 units with an animated sprite, a bar and an emitter with a `rate` each. Medians in ms, with the range over the runs. Today and the prototype took turns.
 
-| 100 of 1,000 in view, 7 runs | Tick | Frame |
+| 100 of 1,000 in view, 5 runs | Tick | Frame |
 | --- | --- | --- |
-| Sprite and bar, today | 8.4 (8.1 to 8.8) | 9.6 (8.7 to 9.9) |
-| Sprite and bar, by itself | 4.2 (4.0 to 4.4) | 4.0 (3.7 to 4.2) |
-| With an emitter, today | 17.8 (16.9 to 18.6) | 15.8 (14.5 to 16.0) |
-| With an emitter that has a rate, by itself, 5 runs | 14.9 (13.8 to 15.7) | 8.6 (7.5 to 9.2) |
-| With an emitter and a reach | 7.0 (6.1 to 7.4) | 4.8 (4.5 to 5.5) |
+| Sprite and bar, today | 8.4 (7.4 to 9.1) | 9.5 (8.7 to 10.3) |
+| Sprite and bar, prototype | 3.9 (3.9 to 4.2) | 4.2 (3.8 to 4.7) |
+| With an emitter, today | 17.6 (17.1 to 17.9) | 15.6 (14.8 to 15.8) |
+| With an emitter, prototype | 9.7 (9.2 to 10.0) | 7.2 (6.3 to 7.4) |
 
-With a view that draws nothing a tick takes 2.6 ms. That and a tenth of the rest would be about 4 ms, so 7.0 is more than it should need. Why is not known.
+A reach adds nothing to the last row. In another set of 5 runs it was 8.8 and 5.8 with one, and 8.8 and 6.3 without.
 
-**All 1,000 in view**, sprite and bar, 7 runs: a tick took 7.8 ms (7.2 to 8.9) and not 8.1 (7.8 to 8.8), and a frame 9.6 ms (9.0 to 10.0) and not 8.9 (8.5 to 9.8). A page whose game has no views takes as long as before.
+**The right place of smoke has a price.** The first prototype let smoke rest only with a reach, and it came back in a heap. That took 6.3 ms a tick where this takes 8.8. Most of the difference is to work out the place of 450 births in each tick.
 
-| The frame of a cut, all units come back | Today | By itself | With a reach |
-| --- | --- | --- | --- |
-| 1,000 with sprite and bar, first cut, 7 runs | 7.4 (6.9 to 9.5) | 16.1 (14.3 to 18.4) | |
-| 1,000 with sprite and bar, later cuts, 7 runs | 7.8 (6.7 to 8.5) | 12.5 (11.3 to 13.8) | |
-| 1,000 with an emitter, first cut, 3 runs | 13.9 (13.5 to 15.3) | 23.9 (23.5 to 26.1) | 39.9 (35.9 to 40.1) |
-| 1,000 with an emitter, later cuts, 3 runs | 15.3 (12.8 to 15.4) | 20.5 (18.8 to 21.7) | 30.9 (30.2 to 30.9) |
-| 100 with an emitter, first cut, 3 runs | 1.9 (0.9 to 2.3) | 1.9 (1.8 to 2.2) | 7.3 (5.5 to 8.5) |
-| 100 with an emitter, later cuts, 3 runs | 1.0 (0.9 to 1.0) | 1.4 (1.4 to 1.4) | 2.3 (2.2 to 2.4) |
+| All 1,000 in view, 3 runs | Tick | Frame |
+| --- | --- | --- |
+| Sprite and bar, today | 8.4 (8.2 to 8.7) | 9.2 (9.2 to 9.5) |
+| Sprite and bar, prototype | 8.3 (7.6 to 8.7) | 11.0 (10.3 to 11.6) |
+| With an emitter, today | 17.4 (17.3 to 18.5) | 15.7 (15.1 to 16.7) |
+| With an emitter, prototype | 20.3 (18.5 to 20.7) | 18.6 (16.9 to 18.7) |
 
-The cuts were not measured again since emitters are left out by themselves. The runs with an emitter are from just before the test itself was made cheaper.
+| The frame of a cut, all units come back, 3 runs | Today | Prototype |
+| --- | --- | --- |
+| 1,000 with sprite and bar, first cut | 8.8 (8.6 to 14.6) | 16.5 (15.5 to 21.6) |
+| 1,000 with sprite and bar, later cuts | 8.2 (7.7 to 8.2) | 13.0 (12.5 to 14.2) |
+| 1,000 with an emitter, first cut | 14.6 (13.3 to 14.6) | 42.0 (40.8 to 43.0) |
+| 1,000 with an emitter, later cuts | 14.6 (13.9 to 15.7) | 32.3 (31.1 to 32.8) |
+| 100 with an emitter, first cut | 1.0 (1.0 to 2.2) | 5.4 (4.4 to 5.4) |
+| 100 with an emitter, later cuts | 1.0 (1.0 to 1.4) | 3.1 (2.8 to 3.3) |
 
-**Why a cut costs what it does.** The first prototype played up to 40 ticks of every emitter again, and started an effect for every animation. Now the way of a particle is worked out from a formula, only those that still live are moved, and a clip goes on by a plain function. What is left is mostly real work: about 20,000 births and 1,000 clips in one frame, and the memory for them. The first cut with 100 units did not get faster.
+**Why a cut costs what it does.** About 20,000 particles are born and moved in that one frame, and 1,000 clips go on. Their way is worked out from a formula, so no tick is played again. A picture at 60 a second has 16.7 ms, so a cut to 1,000 smoking units drops a frame or two. A cut to 100 adds 2 to 4 ms.
 
 To run it again, apply the patch, then `pnpm run build:core` and `node bench/offscreen.ts anim+rect+dust+reach`.
 
@@ -314,12 +326,11 @@ To run it again, apply the patch, then `pnpm run build:core` and `node bench/off
 | **Bursts of `Node.timeScale`**, as 0, 0, 0 and then 4 | Built. It writes the clock in each burst and asks in each tick, so 1,000 enemies took 6.1 ms and not the 2.8 of doing nothing. Bodies moved in jerks |
 | **A call of its own for how often**, beside `awakeNear` | How often and never are one question. Two calls could contradict each other |
 | **A `reach` on each shape**, and none on the node | Text and a hand paint would each repeat it. An animation, a reading `inView` and what is below have no shape to say it on |
-| **Let steady smoke rest by itself too** | Built. It saved as much as a reach, 7.0 ms and not 14.9, but the picture was another one when the node moved |
 | **Let each renderer leave things out** | By then the node was asked and the animation has stepped |
 | **`Browser.inView`**, beside `Browser.visible` | Built, and dropped. It compiled in a game and only threw when it ran |
 | **A reach that is bound** | Built, and dropped. It is asked in each frame for each node |
 
-### Where the parts come from
+### Where the calls come from
 
 Three designs were made apart from each other and built. All came to the same idea: the node says its size, the picture decides, and a game cannot ask. A judge who had made none of them ran 19 cases on each and compared them with a unit that never rests. That judge was the same kind of reader as the makers, so it may share their blind spots.
 
@@ -330,36 +341,49 @@ Three designs were made apart from each other and built. All came to the same id
 | A page without a reach takes the old path, and the count of what goes on below a node | The first one |
 | One walk for what is in view and what is not | New. A lamp below a node out of view has to stand where it is, and the walk of the base had no places |
 
+### Four questions, each built three times
+
+The first prototype left four questions open. Three more were built from it, apart from each other, and each answered all four. None of them changed a call or asks more of an author.
+
+| Question | Answer | What was built and dropped |
+| --- | --- | --- |
+| **Can steady smoke rest by itself?** | Yes. It notes each birth and is exact | A trail of places while it rests, which gives similar smoke and not the same, 1 to 2 px off. A place in each 4th tick with lines between, which puts puffs along the way of a teleport |
+| **What if a timer starts between two turns?** | The clock goes on between them, so it counts from that moment | Storing when a timer is due. It broke older recordings |
+| **Can a tick look at fewer clocks?** | Each clock knows its next turn, so a look is one comparison | A list of nodes by their next turn, which this design had guessed to be the answer. It saved nothing: the look at 1,000 clocks takes about 0.006 ms. Rows of numbers beside the nodes, which are made anew whenever a node comes or goes |
+| **Who smooths what a page shows between two turns?** | The page, once for each match | Smoothing for each view, as before. What a body carried lagged behind it. A place in the game was not built, because each commit would grow by it |
+
+All three makers came to the last answer, and to a timer that is never early.
+
+The **third** one is the base. It alone gives back the same smoke. A judge who had made none of them gave it 24 points, and 23 and 21 to the others, and named faults in each. The makers and the judge were the same kind of reader, so they may share blind spots.
+
+| Part | From |
+| --- | --- |
+| Smoke, the clock, the short look | The third one |
+| A node that has just joined, and a clock that made the page take its own values for a guess | The idea and the tests of the second one. Its own way lost time when a node slowed down, so it is done in another way |
+| A short list of members is read without a search tree. Who is entered in a tick, as a test | The first one |
+| A way that starts where the node was last seen, and telling two nodes with one number apart | New. All three failed there. At 20 pictures a second each moved in uneven steps, and after a correction an enemy could be drawn hundreds of px away for a moment |
+
 ## What was checked
 
 On the combined prototype, not only on its parts:
 
-- **The same picture.** Two pages with the same seed run for 500 frames, with and without a reach, with a camera that jumps, mirrored scales, slowed time and bursts of particles. What lies on the surface is equal to a millionth of a pixel, the step sounds are as many, and less than half is drawn.
-- **Corrections.** In a room with late packets and more than 5 rollbacks, the view of a car that rests has the same pose and as many particles as one that never does.
-- **The 19 cases of the judge.** All are as they should be, now with the lights. One changed on purpose: a shape off the picture that says nothing is now left out.
-- **By itself.** The same 500 frames with nothing said, and with steady smoke from sheep that walk, show the same picture as a page on which nothing ever rests. With a reach the smoke differs, as said in the limits.
-- **Turns.** 40 enemies in the second tier are at each of their turns exactly where one is that has a turn in each tick, also after a pause and with a scale below them. In no tick more than half of them have theirs. A body moves the same way in each tick, and stops at a wall.
-- **Between two turns** an enemy is drawn at an even speed. When it comes near it catches up at less than three times its speed. Before that was eased it jumped by 3.5 ticks.
-- **Standing still.** A game with `awakeNear` ends with the same bytes after a rollback to every tick and a checkpoint at every tick, with and without tiers. It is awake near either of two players.
-- **Tests.** All 1,751 unit tests pass, 25 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
-- **Particles in one pass.** For 144 mixes of drag, rate, capacity and time, each particle is where it is when each tick is played, to 8 decimals, and goes on in the same way. For a full emitter after a long rest only their number is compared.
-- **Broken on purpose.** 14 faults were put in, such as catching up one tick short, lights that rest and a size that ignores its scale. Tests catch each. Another one, an animation that rests although it is seen, changes no picture and only moves work into the frame, so no test fails.
+- **The same picture.** For 500 frames with a camera that jumps, mirrored scales, slowed time and bursts, a page that rests and one that never does show the same, to a millionth of a pixel. That holds with a reach and with nothing said.
+- **Smoke.** Seven ways, such as a corner, a circle, a teleport, and a camera that cuts to the trail but not to the emitter. With a fixed and with a bound rate the picture is the same in each of 320 ticks.
+- **Turns.** An enemy with fewer turns is at each of them exactly where one is that has all of them, through a pause and with ones that join later. This holds in space too.
+- **Between two turns.** A stun, a tween, a timeline and a cooldown that begin there say the same as with a turn in each tick. No timer is early.
+- **Rollback.** From every tick, and from a checkpoint at every tick, a game with tiers ends with the same bytes, in the plane and in space, also while enemies change tier.
+- **A room with late packets.** Two machines and 14 rollbacks. All 406 ticks that both had confirmed were the same.
+- **Stutter.** The speed on the page is even at 20, 30, 50, 60, 75 and 144 pictures a second, with a turn in each 4th and each 8th tick. An enemy that comes near catches up at 0.9 to 2.6 times its speed. In the room a correction moves one by -0.35 to 0.75 in a tick where 0.20 is even, and by 0 to 0.40 without tiers.
+- **Corrections.** Two players who each spawn an enemy in the same tick, 2,000 px apart, never see one drawn at the place of the other.
+- **Tests.** All 1,788 unit tests pass, 62 of them new, and so do 208 browser tests of what draws, follows and has controls. Both type checks are clean.
+- **Broken on purpose.** 15 faults were put in for this round, such as smoke born at the wrong place and a timer that forgets the time since the last turn. A test catches each. Two were missed at first, and have a test now.
 
-Not checked: tiers in space, which share their code with the plane, tiers in a room with late packets, a real game played by a person, a frame rate in a browser, phones, Firefox and Safari, shadows, a crossfade while a node leaves, and the e2e tests. Pixi, vgpu and gpu pass their own tests, and none of those has a reach in it.
+Not checked: a real game played by a person, a frame rate in a browser, phones, Firefox and Safari, more than two machines in a room, memory, shadows, a crossfade while a node leaves, and the e2e tests. Pixi, vgpu and gpu pass their own tests, and none of those has a reach in it.
 
 ## Open
 
-1. **The rest of the peak.** Going lower means to bring back less than there was, such as a part of the smoke, or to spread it over some frames. Both can be seen, so neither is proposed.
+1. **The frame of a cut.** With smoke it is dearer than in the first prototype, because smoke now rests everywhere. Going lower means to bring back less than there was, or to spread it over some frames. Both can be seen, so neither is proposed. Noting births only below some number of emitters would be a way back.
 2. **The name.** Since [#1039](https://github.com/lucasthevenet/arcadekit/pull/1039) a light has a `reach` too, for how far it shines. Both are a distance from a node, but one is a prop of a light and this is a call. If that reads badly, `extent` is free.
-3. **The patch is for fe83f91.** On 8c46873 it conflicts in `three/Draw3D.ts`. The spot light that came with #1039 needs `everywhere` as the other lights have.
+3. **The patch is for fe83f91.** On 0376771 it conflicts in `Draw2D.ts`, `three/Draw3D.ts` and `audio/sound.ts`. The spot light that came with #1039 needs `everywhere` as the other lights have. 3D physics runs on Jolt there, and bodies with fewer turns were only tried on Rapier.
 4. **Tweens and timelines** could rest in the same way. Signals hang on their ends, so they go on for now.
 5. **A distance that fits the screen.** `awakeNear` takes a number, and nothing compares it with what a camera shows. The devtools could draw both.
-
-### To settle by building it more than once
-
-These are for the comparison that comes next. Each can change without a change to the calls above.
-
-1. **Steady smoke by itself.** Its births could be laid along a line from where the node was to where it is. Then it might rest without a reach, for a trail that is nearly right.
-2. **A timer that starts between two turns.** It could be told how long the last turn was ago.
-3. **The look at each clock in each tick.** The core could keep the nodes by the tick of their next turn, and look at no other. That is where most of a turn in each 4th tick could still be saved, if the guess about the cost is right.
-4. **What a page sees between two turns.** The place glides on the page now. The game could offer its last place instead, which costs a cell for each node.
