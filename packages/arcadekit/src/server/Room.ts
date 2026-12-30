@@ -55,7 +55,8 @@ export interface Admission {
   readonly key?: string
   /**
    * At most this many players, and zero to let it watch. By default as many as it has seats that want to play, so set it
-   * where one machine shall not take every place.
+   * where one machine shall not take every place. In a game with secrets it is one by default, because somebody who gets
+   * two players can see for both sides.
    */
   readonly players?: number
   /** Let it watch while the match is full and play as soon as there is a place. It is refused as `full` otherwise. */
@@ -269,12 +270,15 @@ export function open<S extends Shape, GR, E = never, R = never>(
     )
     yield* Effect.addFinalizer(() => host.close)
     yield* registered(host.session, name)
-    return roomOf<E, R, S>(name, host, shows?.view ?? { name: game.name, version }, shows !== undefined)
+    return roomOf<E, R, S>(name, host, shows?.view ?? { name: game.name, version }, {
+      view: shows !== undefined, most: compiledOf(game).secrets && !shows ? 1 : Infinity
+    })
   })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 
 function roomOf<E, R, S extends Shape>(
-  name: string, host: Host<E, R, S>, plays: { readonly name: string; readonly version: number }, view: boolean
+  name: string, host: Host<E, R, S>, plays: { readonly name: string; readonly version: number },
+  { view, most }: { readonly view: boolean; readonly most: number }
 ): Room<E, R, S> {
   const { session, rate } = host
   /** Why a caller cannot be in this match, whoever it is. */
@@ -299,7 +303,7 @@ function roomOf<E, R, S extends Shape>(
       }))
     }),
     read: what => Effect.sync(() => session.confirmed.game.read(what as never) as never),
-    admit: (caller, { key, players = caller.seats, wait = false } = {}) => Effect.suspend(() => {
+    admit: (caller, { key, players = Math.min(most, caller.seats), wait = false } = {}) => Effect.suspend(() => {
       if (key === "") throw new TypeError("Expected a key that names somebody")
       if (!Number.isSafeInteger(players) || players < 0) throw new RangeError("Expected a whole number of players")
       const { connection, greeting } = caller["~arcadekit/Caller"], why = unfit(greeting)

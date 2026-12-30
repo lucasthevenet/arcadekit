@@ -95,6 +95,8 @@ export interface OpenOptions<E = never, R = never> {
   readonly retain?: number
   /** Seconds one tick stands for. A game that names its `rate` has its own, and refuses another one. */
   readonly dt?: number
+  /** Hears of every confirmed tick once, in order. */
+  readonly onConfirmed?: (state: State, facts: readonly Fact[]) => void
   /** Start from this checkpoint instead of from `init`, which is how a peer joins a match in progress. */
   readonly checkpoint?: string
 }
@@ -221,6 +223,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
       heard.push(...confirmed.facts)
       sure?.push(...confirmed.state.game.echoes)
       tape?.add(confirmed)
+      options.onConfirmed?.(confirmed.state, confirmed.facts)
       if (confirmed.facts.length > 0) confirmations.push({ tick: confirmed.tick, facts: confirmed.facts })
     }
   })

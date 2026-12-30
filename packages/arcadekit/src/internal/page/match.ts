@@ -22,12 +22,14 @@ import type { Contract, View } from "../../replication/model.js"
 import { mirror } from "../../replication/mirror.js"
 import { receive } from "../../replication/peer.js"
 import type { Projector } from "../../replication/session.js"
+import { attend } from "../../server/attend.js"
 import { join as joinMatch } from "../../server/client.js"
+import type { Beat } from "../../server/showing.js"
 import { Transport } from "../../Session.js"
 import { freeze } from "../data.js"
 import { Refused, type TickFailed } from "../errors.js"
 import { compiledOf, encodeProps, type Game, type Shape, stepOf } from "../kernel/game.js"
-import type { Link, Seat, State } from "../kernel/records.js"
+import type { Fact, Link, Seat, State } from "../kernel/records.js"
 import { open, type Plan, type Running } from "../kernel/session.js"
 import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
@@ -35,7 +37,7 @@ import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { ask, Part, type Speaking } from "../node/part.js"
 import { Channel, Current, type Echo, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
-import { alone, type Driver, joined, watched } from "./driver.js"
+import { alone, attended, type Driver, joined, watched } from "./driver.js"
 import { seatOf, unknownSeat } from "./seats.js"
 import { find, pathIn, sourceOf } from "./views.js"
 
@@ -171,7 +173,9 @@ export class Matches<E, R> {
 export interface Moment {
   readonly tick: number
   readonly model: unknown
-  readonly game?: Nodes<unknown>
+  readonly game?: Nodes<unknown> | undefined
+  /** What the room told of a game with secrets. Each side of the match has a game of its own in it. */
+  readonly told?: Beat
   readonly views?: readonly View<unknown, unknown, unknown>[]
 }
 /** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
@@ -235,9 +239,12 @@ export function held<E, R>(
   let echoes: ReturnType<Running["echoes"]> | undefined
 
   function look() {
-    const { running, views } = driver ?? {}
+    const { running, views, told } = driver ?? {}
     if (views) {
       const now = { tick: views[0]?.tick ?? 0, model: views[0], views }
+      latest = { now, confirmed: now }
+    } else if (told) {
+      const now = { tick: told.tick, model: undefined, told }
       latest = { now, confirmed: now }
     } else if (running) latest = { now: running.state, confirmed: running.confirmed }
     else latest = undefined
@@ -274,6 +281,10 @@ export function held<E, R>(
       enter(watched(peer))
       return yield* Effect.raceFirst(peer.run, Deferred.await(over))
     }
+    if (compiledOf(game).secrets) {
+      enter(attended(yield* attend(game, connection, services, { match: room, dt, lead: plan.lead })))
+      return yield* Deferred.await(over)
+    }
     const client = yield* joinMatch(game, connection, services, { ...options, match: room })
     enter(joined<E, R>(client as never))
     return yield* Deferred.await(over)
@@ -299,6 +310,9 @@ export function held<E, R>(
     link = { room: link.room, member, status: "live", ...(paused && { paused }) }
   }
 
+  /** What each side heard the game announce. */
+  const told = (beat: Beat) => [...parts].flatMap(([seat, { eye }]) => (eye(beat)?.facts ?? nobody).map(({ tag, message }: Fact) =>
+    channel(tag).tell(message, node => sideOf(node) === seat) as Effect.Effect<void>))
   const heard = (now: Running<E, R>) => now.drain().flatMap(({ tag, message, from }) => {
     if (!from) return [channel(tag).tell(message) as Effect.Effect<void>]
     return [...parts].map(([seat, { hear }]) => Effect.suspend(() => {
@@ -316,7 +330,7 @@ export function held<E, R>(
     const outcome = yield* Effect.exit(now.advance(match.given))
     if (Exit.isFailure(outcome) && plan.mode === "local") return yield* Effect.failCause(outcome.cause as Cause.Cause<TickFailed | E>)
     // What the session confirmed before its link broke has happened, so the page hears it all the same.
-    const facts = now.running ? heard(now.running) : nobody
+    const facts = now.running ? heard(now.running) : now.told ? told(now.told) : nobody
     if (Exit.isFailure(outcome)) ended(outcome.cause)
     else tell()
     look()
@@ -327,7 +341,7 @@ export function held<E, R>(
   /** A seat plays once its player is in the tick that is shown, because only that tick knows the slot. */
   const whose = () => {
     const there: readonly Info[] = driver?.views?.flatMap(({ player }) => player ?? [])
-      ?? driver?.running?.state.players as readonly Info[] | undefined ?? nobody
+      ?? (driver?.told?.players ?? driver?.running?.state.players) as readonly Info[] | undefined ?? nobody
     const now = (driver?.mine ?? nobody).flatMap(({ seat, player }) => {
       const found = there.find(({ id }) => id === player)
       return found ? [{ seat: seat as SeatId, player: found }] : []
@@ -361,7 +375,17 @@ export function held<E, R>(
    */
   function side(seat: number | undefined) {
     const part = new Part(() => seatsNow().flatMap(one => seat === undefined || one.seat === seat ? [one.player] : []))
+    /** What the room told this side. A seat that nobody plays yet has been told nothing. */
+    const eye = (beat: Beat) => {
+      if (seat === undefined) return beat.of(undefined)
+      const player = seatsNow().find(one => one.seat === seat)?.player
+      return player === undefined ? undefined : beat.of(player)
+    }
     const known = <M extends Moment>(all: M | undefined): M | undefined => {
+      if (all?.told) {
+        const game = eye(all.told)?.view
+        return Object.defineProperty({ ...all, game }, "model", { get: () => game && modelOf(game), enumerable: true })
+      }
       if (!all?.game) return all
       const { game: whole } = all
       // Most moments are never asked, so the part is made for one that is.
@@ -388,6 +412,8 @@ export function held<E, R>(
       get past() { return known(match.past) },
       asked: what => known(moment(what)),
       said() {
+        const beat = latest?.now.told
+        if (beat) return { sure: eye(beat)?.echoes ?? nobody, guessed: nobody, settled: beat.tick }
         const said = match.said()
         const heard = (all: readonly Echo[], then?: Nodes<unknown>, now?: Nodes<unknown>) =>
           now ? all.flatMap(echo => part.heard(then, now, echo)) : nobody
@@ -400,7 +426,7 @@ export function held<E, R>(
     /** A message is heard once it is confirmed. */
     const hear = <A>(from: Speaking, value: A) =>
       latest?.confirmed.game && part.hear(before?.confirmed.game, latest.confirmed.game, from, value)
-    return { seen, hear }
+    return { seen, hear, eye }
   }
   // A machine with one seat has one side, whatever branch asks.
   const several = stations.length > 1, sideOf = (by: Live) => several ? seatOf(by) : undefined
@@ -435,11 +461,12 @@ export function held<E, R>(
     },
     advance, asked: moment,
     speaker(id, source) {
-      let at = find(latest?.now.game, id)?.live
+      const now = latest?.now, games = now?.told ? now.told.all.map(({ view }) => view) : [now?.game]
+      let at = games.flatMap(game => find(game, id)?.live ?? [])[0]
       while (at && !at.owner) at = at.parent
-      const now = seatsNow()
-      return ((at && now.find(({ player }) => player === at.owner!.id)) ?? now.find(({ seat }) => sourceOf(path, seat) === source) ??
-        now[0] ?? stations[0]!).seat as SeatId
+      const seats = seatsNow()
+      return ((at && seats.find(({ player }) => player === at!.owner!.id)) ?? seats.find(({ seat }) => sourceOf(path, seat) === source) ??
+        seats[0] ?? stations[0]!).seat as SeatId
     },
     get past() { return node.tree.past?.get(path) },
     shown(past = match.past) {
@@ -480,7 +507,7 @@ export function held<E, R>(
       }
       return signalOf(channel(message.tag))
     },
-    players: Effect.sync(() => (driver?.running?.confirmed.players ?? nobody) as readonly (Info & { readonly here: boolean })[]),
+    players: Effect.sync(() => (driver?.told?.players ?? driver?.running?.confirmed.players ?? nobody) as readonly (Info & { readonly here: boolean })[]),
     mine: Effect.sync(whose),
     view: Effect.map(Me, ({ id }) => Option.fromUndefinedOr(moment("confirmed")?.views?.find(({ player }) => player?.id === id))),
     views: Effect.sync(() => moment("confirmed")?.views ?? nobody),

@@ -10,7 +10,7 @@ import { freeze } from "../internal/data.js"
 import { Refused } from "../internal/errors.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
-import { Players } from "../internal/kernel/players.js"
+import { type Placed, Players } from "../internal/kernel/players.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
@@ -37,8 +37,10 @@ const readOwner = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Tuple([Sche
 
 const damaged = (what: string) => new TypeError(`This packet is damaged: ${what}`)
 const absent = "it is about a node that is not here"
-const otherwise = (node: Live) => new TypeError(`${pathOf(node)} is made in another way here than in its room. ` +
-  "What a `make` adds and declares can depend on its props, and not on a random number or the time")
+const otherwise = (node: Live) => new Refused({
+  reason: "version", detail: `${pathOf(node)} is made in another way here than in its room. ` +
+    "What a `make` adds and declares can depend on its props, and not on a random number or the time"
+})
 
 /** A whole number and a yes or no that were written as one number. */
 const half = (both: number): readonly [number, boolean] => [Math.floor(both / 2), both % 2 === 1]
@@ -249,6 +251,22 @@ export class Eye {
   }
 }
 
+/** What those see who look at one thing together, and what they heard since the beat before. */
+export interface Sees {
+  readonly view: View<unknown>
+  readonly echoes: readonly Echo[]
+  readonly facts: readonly Fact[]
+}
+
+/** What a machine shows in one beat. */
+export interface Beat {
+  readonly tick: number
+  readonly players: readonly Placed[]
+  readonly all: readonly Sees[]
+  /** What one player of this machine sees, or without one what all of them may see together. */
+  readonly of: (player: string | undefined) => Sees | undefined
+}
+
 /** Everything that a room tells this machine. */
 export class Showing {
   private readonly names: string[] = []
@@ -256,11 +274,21 @@ export class Showing {
   tick = 0
   constructor(private readonly program: Program, private readonly dt: number) {}
 
+  /** What there is to show now, and what was said since the last call. */
+  beat(): Beat {
+    const { eyes, tick } = this, all = eyes.map(eye => ({ view: eye.view, ...eye.heard() }))
+    return {
+      tick, all, players: eyes[0]?.view.image.players ?? [],
+      // The room tells of each player first, and then of all together. Those are the same where there is only one.
+      of: player => player === undefined ? all.at(-1) : all[eyes.findIndex(({ ids }) => ids.length === 1 && ids[0] === player)]
+    }
+  }
   /** What these players see, who look at one thing together. Nothing, while the room has not told of it. */
   eye(ids: readonly string[]): Eye | undefined {
     return this.eyes.find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i]))
   }
-  get any(): Eye | undefined { return this.eyes[0] }
+  /** Whether the room has told of anything yet. */
+  get any() { return this.eyes.length > 0 }
 
   read(packet: Uint8Array) {
     const from = new Reader(packet, this.names), tick = from.whole(), has = from.byte()
