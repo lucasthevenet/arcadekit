@@ -136,23 +136,25 @@ function differenceOf({ live: top, nodes: after, since }: Became, before: readon
   }
   // The root is made on the other end with the props that it has there.
   const props = then.props === now.props || !top.parent || equal(propsOf(top, then), propsOf(top, now)) ? undefined : { now: propsOf(top, now) }
-  after.forEach((saved, node) => {
-    const old = before[node]!, live = lives[node]!
-    if (old === saved) return
+  for (let node = 0; node < after.length; node++) {
+    const saved = after[node]!, old = before[node]!, live = lives[node]!
+    if (old === saved) continue
     if (live.join && old.children !== saved.children) groups.push(node)
     if (saved.freed && !old.freed) cellsOf(node)
-    if (saved.type === worldKey) return
-    saved.cells.forEach((value, cell) => {
-      if (value === old.cells[cell] || live.timers.some(timer => timer.cell === cell)) return
+    if (saved.type === worldKey) continue
+    const { cells } = saved, had = old.cells
+    for (let cell = 0; cell < cells.length; cell++) {
+      if (cells[cell] === had[cell] || live.timers.some(timer => timer.cell === cell)) continue
       const was = jsonAt(live, old, cell), now = jsonAt(live, saved, cell)
       if (!equal(was, now)) cellsOf(node).push({ cell, was, now })
-    })
-  })
+    }
+  }
   timers.forEach(({ node, cell }, i) => {
     const had = before[node]!.cells[cell], now = after[node]!.cells[cell], was = had === unseen ? had : later(had as Countdown, paces[i]!, ticks)
     if (!together(was, now)) cellsOf(node).push({ cell, was: countdown(was), now: countdown(now) })
   })
-  const made: Difference = { props, nodes, groups, paces: pacesOf(all) }
+  const next = pacesOf(all)
+  const made: Difference = { props, nodes, groups, paces: next.every((pace, i) => pace === paces[i]) ? paces : next }
   since.push({ then, paces, ticks, made })
   return made
 }

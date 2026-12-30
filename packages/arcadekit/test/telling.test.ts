@@ -270,13 +270,14 @@ describe("a page that is told of a game with secrets", () => {
     }
     for (let seed = first; seed < first + 4; seed++) {
       const match = hosted(Wild, Context.empty(), ["0", "1"], {}, () => ({}), String(seed).padStart(64, "0"))
-      const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"])]
+      const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"]), match.page(["1"]), match.page(["0"])]
+      // Some get only a part of the packets, and each of those tells of several ticks. All share what is worked out for them.
+      const every = [1, 4, 1, 1, 4, 3]
       const heard = pages.map(() => 0)
       for (let tick = 1; tick <= 150; tick++) {
         match.tick()
         pages.forEach((page, i) => {
-          // One page gets only some of the packets, and each of those tells of several ticks.
-          if (i === 1 && tick % 4 !== 0) return void page.telling.hear(match.news)
+          if (tick % every[i]! !== 0) return void page.telling.hear(match.news)
           page.take()
           // Two of them run ahead, each by another time. What the room tells is the same for those.
           if (i !== 2) page.ahead(i === 0 ? 5 : 2)
@@ -285,7 +286,7 @@ describe("a page that is told of a game with secrets", () => {
           const { all } = page.showing.beat(), said = all.find(({ sure }) => sure === page.showing.eye(page.ids)!.sure)!.echoes
           heard[i]! += said.length
           expect(orders(page)).toEqual(orders(page, match.state.game))
-          if (i !== 1) expect(said.map(({ value }) => value)).toEqual(match.news.flatMap(({ before, now }) =>
+          if (every[i] === 1) expect(said.map(({ value }) => value)).toEqual(match.news.flatMap(({ before, now }) =>
             now.game.echoes.flatMap(echo => page.part.heard(before.game, now.game, echo))).map(({ value }) => value))
         })
       }

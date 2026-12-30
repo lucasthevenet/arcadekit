@@ -32,6 +32,7 @@ const stat = (all: readonly number[], digits = 2) => {
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const child = declare(ZoneGame as never, "online", { room: "zone", props: { monsters: 1000, gap: which === "crowd" ? 2 : 30 }, seats: 0, seed: 5 })
   const host = yield* authority(child, { match: "zone", places: links, fill: 0, grace: 0, saved: { next: 0, keys: [], players: 0 },
+    ...(process.env.PACKETS && { packets: Number(process.env.PACKETS) }),
     ...(process.env.WAIT && { confirmationDelay: Number(process.env.WAIT) })
   } as never)
   const wire = sessionProtocol({ game: "Zone", rules: 0, dt: 1 / 60 })

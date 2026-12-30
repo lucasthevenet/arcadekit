@@ -86,8 +86,19 @@ export interface Options<E = never, R = never, G = Game> {
   readonly resume?: string
   /** How many ticks a machine may predict ahead of the confirmed one. Twelve by default. */
   readonly maxPrediction?: number
-  /** How many ticks to hold a tick open for a frame that has not arrived. Half of `maxPrediction` by default. */
+  /**
+   * How many ticks to hold a tick open for a frame that has not arrived. Half of `maxPrediction` by default, and one in a
+   * game with `secrets`, where a player whose frame is late does not hold up the others.
+   */
   readonly confirmationDelay?: number
+  /**
+   * How many packets a second each page gets at most, in a game with `secrets`. Without it a page gets one for each tick.
+   *
+   * The match and the pages still run every tick. A page runs ahead on the rules between two packets, so its own player
+   * feels the same, and it learns a little later what others do. `packets: 20` takes a room at 60 ticks a second a good
+   * deal less time and traffic, which is worth it with many players. For a small match leave it out.
+   */
+  readonly packets?: number
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match, however often they ask. */
   readonly pause?: { readonly seconds: number }
   /** What the server does when the game announces something. */
@@ -247,12 +258,16 @@ export function open<S extends Shape, GR, E = never, R = never>(
   game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R, Game<S, GR>>
 ): Effect.Effect<Room<E, R, S>, InvalidCheckpoint, ServicesOf<Game<S, GR>> | Scope.Scope> {
   const {
-    name, props, seed, fill = 0, grace = 0, reserve = [], resume, shows, maxPrediction, confirmationDelay, pause, policies, record
+    name, props, seed, fill = 0, grace = 0, reserve = [], resume, shows, maxPrediction, confirmationDelay, packets, pause, policies, record
   } = options as Options<E, R, Game<S, GR>> & { readonly props?: unknown }
   return overheard(Effect.gen(function*() {
     if (!Number.isSafeInteger(fill) || fill < 0) throw new RangeError("Expected `fill` to be a whole number of players")
     if (!Number.isFinite(grace) || grace < 0) throw new RangeError("Expected `grace` to be a number of seconds")
-    const { version, players = places, rate = 60 } = compiledOf(game)
+    const { version, players = places, rate = 60, secrets } = compiledOf(game)
+    if (packets !== undefined) {
+      if (!Number.isFinite(packets) || packets <= 0) throw new RangeError("Expected `packets` to be a positive number of packets a second")
+      if (!secrets || shows) throw new TypeError(`${game.name} sends what happened in each tick. \`packets\` is for a game with \`secrets: true\``)
+    }
     if (fill > players) throw new RangeError(`${game.name} is for ${players} players, not ${fill}`)
     if (reserve.length > players) throw new RangeError(`${game.name} is for ${players} players, not ${reserve.length}`)
     const before = resume === undefined ? undefined : saved(resume)
@@ -264,7 +279,7 @@ export function open<S extends Shape, GR, E = never, R = never>(
       {
         match: name, places: players, fill, grace: Math.ceil(grace * rate), saved: before ?? reserved(reserve, fill),
         ...(maxPrediction !== undefined && { maxPrediction }),
-        ...(confirmationDelay !== undefined && { confirmationDelay }), ...(pause && { pause }), ...(policies && { policies }),
+        ...(confirmationDelay !== undefined && { confirmationDelay }), ...(packets !== undefined && { packets }), ...(pause && { pause }), ...(policies && { policies }),
         ...(record !== undefined && { record }), ...(shows && { replication: shows })
       }
     )

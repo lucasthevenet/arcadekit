@@ -217,8 +217,7 @@ const openness = new WeakMap<Saved, Openness>()
 function opennessOf(saved: Saved, audience: Audience): Openness {
   const known = openness.get(saved)
   if (known !== undefined) return known
-  let made: Openness = audience.cells.has(saved.id) || refsIn(saved.props).length > 0 ||
-    saved.type !== worldKey && saved.cells.some(hasRefs) ? "apart" : "open"
+  let made: Openness = audience.cells.has(saved.id) || hasRefs(saved.props) || saved.type !== worldKey && saved.cells.some(hasRefs) ? "apart" : "open"
   const around = saved.children.length > 0 ? audience.there.get(saved.id) : undefined
   for (const child of saved.children) {
     // What nobody knows of is not looked at. In a large game that is most of it.

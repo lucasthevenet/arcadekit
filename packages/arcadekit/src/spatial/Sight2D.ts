@@ -32,7 +32,7 @@
  */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import { quickly } from "../internal/node/known.js"
+import { quickly, quickOf } from "../internal/node/known.js"
 import { poseOf } from "../internal/node/place.js"
 import { Current, Making, pathOf, rest, type Tree, type View, within } from "../internal/node/tree.js"
 import * as Known from "../Known.js"
@@ -87,7 +87,7 @@ function eyesOf(tree: Tree): Eyes {
     const { range, who } = from.parts.get(name) as Eye, { at } = tree
     const ask = Effect.map(within(from, () => who as Known.Who), those => those ?? [])
     const looking: Looking = {
-      range, at: poseOf(from, space), known: undefined,
+      range, at: poseOf(from, space), known: at && quickOf(who)?.(from) as Known.Players | undefined,
       players: at ? Effect.suspend(() => looking.known ? Effect.succeed(looking.known) : Effect.map(ask, those => looking.known = those)) : ask
     }
     return looking

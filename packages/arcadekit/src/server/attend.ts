@@ -47,9 +47,16 @@ export function attend(
     const wish = wishes(rate), showing = new Showing(program(game, { services, dt }), dt)
 
     let pace: ReturnType<typeof pacing> | undefined
+    /** How many ticks the room left out between its last two packets, and how many beats this machine had since the last. */
+    let skipped = 0, since = 0
+    /** The tick that the room is at, as a packet of now would say. A room can send fewer packets than it has ticks. */
+    const current = () => showing.tick + Math.min(since, skipped)
     const take = (packet: Packet) => {
       if (typeof packet !== "string") {
+        const before = showing.any ? showing.tick : undefined
         showing.read(packet)
+        skipped = before === undefined ? 0 : Math.max(0, showing.tick - before - 1)
+        since = 0
         return pace?.measure.heard(showing.tick, showing.heard)
       }
       const no = receiveRefusal(packet)
@@ -67,7 +74,7 @@ export function attend(
     /** What the room has said and this machine has not taken yet, and why the link ended once it has. */
     const inbox: Packet[] = []
     let broken: Cause.Cause<unknown> | undefined
-    /** Packets that came since the page last ran a tick. */
+    /** Ticks that the room told of since the page last ran one. */
     let unattended = 0
     const settle = Effect.andThen(
       taking(() => {
@@ -83,14 +90,15 @@ export function attend(
       if (ask !== undefined) yield* say(connection, wire.ask(match, ask))
       // Somebody who only watches does nothing that could show at once.
       if (wish.mine.length === 0) return
-      for (const those of paced(frames, showing.progress()) ?? []) {
+      for (const those of paced(frames, { confirmed: current(), predicted: showing.progress().predicted }) ?? []) {
         const now = fitted(those)
         yield* taking(() => showing.run(now))
-        measure.stepped(showing.head, showing.tick)
+        measure.stepped(showing.head, current())
         // A message can name a node. The room knows it by another number than this machine.
         const named = Object.fromEntries(Array.from(now, ([player, frame]) => [player, naming(frame, id => showing.named(id))]))
         yield* say(connection, wire.input(match, showing.head, named))
       }
+      since++
     })
     /** One caller at a time: the clock of the page, or what follows the room while that stands still. */
     const turn = yield* Semaphore.make(1)
@@ -99,7 +107,8 @@ export function attend(
     // follows the room by itself with nothing held down, so nothing piles up and the match is current when the player returns.
     const follow = Effect.forever(Effect.flatMap(connection.receive, packet => Effect.suspend(() => {
       inbox.push(packet)
-      if (++unattended <= rate / 2) return Effect.void
+      unattended += skipped + 1
+      if (unattended <= rate / 2) return Effect.void
       return turn.withPermits(1)(Effect.andThen(beat([]), Effect.sync(() => { showing.forget(rate) })))
     })))
     yield* Effect.forkScoped(Effect.catchCause(follow, cause => Effect.sync(() => { broken = cause })))
