@@ -948,9 +948,13 @@ const rules: readonly Sabotage[] = [
 
   // What nobody sees
   { rule: "a shape with a certain size is asked for out of view", breaks: "leaves out by itself only what is certain", file: scene, edits: [["radius >= 0 && radius < Infinity ? radius : undefined))((", "radius < 0 && radius < Infinity ? radius : undefined))(("]] },
+  { rule: "what is drawn in the plane says that a node in space is in view", breaks: "says for its own dimension alone", file: scene, edits: [["return draws && !other", "return draws"]] },
+  { rule: "an emitter is asked for with its first particle", breaks: "asks once for an emitter that is still empty", file: particles, edits: [["      if (read < 0) return true\n", ""]] },
+  { rule: "clips rest while their time changes its pace", breaks: "has clips that follow each other where they would be", file: "internal/node/sight.ts", edits: [["time.rate !== this.rate ||", "time.rate === -1 ||"]] },
+  { rule: "a clip begins in the middle of a tick", breaks: "has clips that follow each other where they would be", file: clips, edits: [["exact(Math.max(1, Math.ceil(exact(far / speed / rate))) * rate)", "exact(far / speed)"]] },
   { rule: "a shader ends at the sides of its sprite", breaks: "asks for a sprite whose shader draws beyond it", file: drawn, edits: [["beyond(shader) ? undefined", "beyond(shader) && box.x < 0 ? undefined"]] },
   { rule: "a light goes out with what nobody sees", breaks: "keeps lights and fog", file: scene, edits: [["(everywhere ? far :", "(everywhere && radius ? far :"]] },
-  { rule: "an animation goes on from where it rested", breaks: "is in view on any of two surfaces, and plays the right clip", file: clips, edits: [["resting.behind > 0) skip(resting.go())", "resting.behind > 0) resting.go()"]] },
+  { rule: "an animation goes on from where it rested", breaks: "is in view on any of two surfaces, and plays the right clip", file: clips, edits: [["resting.behind > 0) skip(resting.go(), resting.rate)", "resting.behind > 0) resting.go()"]] },
   { rule: "smoke that rests is born in a heap", breaks: "lets steady smoke rest without a reach", file: pool, edits: [["const source = from(spot), pick = aim(spot), first = count", "const source = from(all.at(-1)!.spot), pick = aim(spot), first = count"]] },
   { rule: "a trail of smoke is gone with its emitter", breaks: "lets steady smoke rest without a reach", file: particles, edits: [[" || emitter.owes(sees, far)) return true", " || emitter.owes(() => false, far)) return true"]] },
   { rule: "a node with fewer turns jumps from turn to turn", breaks: "has a node, what it carries and whoever asks for it at the same spot", file: poses, edits: [["turn: clock && clock.every > 1 ?", "turn: clock && clock.every > 1e9 ?"]] },
