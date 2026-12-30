@@ -88,6 +88,8 @@ export interface OpenOptions<E = never, R = never> {
    * that one stalled or departed peer cannot freeze the match. Half the prediction window by default.
    */
   readonly confirmationDelay?: number
+  /** Online authority only. Run a tick once it is settled, and not before, for a host that shows nobody what it predicts. */
+  readonly waits?: boolean
   /**
    * How many confirmed ticks of input and how many fingerprints the timeline keeps, so a session of any length
    * holds bounded memory. Ten seconds at 60 Hz by default.
@@ -216,9 +218,11 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const line = sessionTimeline(game, start, {
     watch: () => probeOf(watchers),
     maxPrediction: window,
+    waits: options.waits === true,
     ...(retain !== undefined && { retain }),
-    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none.
-    hashInterval: plan.mode === "local" && options.role === undefined ? 0 : checkpointInterval,
+    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none. In a game with secrets
+    // no peer has the whole match.
+    hashInterval: plan.mode === "local" && options.role === undefined || game.compiled.secrets ? 0 : checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
       sure?.push(...confirmed.state.game.echoes)

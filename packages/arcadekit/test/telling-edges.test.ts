@@ -128,8 +128,8 @@ describe("a page that is told of what seldom comes up", () => {
       if (i === 7) mole = page.showing.eye(["0"])!.view.tree.nodes().find(({ kind }) => kind.key === "Mole")!.id
     }
     if (late) {
-      page.telling.hear(kept)
-      page.showing.read(page.telling.packet(["0"], match.state)!)
+      page.telling.hear(kept, ["0"], match.state)
+      page.showing.read(page.telling.packet(match.state)!)
     }
     expect(page.showing.beat().all[0]!.echoes.map(({ value }) => value)).toEqual([{ who: { node: mole } }])
   })

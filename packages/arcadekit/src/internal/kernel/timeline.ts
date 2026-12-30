@@ -72,6 +72,11 @@ export interface Options {
   /** How far the prediction may run ahead of the confirmed tick. */
   readonly maxPrediction?: number
   /**
+   * Run a tick only once it is settled. A room shows nobody what it predicts, so a frame that comes late costs it no second
+   * run. What it calls `predicted` is then the newest tick that has run, which is the confirmed one.
+   */
+  readonly waits?: boolean
+  /**
    * What opens each simulated tick, asked once before the tick runs, rollbacks included. A development tool sets it
    * and takes it away again, so a session nobody watches pays one call and allocates nothing more.
    */
@@ -134,8 +139,8 @@ export interface Timeline {
   readonly enroll: (tick: number, players: readonly Member[]) => void
   /** What the authority says in one tick. Nobody predicts it, so a tick that ran without it runs again. */
   readonly tell: (tick: number, notes: readonly Note[]) => void
-  /** Simulate one more tick from what is known, predicting the rest. */
-  readonly advance: () => State
+  /** Go one more tick on from what is known, predicting the rest. */
+  readonly advance: () => void
   /** Declare every frame up to and including `tick` final, which confirms those ticks in order. */
   readonly settle: (through: number) => void
   /** The checkpoint of the confirmed commit. */
@@ -161,7 +166,7 @@ export interface Timeline {
  */
 export function sessionTimeline(program: Program, start: State, options: Options = {}): Timeline {
   const {
-    onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, retain = 600, watch
+    onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, retain = 600, waits = false, watch
   } = options
   if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
   /** Two runs of one tick are the same when their commits are, worlds included. */
@@ -184,7 +189,10 @@ export function sessionTimeline(program: Program, start: State, options: Options
       }
     return { input, own, over, state: program.tick(from, input, probe), facts }
   }
+  /** The ticks after the base that have run. */
   const tail: Step[] = []
+  /** The newest tick there is. In a timeline that waits it has not run yet. */
+  let newest = start.tick
   const sent = new Map<number, Draft>()
   const fingerprints = new Map<number, string>()
   const confirmedInputs: Input[] = []
@@ -243,6 +251,11 @@ export function sessionTimeline(program: Program, start: State, options: Options
     }
   }
 
+  /** Run every tick up to this one that has not run yet. */
+  const run = (through: number) => {
+    for (let tick = tip().state.tick + 1; tick <= through; tick++) tail.push(step(tip().state, plan(tick)))
+  }
+
   /** Re-run every simulated tick from `dirty`, because what entered it has changed. */
   function resolve(count: boolean) {
     const from = dirty
@@ -255,7 +268,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
       rollbacks++
       correction = Object.freeze({ tick: from, depth: through - from + 1 })
     }
-    for (let tick = from; tick <= through; tick++) tail.push(step(stepAt(tick - 1)!.state, plan(tick)))
+    run(through)
   }
 
   const mark = (tick: number) => {
@@ -292,15 +305,14 @@ export function sessionTimeline(program: Program, start: State, options: Options
     inputAt: tick => confirmedInputs[tick - oldest],
     arrived: tick => [...(sent.get(tick)?.frames.keys() ?? [])],
     progress: () => {
-      const latest = tip()
-      const known = sent.get(latest.state.tick)?.frames
+      const known = sent.get(newest)?.frames
       return Object.freeze({
         confirmed: base.state.tick,
-        predicted: latest.state.tick,
+        predicted: newest,
         rollbacks,
         mispredicted,
         corrected: correction,
-        missing: Object.freeze(latest === base ? [] : latest.input.players.flatMap(({ id }) => known?.has(id) ? [] : [id]))
+        missing: Object.freeze(newest === base.state.tick ? [] : playersAt(newest).flatMap(({ id }) => known?.has(id) ? [] : [id]))
       })
     },
     submit,
@@ -320,11 +332,10 @@ export function sessionTimeline(program: Program, start: State, options: Options
     },
     withdraw(player) {
       holds.delete(player)
-      const simulated = tip().state.tick
-      for (let tick = base.state.tick + 1; tick <= simulated; tick++) {
+      for (let tick = base.state.tick + 1; tick <= newest; tick++) {
         if (playersAt(tick).some(({ id }) => id === player) && !sent.get(tick)?.frames.has(player)) submit(tick, player, neutral)
       }
-      for (const [tick, { frames }] of sent) if (tick > simulated) frames.delete(player)
+      for (const [tick, { frames }] of sent) if (tick > newest) frames.delete(player)
     },
     enroll(tick, players) {
       if (tick <= base.state.tick) return
@@ -340,13 +351,12 @@ export function sessionTimeline(program: Program, start: State, options: Options
     },
     advance() {
       resolve(true)
-      const tick = tip().state.tick + 1
+      const tick = newest + 1
       if (tick - base.state.tick > maxPrediction) {
         throw new WindowExceeded({ tick, confirmed: base.state.tick, maxPrediction })
       }
-      const made = step(tip().state, plan(tick))
-      tail.push(made)
-      return made.state
+      newest = tick
+      if (!waits) run(tick)
     },
     settle(through) {
       while (base.state.tick < through) {
@@ -357,11 +367,13 @@ export function sessionTimeline(program: Program, start: State, options: Options
         if (guess !== undefined) resolve(true)
         // Otherwise the prediction ran with the frames this tick is now confirmed with, and the simulation is a
         // function of those, so running it again would only repeat the work and encode every world twice to prove it.
-        const ahead = tail[0] ?? step(base.state, plan(tick))
+        if (tail.length === 0) run(tick)
+        const ahead = tail[0]!
         const { facts, input, state } = ahead
         const corrected = guess !== undefined && !same(guess, state)
         if (corrected) mispredicted++
         base = ahead
+        newest = Math.max(newest, tick)
         holds.clear()
         tail.shift()
         sent.delete(tick)

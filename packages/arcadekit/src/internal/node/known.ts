@@ -16,6 +16,15 @@ export const unseen = Object.freeze({ "~arcadekit/Unseen": true })
 /** No player may know it. */
 export const nobody: Hidden["who"] = Effect.succeed([])
 
+const quick = new WeakMap<Hidden["who"], (node: Live) => unknown>()
+/** Let a `who` that asks the game nothing be answered without an Effect. Every hidden node of the game says who may know it in each tick. */
+export function quickly<W extends Hidden["who"]>(who: W, answer: (node: Live) => unknown): W {
+  quick.set(who, answer)
+  return who
+}
+/** How this `who` is answered without an Effect, for a tree that stands at a commit. */
+export const quickOf = (who: Hidden["who"]) => quick.get(who)
+
 /** Whatever keeps something from a player works only in a game that says so, because only that one has ids and draws from a secret. */
 export function secretive(node: Live) {
   if (!node.tree.secret) {

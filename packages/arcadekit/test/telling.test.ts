@@ -1,9 +1,10 @@
 /** What a room tells a page of a game with secrets, from the commits of the server to those of the page. */
 import { Context, Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Known, Mode, Node, type Node2D, Player } from "arcadekit"
+import { Known, Mode, Node, Node2D, Player } from "arcadekit"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
+import { Sight2D } from "arcadekit/spatial"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Transport } from "arcadekit/transport"
 import type { State } from "../dist/internal/kernel/records.js"
@@ -231,6 +232,73 @@ describe("a page that is told of a game with secrets", () => {
     expect(packets[0]!.all).toEqual(packets[1]!.all)
   }))
 
+  it.effect("knows its own part when the game fills one set again for each answer", () => Effect.gen(function*() {
+    const those = new Set<Player.Id>()
+    const only = (slot: number) => Effect.map(Player.all, all => {
+      those.clear()
+      for (const player of all) if (player.slot === slot) those.add(player.id)
+      return those
+    })
+    class Card extends Node.Service<Card>()("Card", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Known.only(only(of))
+        return { of, n: (yield* Node.state(of, { known: only(of) })).get }
+      })
+    }) {}
+    class Lamp extends Node.Service<Lamp>()("Lamp", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Sight2D.eye({ range: 5, for: only(of) })
+        yield* Node2D.place({ x: of * 100, y: 0 })
+      })
+    }) {}
+    class Moth extends Node.Service<Moth>()("Moth", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Known.only(Sight2D.near)
+        yield* Node2D.place({ x: of * 100 + 1, y: 0 })
+        return { of }
+      })
+    }) {}
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: Effect.gen(function*() {
+        const cards = yield* Node.group("Cards", Card), lamps = yield* Node.group("Lamps", Lamp), moths = yield* Node.group("Moths", Moth)
+        for (const of of [0, 1]) {
+          yield* cards.spawn({ of })
+          yield* lamps.spawn({ of })
+        }
+        // Each lamp is asked again after the other one.
+        for (const of of [0, 1, 0, 1]) yield* moths.spawn({ of })
+        const slots = (all: Effect.Effect<readonly { readonly of: number }[]>) => Effect.map(all, all => all.map(({ of }) => of))
+        return { cards: slots(cards.known), moths: slots(moths.known) }
+      })
+    }) {}
+    const match = hosted(Node.simulation(Desk, { secrets: true }), Context.empty(), ["0", "1"], {}, () => ({}))
+    const pages = [match.page(["0"]), match.page(["1"])]
+    for (let tick = 1; tick <= 3; tick++) {
+      match.tick()
+      for (const [slot, page] of pages.entries()) {
+        page.take()
+        const { sure } = page.showing.eye(page.ids)!
+        expect(sure.read((desk: any) => Effect.all([desk.cards, desk.moths]) as Effect.Effect<unknown>), `page ${slot}`).toEqual([[slot], [slot, slot]])
+      }
+    }
+  }))
+
+  it("says whose eyes these are when others took the seat twice before the link had a packet", () => {
+    const match = hosted(Cards, Context.empty(), ["0", "1"], {}, (tick, id) => ({ [Pad.Draw.id]: tick % 4 === Number(id) })), page = match.page(["0"])
+    for (let tick = 0; tick < 5; tick++) match.tick()
+    page.take()
+    for (const playing of [["1"], ["0"], ["0"]]) {
+      match.tick()
+      page.telling.hear(match.news, playing, match.state)
+    }
+    for (let i = 0; i < 4; i++) {
+      page.take()
+      match.tick()
+    }
+    page.take()
+    expect(page.differs()).toBeUndefined()
+  })
+
   it.effect("fails by a packet that was damaged on its way, and by nothing worse", () => Effect.sync(() => {
     const match = hosted(Cards, Context.empty(), ["0", "1"], {}, tick => ({ [Pad.Draw.id]: tick === 3 }))
     match.tick()
@@ -259,7 +327,7 @@ describe("a page that is told of a game with secrets", () => {
     expect(refused).toBeGreaterThan(100)
   }))
 
-  it.effect.each([[0, "dice"], [4, "dice"], [8, "dice"], [0, "tick"], [4, "tick"]] as const)("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on, by the %s", ([first, by]) => Effect.sync(() => {
+  it.effect.each([[0, "dice"], [2, "dice"], [4, "dice"], [6, "dice"], [8, "dice"], [10, "dice"], [0, "tick"], [2, "tick"], [4, "tick"], [6, "tick"]] as const)("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on, by the %s", ([first, by]) => Effect.sync(() => {
     fair = by === "dice"
     let most = 0, total = 0, right = 0
     type Page = ReturnType<ReturnType<typeof hosted>["page"]>
@@ -268,15 +336,16 @@ describe("a page that is told of a game with secrets", () => {
       const view = game ? page.part.of(game) : page.showing.eye(page.ids)!.sure, { places } = look(view)
       return view.tree.lease(view).nodes().filter(({ parent }) => parent?.join).sort((a, b) => a.seq - b.seq).map(({ id }) => places.get(id))
     }
-    for (let seed = first; seed < first + 4; seed++) {
+    for (let seed = first; seed < first + 2; seed++) {
       const match = hosted(Wild, Context.empty(), ["0", "1"], {}, () => ({}), String(seed).padStart(64, "0"))
-      const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"])]
+      const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"]), match.page(["1"]), match.page(["0"])]
+      // Some get only a part of the packets, and each of those tells of several ticks. All share what is worked out for them.
+      const every = [1, 4, 1, 1, 4, 3]
       const heard = pages.map(() => 0)
       for (let tick = 1; tick <= 150; tick++) {
         match.tick()
         pages.forEach((page, i) => {
-          // One page gets only some of the packets, and each of those tells of several ticks.
-          if (i === 1 && tick % 4 !== 0) return void page.telling.hear(match.news)
+          if (tick % every[i]! !== 0) return void page.telling.hear(match.news, page.ids, match.state)
           page.take()
           // Two of them run ahead, each by another time. What the room tells is the same for those.
           if (i !== 2) page.ahead(i === 0 ? 5 : 2)
@@ -285,7 +354,7 @@ describe("a page that is told of a game with secrets", () => {
           const { all } = page.showing.beat(), said = all.find(({ sure }) => sure === page.showing.eye(page.ids)!.sure)!.echoes
           heard[i]! += said.length
           expect(orders(page)).toEqual(orders(page, match.state.game))
-          if (i !== 1) expect(said.map(({ value }) => value)).toEqual(match.news.flatMap(({ before, now }) =>
+          if (every[i] === 1) expect(said.map(({ value }) => value)).toEqual(match.news.flatMap(({ before, now }) =>
             now.game.echoes.flatMap(echo => page.part.heard(before.game, now.game, echo))).map(({ value }) => value))
         })
       }
@@ -305,8 +374,8 @@ describe("a page that is told of a game with secrets", () => {
     const [here, there] = yield* Transport.pair({ capacity: 512 })
     const tell = Effect.suspend(() => {
       match.tick()
-      telling.hear(match.news)
-      return there.send(telling.packet(["0"], match.state)!)
+      telling.hear(match.news, ["0"], match.state)
+      return there.send(telling.packet(match.state)!)
     })
     yield* tell
     const page = yield* attend(Cards, here, Context.empty(), { match: "table" })
@@ -349,7 +418,7 @@ describe("a page that is told of a game with secrets", () => {
     }
     const theirs = hosted(garden(true), Context.empty(), [], {}, () => ({})), mine = hosted(garden(false), Context.empty(), [], {}, () => ({}))
     theirs.tick()
-    const packet = theirs.page([]).telling.packet([], theirs.state)!
+    const packet = theirs.page([]).take()!
     expect(() => mine.page([]).showing.read(packet)).toThrow("made in another way here than in its room")
   }))
 })

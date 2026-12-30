@@ -17,8 +17,9 @@ import type { Progress } from "../internal/kernel/timeline.js"
 import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { type Packet, say } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
-import { wishes } from "./pause.js"
+import { following } from "./lead.js"
 import { pacing } from "./pacing.js"
+import { wishes } from "./pause.js"
 import { type Beat, Showing } from "./showing.js"
 import { naming } from "./units.js"
 
@@ -47,9 +48,12 @@ export function attend(
     const wish = wishes(rate), showing = new Showing(program(game, { services, dt }), dt)
 
     let pace: ReturnType<typeof pacing> | undefined
+    /** The tick that the room is at. It can send fewer packets than it has ticks. */
+    const room = following(rate), current = () => room.at(showing.apart)
     const take = (packet: Packet) => {
       if (typeof packet !== "string") {
         showing.read(packet)
+        room.hear(showing.tick, showing.apart)
         return pace?.measure.heard(showing.tick, showing.heard)
       }
       const no = receiveRefusal(packet)
@@ -67,7 +71,7 @@ export function attend(
     /** What the room has said and this machine has not taken yet, and why the link ended once it has. */
     const inbox: Packet[] = []
     let broken: Cause.Cause<unknown> | undefined
-    /** Packets that came since the page last ran a tick. */
+    /** Ticks for which the packets since the page last ran one are enough. */
     let unattended = 0
     const settle = Effect.andThen(
       taking(() => {
@@ -83,14 +87,15 @@ export function attend(
       if (ask !== undefined) yield* say(connection, wire.ask(match, ask))
       // Somebody who only watches does nothing that could show at once.
       if (wish.mine.length === 0) return
-      for (const those of paced(frames, showing.progress()) ?? []) {
+      for (const those of paced(frames, { confirmed: current(), predicted: showing.progress().predicted }) ?? []) {
         const now = fitted(those)
         yield* taking(() => showing.run(now))
-        measure.stepped(showing.head, showing.tick)
+        measure.stepped(showing.head, current())
         // A message can name a node. The room knows it by another number than this machine.
         const named = Object.fromEntries(Array.from(now, ([player, frame]) => [player, naming(frame, id => showing.named(id))]))
         yield* say(connection, wire.input(match, showing.head, named))
       }
+      room.beat()
     })
     /** One caller at a time: the clock of the page, or what follows the room while that stands still. */
     const turn = yield* Semaphore.make(1)
@@ -99,7 +104,11 @@ export function attend(
     // follows the room by itself with nothing held down, so nothing piles up and the match is current when the player returns.
     const follow = Effect.forever(Effect.flatMap(connection.receive, packet => Effect.suspend(() => {
       inbox.push(packet)
-      if (++unattended <= rate / 2) return Effect.void
+      // Not how many ticks it is about, because after a link was stuck one packet can be about many. Whoever only watches
+      // gets one for each tick.
+      const { apart } = showing
+      unattended += wish.mine.length === 0 ? 1 : apart
+      if (unattended <= Math.max(rate / 2, apart)) return Effect.void
       return turn.withPermits(1)(Effect.andThen(beat([]), Effect.sync(() => { showing.forget(rate) })))
     })))
     yield* Effect.forkScoped(Effect.catchCause(follow, cause => Effect.sync(() => { broken = cause })))

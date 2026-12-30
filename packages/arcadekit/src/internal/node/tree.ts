@@ -555,15 +555,16 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
   tree.running = node
   tree.depth++
   // It has all there is, so it takes the place of what the caller had. Merging the two would cost more than most handlers.
-  return Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>).pipe(
-    Effect.map(value => {
+  // Every node runs through here in every tick, so this takes as few steps as it can.
+  return Effect.matchCauseEffect(Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>), {
+    onSuccess: value => {
       tree.running = before
       tree.learned = tree.guess
       tree.guess = guess
       tree.depth--
-      return value
-    }),
-    Effect.catchCause(cause => {
+      return Effect.succeed(value)
+    },
+    onFailure: (cause): Run<A | void> => {
       tree.running = before
       tree.guess = guess
       tree.depth--
@@ -572,8 +573,8 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       // is wrong in itself fails in the room too.
       back()
       return isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
-    })
-  )
+    }
+  })
 })
 
 /** A node that is saved with its props says so when it is made, not when the match is first saved. */
@@ -1319,10 +1320,10 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (() => Run)[] = []
+    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (readonly [Live, Clocked, NonNullable<Countdown>])[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown | typeof unseen
-      if (now && now !== unseen) running.push(() => this.count(node, timer, now as NonNullable<Countdown>))
+      if (now && now !== unseen) running.push([node, timer, now as NonNullable<Countdown>])
     }
     this.journal = this.ahead ? [] : undefined
     try {
@@ -1350,7 +1351,10 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const count of running) yield* count()
+        for (const [node, timer, now] of running) {
+          const due = this.count(node, timer, now)
+          if (due) yield* due
+        }
         for (const node of there) {
           if (node.processes.length === 0) continue
           const started = timer?.now()
@@ -1373,15 +1377,16 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run {
+  /** Let a timer go on by this tick. It gives what is to run when it is due. */
+  private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run | undefined {
     // One that was stopped, or started over since the tick began, is another countdown.
-    if (node.freed || node.cells[cell] !== now) return Effect.void
+    if (node.freed || node.cells[cell] !== now) return undefined
     const { pace } = time, { left, every } = now
-    if (pace === 0) return Effect.void
+    if (pace === 0) return undefined
     touch(node)
     if (left > pace) {
       write(node, cell, { every, left: exact(left - pace) })
-      return Effect.void
+      return undefined
     }
     /** It was due this long ago. Where time goes fast, that can be long enough for the next turns too. */
     const due = (ago: number): Run => {

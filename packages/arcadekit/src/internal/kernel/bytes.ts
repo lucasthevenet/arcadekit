@@ -51,9 +51,29 @@ export class Writer {
   private bytes = new Uint8Array(512)
   private view = new DataView(this.bytes.buffer)
   private at = 0
+  /** Whether something was written that means something only on one link: a name from its list, or the place of a node. */
+  private bound = false
   /** Says where a node is that the other end knows. */
   place: (id: number) => Place | undefined = () => undefined
   constructor(private readonly names: Map<string, number>) {}
+
+  /** What `write` writes, when it is the same on every link. */
+  static alike(write: (to: Writer) => void): Uint8Array | undefined {
+    spare.at = 0
+    spare.bound = false
+    spare.names.clear()
+    write(spare)
+    return spare.bound ? undefined : spare.done()
+  }
+  /** Bytes that were written before. */
+  copy(bytes: Uint8Array) {
+    const { length } = bytes
+    this.room(length)
+    // Most are so short that it takes longer to ask for a copy than to make one.
+    if (length > 48) this.bytes.set(bytes, this.at)
+    else for (let i = 0; i < length; i++) this.bytes[this.at + i] = bytes[i]!
+    this.at += length
+  }
 
   private room(count: number) {
     if (this.at + count <= this.bytes.length) return
@@ -98,6 +118,7 @@ export class Writer {
   }
   private name(value: string) {
     const known = this.names.get(value)
+    this.bound = true
     this.whole(known ?? 0)
     if (known !== undefined) return
     if (this.names.size < most) this.names.set(value, this.names.size + 1)
@@ -139,6 +160,7 @@ export class Writer {
         }
         if (isRef(value)) {
           const place = this.place(value.node)
+          this.bound = true
           this.byte(place ? Tag.ref : Tag.nowhere)
           if (place) this.spot(place)
           return
@@ -216,6 +238,9 @@ export class Writer {
     return this.bytes.slice(0, this.at)
   }
 }
+
+/** What {@link Writer.alike} writes to, so that a small change does not take a buffer of its own. */
+const spare = new Writer(new Map())
 
 const damaged = () => new TypeError("This packet is damaged")
 

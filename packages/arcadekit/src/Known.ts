@@ -52,14 +52,15 @@
  * export const Game = Node.simulation(Table, { input: [Moves], secrets: true })
  * ```
  */
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import { jsonOf } from "./internal/json.js"
 import { cellOf } from "./internal/node/cell.js"
 import { own } from "./internal/node/controls.js"
-import { hide, secretive } from "./internal/node/known.js"
-import { Current, Making, wholly, within } from "./internal/node/tree.js"
+import { hide, quickly, secretive } from "./internal/node/known.js"
+import { contextOf, Current, type Live, Making, wholly, within } from "./internal/node/tree.js"
 import type { Deferred, Hides, InMatch, InTick, OnServer, Owned, Secrets } from "./Node.js"
 import * as Player from "./Player.js"
 
@@ -82,12 +83,15 @@ export const everybody: Who = Effect.succeed("everybody")
 /** No player. Only the server knows it. */
 export const nobody: Who = Effect.succeed([])
 
-/** The player whose branch this is. */
-export const owner: Who<Current | Owned> = Effect.contextWith(context => Effect.map(Current, node => {
+const owning = (node: Live, context: Context.Context<never>): Players => {
   const player = own(node, context)
   // All of a game for one player is theirs.
   return player === undefined ? "everybody" : [player as Player.Id]
-})) as never
+}
+/** The player whose branch this is. */
+export const owner: Who<Current | Owned> = quickly(
+  Effect.contextWith((context: Context.Context<never>) => Effect.map(Current, node => owning(node, context))), node => owning(node, contextOf(node))
+) as never
 
 /** The players that pass, such as those of a team: `Known.those(player => player.slot % 2 === team)`. */
 export const those = (test: (player: Player.Info) => boolean): Who<Current | InMatch | InTick> =>

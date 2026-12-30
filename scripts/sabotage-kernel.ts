@@ -38,7 +38,7 @@ const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 const secrets = "internal/secret.ts"
 const session = "internal/kernel/session.ts"
-const authority = "server/authority.ts"
+const authority = "server/authority.ts", lead = "server/lead.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
@@ -59,6 +59,14 @@ const eachHand = "shows each page the hand of its own player"
 const onePlayer = "gives a machine one player, and a second one only when"
 const standsStill = "stands still while a page pauses it"
 const slowLink = "tells a link that was slow the newest tick and all that was said"
+const slowTurn = "tells a link that was slow in its turn as soon as that takes something"
+const refilled = "knows its own part when the game fills one set again for each answer"
+const takesSeat = "tells somebody who takes a seat or gets up all that was said meanwhile"
+const slowPage = "keeps a page even that draws"
+const lostTime = "is no further ahead than it has to be soon after the room lost time"
+const stuckLink = "goes on with what a player holds after the link was stuck for long"
+const seldom = "tells each page as often as it says, some in each beat"
+const runsOnce = "runs each tick once, holds nobody up for one of them"
 const jumps = "is the same for a target that jumps, whatever a step is"
 const moves = "is the same for a target that moves, when it hears where that was"
 const equation = "is that of the equation of a spring"
@@ -104,6 +112,8 @@ const nearPole = "loses no digits however near to straight up or down it looks"
 const shortestTurn = "is the angle of the shortest turn, down to the smallest"
 const neverLonger = "clampLength is never too long, not even by a last bit"
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
+const counts = "        for (const [node, timer, now] of running) {\n          const due = this.count(node, timer, now)\n          if (due) yield* due\n        }\n"
+const serving = "        for (const [name, { step }] of this.serving()) {"
 const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
 const again = "makes a node again just as it was made first"
 const views = "refuses what a node could not repeat, and what a view must not do"
@@ -134,15 +144,8 @@ const rules: readonly Sabotage[] = [
     ["        yield* mail\n",
       "        for (const player of gone) yield* this.channel(\"left\").tell(player)\n        yield* mail\n"]
   ] },
-  { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
-    ["        yield* mail\n", ""],
-    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
-  ] },
-  { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const count of running) yield* count()\n", ""],
-    ["        for (const [name, { step }] of this.serving()) {",
-      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
-  ] },
+  { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [["        yield* mail\n", ""], [counts, `        yield* mail\n${counts}`]] },
+  { rule: "timers run after the processes", breaks: order, file: tree, edits: [[counts, ""], [serving, counts + serving]] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
     file: tree,
@@ -157,8 +160,7 @@ const rules: readonly Sabotage[] = [
     file: tree, edits: [["const MaxDepth = 256", "const MaxDepth = 257"]] },
   { rule: "a handler that is done still counts as a call", breaks: "finishes a long tick in one piece",
     file: tree,
-    edits: [["      tree.guess = guess\n      tree.depth--\n      return value",
-      "      tree.guess = guess\n      return value"]] },
+    edits: [["      tree.depth--\n      return Effect.succeed(value)", "      return Effect.succeed(value)"]] },
   { rule: "whoever is above a node that fails is blamed for it", breaks: "names the node that fails", file: tree,
     edits: [["error instanceof NodeFailed ? error : traced(", "traced("]] },
   { rule: "a node that fails does not say what it had called", breaks: "says which functions a node had called", file: tree,
@@ -175,10 +177,10 @@ const rules: readonly Sabotage[] = [
     breaks: "is corrected when everybody else is 9 ticks late, and confirms each announcement once",
     file: "internal/kernel/timeline.ts",
     edits: [[
-      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n      return made.state",
-      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n" +
+      "      if (!waits) run(tick)",
+      "      if (!waits) run(tick)\n      const made = tip()\n" +
         "      onConfirmed?.(Object.freeze({ tick, state: made.state, input: made.input, hash: undefined,\n" +
-        "        facts: Object.freeze(made.facts), corrected: false }))\n      return made.state"
+        "        facts: Object.freeze(made.facts), corrected: false }))"
     ]] },
 
   // Commits
@@ -251,9 +253,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
     edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
   { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
-    ["        for (const count of running) yield* count()\n",
-      "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
-      "          if (now) yield* this.count(node, timer, now)\n        }\n"]
+    [counts, "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
+      "          const due = now && this.count(node, timer, now)\n          if (due) yield* due\n        }\n"]
   ] },
   { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
     edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
@@ -962,7 +963,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a game for one player has no owner", breaks: "is everybody, nobody, the owner", file: known, edits: [["player === undefined ? \"everybody\" :", "player === undefined ? [] :"]] },
   { rule: "everybody is no more than the others that are named", breaks: "is everybody, nobody, the owner", file: known, edits: [["all.includes(\"everybody\") ?", "all.length < 0 ?"]] },
   { rule: "those that do not pass know it too", breaks: "is everybody, nobody, the owner", file: known, edits: [["all.filter(test)", "all.filter(player => test(player) || true)"]] },
-  { rule: "an eye does not reach the end of its range", breaks: "is a player whose eye reaches it", file: sight, edits: [["if (distance > range)", "if (distance >= range)"]] },
+  { rule: "an eye does not reach the end of its range", breaks: "is a player whose eye reaches it", file: sight, edits: [["if (distance <= eye.range)", "if (distance < eye.range)"]] },
   { rule: "an eye is nobody's in particular", breaks: "is a player whose eye reaches it", file: sight, edits: [["within(from, () => who", "within(tree.root, () => who"]] },
   { rule: "a wall hides nothing", breaks: "is not a player with a wall in between", file: sight, edits: [["Option.isNone))", "it => Option.isNone(it) || true))"]] },
   { rule: "whatever is in between hides it", breaks: "is not a player with a wall in between", file: sight, edits: [["{ groups: past }", "past < 0 ? { groups: past } : {}"]] },
@@ -970,27 +971,27 @@ const rules: readonly Sabotage[] = [
   { rule: "a node has two eyes", breaks: "refuses an eye that is no eye", file: sight, edits: [["if (node.parts.has(name))", "if (node.parts.has(name) && range < 0)"]] },
   { rule: "an eye reaches endlessly far", breaks: "refuses an eye that is no eye", file: sight, edits: [["!Number.isFinite(range) || range < 0", "range < 0"]] },
   { rule: "a page has the nodes that its player may not know", breaks: whole, file: part,
-    edits: [["if (saved.freed || !among(players, audience.nodes.get(saved.id))) hide", "if (saved.freed) hide"]] },
+    edits: [["child => child.freed ? \"everybody\" : whoKnows(audience, child.id)", "child => child.freed || audience ? \"everybody\" : nobody"]] },
   { rule: "a node that hides a value is taken for one that hides nothing", breaks: "shows each seat its own hand", file: part,
-    edits: [["!audience.nodes.has(saved.id) && !audience.cells.has(saved.id) &&", "!audience.nodes.has(saved.id) &&"]] },
+    edits: [["audience.cells.has(saved.id) || hasRefs(saved.props)", "hasRefs(saved.props)"]] },
   { rule: "a page has the values that its player may not know", breaks: whole, file: part,
     edits: [["among(players, hidden?.get(at)) ?", "among(players, hidden?.get(at)) || at >= 0 ?"]] },
   { rule: "what is below a hidden node can be told from nothing", breaks: noWay, file: part,
-    edits: [["      saved.children.forEach(hide)", "      saved.children.forEach(child => void child)"]] },
+    edits: [["there.set(node.id, veil)", "there.set(node.id, node.hidden.length > 0 ? veil : undefined)"]] },
   { rule: "a node that has ended tells its secrets", breaks: "keeps the secret of a node that has ended", file: part,
-    edits: [["if (node.freed) put(nobody)", "if (node.freed) put(node.id < 0 ? nobody : \"everybody\")"]] },
+    edits: [["        put(nobody)\n", "        put(node.id < 0 ? nobody : \"everybody\")\n"]] },
   { rule: "a value says which hidden node it refers to", breaks: noWay, file: part,
-    edits: [["if (all.length === 0) return value", "if (all.length >= 0) return value"]] },
+    edits: [["return all.length === 0 ? value : way(", "return all.length >= 0 ? value : way("]] },
   { rule: "what a node was made with says which hidden node it refers to", breaks: saysUnknown, file: part,
     edits: [["saved.born ? this.bare(saved.props, has) : saved.props", "saved.props"]] },
   { rule: "a reference stays unknown once its node is known", breaks: noWay, file: part,
-    edits: [["if (known?.has === those) return", "if (known) return"]] },
+    edits: [["way(value as object, all.map(id => has(id) ? 1 : 0).join(\"\"),", "way(value as object, \"\","]] },
   { rule: "a ray hits what is hidden", breaks: noWay, file: "physics/internal/frames.ts",
     edits: [["...Arr.ensure(options?.exclude ?? []), ...bodies]", "...Arr.ensure(options?.exclude ?? []), ...bodies.slice(0, 0)]"]] },
   { rule: "what one of two may know is known to both", breaks: asksFor, file: part,
     edits: [["players.every(id => who.has(id))", "players.some(id => who.has(id))"]] },
-  { rule: "nobody knows everything", breaks: asksFor, file: part,
-    edits: [["players.length > 0 && players.every", "players.every"]] },
+  { rule: "nobody knows everything", breaks: "shows somebody who comes to watch halfway", file: part,
+    edits: [["players.length > 0 && players.every(id => who.has(id))", "players.every(id => who.has(id))"]] },
   { rule: "a part is kept for the players of before", breaks: asksFor, file: part,
     edits: [["if (known && known.for.length === players.length && known.for.every((id, i) => id === players[i])) return known", "if (known) return known"]] },
   { rule: "a hidden node is heard", breaks: "hears only what it sees", file: part,
@@ -998,9 +999,9 @@ const rules: readonly Sabotage[] = [
   { rule: "what is announced for some is heard by all who know the node", breaks: "tells a message only to those who may hear it", file: part,
     edits: [["known ? !among(this.players(), known) : !has(by)", "known && by < 0 ? !among(this.players(), known) : !has(by)"]] },
   { rule: "what a node says as it ends is lost", breaks: lastWords, file: part,
-    edits: [[" || !there.has(id) && before !== undefined && this.at(before).has(id)", " || before === undefined && there.size < 0"]] },
+    edits: [["there.has(id) ? here.has(id) : before !== undefined && this.at(before).has(id)", "there.size >= 0 || before ? here.has(id) : false"]] },
   { rule: "a node is heard after it has gone out of sight", breaks: lastWords, file: part,
-    edits: [["!there.has(id) && before !== undefined", "there.size >= 0 && before !== undefined"]] },
+    edits: [["there.has(id) ? here.has(id) : before !== undefined", "here.has(id) || there.size >= 0 && before !== undefined"]] },
   { rule: "a hidden node is felt", breaks: "are the same to a player who may not know it", file: part,
     edits: [["isRef(value) && !has(value.node)", "isRef(value) && value.node < 0"]] },
   { rule: "what a node says tells which hidden node it means", breaks: "hears only what it sees", file: part,
@@ -1030,11 +1031,11 @@ const rules: readonly Sabotage[] = [
   { rule: "one of two matches runs ahead", breaks: "are for a game with secrets", file: twins,
     edits: [["if (story.state.tick !== tick - 1) throw", "if (tick < 0) throw"]] },
   { rule: "a page is told of a node that is out of sight", breaks: noPlace, file: part,
-    edits: [["if (saved.freed || !among(players, audience.nodes.get(saved.id))) hide", "if (saved.freed) hide"]] },
+    edits: [["child => child.freed ? \"everybody\" : whoKnows(audience, child.id)", "child => child.freed || audience ? \"everybody\" : nobody"]] },
   { rule: "a packet names a node by its own number", breaks: noPlace, file: bytes,
     edits: [["          if (place) this.spot(place)\n", "          if (place) {\n            this.spot(place)\n            this.whole(value.node)\n          }\n"], ["      case Tag.ref: return { node: this.id(this.spot()) }", "      case Tag.ref: {\n        const ref = { node: this.id(this.spot()) }\n        this.whole()\n        return ref\n      }"]] },
   { rule: "a node that is gone stays on the page", breaks: whatever, file: telling,
-    edits: [["          for (const child of had.values()) go(child)\n", "          void go\n"]] },
+    edits: [["    left.forEach(goes)\n", "    void goes\n"]] },
   { rule: "a name is used again while something is still about its first node", breaks: whatever, file: telling,
     edits: [["      this.free.push(alias)\n", "      void alias\n"], ["      gone.push(unit)\n", "      gone.push(unit)\n      this.free.push(unit.alias)\n"]] },
   { rule: "a node that comes into sight joins last", breaks: whatever, file: telling,
@@ -1042,13 +1043,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a page does not count its timers down", breaks: whatever, file: showing,
     edits: [["now = was === unseen ? was : later(was as Countdown, pace, passed)", "now = pace < 0 ? later(was as Countdown, pace, passed) : was"]] },
   { rule: "a timer that is slowed down goes on as fast as ever", breaks: whatever, file: telling,
-    edits: [["if (what === \"timer\") one.pace = paceOf(live, cell)", "if (what === \"timer\") one.pace = Math.sign(paceOf(live, cell))"]] },
+    edits: [["const next = pacesOf(all)", "const next = pacesOf(all).map(Math.sign)"]] },
   { rule: "what `make` adds to a group is there twice", breaks: whatever, file: showing,
     edits: [["if (node && !known.has(id)) tree.leave(node)", "if (node && known.size < 0) tree.leave(node)"]] },
   { rule: "a node that ended with its parent still there goes on", breaks: whatever, file: telling,
-    edits: [["if (saved.freed && !old.freed) cellsOf(unit, node)", "void saved.freed"]] },
+    edits: [["if (saved.freed && !old.freed) cellsOf(node)", "void saved.freed"]] },
   { rule: "a page is not told of the props that it may know now", breaks: whatever, file: telling,
-    edits: [["if (!equal(propsOf(live, was[0]!), props)) changed(unit).props", "if (props === unseen) changed(unit).props"]] },
+    edits: [["then.props === now.props ||", "then.props !== unseen ||"]] },
   { rule: "a field that is gone stays", breaks: whatever, file: bytes,
     edits: [["before.filter((_, i) => !gone.has(i))", "before.filter((_, i) => !gone.has(i) || i >= 0)"]] },
   { rule: "a signal is heard with the wrong node", breaks: whatever, file: telling,
@@ -1072,15 +1073,15 @@ const rules: readonly Sabotage[] = [
   { rule: "a page cannot pause a room of a game with secrets", breaks: standsStill, file: drives,
     edits: [["freeze: room.freeze,", "freeze: () => {},"]] },
   { rule: "who gets up while a match stands still goes on to see their hand", breaks: standsStill, file: telling,
-    edits: [["if (eyes.length === 0 || !others && state.tick", "if (eyes.length === 0 || state.tick"]] },
-  { rule: "a slow link misses what was said meanwhile", breaks: slowLink, file: authority,
-    edits: [["              peer.telling!.hear(now)\n              // A link that has not taken its last packet yet needs the newest tick next, not every one between.\n              if (!waits) packet", "              if (!waits) peer.telling!.hear(now)\n              if (!waits) packet"]] },
+    edits: [["if (eyes.length === 0 || !turned && state.tick", "if (eyes.length === 0 || state.tick"]] },
+  { rule: "a slow link misses what was said meanwhile", breaks: slowTurn, file: authority,
+    edits: [["              telling!.hear(now, ", "              if (!waits) telling!.hear(now, "]] },
   { rule: "a link that takes nothing is kept for ever", breaks: slowLink, file: authority,
     edits: [["if (peer.stuck > lateness) {", "if (peer.stuck > Infinity) {"]] },
   { rule: "a room gives a page of a game with secrets a checkpoint", breaks: eachHand, file: authority,
     edits: [["if (projection === undefined && !tells) {", "if (projection === undefined) {"]] },
   { rule: "a page whose clock stands still falls behind until its link breaks", breaks: "goes on with the room while its page stands still", file: attend,
-    edits: [["if (++unattended <= rate / 2) return Effect.void", "if (++unattended <= Infinity * rate) return Effect.void"]] },
+    edits: [["if (unattended <= Math.max(rate / 2, apart)) return", "if (unattended <= Infinity * apart) return"]] },
   { rule: "nodes with no number left between them keep the old ones", breaks: "has nodes in their order that come into sight later than younger ones", file: showing,
     edits: [["    if (room) return\n", "    if (room || !room) return\n"]] },
   { rule: "a node that `make` made again here goes to the end of its group", breaks: "has the members of a group in their order when `make` gives one of them a random prop", file: showing,
@@ -1138,11 +1139,53 @@ const rules: readonly Sabotage[] = [
   { rule: "a node that a page saw coming is another one once it comes", breaks: "knows a node that it saw coming", file: showing,
     edits: [["const expected = guess && foreseen(", "const expected = guess && tree.tick > 0 ? undefined : guess && foreseen("]] },
   { rule: "a room tells how somebody steers of whom a part is hidden", breaks: "leaves them where the room told, without `shares`", file: part,
-    edits: [["whole.get(player) !== false && has(node)", "whole.get(player) === true || has(node)"]] },
+    edits: [["of audience.branches) if (held.has(player)) narrow", "of audience.branches) if (held.size < 0) narrow"]] },
   { rule: "a room tells how everybody steers", breaks: "say nothing of tanks that drive and shoot out of sight", file: part,
-    edits: [["whole.get(player) !== false && by.every(has) && !own", "whole.size >= 0 && by.length >= 0 && !own"]] },
+    edits: [["([player]) => whole.get(player) ?? \"everybody\"", "([player]) => whole.size < 0 ? whole.get(player)! : \"everybody\""]] },
   { rule: "a room tells how somebody steers what is out of sight below their branch", breaks: "does not tell how somebody steers what is out of sight", file: part,
-    edits: [["whole.get(player) !== false && by.every(has) && !own", "whole.get(player) !== false && by.length > 0 && !own"]] },
+    edits: [["for (const node of by) narrow(player, node)", "for (const node of by) if (node < 0) narrow(player, node)"]] },
+  { rule: "a node is known to those who may know the next one", breaks: refilled, file: part,
+    edits: [["players === \"everybody\" ? players : new Set(players as Iterable<string>)", "players === \"everybody\" || players instanceof Set ? players as Knowers : new Set(players as Iterable<string>)"]] },
+  { rule: "an eye is for those whom the next one is for", breaks: refilled, file: sight,
+    edits: [["those === \"everybody\" ? those : [...those ?? []]", "those ?? []"]] },
+  { rule: "a room holds up everybody for one late frame", breaks: runsOnce, file: authority,
+    edits: [["confirmationDelay: rest.confirmationDelay ?? 1,", "confirmationDelay: rest.confirmationDelay ?? 6,"]] },
+  { rule: "a room runs what nobody is shown", breaks: runsOnce, file: "internal/kernel/timeline.ts",
+    edits: [["      if (!waits) run(tick)", "      if (!waits || tick > 0) run(tick)"]] },
+  { rule: "a room tells all its links in the same beat", breaks: seldom, file: authority,
+    edits: [["phase: ++served * golden % 1", "phase: ++served * golden * 0"]] },
+  { rule: "somebody who only watches sees a match that stands still between two packets", breaks: seldom, file: authority,
+    edits: [["voices.length === 0 || Math.floor(", "voices.length < 0 || Math.floor("]] },
+  { rule: "a link that is slow in its turn waits for the next one", breaks: slowTurn, file: authority,
+    edits: [["peer.owed ||= telling!.turned || due(peer)", "peer.owed = telling!.turned || due(peer)"]] },
+  { rule: "whoever takes a seat misses what is said until it is told", breaks: takesSeat, file: telling,
+    edits: [["    if (first) this.turn(playing, state)\n", "    if (first || playing) this.turn(playing, state)\n"], ["    if (!first) this.turn(playing, state)\n", ""]] },
+  { rule: "whoever gets up misses what was said before", breaks: takesSeat, file: telling,
+    edits: [["(this.turned || this.eyes.some(eye => eye.said.length > 0))", "this.turned"]] },
+  { rule: "a page keeps the eyes of a seat that others had meanwhile", breaks: "says whose eyes these are when others took the seat twice", file: telling,
+    edits: [["(this.turned || this.eyes.some(eye => eye.said.length > 0))", "this.eyes.some(eye => eye.said.length > 0)"]] },
+  { rule: "a page takes it that the room stands still between two packets", breaks: "keeps a page even and right", file: attend,
+    edits: [["current = () => room.at(showing.apart)", "current = () => room.at(1)"]] },
+  { rule: "a slow page goes by the last packet alone", breaks: slowPage, file: lead,
+    edits: [["while (came.length > 0 && came.at(-1)!.ahead <= ahead) came.pop()", "came.length = 0"]] },
+  { rule: "a slow page takes the room to be no further than its last packet says", breaks: slowPage, file: lead,
+    edits: [["Math.min(2 * (apart - 1), apart + slowest)", "Math.min(2 * (apart - 1), apart - slowest / 2)"]] },
+  { rule: "a page takes the room to go on while it stands still", breaks: lostTime, file: lead,
+    edits: [["Math.min(2 * (apart - 1), apart + slowest)", "Math.min(2 * (apart - 1), apart * slowest) * 9"]] },
+  { rule: "a page goes by old packets after the room lost time", breaks: lostTime, file: lead,
+    edits: [["Math.max(hz / 4, 2 * apart)", "Math.max(hz * 9, 2 * apart)"]] },
+  { rule: "a page of a room that says little lets go of the keys at each packet", breaks: stuckLink, file: attend,
+    edits: [["Math.max(rate / 2, apart)", "Math.max(rate / 2)"]] },
+  { rule: "a page that gets few packets holds its keys down for long", breaks: "still lets go of what a hidden page held", file: attend,
+    edits: [["unattended += wish.mine.length === 0 ? 1 : apart", "unattended += 1"]] },
+  { rule: "a room keeps every commit that it told of", breaks: "does not hold the commits that it told of", file: telling,
+    edits: [["const differences = new WeakMap<View<unknown>, Differences>()", "const differences = new Map<View<unknown>, Differences>()"]] },
+  { rule: "a page is told what became of a node for one that was told at another time", breaks: whatever, file: telling,
+    edits: [["if (one.then === then && one.ticks === ticks &&", "if (one.ticks > 0 && (one.then === then || ticks > 0) &&"]] },
+  { rule: "all players see alike what hides a part of itself", breaks: whole, file: part,
+    edits: [["players.every(id => apart.names.has(id)) ? see() :", "players.every(id => apart.names.has(id)) && !players ? see() :"]] },
+  { rule: "an eye that reaches much further than the others sees nothing", breaks: "sees with an eye that reaches much further than the others", file: "spatial/search.ts",
+    edits: [["return large.length === 0 ? here : here.concat(large)", "return large.length >= 0 ? here : here.concat(large)"]] },
   { rule: "a room tells how somebody steers what is not theirs", breaks: "does not tell how somebody steers what is out of sight, or what is not theirs", file: tree,
     edits: [["node.kind.key === worldKey || whose(node) === player)", "node.kind.key === worldKey || whose(node) !== undefined || !node.freed)"]] },
   { rule: "a room tells what a menu holds back", breaks: "tells of nothing that a menu holds back", file: program,
@@ -1187,7 +1230,7 @@ sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

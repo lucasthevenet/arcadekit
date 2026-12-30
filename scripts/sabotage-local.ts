@@ -362,7 +362,8 @@ const rules: readonly Sabotage[] = [
     edits: [["drawing.chosen() <= last", "drawing.chosen() < last && last < 0"]] },
   { rule: "a camera moves before what it looks at", breaks: "goes after everything else has moved", file: "internal/node/tree.ts",
     edits: [["        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n", ""],
-      ["        for (const count of running) yield* count()\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const count of running) yield* count()\n"]] },
+      ["        for (const [node, timer, now] of running) {\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n" +
+        "        for (const [node, timer, now] of running) {\n"]] },
   { rule: "smoothing forgets that the goal moved during the tick", breaks: "lags behind an even way", file: camera,
     edits: [["lagOf(look.smoothing), dt, was.goal)", "lagOf(look.smoothing), dt)"]] },
   { rule: "a snap is as slow as the smoothing", breaks: "goes there at once after a snap", file: cameras,
