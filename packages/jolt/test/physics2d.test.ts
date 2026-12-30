@@ -12,7 +12,7 @@ import { DropView, PadKeys } from "../../arcadekit/test/fixtures/landing/landing
 import { Landed, Landing, LandingGame, physics as landing } from "../../arcadekit/test/fixtures/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
-const solver = "jolt2d/5.6.0/1"
+const solver = "jolt2d/5.6.0/2"
 const zero = { gravity: { x: 0, y: 0 } }
 
 /** A game that is one world. */

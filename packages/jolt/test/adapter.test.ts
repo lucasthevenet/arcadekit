@@ -21,7 +21,7 @@ describe("a solver of Jolt", () => {
     const scene = new Scene()
     scene.spawn(Body.dynamic({ shape: Shape.sphere(0.5) }), Vec3.zero)
     const good = run(solver, scene, 3)
-    expect(good.solver).toBe("jolt3d/5.6.0/3")
+    expect(good.solver).toBe("jolt3d/5.6.0/4")
     for (const bytes of [good.bytes.slice(0, -1), new Uint8Array(0), Uint8Array.from([...good.bytes, 0])]) {
       expect(() => solver.restore(world, { ...good, bytes })).toThrow(/do not fit/)
     }

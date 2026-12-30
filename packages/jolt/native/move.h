@@ -166,11 +166,23 @@ API int move(World *w, uint32 id, uint32 flags) {
 			m.gone += way * (hit.hit && hit.body != ground.body ? min(far, hit.room) : far);
 		}
 	}
+	bool landed = false;
 	if (ground.any && snap > 0 && m.gone.Dot(m.up) <= 1e-5f) {
 		Sweep floor = m.look(m.gone, -m.up, snap);
-		if (floor.hit && floor.normal.Dot(m.up) >= m.climb) m.gone -= m.up * min(snap, floor.room);
+		if (floor.hit && floor.normal.Dot(m.up) >= m.climb) {
+			m.gone -= m.up * min(snap, floor.room);
+			landed = floor.room <= snap;
+		}
 	}
-	bool stands = under(w, m.shape, m.at(m.gone), m.up, near).any;
+	// A body that falls comes near the ground before it lands. It stands when it met ground, or when some was near already and it does
+	// not fall towards it. What `near` lets it lose down a slope, it gets back at less than this.
+	auto falls = [&] {
+		const Body &other = w->body(nameOf(ground.body));
+		Vec3 theirs = other.IsStatic() ? Vec3::sZero() : other.GetPointVelocity(ground.point);
+		return (theirs - body.GetLinearVelocity()).Dot(ground.normal) > 2 * w->unit;
+	};
+	landed = landed || std::any_of(m.met.begin(), m.met.end(), [&](const Sweep &hit) { return hit.normal.Dot(m.up) >= m.climb; });
+	bool stands = (landed || (ground.any && !falls())) && under(w, m.shape, m.at(m.gone), m.up, near).any;
 	output.clear();
 	put(m.gone);
 	put(uint32(stands));

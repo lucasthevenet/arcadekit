@@ -51,7 +51,7 @@ function upright(pose: Body.Pose) {
 }
 
 const space: Space<Types> = {
-  version: "jolt3d/5.6.0/3",
+  version: "jolt3d/5.6.0/4",
   flat: false,
   world: settings => settings,
   checkBody: Schema.decodeUnknownSync(Body.schema),
