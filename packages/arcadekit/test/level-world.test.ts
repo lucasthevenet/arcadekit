@@ -1,14 +1,15 @@
 /** `Level.world`: a game asks for the sections near its players, and is told their maps. */
-import { Effect, Layer, Logger, Option, Schema } from "effect"
+import { Context, Effect, Layer, Logger, Option, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Node, Node2D, Player, Session } from "arcadekit"
+import { Input, Known, Message, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Level } from "arcadekit/level"
 import { Bounds2, Bounds3, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
-import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
+import { Transport } from "arcadekit/transport"
+import { attend } from "../dist/server/attend.js"
 import { greeting } from "./fixtures/greeting.ts"
 import { joinHost } from "./hosting.ts"
 
@@ -24,9 +25,10 @@ const map = Effect.runSync(Level.decode(Ground, "tiled", source()))
 const url = (id: string) => `${id}.tmj`
 const asset = (id: string) => Level.asset(Ground, "tiled", url(id))
 /** Ten sections in a row, each ten wide. */
+const bounds = (i: number) => Bounds2.make(Vec2.make(i * 10, 0), Vec2.make(i * 10 + 10, 10))
 const row = Array.from({ length: 10 }, (_, i) => String(i))
 const Land = Level.world("Land", Ground, Object.fromEntries(row.map((id, i) =>
-  [id, { bounds: Bounds2.make(Vec2.make(i * 10, 0), Vec2.make(i * 10 + 10, 10)), map: asset(id) }])))
+  [id, { bounds: bounds(i), map: asset(id) }])))
 
 const Pad = Input.actions("Walk", { X: Input.axis() })
 class Go extends Message.player("Walk.Go", { x: Schema.Finite }) {}
@@ -67,12 +69,42 @@ const Game = landOf(8)
 const Wide = landOf(200)
 const me = Player.Id.make("0")
 
-/** What a player is shown: which sections to draw. */
-const LandView = Replica.define({ name: "LandView", version: 1, shared: Schema.Null, owner: Schema.Struct({ near: Schema.Array(Schema.String) }) })
-const shown = LandView.project(Game, {
-  shared: () => null,
-  owner: ({ read }) => ({ near: [...read(land => land.ids)] })
-})
+/** The same land, where a page may know only what is near its own player. */
+class Wild extends Node.Contract<Wild, {
+  readonly near: (id: string) => Effect.Effect<readonly Player.Id[]>
+  readonly ids: Effect.Effect<string>
+  readonly of: (id: string) => Effect.Effect<boolean, Known.Unknown>
+}>()("Wild") {}
+class Hiker extends Node.Service<Hiker>()("Hiker", {
+  make: Effect.gen(function*() {
+    yield* Known.only(Known.owner)
+    const { id, slot } = yield* Player.Me, x = yield* Node.state(5 + 80 * slot)
+    yield* Node.process(Effect.flatMap(Input.read(Pad), ({ X }) => x.update(now => now + X)))
+    return { id, sight: Effect.map(x.get, x => Bounds2.make(Vec2.make(x - 8, 5), Vec2.make(x + 8, 5))) }
+  })
+}) {}
+class Patch extends Node.Service<Patch>()("Patch", {
+  props: Schema.Struct(Land.props),
+  make: Effect.fnUntraced(function*({ id, map }) {
+    yield* Known.only(Effect.flatMap(Wild, wild => wild.near(id)))
+    yield* Level.add(map, { Gem: (item, at) => Gem.add(item.id, at) })
+    return { id }
+  })
+}) {}
+const Hidden = Node.simulation(Node.implement(Wild, {
+  make: Effect.gen(function*() {
+    const hikers = yield* Player.each("Hikers", Hiker)
+    const patches = yield* Land.stream("Patches", Patch, { around: Effect.flatMap(hikers.all, Effect.forEach(({ sight }) => sight)) })
+    return {
+      near: (id: string) => Effect.flatMap(hikers.known, all => Effect.map(
+        Effect.filter(all, ({ sight }) => Effect.map(sight, sight => Bounds2.intersects(sight, bounds(Number(id))))),
+        near => near.map(({ id }) => id)
+      )),
+      ids: Effect.map(patches.known, all => all.map(({ id }) => id).sort().join("")),
+      of: (id: string) => Effect.map(patches.of(id), Option.isSome)
+    }
+  })
+}), { input: [Pad], players: 4, emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true })
 
 /** A match that the test answers itself. */
 const alone = (game = Game) => Effect.map(Story.simulate(game, { roster: [me] }), story => {
@@ -261,6 +293,24 @@ const beat = (room: LandRoom, all: readonly Machine[] = [], x = 0) => Effect.gen
   for (const { link } of all) link.advance()
   yield* settle
 })
+/** A page of a game with secrets, and all that the room sent it. */
+const attending = (room: Room.Room<never, Asset.Store, any>) => Effect.gen(function*() {
+  const [here, there] = yield* Transport.pair({ capacity: 1024 }), packets: string[] = []
+  yield* here.send(greeting(Hidden, "land"))
+  yield* Effect.forkScoped(Effect.flatMap(Room.greet({
+    ...there, send: packet => {
+      packets.push(typeof packet === "string" ? packet : new TextDecoder().decode(packet))
+      return there.send(packet)
+    }
+  }), caller => room.admit(caller)), { startImmediately: true })
+  yield* settle
+  yield* room.advance
+  const page = yield* attend(Hidden, here, Context.empty(), { match: "land" })
+  /** What the page knows of the world, and "?" for what only the server can say. */
+  const see = <A>(what: (land: Context.Service.Shape<typeof Wild>) => Effect.Effect<A, Known.Unknown, Node.Current>) =>
+    page.beat().of(undefined)!.view.read(land => Effect.catch(what(land as never), () => Effect.succeed("?" as const)) as Effect.Effect<A | "?">)
+  return { page, packets, see }
+})
 const beats = (n: number, room: LandRoom, all: readonly Machine[] = [], x = 0) =>
   Effect.forEach(Array.from({ length: n }), () => beat(room, all, x), { discard: true })
 
@@ -334,16 +384,16 @@ describe("a room with a world", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("logs a map that no packet holds and goes on without it, and has it when it only shows the match", () => {
+  it.effect("logs a map that no packet holds and goes on without it, and has it when no machine gets every map", () => {
     const { layer, lines } = serving(id => new Response(id === "0" ? source(300) : source()))
     return Effect.gen(function*() {
       const room = yield* Room.open(Game, { name: "land", policies: [Land.load(Game)] }), ada = yield* come(room, "ada")
       yield* beats(20, room, [ada])
       expect([yield* idsIn(room), ada.client.session.read(land => land.ids)]).toEqual(["1", "1"])
       expect(lines).toEqual([expect.stringMatching(/^The section 0 of Land has a map of 18\d{4} characters, and a packet of this room holds 139264\./)])
-      const wide = yield* Room.open(Game, { name: "land", policies: [Land.load(Game)], fill: 1, shows: shown })
-      yield* beats(5, wide)
-      expect(yield* idsIn(wide)).toBe("01")
+      const wide = yield* Room.open(Hidden, { name: "land", policies: [Land.load(Hidden)], fill: 1 })
+      yield* Effect.forEach(Array.from({ length: 5 }), () => Effect.andThen(wide.advance, settle), { discard: true })
+      expect(yield* wide.read(land => land.ids)).toBe("01")
       // A game on one machine has no packets.
       const solo = yield* Session.run(Game, { policies: [Land.load(Game)] })
       yield* Effect.forEach(Array.from({ length: 5 }), () => Effect.andThen(solo.tick(), settle), { discard: true })
@@ -369,24 +419,32 @@ describe("a room with a world", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("tells a machine that is shown the match which sections to load, and no map", () => {
-    const { layer, loads } = serving()
+  it.effect("gives each machine the maps around its own player, in a game with secrets", () => {
+    const { layer } = serving()
     return Effect.gen(function*() {
-      const room = yield* Room.open(Game, { name: "land", policies: [Land.load(Game)], shows: shown })
-      const [there, packets] = [yield* TestNetwork.pair({ capacity: 1024, latency: 0 }), [] as string[]]
-      yield* there.client.send(greeting(LandView, "land", { view: true }))
-      yield* Effect.forkScoped(Effect.flatMap(Room.greet(there.server), caller => room.admit(caller, { key: "ada" })), { startImmediately: true })
-      yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.map(there.client.receive, packet => { packets.push(String(packet)) }))))
-      for (let i = 0; i < 10; i++) {
+      const room = yield* Room.open(Hidden, { name: "land", policies: [Land.load(Hidden)] })
+      const [ada, ben] = [yield* attending(room), yield* attending(room)]
+      const play = (ticks: number, x = 0) => Effect.forEach(Array.from({ length: ticks }), () => Effect.gen(function*() {
+        yield* ada.page.advance([{ actions: { [Pad.X.id]: x }, groups: [] }])
+        yield* ben.page.advance([Input.neutral])
+        yield* settle
         yield* room.advance
         yield* settle
-        there.advance()
-        yield* settle
-      }
-      expect(yield* idsIn(room)).toBe("01")
-      expect(loads.length).toBeGreaterThan(0)
-      expect(packets.some(packet => packet.includes('"near":["0","1"]'))).toBe(true)
-      expect(packets.join("")).not.toContain("Floor")
+      }), { discard: true })
+      yield* play(10)
+      expect(yield* room.read(land => land.ids)).toBe("01789")
+      expect([ada.see(land => land.ids), ben.see(land => land.ids)]).toEqual(["01", "789"])
+      expect(ada.see(() => Effect.map(Node.known(Gem), all => all.length))).toBe(2)
+      // That a section is not there is for the server to say.
+      expect([ada.see(land => land.of("0")), ada.see(land => land.of("8"))]).toEqual([true, "?"])
+      // Neither a map of the other player nor the question for it came to this machine, and nothing else says where they are.
+      const told = () => ada.packets.join("")
+      expect(told()).toContain("Floor")
+      expect(told()).not.toMatch(/\b[89]\b|Wanted|Arrived/)
+      yield* play(20, 1)
+      yield* play(10)
+      expect(ada.see(land => land.ids)).toBe("123")
+      expect(ben.see(land => land.ids)).toBe("789")
     }).pipe(Effect.provide(layer))
   })
 })

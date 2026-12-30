@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Node, Node2D, Session } from "arcadekit"
+import { Known, Node, Node2D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, World } from "arcadekit/ecs"
 import { Level } from "arcadekit/level"
@@ -68,6 +68,27 @@ class Over extends Node.Service<Over>()("Over", {
     return { id }
   })
 }) {}
+// Who may know a section makes it unknown whether one is there.
+class Fogged extends Node.Service<Fogged>()("Fogged", {
+  props: Schema.Struct(Land.props), make: ({ id }) => Effect.as(Known.only(Known.nobody), { id })
+}) {}
+class Foggy extends Node.Service<Foggy>()("Foggy", {
+  make: Effect.gen(function*() {
+    const fogged = yield* Land.stream("Sections", Fogged, { around })
+    const known: Effect.Effect<readonly "mine"[]> = Effect.map(fogged.known, all => all.map(({ id }) => id))
+    // @ts-expect-error a page cannot say that these are all
+    const all: Effect.Effect<readonly unknown[]> = fogged.all
+    // @ts-expect-error nor that one is not there
+    yield* Node.process(fogged.of("mine"))
+    yield* Node.process(Known.wait(fogged.of("mine")))
+    // The server works out what is near, so that can ask for what a page may not know.
+    yield* Land.stream("Others", Plain, { around: Effect.as(fogged.all, [box]) })
+    return { known, all }
+  })
+}) {}
+Room.open(Node.simulation(Foggy, { emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true }), { name: "land" })
+// @ts-expect-error a game that hides sections says so
+Room.open(Node.simulation(Foggy, { emits: [Land.Wanted], accepts: [Land.Arrived] }), { name: "land" })
 const Game = Node.simulation(Over, { emits: [Land.Wanted], accepts: [Land.Arrived] })
 class Quiet extends Node.Service<Quiet>()("Quiet", { make: Effect.succeed({}) }) {}
 Room.open(Game, { name: "land", policies: [Land.load(Game)] }).pipe(Effect.scoped, Effect.provide(Asset.layer()), Effect.runPromise)
