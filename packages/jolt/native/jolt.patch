@@ -54,6 +54,69 @@
  	Faces				mFaces;								///< List of faces that are part of the hull (if !mRemoved)
  
  	struct Coplanar
+--- a/Jolt/Geometry/GJKClosestPoint.h
++++ b/Jolt/Geometry/GJKClosestPoint.h
+@@ -562,10 +562,6 @@
+ 				Trace("lambda = %g, delta = %g", (double)lambda, (double)delta);
+ #endif
+ 
+-				// If lambda didn't change, we cannot converge any further and we assume a hit
+-				if (old_lambda == lambda)
+-					break;
+-
+ 				// If lambda is bigger or equal than max, we don't have a hit
+ 				if (lambda >= ioLambda)
+ 					return false;
+@@ -573,13 +569,15 @@
+ 				// Update x to new closest point on the ray
+ 				x = inRayOrigin + lambda * inRayDirection;
+ 
++				// If lambda is the same, x is too. The simplex may still be far from the closest point, so it goes on and stops when it doesn't get closer
+ 				// We've shifted x, so reset v_len_sq so that it is not used as early out for GetClosest
+-				v_len_sq = FLT_MAX;
++				if (old_lambda != lambda)
++					v_len_sq = FLT_MAX;
+ 
+ 				// We allow rebuilding the simplex once after x changes because the simplex was built
+ 				// for another x and numerical round off builds up as you keep adding points to an
+ 				// existing simplex
+-				allow_restart = true;
++				allow_restart |= old_lambda != lambda;
+ 			}
+ 
+ 			// Add p to set P: P = P U {p}
+@@ -755,10 +753,6 @@
+ 				Trace("lambda = %g, delta = %g", (double)lambda, (double)delta);
+ #endif
+ 
+-				// If lambda didn't change, we cannot converge any further and we assume a hit
+-				if (old_lambda == lambda)
+-					break;
+-
+ 				// If lambda is bigger or equal than max, we don't have a hit
+ 				if (lambda >= ioLambda)
+ 					return false;
+@@ -766,8 +760,10 @@
+ 				// Update x to new closest point on the ray
+ 				x = lambda * inDirection;
+ 
++				// If lambda is the same, x is too. The simplex may still be far from the closest point, so it goes on and stops when it doesn't get closer
+ 				// We've shifted x, so reset v_len_sq so that it is not used as early out when GetClosest returns false
+-				v_len_sq = FLT_MAX;
++				if (old_lambda != lambda)
++					v_len_sq = FLT_MAX;
+ 
+ 				// Now that we've moved, we know that A and B are not intersecting at lambda = 0, so we can update our tolerance to stop iterating
+ 				// as soon as A and B are inConvexRadiusA + inConvexRadiusB apart
+@@ -776,7 +772,7 @@
+ 				// We allow rebuilding the simplex once after x changes because the simplex was built
+ 				// for another x and numerical round off builds up as you keep adding points to an
+ 				// existing simplex
+-				allow_restart = true;
++				allow_restart |= old_lambda != lambda;
+ 			}
+ 
+ 			// Add p to set P, q to set Q: P = P U {p}, Q = Q U {q}
 --- a/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
 +++ b/Jolt/Physics/Collision/Shape/TaperedCylinderShape.h
 @@ -60,7 +60,12 @@

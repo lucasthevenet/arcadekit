@@ -298,6 +298,9 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 	w->system.SetPhysicsSettings(s);
 	w->system.SetCombineFriction([](const Body &a, const SubShapeID &, const Body &b, const SubShapeID &) { return 0.5f * (a.GetFriction() + b.GetFriction()); });
 	w->system.SetCombineRestitution([](const Body &a, const SubShapeID &, const Body &b, const SubShapeID &) { return 0.5f * (a.GetRestitution() + b.GetRestitution()); });
+	// It hears nothing. But without a listener, Jolt does not write down what a fast body met on its way.
+	static ContactListener listener;
+	w->system.SetContactListener(&listener);
 	// A mesh stops bodies from both sides.
 	w->system.SetSimCollideBodyVsBody([](const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, CollideShapeSettings &settings, CollideShapeCollector &collector, const ShapeFilter &filter) {
 		settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;

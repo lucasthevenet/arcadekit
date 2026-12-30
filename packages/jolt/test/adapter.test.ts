@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Option } from "effect"
-import { Vec3 } from "arcadekit/math"
+import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Joint, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { hills, random, rowsOf, Scene, settings, solid, withSolver } from "./scene.ts"
 
@@ -27,6 +27,39 @@ describe("a solver of Jolt", () => {
     }
     expect(() => solver.restore(world, { ...good, links: [] })).toThrow(/do not fit/)
     expect(solver.step(world, { ...good }, rowsOf(scene.copy()), dt).bytes).toEqual(solver.step(world, good, rowsOf(scene.rows), dt).bytes)
+  }))
+
+  it("tells of a shot in the tick in which it hits, also when it bounces off in that tick", () => withSolver(solver => {
+    const scene = new Scene(), begins: number[] = [], still = settings({ gravity: Vec3.zero })
+    scene.spawn(Body.fixed({ shape: Shape.box(1, 4, 4), restitution: 0.5 }), { x: 5, y: 0, z: 0 })
+    const shot = scene.spawn(Body.dynamic({ shape: Shape.sphere(0.15), restitution: 0.5, ccd: true }), { x: 0, y: 0, z: 0, vx: 30 })
+    let snapshot: Physics3D.Snapshot | undefined, turned = -1
+    for (let tick = 0; tick < 20; tick++) {
+      snapshot = solver.step(still, snapshot, rowsOf(scene.rows), dt)
+      if (turned < 0 && shot.velocity.x < 0) turned = tick
+      if (snapshot.contacts.some(contact => contact.phase === "begin")) begins.push(tick)
+    }
+    expect(begins).toEqual([turned])
+  }))
+
+  it("casts a shape only onto what it touches there", () => withSolver(solver => {
+    const r = random(5)
+    let hits = 0
+    for (let at = 0; at < 200; at++) {
+      const scene = new Scene(), size = () => r.between(0.1, 1)
+      scene.spawn(Body.fixed({ shape: Shape.box(size(), size(), size()) }), { ...Vec3.zero, rotation: r.turn() })
+      const frame = solver.restore(world, run(solver, scene, 1))
+      for (let i = 0; i < 100; i++) {
+        const w = size(), h = size(), d = size(), rotation = r.turn(), way = Vec3.normalize(r.vector(1)), from = Vec3.subtract(r.vector(0.8), Vec3.scale(way, 3))
+        const hit = Option.getOrUndefined(frame.castShape(Shape.box(w, h, d), { ...from, rotation }, way, 6))
+        if (!hit) continue
+        hits++
+        // The point of the hit, in the box that was cast.
+        const p = Quat.rotate(Quat.inverse(rotation), Vec3.subtract(hit.point, Vec3.add(from, Vec3.scale(way, hit.distance))))
+        expect(Math.max(Math.abs(p.x) - w / 2, Math.abs(p.y) - h / 2, Math.abs(p.z) - d / 2), `cast ${i} of world ${at}`).toBeLessThan(0.002)
+      }
+    }
+    expect(hits).toBeGreaterThan(6000)
   }))
 
   it("answers nothing after its scope", async () => {

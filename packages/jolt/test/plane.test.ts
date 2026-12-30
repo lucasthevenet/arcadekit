@@ -1,8 +1,7 @@
-/** What the plane adds to Jolt, which only has space. The suites in `packages/rapier/test` hold what every 2D engine does. */
+/** What the plane adds to Jolt, which only has space. */
 import { describe, expect, it } from "vitest"
 import { Option } from "effect"
 import { Vec2 } from "arcadekit/math"
-
 import { Physics } from "arcadekit/physics"
 import { Body, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { floats, random } from "./scene.ts"
@@ -11,6 +10,42 @@ import { corners, hillAt, hills2D, joint2D, notched, Scene2D, shape2D, withSolve
 const square = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0.5, y: 0.5 }, { x: -0.5, y: 0.5 }]
 /** Bodies with these meet only what is fixed. */
 const alone = 0x0002_0001, ground = 0x0001_0002
+
+it("tells of a shot in the tick in which it hits, also when it bounces off in that tick", () => withSolver2D(solver => {
+  for (const body of [Body.fixed({ shape: Shape.box(1, 4), restitution: 0.5 }), Body.dynamic({ shape: Shape.box(1, 4), restitution: 0.5 })]) {
+    const scene = new Scene2D(solver, { gravity: Vec2.zero }), begins: number[] = []
+    scene.spawn(body, { x: 5, y: 0 })
+    const shot = scene.spawn(Body.dynamic({ shape: Shape.circle(0.15), restitution: 0.5, density: 0.2, ccd: true }), { x: 0, y: 0, vx: 30 })
+    let turned = -1
+    scene.run(20, tick => {
+      if (turned < 0 && shot.velocity.x < 0) turned = tick
+      if (scene.snapshot!.contacts.some(contact => contact.phase === "begin")) begins.push(tick)
+    })
+    expect(begins, body.kind).toEqual([turned])
+  }
+}))
+
+it("casts a shape only onto what it touches there", () => withSolver2D(solver => {
+  const r = random(5)
+  let hits = 0
+  for (let world = 0; world < 100; world++) {
+    const scene = new Scene2D(solver, { gravity: Vec2.zero }), target = scene.spawn(Body.fixed({ shape: Shape.box(r.between(0.1, 1), r.between(0.1, 1)) }), { x: 0, y: 0, angle: r.between(-3, 3) })
+    scene.run(1)
+    const frame = scene.frame()
+    for (let i = 0; i < 100; i++) {
+      const w = r.between(0.1, 1), h = r.between(0.1, 1), way = Vec2.fromAngle(r.between(-3, 3)), aside = r.between(-1, 1), angle = r.between(-3, 3)
+      const from = { x: -3 * way.x - aside * way.y, y: -3 * way.y + aside * way.x }
+      const hit = Option.getOrUndefined(frame.castShape(Shape.box(w, h), { ...from, angle }, way, 6))
+      if (!hit) continue
+      hits++
+      expect(frame.overlap(Shape.circle(0.002), { ...hit.point, angle: 0 }), `cast ${i} of world ${world}`).toEqual([target.entity])
+      // The same point in the box that was cast.
+      const { x: c, y: s } = Vec2.fromAngle(angle), x = hit.point.x - from.x - way.x * hit.distance, y = hit.point.y - from.y - way.y * hit.distance
+      expect(Math.max(Math.abs(x * c + y * s) - w / 2, Math.abs(y * c - x * s) - h / 2), `cast ${i} of world ${world}`).toBeLessThan(0.002)
+    }
+  }
+  expect(hits).toBeGreaterThan(4000)
+}))
 
 describe("a floor of tiles", () => {
   const tiles: Record<string, Body.Definition> = {

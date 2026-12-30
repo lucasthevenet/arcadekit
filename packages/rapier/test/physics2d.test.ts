@@ -31,6 +31,7 @@ const framesOf = (json: any) => json.tree.root.children[0].cells[0].resources
 
 it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick, on $name", ({ name, layer }) =>
   Effect.gen(function*() {
+    const [enters, leaves, lands] = name === "Rapier" ? [41, 47, 60] : [40, 46, 59]
     const live = yield* Story.simulate(LandingGame)
     const report: [number, boolean, string][] = []
     const read = () => live.read(({ air }) => air).resource(landing.frame)
@@ -57,15 +58,14 @@ it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-cont
       assert.deepEqual(mirrored, facts)
       assert.equal(clone.checkpoint(), live.checkpoint())
       assert.deepEqual(clone.read(({ air }) => air).resource(landing.frame).contacts, read().contacts)
-      assert.deepEqual(facts.map(e => e.tag), live.state.tick === 60 ? ["Landed"] : [])
+      assert.deepEqual(facts.map(e => e.tag), live.state.tick === lands ? ["Landed"] : [])
       for (const e of read().contacts) {
         assert.equal(e.a.index < e.b.index, true)
         if (e.phase !== "stay") report.push([live.state.tick, e.sensor, e.phase])
       }
     }
     // Rapier notices a sensor one tick after the shapes meet or part.
-    const [enters, leaves] = name === "Rapier" ? [41, 47] : [40, 46]
-    assert.deepEqual(report, [[enters, true, "begin"], [leaves, true, "end"], [60, false, "begin"]])
+        assert.deepEqual(report, [[enters, true, "begin"], [leaves, true, "end"], [lands, false, "begin"]])
     assert.deepEqual(live.state.model, { crossed: true, landed: true })
     assert.ok(Math.abs(live.read(({ air }) => air).rows(inspect)[2]!.pose.y - 0.25) < 0.01)
     const frame = read()
@@ -81,7 +81,7 @@ it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-cont
     restored.restore(live.checkpoint())
     assert.deepEqual(restored.read(({ air }) => air).resource(landing.frame).manifolds(a, b), [contact])
     // The fact the solver's contact produced carries the tick the ball landed on.
-    assert.deepEqual(live.emitted.map(fact => fact.message), [new Landed({ ticks: 60 })])
+    assert.deepEqual(live.emitted.map(fact => fact.message), [new Landed({ ticks: lands })])
   }).pipe(Effect.provide(layer)))
 
 it.effect.each(engines)("queries normalize directions, apply filters, expose portable refs and keep older frames readable, on $name", ({ layer }) =>
@@ -532,7 +532,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     }
   }))
 
-it.effect.each(engines)("a physical contact routes a match after the sensor has updated the node, on $name", ({ layer }) =>
+it.effect.each(engines)("a physical contact routes a match after the sensor has updated the node, on $name", ({ name, layer }) =>
   Effect.scoped(Effect.gen(function*() {
     const match = yield* Story.run(DropView).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* match.tick(45)
@@ -540,5 +540,5 @@ it.effect.each(engines)("a physical contact routes a match after the sensor has 
     yield* match.tick(15)
     // The page swaps the falling world for the result, so the landing session is no longer there to read.
     assert.equal(yield* match.look(Landing, landing => landing.crossed), undefined)
-    assert.equal(yield* match.read(drop => drop.ticks), 60)
+    assert.equal(yield* match.read(drop => drop.ticks), name === "Rapier" ? 60 : 59)
   })).pipe(Effect.provide([layer, Canvas.layer])))
