@@ -23,12 +23,17 @@ export function secretive(node: Live) {
   }
 }
 
+/**
+ * Whether there can be nodes of a class that a part of the game lacks. A class that it never had a node of can hide, and
+ * that some of them are hidden is a secret too. So the part says the same in a match without any.
+ */
+const mayHide = ({ hides }: Tree, type: string) => hides.get(type) !== false
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */
-export const every = <A>({ part, hiding }: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
-  part ? Effect.suspend(() => hiding.has(type) ? Effect.fail(unknown) : get) : get
+export const every = <A>(tree: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
+  tree.part ? Effect.suspend(() => mayHide(tree, type) ? Effect.fail(unknown) : get) : get
 /** The same for one of them, which is that one also when others hide. */
-export const some = <A>({ part, hiding }: Tree, type: string, get: Effect.Effect<Option.Option<A>>): Effect.Effect<Option.Option<A>, typeof unknown> =>
-  part ? Effect.flatMap(get, found => Option.isNone(found) && hiding.has(type) ? Effect.fail(unknown) : Effect.succeed(found)) : get
+export const some = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Option<A>>): Effect.Effect<Option.Option<A>, typeof unknown> =>
+  tree.part ? Effect.flatMap(get, found => Option.isNone(found) && mayHide(tree, type) ? Effect.fail(unknown) : Effect.succeed(found)) : get
 /** Reads a cell that may be hidden. */
 export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   node.tree.part ? Effect.suspend(() => node.cells[at] === unseen ? Effect.fail(unknown) : get) : get
@@ -44,6 +49,15 @@ export function hide(node: Live, hidden: Hidden) {
       throw new TypeError(`${pathOf(node)} says Known.only twice. Say it once, with Known.any for several kinds of players`)
     }
   }
-  if (hidden.cell === undefined) node.tree.hiding.add(node.kind.key)
   node.hidden.push(hidden)
+}
+
+/** Remember of a node that was just made whether its class hides. That is the same for each of them, so one node tells. */
+export function noted(node: Live) {
+  const { tree, kind: { key } } = node, hides = node.hidden.some(({ cell }) => cell === undefined), before = tree.hides.get(key)
+  if (before === undefined) tree.hides.set(key, hides)
+  else if (before !== hides) {
+    throw new TypeError(`${pathOf(node)} ${hides ? "says Known.only" : "does not say Known.only"}, and another ${key} ${hides ? "did not" : "did"}. ` +
+      "Then a page cannot tell whether it knows all of them. Say it in each, with Known.everybody where nobody is kept from it")
+  }
 }

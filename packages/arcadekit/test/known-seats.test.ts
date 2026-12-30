@@ -424,9 +424,9 @@ describe("the part of a commit", () => {
           met.unseen += secret.length
           // The ammunition of an enemy, and how long a shell still flies.
           expect(secret).toHaveLength(enemy || kind === "Shell" ? 1 : 0)
-          there.cells.forEach((cell, at) => { if (cell !== unseen) expect(cell).toEqual(cells[at]) })
+          there.cells.forEach((cell, at) => { if (cell !== unseen && cell !== cells[at]) expect(cell).toEqual(cells[at]) })
         }
-        for (const id of known.keys()) expect(all.has(id)).toBe(true)
+        expect([...known.keys()].filter(id => !all.has(id))).toEqual([])
       })
     }, () => { for (const [what, count] of Object.entries(met)) expect(count, what).toBeGreaterThan(0) })
   })

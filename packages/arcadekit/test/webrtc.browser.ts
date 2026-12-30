@@ -57,6 +57,7 @@ export const sender = (limit: number, count: number) => run(Effect.gen(function*
   const link = yield* invite({ maxPacketBytes: limit, capacity: count })
   const heard = yield* link.receive
   yield* link.send("from the host")
+  yield* link.send(Uint8Array.of(1, 0, 255))
   const refused = yield* Effect.flip(link.send("x".repeat(limit + 1)))
   for (let i = 0; i < count; i++) yield* link.send(String(i).padEnd(limit, "."))
   return { heard, refused: refused.reason }
@@ -82,12 +83,12 @@ const endedWithoutReading = (link: Transport.Connection) =>
 export const receiver = (count: number) => run(Effect.gen(function*() {
   const link = yield* accept({ capacity: count })
   yield* link.send("from the guest")
-  const heard = yield* link.receive
+  const heard = yield* link.receive, bytes = yield* link.receive
   yield* endedWithoutReading(link)
   const packets: string[] = []
   const ended = yield* Effect.flip(Effect.forever(Effect.flatMap(link.receive, packet =>
-    Effect.sync(() => { packets.push(packet) }))))
-  return { heard, numbers: packets.map(packet => parseInt(packet)), ended: ended.reason }
+    Effect.sync(() => { packets.push(String(packet)) }))))
+  return { heard, bytes: bytes instanceof Uint8Array && [...bytes], numbers: packets.map(packet => parseInt(packet)), ended: ended.reason }
 }))
 
 export const unreadable = (text: string) => run(Effect.gen(function*() {

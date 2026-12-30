@@ -115,7 +115,7 @@ it("plays online: a client predicts, and ends where the authority is", () => phy
     guest.line.advance()
     link.advance()
     for (const packet of yield* link.server.drain) {
-      const { tick, frames } = wire.receiveInput(match, packet)
+      const { tick, frames } = wire.receiveInput(match, String(packet))
       for (const [player, frame] of Object.entries(frames)) host.line.submit(tick, player, frame)
     }
     host.line.enroll(at, present(["0", "1"]))
@@ -126,7 +126,7 @@ it("plays online: a client predicts, and ends where the authority is", () => phy
     }
     link.advance()
     for (const packet of yield* link.client.drain) {
-      const commit = wire.receiveCommit(match, packet)
+      const commit = wire.receiveCommit(match, String(packet))
       if (commit.players) guest.line.enroll(commit.tick, commit.players)
       for (const [player, frame] of Object.entries(commit.frames)) guest.line.submit(commit.tick, player, frame)
       yield* guest.confirm(commit.tick)

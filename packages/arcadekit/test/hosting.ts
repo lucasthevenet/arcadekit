@@ -100,7 +100,7 @@ export function openHost<S extends Shape, GR, E = never, R = never>(
       const [here, there] = yield* Transport.pair({ capacity: 4096 })
       yield* serve(key, there)
       yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.map(here.receive, packet => {
-        const { _tag, pause } = JSON.parse(packet) as { readonly _tag: string; readonly pause?: { readonly at: number } | null }
+        const { _tag, pause } = JSON.parse(String(packet)) as { readonly _tag: string; readonly pause?: { readonly at: number } | null }
         if (_tag === "Start" || _tag === "Link") until = pause?.at ?? Infinity
       }))))
       // It hears first whether the match stands still.

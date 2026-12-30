@@ -95,8 +95,8 @@ const open = Effect.gen(function*() {
       yield* host.meet("0", there)
       room.host = host
       const send: typeof here.send = packet => {
-        room.sent = (JSON.parse(packet) as { readonly tick: number }).tick
-        if (packet.includes(`"${Pad.Grab.id}":{"held":false,"pressed":true`)) {
+        room.sent = (JSON.parse(String(packet)) as { readonly tick: number }).tick
+        if (String(packet).includes(`"${Pad.Grab.id}":{"held":false,"pressed":true`)) {
           room.beat = false
           room.grabbed = room.sent
         }

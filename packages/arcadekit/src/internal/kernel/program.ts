@@ -13,7 +13,7 @@ import { opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
 import { type Member, place, type Placed } from "./players.js"
-import { type Seed, secretOf } from "../secret.js"
+import { fresh, type Seed, secretOf } from "../secret.js"
 import { draw, type Fact, hash, type Input, type Probe, type State } from "./records.js"
 
 export interface Options {
@@ -84,6 +84,12 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       crowd(game, players.length)
       const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, tick: 0, ...luck(seed) })
       return commit(tree, place([], players), seed)
+    },
+    /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
+    part(props: unknown, tick: number): Tree {
+      return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), services, {
+        dt, globals, actions, plays, solo, part: true, told: true, tick, random: 0, secret: secretOf(game.name, fresh())
+      })
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
       crowd(game, now.length)

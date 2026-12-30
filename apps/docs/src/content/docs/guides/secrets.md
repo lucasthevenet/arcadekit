@@ -5,10 +5,6 @@ topics: [core, spatial]
 
 A hand of cards, a mine, a monster around the corner: a player must not know them, and neither must the page of that player, because whoever owns the machine can read all that is on it. `Known` says who may know something, right where the game makes it.
 
-:::caution[Not online yet]
-Today this works on one machine: each seat sees what its player may know. The machine itself still runs all of the game. `Room.open` refuses a game with secrets, because the room would send all of it to every page. To hide something in an online game today, give the room a [projection](/guides/replication/).
-:::
-
 The server holds all of a game and has the last word. The page of a player shows the part that this player may know. So a game answers two questions: who may know it, and what a rule does where it is not known.
 
 ## Hide a value
@@ -166,6 +162,41 @@ Outside of the branches everybody looks at the same picture, so it shows only wh
 - `Node.follow(Monster, MonsterView, { in: match })` in the branch of a seat makes a node for each monster that this player knows. It ends when the monster goes out of sight.
 - A signal of a hidden node and a message that is for others are not heard.
 - A `Node.Ref` to a hidden node says nothing of which one it is. A ray and `touching` pass over hidden bodies.
+
+## Play it in a room
+
+A [room](/guides/rooms/) opens a game with secrets like any other, and a page joins it like any other:
+
+```ts
+import { Room } from "arcadekit/server"
+
+export const cardRoom = Room.open(CardGame, { name: "cards" })
+
+export class Online extends Node.Service<Online>()("Online", {
+  make: Session.add("Match", CardGame, { at: Session.room("cards") })
+}) {}
+```
+
+The room runs the game. It sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
+
+:::caution[It does not run ahead yet]
+A page in such a room shows the newest tick that the room told it of. What a player does shows once the room has answered, so on a slow link a hero starts to walk late. A game without secrets still predicts. `progress`, `checkpoint` and `recording` of such a match give nothing on a page, because the page does not have the match.
+:::
+
+A page makes each node with the `make` of the game, and then fills in what it was told. That asks a few things of a game:
+
+- **What `make` draws at random or reads from `Node.tick` is something else on a page.** Keep it in a state when anybody has to see it, as `Node.state(yield* Random.next)` does.
+- **What `make` adds and declares follows from its props.** A `make` that sometimes declares a state more, by a random number, ends the link as `refused`.
+- **A class says `Known.only` in all of its nodes or in none.** Say `Known.only(Known.everybody)` where nobody is kept from one. A page then knows for which classes `all` cannot be answered. A class that a page has never seen is one of those.
+- **A ray and `touching` on a page meet the bodies that it knows.** The page works that out when you ask, which costs a step of the solver in each tick in which you do.
+- **A message can name a node.** `new Strike({ target: monster.self })` means the same monster in the room, for as long as the page is told of it. After that it means nothing.
+- **What is sent is JSON**: states, props, signals and messages. Give what is not a `schema`.
+
+The props of the game itself go to every page in the match. So does the order in which the nodes joined that a page knows, but not how many others came in between.
+
+What a state says is told as it is. So a clip that plays since its node was made says how old the node is, and so does the clock of a node that `Node.timeScale` has slowed down. Start such a thing when the node comes into sight, if its age is a secret.
+
+A room for a game with secrets gives each connection one player by default, because somebody with two players sees for both sides. Set `players` of `room.admit` to let two people play at one screen. A seat that has no player there sees nothing of the match in its branch.
 
 ## Test it
 

@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import { closed, Failure, pressure, size, type Connection } from "./connection.js"
+import { closed, Failure, listen, type Packet, pressure, size, type Connection } from "./connection.js"
 
-const Hello = Schema.TaggedStruct("Hello", { version: Schema.Literal(1), names: Schema.Array(Schema.String) })
+const Hello = Schema.TaggedStruct("Hello", { version: Schema.Literal(2), names: Schema.Array(Schema.String) })
 const Frame = Schema.Union([
   Schema.TaggedStruct("Data", { route: Schema.Int, payload: Schema.String }),
   Schema.TaggedStruct("Close", { route: Schema.Int, reason: Schema.Literals(["closed", "backpressure"]) })
@@ -16,12 +16,22 @@ const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Frame), strict)
 const protocol = () => new Failure({ reason: "protocol" })
 
 const packetBytes = 1_048_576
-interface Packet { readonly text: string; readonly bytes: number }
+/** The number of the route is in front of bytes. Text is in a frame of its own. */
+const head = 2
+function framed(route: number, payload: Uint8Array): Uint8Array {
+  const all = new Uint8Array(head + payload.length)
+  all[0] = route >> 8
+  all[1] = route & 0xff
+  all.set(payload, head)
+  return all
+}
+
+interface Item { readonly packet: Packet; readonly bytes: number }
 interface Budget { count: number; bytes: number }
 const budget = (): Budget => ({ count: 0, bytes: 0 })
 
 function buffer(total: Budget) {
-  const items: Packet[] = []
+  const items: Item[] = []
   let bytes = 0
   function take() {
     const item = items.shift()
@@ -34,7 +44,7 @@ function buffer(total: Budget) {
   }
   return {
     get pending() { return items.length > 0 },
-    offer(item: Packet) {
+    offer(item: Item) {
       if (items.length >= 64 || bytes + item.bytes > 2_097_152 ||
         total.count >= 256 || total.bytes + item.bytes > 8_388_608) return false
       items.push(item)
@@ -51,11 +61,11 @@ function buffer(total: Budget) {
 function handshake(connection: Connection, names: readonly string[]) {
   return Effect.gen(function*() {
     if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length ||
-      names.some(n => typeof n !== "string" || !n.trim())) return yield* Effect.fail(protocol())
-    const text = JSON.stringify({ _tag: "Hello", version: 1, names })
+      names.length > 0xffff || names.some(n => typeof n !== "string" || !n.trim())) return yield* Effect.fail(protocol())
+    const text = JSON.stringify({ _tag: "Hello", version: 2, names })
     if (size(text, 4096, "outbound") instanceof Failure) return yield* Effect.fail(protocol())
     yield* connection.send(text)
-    const raw = yield* connection.receive
+    const raw = yield* Effect.catchTag(listen(connection), "TransportFailure", error => Effect.fail(error.reason === "binary" ? protocol() : error))
     if (size(raw, 4096, "inbound") instanceof Failure) return yield* Effect.fail(protocol())
     const peer = yield* Effect.try({ try: () => hello(raw), catch: protocol })
     if (peer.names.length !== names.length || names.some((name, i) => peer.names[i] !== name)) {
@@ -107,7 +117,7 @@ export function multiplex<const Names extends readonly [string, ...string[]]>(
       }
       const receive: Connection["receive"] = Effect.suspend(() => {
         const item = input.take()
-        if (item) return Effect.succeed(item.text)
+        if (item) return Effect.succeed(item.packet)
         if (failure) return Effect.fail(failure)
         return Effect.andThen(Queue.take(wake), receive)
       })
@@ -116,12 +126,12 @@ export function multiplex<const Names extends readonly [string, ...string[]]>(
         close: Effect.sync(() => end(closed(), "local")),
         send: payload => Effect.suspend(() => {
           if (failure) return Effect.fail(failure)
-          if (typeof payload !== "string") return Effect.fail(new Failure({ reason: "binary", direction: "outbound" }))
-          if (payload.length > packetBytes) return Effect.fail(new Failure({ reason: "oversized", direction: "outbound" }))
-          const text = JSON.stringify({ _tag: "Data", route, payload })
-          const bytes = size(text, packetBytes, "outbound")
+          const own = size(payload, packetBytes, "outbound")
+          if (own instanceof Failure) return Effect.fail(own)
+          const packet = typeof payload === "string" ? JSON.stringify({ _tag: "Data", route, payload }) : framed(route, payload)
+          const bytes = size(packet, packetBytes, "outbound")
           if (bytes instanceof Failure) return Effect.fail(bytes)
-          if (!output.offer({ text, bytes })) {
+          if (!output.offer({ packet, bytes })) {
             const error = pressure("outbound")
             end(error, "local")
             return Effect.fail(error)
@@ -132,11 +142,11 @@ export function multiplex<const Names extends readonly [string, ...string[]]>(
       }
       return {
         endpoint,
-        accept(frame: typeof Frame.Type, bytes: number) {
+        accept(frame: Uint8Array | typeof Frame.Type, bytes: number) {
           if (failure) return
-          if (frame._tag === "Close") {
+          if (!(frame instanceof Uint8Array) && frame._tag === "Close") {
             end(frame.reason === "closed" ? closed() : pressure("outbound"), "peer")
-          } else if (input.offer({ text: frame.payload, bytes })) {
+          } else if (input.offer({ packet: frame instanceof Uint8Array ? frame : frame.payload, bytes })) {
             Queue.offerUnsafe(wake, undefined)
           } else end(pressure("inbound"), "local")
         },
@@ -145,7 +155,7 @@ export function multiplex<const Names extends readonly [string, ...string[]]>(
           const item = output.take()
           if (item) {
             if (output.pending || close) schedule()
-            return item.text
+            return item.packet
           }
           if (close) {
             const reason = close
@@ -157,18 +167,19 @@ export function multiplex<const Names extends readonly [string, ...string[]]>(
       }
     }))
     const read = Effect.forever(Effect.gen(function*() {
-      const text = yield* connection.receive
-      const bytes = size(text, packetBytes, "inbound")
+      const packet = yield* connection.receive
+      const bytes = size(packet, packetBytes, "inbound")
       if (bytes instanceof Failure) return yield* Effect.fail(bytes)
-      const frame = yield* Effect.try({ try: () => decode(text), catch: protocol })
-      const target = routes[frame.route]
+      if (typeof packet !== "string" && packet.length < head) return yield* Effect.fail(protocol())
+      const frame = typeof packet === "string" ? yield* Effect.try({ try: () => decode(packet), catch: protocol }) : packet.subarray(head)
+      const target = routes[typeof packet === "string" ? (frame as typeof Frame.Type).route : packet[0]! << 8 | packet[1]!]
       if (!target) return yield* Effect.fail(protocol())
       target.accept(frame, bytes)
     }))
     const write = Effect.forever(Effect.gen(function*() {
       const route = yield* Queue.take(ready)
-      const text = routes[route]!.next()
-      if (text !== undefined) yield* connection.send(text)
+      const packet = routes[route]!.next()
+      if (packet !== undefined) yield* connection.send(packet)
     }))
     function stop(error: Failure) {
       return Effect.suspend(() => {

@@ -24,7 +24,7 @@ function heap() {
 /** A packet this peer has sent that the room has not been given yet, so a late frame arrives after its tick. */
 interface Held {
   readonly due: number
-  readonly packet: string
+  readonly packet: Transport.Packet
 }
 
 /**
@@ -34,7 +34,7 @@ interface Held {
 const holding = (link: Transport.Connection, held: Held[], now: () => number, lag: () => number): Transport.Connection =>
   Object.freeze({
     receive: link.receive,
-    send: (packet: string) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
+    send: (packet: Transport.Packet) => Effect.sync(() => void held.push({ due: now() + lag(), packet })),
     close: link.close
   })
 

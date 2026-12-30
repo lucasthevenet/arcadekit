@@ -45,17 +45,21 @@ const called = (node: Live) => {
   return owner === undefined ? `a ${node.kind.key}` : `a ${node.kind.key} of player ${owner}`
 }
 
+const placesIn = (view: View<unknown>) => {
+  const places = new Map<number, string>()
+  const visit = (node: Live, place: string) => {
+    places.set(node.id, place)
+    node.children.forEach((child, i) => visit(child, `${place}/${i}`))
+  }
+  visit(view.tree.lease(view).root, "")
+  return places
+}
+/** What a part of a game looks like, for {@link difference}. */
+export const look = (view: View<unknown>, heard: readonly Heard[] = []): Look =>
+  ({ root: view.tree.lease(view).root, places: placesIn(view), heard })
+
 function side(story: Story, blind: Id): Side {
   const part = new Part(() => [blind])
-  const placesIn = (view: View<unknown>) => {
-    const places = new Map<number, string>()
-    const visit = (node: Live, place: string) => {
-      places.set(node.id, place)
-      node.children.forEach((child, i) => visit(child, `${place}/${i}`))
-    }
-    visit(view.tree.lease(view).root, "")
-    return places
-  }
   let before = story.state.game as View<unknown>, was = placesIn(part.of(before)), emitted = 0
   return {
     story,
@@ -76,7 +80,7 @@ function side(story: Story, blind: Id): Side {
 }
 
 /** The first difference between what the player knows of one match and of the other. */
-function difference(one: Look, other: Look): Omit<Leak, "tick"> | undefined {
+export function difference(one: Look, other: Look): Omit<Leak, "tick"> | undefined {
   const equal = (a: unknown, b: unknown): boolean => {
     if (Object.is(a, b) || a === b) return true
     if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false

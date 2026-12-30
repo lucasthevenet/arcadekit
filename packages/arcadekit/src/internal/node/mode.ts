@@ -65,8 +65,8 @@ export const hold = <A>(
       }
     })
     // After a rollback the holder already knows the mode that it makes again.
-    node.join = props => Effect.suspend(() => {
-      const now = node.cells[mode.at] as string, kind = kinds.get(now)
+    node.join = (props, _, type) => Effect.suspend(() => {
+      const now = type?.slice(key.length + 1) ?? node.cells[mode.at] as string, kind = kinds.get(now)
       if (!kind) throw new TypeError(`${pathOf(node)} has no mode ${JSON.stringify(now)}`)
       return tree.mount(kind, "#", props, node)
     })

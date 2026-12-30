@@ -3,7 +3,6 @@ import { Context, Effect, Option, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Mode, Node, Node2D, Player, Session } from "arcadekit"
 import { Body, Body2D, Groups, Shape } from "arcadekit/physics/2d"
-import { Room } from "arcadekit/server"
 import { Sight2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
 import { Jolt2D } from "@arcadekit/jolt/2d"
@@ -54,11 +53,6 @@ describe("a game that hides something", () => {
     expect(session.read(den => den.all)).toHaveLength(4)
   }))
 
-  it.effect("is not opened by a room, which would send all of it to everybody", () => Effect.gen(function*() {
-    const why = yield* Effect.exit(Room.open(Cards, { name: "cards" }))
-    expect(String(why)).toContain("Table has secrets, and this room would send all of the match to everybody")
-  }))
-
   it.effect("gives what the server alone does the services of the program", () => Effect.gen(function*() {
     class Loot extends Context.Service<Loot, { readonly roll: (luck: number) => string }>()("Loot") {}
     class Chest extends Node.Service<Chest>()("Chest", {
@@ -78,6 +72,20 @@ describe("a game that hides something", () => {
 })
 
 describe("a game that hides something in the wrong place", () => {
+  it.effect("is told when only some nodes of a class say who may know them", () => Effect.gen(function*() {
+    class Mole extends Node.Service<Mole>()("Mole", {
+      make: ({ shy }: { readonly shy: boolean }) => shy ? Known.only(Known.nobody) : Effect.void
+    }) {}
+    class Den extends Node.Service<Den>()("Den", {
+      make: Effect.gen(function*() {
+        const moles = yield* Node.group("Moles", Mole)
+        yield* Node.connect(Player.joined, () => Effect.andThen(moles.spawn({ shy: true }), moles.spawn({ shy: false })))
+      })
+    }) {}
+    const story = yield* Story.simulate(Node.simulation(Den, { secrets: true }))
+    expect(() => story.tick()).toThrow(/does not say Known.only, and another Mole did/)
+  }))
+
   class Seen extends Node.Service<Seen>()("Seen", { make: Known.only(Known.nobody) }) {}
   class Twice extends Node.Service<Twice>()("Twice", {
     make: Effect.andThen(Known.only(Known.owner), Known.only(Known.nobody))

@@ -10,7 +10,7 @@ export function play(player: string) {
     let packets: string[] = []
     const link: Transport.Connection = {
       receive: Queue.take(inbox) as Effect.Effect<string>,
-      send: packet => Effect.sync(() => { packets.push(packet) }),
+      send: packet => Effect.sync(() => { packets.push(String(packet)) }),
       close: Effect.void
     }
     yield* Queue.offer(inbox, yield* Effect.promise(() =>

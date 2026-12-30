@@ -98,7 +98,7 @@ export const openFlight = (mode: Mode) => Effect.gen(function*() {
     // Full poses make loss harmless. A delayed or duplicated sample must never move the echo backwards.
     yield* network.server.send(JSON.stringify({ tick: state.tick, y: state.model.y, velocity: state.model.velocity }))
     for (const packet of yield* network.client.drain) {
-      const next: Pose = JSON.parse(packet)
+      const next: Pose = JSON.parse(String(packet))
       if (next.tick > echo.tick) echo = next
     }
     return state

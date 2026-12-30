@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect"
 import { cellOf } from "../internal/node/cell.js"
 import { poseOf, stood } from "../internal/node/place.js"
 import { deltaOf, timeOf } from "../internal/node/time.js"
-import { actor, bornOf, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
+import { actor, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Node2D from "../Node2D.js"
@@ -232,9 +232,9 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   const { tree, id } = node, { radius, groups } = checked(options)
   if (tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and Avoidance.unit is for a game`)
   if (node.parts.has(Key)) throw new TypeError(`${pathOf(node)} is a unit already`)
-  // Who joined first goes first. In a game with secrets the id does not say who that is, so the tick does, and those of
-  // one tick are in any order. This is saved, so it must not say how many others there are.
-  const rank = tree.secret ? bornOf(node).tick * 2 ** 16 + id % 2 ** 16 : id
+  // Who joined first goes first. In a game with secrets it is drawn who does, because a page is told of this, and it must
+  // not say how many others there are or since when one of them is.
+  const rank = tree.secret ? Math.floor(tree.stream(node, Key)() * 2 ** 32) : id
   const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank }, goal: null })
   node.parts.set(Key, { at: cell.at, radius, groups } satisfies Part)
   const kept = () => node.cells[cell.at] as Kept

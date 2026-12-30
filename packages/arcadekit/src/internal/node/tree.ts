@@ -39,7 +39,7 @@ import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
-import type { Hidden } from "./known.js"
+import { type Hidden, noted } from "./known.js"
 import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
@@ -169,10 +169,16 @@ export interface Echo {
   readonly by: number
 }
 
+/** Nodes of a game with secrets have no number below this one but the root, so that a reference is told from a small number. */
+export const least = 2 ** 32
+
 /** Which of all nodes it was to join. */
 export const seqOf = ({ id, seq = id }: Pick<Saved, "id" | "seq">) => seq
 
 export const bornOf = (node: Live): Born => node.born ?? bornOf(node.parent!)
+
+/** The nearest node that joined a group, or the root. Everything below it that did not join one was made with it. */
+export const unitOf = (node: Live): Live => node.born || !node.parent ? node : unitOf(node.parent)
 
 /** Who hears an event, in the order in which the nodes joined. That order is the same on every machine. */
 export class Channel<out A = any> {
@@ -333,8 +339,13 @@ export class Live {
   timeAround: Time | undefined
   /** Undone when the node ends. */
   readonly undo: (() => void)[] = []
-  /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
-  join: ((props: unknown, whose?: Owner | Sitter) => Run<Live>) | undefined
+  /** The ids of the members that the `make` of the node it is in added to a group. It adds as many whenever it runs. */
+  made: number[] | undefined
+  /**
+   * Set on a group: makes one member, which belongs to somebody if it is a branch. What holds a mode has a class for each
+   * of them, and makes the one that is on unless it is told another `type`.
+   */
+  join: ((props: unknown, whose?: Owner | Sitter, type?: string) => Run<Live>) | undefined
   /** Set on a group of branches: ends those of who has left, and makes the ones that are missing. */
   tend: ((players: readonly Placed[]) => Run) | undefined
   context: Context.Context<never> | undefined
@@ -602,7 +613,9 @@ export interface Start extends Born {
   readonly copy?: boolean | undefined
   /** Set for a tree that has only what some players may know. It runs nothing, and is only read. */
   readonly part?: boolean | undefined
-  readonly hiding?: Set<string> | undefined
+  /** Set for such a tree on a page that a room tells of it. No server of the game is behind it. */
+  readonly told?: boolean | undefined
+  readonly hides?: Map<string, boolean> | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -700,11 +713,12 @@ export class Tree {
   readonly page: Page | undefined
   readonly copy: boolean
   readonly part: boolean
+  readonly told: boolean
   /**
-   * The classes with a node that said `Known.only`. Of these a page cannot say that it knows all. Only `make` tells, so
-   * all trees of a match share it.
+   * For each class with a node here, whether its nodes say `Known.only`. Only `make` tells. A tree that has only a part of
+   * the game knows that of what it had, and so it gives away nothing about the rest.
    */
-  readonly hiding: Set<string>
+  readonly hides: Map<string, boolean>
   readonly globals: ReadonlySet<string>
   readonly actions: Start["actions"]
   readonly plays: Tags
@@ -770,7 +784,8 @@ export class Tree {
     this.page = options.page
     this.copy = options.copy ?? false
     this.part = options.part ?? false
-    this.hiding = options.hiding ?? new Set()
+    this.told = options.told ?? false
+    this.hides = options.hides ?? new Map()
     this.globals = options.globals ?? new Set()
     this.actions = options.actions
     this.plays = options.plays ?? new Set<string>()
@@ -838,10 +853,10 @@ export class Tree {
     this.adding.set(parent, counts.set(actor, before + 1))
     return this.unused(turn => secret.number(Use.member, parent.id, this.tick, actor, before, turn))
   }
-  /** Two nodes have the same number about once in 2 ** 53 times. */
+  /** Two nodes have the same number about once in 2 ** 53 times, and one in 2 ** 21 is too small. */
   private unused(number: (turn: number) => number): number {
     let turn = 0, id = number(turn)
-    while (this.byId.has(id)) id = number(++turn)
+    while (id < least || this.byId.has(id)) id = number(++turn)
     return id
   }
 
@@ -904,6 +919,7 @@ export class Tree {
       if (parent) {
         parent.children.push(node)
         if (parent.shape) touch(parent)
+        if (parent.join && maker !== undefined && unitOf(parent).id === maker) (parent.made ??= []).push(id)
       } else this.root = node
       this.byId.set(node.id, node)
       this.order = undefined
@@ -919,6 +935,7 @@ export class Tree {
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
         this.maker = maker
+        if (this.secret && parent?.join) noted(node)
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
         if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
@@ -1288,18 +1305,19 @@ export class Tree {
     return [...this.servers].sort(([a], [b]) => byText(a, b))
   }
 
+  private saved(node: Live): Saved {
+    if (!node.touched && node.last) return node.last
+    node.touched = false
+    return node.last = Object.freeze({
+      ...numbersOf(node), type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
+      children: Object.freeze(kept(node).map(child => this.saved(child))), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
+    })
+  }
+
   save(): Image {
-    const image = (node: Live): Saved => {
-      if (!node.touched && node.last) return node.last
-      node.touched = false
-      return node.last = Object.freeze({
-        ...numbersOf(node), type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
-        children: Object.freeze(kept(node).map(image)), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
-      })
-    }
     const { tick, dt, next, random, players, spent } = this
     return Object.freeze({
-      tick, dt, next, random, players, ...(spent !== nobody && { spent }), root: image(this.root),
+      tick, dt, next, random, players, ...(spent !== nobody && { spent }), root: this.saved(this.root),
       servers: Object.freeze(Object.fromEntries(this.serving().map(([name, { value }]) => [name, value])))
     })
   }
@@ -1455,6 +1473,53 @@ export class Tree {
     }
   }
 
+  // What follows takes a part of a game on by what its room tells of it. No rule of the game runs for that.
+
+  /** Go on to another tick. */
+  turn(tick: number, players: readonly Placed[]) {
+    this.at = undefined
+    this.tick = tick
+    this.random = 0
+    this.players = players
+    this.order = undefined
+    this.drawing.clear()
+    this.adding.clear()
+  }
+
+  /** Make a node that joins a group, with all that its `make` adds. `seq` says which of all nodes it was to join. */
+  enter(group: Live, type: string, props: unknown, owner: Owner | undefined, seq: number): Live {
+    this.next = seq
+    this.restoring = true
+    try {
+      return this.now(group.join!(props, owner, type))
+    } finally {
+      this.restoring = false
+    }
+  }
+
+  /** End a node. One that a `make` added stays, as what its parent still holds. */
+  leave(node: Live) {
+    touch(node)
+    this.end(node)
+  }
+
+  /** Make a node again that was given other props. It is the same node, with the same state and the same nodes below it. */
+  renew(node: Live, props: unknown): Live {
+    const { tick, random } = this, group = node.parent!, there = [...group.children]
+    touch(group)
+    this.restoring = true
+    try {
+      const made = this.now(this.again(group, node, { ...this.saved(node), props }, false))
+      group.children = there.map(it => it === node ? made : it)
+      return made
+    } finally {
+      this.restoring = false
+      this.tick = tick
+      this.random = random
+      this.order = undefined
+    }
+  }
+
   /** A tree that stands at a commit: this one, or another that goes there. */
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
@@ -1470,7 +1535,7 @@ export class Tree {
   /** Another tree of this game, for its commits or for parts of them. */
   second({ dt, root }: Image, part: boolean): Tree {
     return opened(this.root.kind, this.root.props, this.given, {
-      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, part, hiding: this.hiding, secret: this.secret,
+      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, part, told: this.told, ...(part === this.part && { hides: this.hides }), secret: this.secret,
       ...root.born!
     })
   }

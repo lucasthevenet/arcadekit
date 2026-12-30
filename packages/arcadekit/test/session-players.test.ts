@@ -175,7 +175,7 @@ describe("whether a player is here", () => {
     yield* Effect.repeat(host.advance(), { times: 2 })
     yield* here.receive
     const told: (readonly string[] | undefined)[] = []
-    for (let i = 0; i < 8; i++) told.push(host.wire.receiveCommit("track", yield* here.receive).players?.map(({ id }) => id))
+    for (let i = 0; i < 8; i++) told.push(host.wire.receiveCommit("track", String(yield* here.receive)).players?.map(({ id }) => id))
     expect(told).toEqual([["0"], undefined, undefined, undefined, undefined, ["0", "1"], undefined, undefined])
   }))
 

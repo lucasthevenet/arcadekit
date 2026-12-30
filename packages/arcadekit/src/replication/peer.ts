@@ -8,13 +8,13 @@
  */
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import { type Frame, merge, neutral } from "../input/frame.js"
+import type { Frame } from "../input/frame.js"
 import { Refused } from "../internal/errors.js"
-import { fit, paced } from "../internal/input.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { wishes } from "../server/pause.js"
-import { say } from "../transport/connection.js"
+import { sending } from "../server/sending.js"
+import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
 import { receiver, type Receiver } from "./receiver.js"
@@ -70,7 +70,6 @@ export function receive<S, V, O>(
 ): Effect.Effect<Peer<S, V, O>, Failure | Transport.Failure, Scope.Scope> {
   return Effect.gen(function*() {
     const { match } = options
-    const lead = Math.max(1, Math.trunc(options.lead ?? 8))
     const wire = sessionProtocol({
       game: contract.name, ...(options.dt !== undefined && { dt: options.dt })
     })
@@ -78,13 +77,8 @@ export function receive<S, V, O>(
     let views: readonly View<S, V, O>[] = []
     /** The newest tick that a view has told of. */
     let known = 0
-    /** The newest tick a frame of this machine was sent for, so two ticks never carry the same number. */
-    let sent = 0
-    /** What the ticks this peer held for would have sent, and what a wheel turned beyond the step one frame takes. */
-    let carried = new Map<string, Frame>()
-    /** How many frames the last tick of the page sent. */
-    let ran = 1
     const wish = wishes(Math.max(1, Math.round(1 / (options.dt ?? 1 / 60))))
+    const send = sending(wish, wire, options)
 
     /** Keep what is about somebody here. The last view of a machine stays until there is another to show instead. */
     const settle = () => {
@@ -98,7 +92,7 @@ export function receive<S, V, O>(
 
     /** One packet: apply it, then answer the publisher, which is what keeps the deltas flowing. */
     const read = Effect.gen(function*() {
-      const packet = yield* connection.receive
+      const packet = yield* listen(connection)
       const reply = yield* Effect.try({
         try: () => {
           const no = receiveRefusal(packet)
@@ -152,34 +146,10 @@ export function receive<S, V, O>(
       freeze: wish.freeze,
       play: wish.play,
       get paused() { return wish.paused },
-      send: given =>
-        Effect.andThen(tell, Effect.suspend(() => {
-          // The authority is the only end that holds a seat, and it waits for every tick of one: no frame may be
-          // skipped, so this counts up from the first view's tick and holds when it has run far enough ahead.
-          const { mine } = wish
-          if (mine.length === 0) return Effect.void
-          const tick = Math.max(sent + 1, known + 1)
-          if (tick > wish.at) {
-            // The match stands still here. What the players do meanwhile must not happen when it goes on.
-            carried.clear()
-            ran = 0
-            return Effect.void
-          }
-          const holds = sent !== 0 && sent - known >= lead, later = new Map<string, Frame>(), frames: Record<string, Frame> = {}
-          mine.forEach(({ seat, player }) => {
-            const frame = paced(given[seat] ?? neutral, ran, Number(!holds))
-            const before = carried.get(player), next = before === undefined ? frame : merge(before, frame)
-            if (holds) return void later.set(player, next)
-            const [now, left] = fit(next)
-            frames[player] = now
-            if (left !== undefined) later.set(player, left)
-          })
-          carried = later
-          ran = Number(!holds)
-          if (holds) return Effect.void
-          sent = tick
-          return say(connection, wire.input(match, sent, frames))
-        })),
+      send: given => Effect.andThen(tell, Effect.suspend(() => {
+        const packet = send(given, known)
+        return packet === undefined ? Effect.void : say(connection, packet)
+      })),
       run: Effect.forever(read)
     }
   })

@@ -15,7 +15,10 @@
  *
  * A page on one machine runs all of the game, and what it draws in the branch of a seat is only what the player of that seat
  * may know. Whatever is drawn outside of the branches shows what all who sit there may know. `Story.twins` tests that a
- * game gives nothing away. A room refuses a game with secrets for now, unless it is given `shows`.
+ * game gives nothing away.
+ *
+ * In a room a page gets only what its players may know. It does not run ahead of the room yet, so what a player does shows
+ * once the room has answered.
  *
  * @example
  * ```ts

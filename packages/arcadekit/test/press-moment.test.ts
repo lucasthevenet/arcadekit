@@ -208,7 +208,7 @@ const room = Effect.gen(function*() {
   const [here, there] = yield* Transport.pair({ capacity: 4096 })
   const sent: string[] = []
   yield* host.serve("0", there)
-  const client = yield* joinHost(Game, { ...here, send: packet => Effect.sync(() => void sent.push(packet)) }, { match: "duel" })
+  const client = yield* joinHost(Game, { ...here, send: packet => Effect.sync(() => void sent.push(String(packet))) }, { match: "duel" })
   const settle = Effect.repeat(Effect.yieldNow, { times: 30 })
   const deliver = Effect.gen(function*() {
     for (const packet of sent.splice(0)) yield* here.send(packet)

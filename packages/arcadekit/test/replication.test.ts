@@ -178,7 +178,7 @@ const connect = (host: Hosted, player: string | null) => Effect.gen(function*() 
   return link
 })
 /** The room says other things over the same link as its views, such as whom it plays. */
-const isView = (packet: string) => JSON.parse(packet)._tag !== "Link"
+const isView = (packet: Transport.Packet): packet is string => JSON.parse(String(packet))._tag !== "Link"
 const viewOf = (link: Transport.Connection): Effect.Effect<string, Transport.Failure> =>
   Effect.flatMap(link.receive, packet => isView(packet) ? Effect.succeed(packet) : viewOf(link))
 /** A match of the players "0" and "1", in which a tick waits one tick for a player who says nothing. */

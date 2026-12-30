@@ -10,7 +10,7 @@ import * as Option from "effect/Option"
 import type { unknown } from "../errors.js"
 import { type Hidden, unseen } from "./known.js"
 import { worldKey } from "./look.js"
-import { type Echo, type Image, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
+import { type Echo, type Image, least, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
 
 /** The players who may know something, by id. */
 export type Knowers = "everybody" | ReadonlySet<string>
@@ -23,6 +23,9 @@ interface Audience {
   readonly nodes: ReadonlyMap<number, Knowers>
   /** The cells that do, by the id of their node and by their place in it. */
   readonly cells: ReadonlyMap<number, ReadonlyMap<number, Knowers>>
+  /** The nodes that have not ended, and those that have and are still held by the node that added them. */
+  readonly there: ReadonlySet<number>
+  readonly freed: readonly number[]
 }
 
 const knowers = (players: unknown): Knowers => players === "everybody" ? players : new Set(players as Iterable<string>)
@@ -35,8 +38,10 @@ function audienceOf(view: View<unknown>): Audience {
   const found = audiences.get(view)
   if (found) return found
   const tree = view.tree.lease(view), nodes = new Map<number, Knowers>(), cells = new Map<number, Map<number, Knowers>>()
-  const asks: Run[] = []
+  const asks: Run[] = [], there = new Set<number>(), freed: number[] = []
   const visit = (node: Live) => {
+    if (node.freed) freed.push(node.id)
+    else there.add(node.id)
     for (const { cell, who } of node.hidden) {
       const put = (players: Knowers) => {
         if (cell === undefined) nodes.set(node.id, players)
@@ -50,7 +55,7 @@ function audienceOf(view: View<unknown>): Audience {
   }
   visit(tree.root)
   tree.now(Effect.forEach(asks, ask => ask, { discard: true }))
-  const made = { nodes, cells }
+  const made = { nodes, cells, there, freed }
   audiences.set(view, made)
   return made
 }
@@ -62,9 +67,9 @@ function audienceOf(view: View<unknown>): Audience {
 /** What `Node.self` of a node that is not known turns into. No node has this number, so it is found nowhere. */
 const nowhere = Object.freeze({ node: 0 })
 
-/** The id of a node is one of 2 ** 53 numbers in a game with secrets. So a small number is something else of the game. */
+/** Whether a value is `Node.self` of a node in a game with secrets. A small number is something else of the game. */
 export const isRef = (value: object): value is { readonly node: number } =>
-  "node" in value && Number.isSafeInteger(value.node) && value.node as number >= 2 ** 32 && Object.keys(value).length === 1
+  "node" in value && Number.isSafeInteger(value.node) && value.node as number >= least && Object.keys(value).length === 1
 
 const refs = new WeakMap<object, readonly number[]>()
 /** The nodes that a value refers to. A value never changes, so it is searched once. */
@@ -88,6 +93,30 @@ function without<A>(value: A, has: (id: number) => boolean): A {
     Object.fromEntries(Object.entries(value).map(([key, one]) => [key, without(one, has)])))) as A
 }
 
+/** A value of a message with other numbers for the nodes that it refers to. One that has none refers to nothing. */
+export function renumbered<A>(value: A, to: (id: number) => number | undefined): A {
+  if (typeof value !== "object" || value === null || refsIn(value).length === 0) return value
+  if (isRef(value)) return Object.freeze({ node: to(value.node) ?? nowhere.node }) as A
+  if (Array.isArray(value)) return Object.freeze(value.map(one => renumbered(one, to))) as A
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, one]) => [key, renumbered(one, to)]))) as A
+}
+
+const open = new WeakMap<Saved, boolean>()
+/**
+ * Whether everybody who knows a node sees it and all below it as it is. Most of a game is like that, such as its walls, so
+ * nobody has to look at it for each player. What a node hides is said when it is made, so this never changes.
+ */
+function isOpen(saved: Saved, audience: Audience): boolean {
+  const known = open.get(saved)
+  if (known !== undefined) return known
+  const own = !saved.freed && !audience.nodes.has(saved.id) && !audience.cells.has(saved.id) &&
+    (saved.type === worldKey || saved.cells.every(value => refsIn(value).length === 0)) && refsIn(saved.props).length === 0
+  // Each child is asked, so that the next commit finds the answer for those that stay.
+  const made = saved.children.filter(child => !isOpen(child, audience)).length === 0 && own
+  open.set(saved, made)
+  return made
+}
+
 /** Whether all of these players are among those who may know something. */
 const among = (players: readonly string[], who: Knowers = "everybody") =>
   who === "everybody" || players.length > 0 && players.every(id => who.has(id))
@@ -105,11 +134,14 @@ export const ask = <A>(tree: Tree, node: Live, what: (shape: never) => A | Effec
     return (tree.part ? Effect.catchTag(known, "Unknown", () => Effect.succeedNone) : known) as Run<Option.Option<A>>
   })
 
-interface Made {
+/** The nodes of one commit that some players may know, with what they may know of each. */
+export interface Known {
   readonly for: readonly string[]
-  readonly view: View<unknown>
-  /** The ids of the nodes in it. */
-  readonly ids: ReadonlySet<number>
+  readonly root: Saved
+  /** Whether a node is in it, by its id. */
+  readonly has: (id: number) => boolean
+  /** The ids of the nodes that are not. */
+  readonly gone: ReadonlySet<number>
 }
 
 /** What a node or the game said in one tick, for whoever may hear it. */
@@ -124,54 +156,40 @@ export interface Speaking {
  * What some players may know of a game, for a screen that all of them look at. What only one of two may know is not on it.
  * With no player it is what everybody may know, for somebody who only watches.
  */
-export class Part {
-  private readonly made = new WeakMap<View<unknown>, Made>()
+export class Sight {
+  private readonly known = new WeakMap<View<unknown>, Known>()
   /** What a node of a commit became the last time. A node in which nothing changed stays the same object. */
   private readonly last = new WeakMap<Saved, Saved>()
   private readonly changed = new WeakMap<object, { readonly has: string; readonly to: unknown }>()
-  private tree: Tree | undefined
   constructor(private readonly players: () => readonly string[]) {}
 
   /** This commit, as far as they may know it. */
-  of(view: View<unknown>): View<unknown> {
-    return this.at(view).view
-  }
-
-  private at(view: View<unknown>): Made {
-    const players = this.players(), known = this.made.get(view)
+  at(view: View<unknown>): Known {
+    const players = this.players(), known = this.known.get(view)
     if (known && known.for.length === players.length && known.for.every((id, i) => id === players[i])) return known
-    const audience = audienceOf(view), { image } = view, ids = new Set<number>(), gone: number[] = []
-    const walk = (saved: Saved, there: boolean) => {
-      const own = there && !saved.freed && among(players, audience.nodes.get(saved.id))
-      if (own) ids.add(saved.id)
-      else gone.push(saved.id)
-      for (const child of saved.children) walk(child, own)
+    const audience = audienceOf(view), { root } = view.image, gone = new Set(audience.freed)
+    const has = (id: number) => audience.there.has(id) && !gone.has(id)
+    const hide = (saved: Saved) => {
+      gone.add(saved.id)
+      saved.children.forEach(hide)
     }
-    walk(image.root, true)
-    const tree = this.tree ??= view.tree.second(image, true)
-    const part: Image = Object.freeze({
-      tick: image.tick, dt: image.dt, next: 0, random: 0, players: image.players,
-      root: this.cut(image.root, players, audience, ids),
-      servers: Object.freeze(Object.fromEntries(Object.entries(image.servers).map(([name, value]) =>
-        [name, view.tree.servers.get(name)?.without?.(value, gone) ?? value])))
-    })
-    const made = { for: [...players], view: new View<unknown>(tree, part), ids }
-    // Most questions are about the newest commit, so that is where the tree stands.
-    if (!tree.at || tree.at.image.tick <= part.tick) {
-      tree.at = undefined
-      tree.restore(part)
-      tree.at = made.view
+    const walk = (saved: Saved) => {
+      if (saved.freed || !among(players, audience.nodes.get(saved.id))) hide(saved)
+      else if (!isOpen(saved, audience)) saved.children.forEach(walk)
     }
-    this.made.set(view, made)
+    walk(root)
+    const made = { for: [...players], root: this.cut(root, players, audience, has), has, gone }
+    this.known.set(view, made)
     return made
   }
 
-  private cut(saved: Saved, players: readonly string[], audience: Audience, ids: ReadonlySet<number>): Saved {
-    const has = (id: number) => ids.has(id), hidden = audience.cells.get(saved.id)
+  private cut(saved: Saved, players: readonly string[], audience: Audience, has: (id: number) => boolean): Saved {
+    if (isOpen(saved, audience)) return saved
+    const hidden = audience.cells.get(saved.id)
     const cells = saved.type === worldKey ? saved.cells : saved.cells.map((value, at) =>
       among(players, hidden?.get(at)) ? this.bare(value, has) : unseen)
     // What `make` adds is still there when it has ended, and who knows its parent knows that.
-    const children = saved.children.filter(child => ids.has(child.id) || child.freed).map(child => this.cut(child, players, audience, ids))
+    const children = saved.children.filter(child => child.freed || has(child.id)).map(child => this.cut(child, players, audience, has))
     const props = saved.born ? this.bare(saved.props, has) : saved.props, last = this.last.get(saved)
     const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((one, i) => one === b[i])
     if (last && last.props === props && same(last.cells, cells) && same(last.children, children)) return last
@@ -180,8 +198,8 @@ export class Part {
     return now
   }
 
-  /** The same value comes out as the same object for as long as the same nodes are known. */
-  private bare<A>(value: A, has: (id: number) => boolean): A {
+  /** A value as those see it who know these nodes. It comes out as the same object for as long as those are the same. */
+  bare<A>(value: A, has: (id: number) => boolean): A {
     const all = refsIn(value)
     if (all.length === 0) return value
     const those = all.map(id => has(id) ? 1 : 0).join(""), known = this.changed.get(value as object)
@@ -196,8 +214,8 @@ export class Part {
    * know now, and one that ended in this tick when they knew it before.
    */
   hear<A>(before: View<unknown> | undefined, now: View<unknown>, { by, known }: Speaking, value: A): { readonly of: A } | undefined {
-    const { ids } = this.at(now), there = now.tree.lease(now).byId
-    const has = (id: number) => ids.has(id) || !there.has(id) && before !== undefined && this.at(before).ids.has(id)
+    const here = this.at(now), { there } = audienceOf(now)
+    const has = (id: number) => here.has(id) || !there.has(id) && before !== undefined && this.at(before).has(id)
     if (known ? !among(this.players(), known) : !has(by)) return undefined
     // Something that touches a node, and that they may not know of, is nothing they feel either.
     if (typeof value === "object" && value !== null && isRef(value) && !has(value.node)) return undefined
@@ -207,5 +225,31 @@ export class Part {
   heard(before: View<unknown> | undefined, now: View<unknown>, echo: Echo): readonly Echo[] {
     const said = this.hear(before, now, { by: echo.by }, echo.value)
     return said ? [said.of === echo.value ? echo : { ...echo, value: said.of }] : []
+  }
+}
+
+/** The same as commits, for views that read them on this machine. */
+export class Part extends Sight {
+  private readonly made = new WeakMap<Known, View<unknown>>()
+  private tree: Tree | undefined
+
+  of(view: View<unknown>): View<unknown> {
+    const known = this.at(view), found = this.made.get(known)
+    if (found) return found
+    const { image } = view, tree = this.tree ??= view.tree.second(image, true)
+    const part: Image = Object.freeze({
+      tick: image.tick, dt: image.dt, next: 0, random: 0, players: image.players, root: known.root,
+      servers: Object.freeze(Object.fromEntries(Object.entries(image.servers).map(([name, value]) =>
+        [name, view.tree.servers.get(name)?.without?.(value, [...known.gone]) ?? value])))
+    })
+    const made = new View<unknown>(tree, part)
+    // Most questions are about the newest commit, so that is where the tree stands.
+    if (!tree.at || tree.at.image.tick <= part.tick) {
+      tree.at = undefined
+      tree.restore(part)
+      tree.at = made
+    }
+    this.made.set(known, made)
+    return made
   }
 }

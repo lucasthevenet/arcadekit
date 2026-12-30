@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import { capacity } from "../internal/runtime.js"
+import { size } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 
 export interface Profile {
@@ -37,7 +38,7 @@ export interface Stats {
 
 export interface Endpoint extends Transport.Connection {
   /** Consume everything already delivered without waiting. Use instead of a concurrent reader. */
-  readonly drain: Effect.Effect<readonly string[], Transport.Failure>
+  readonly drain: Effect.Effect<readonly Transport.Packet[], Transport.Failure>
 }
 
 export interface Link {
@@ -56,7 +57,7 @@ export interface Link {
   shape(options: Pick<Options, keyof Profile | "upstream" | "downstream">): void
 }
 
-type Packet = { readonly text: string; readonly bytes: number; readonly due: number }
+type Sent = { readonly packet: Transport.Packet; readonly bytes: number; readonly due: number }
 
 function faults(profile: Profile) {
   const { latency = 0, jitter = 0, loss = 0, duplicate = 0, reorder = false } = profile
@@ -69,12 +70,11 @@ function faults(profile: Profile) {
   return { latency, jitter, loss, duplicate, reorder }
 }
 
-function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
+function path(seed: number, queue: Queue.Queue<Sent, Transport.Failure>,
   limit: number, byteLimit: number, packetLimit: number) {
   // Independent streams keep an extra ACK from changing the reverse path's fault schedule.
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x1_0000_0000
-  const encoder = new TextEncoder()
-  const pending: Packet[] = []
+  const pending: Sent[] = []
   let sent = 0, lost = 0, duplicated = 0, delivered = 0, queued = 0, pendingBytes = 0
   let failure: Transport.Failure | undefined
   /** The other end has closed. What it sent before is still on its way, and only then this path ends. */
@@ -84,10 +84,9 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
   function stats(): Stats {
     return { sent, lost, duplicated, delivered, queued, pendingBytes, inFlight: pending.length }
   }
-  function submit(text: string, tick: number, offline: boolean) {
-    if (typeof text !== "string") return new Transport.Failure({ reason: "binary", direction: "outbound" })
-    const bytes = text.length > packetLimit ? text.length : encoder.encode(text).length
-    if (bytes > packetLimit) return new Transport.Failure({ reason: "oversized", direction: "outbound" })
+  function submit(packet: Transport.Packet, tick: number, offline: boolean) {
+    const bytes = size(packet, packetLimit, "outbound")
+    if (bytes instanceof Transport.Failure) return bytes
     const { latency, jitter, loss, duplicate, reorder } = profile
     if (offline || random() < loss) {
       sent++
@@ -108,18 +107,18 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
       // Keep insertion order for equal delivery times.
       let j = pending.length
       while (j > 0 && pending[j - 1]!.due > due) j--
-      pending.splice(j, 0, { text, bytes, due })
+      pending.splice(j, 0, { packet, bytes, due })
     }
     deliver(tick)
   }
   function deliver(tick: number) {
     let count = 0
-    for (const packet of pending) {
-      if (packet.due > tick) break
+    for (const sent of pending) {
+      if (sent.due > tick) break
       queued++
       delivered++
       count++
-      Queue.offerUnsafe(queue, packet)
+      Queue.offerUnsafe(queue, sent)
     }
     if (count) pending.splice(0, count)
     if (ending && pending.length === 0) end(ending)
@@ -130,12 +129,12 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
     failure = error
     Queue.failCauseUnsafe(queue, Cause.fail(error))
   }
-  function consume(packet: Packet) {
+  function consume({ packet, bytes }: Sent) {
     if (!cut) {
       queued--
-      pendingBytes -= packet.bytes
+      pendingBytes -= bytes
     }
-    return packet.text
+    return packet
   }
   return {
     submit, stats, deliver,
@@ -143,7 +142,7 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
     shape(next: ReturnType<typeof faults>) { profile = next },
     receive: Effect.map(Queue.take(queue), consume),
     drain: Effect.suspend(() => {
-      const packets: string[] = []
+      const packets: Transport.Packet[] = []
       while (true) {
         const item = Queue.takeUnsafe(queue)
         if (!item || Exit.isFailure(item)) break
@@ -153,7 +152,7 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
     }),
     discard() {
       lost += pending.length
-      for (const packet of pending) pendingBytes -= packet.bytes
+      for (const { bytes } of pending) pendingBytes -= bytes
       pending.length = 0
     },
     /** The sender has closed, so this path ends behind the last packet on it. */
@@ -181,7 +180,7 @@ export function pair(options: Options = {}): Effect.Effect<Link, never, Scope.Sc
     const bytes = capacity(options.maxQueuedBytes ?? 2_097_152)
     const packet = capacity(options.maxPacketBytes ?? 1_048_576)
     const make = (stream: number) =>
-      Effect.map(Queue.dropping<Packet, Transport.Failure>(limit), queue => path(stream, queue, limit, bytes, packet))
+      Effect.map(Queue.dropping<Sent, Transport.Failure>(limit), queue => path(stream, queue, limit, bytes, packet))
     const up = yield* make(seed)
     const down = yield* make(seed ^ 0x9e3779b9)
     // Validate both directions before either changes.
@@ -207,11 +206,11 @@ export function pair(options: Options = {}): Effect.Effect<Link, never, Scope.Sc
           incoming.close(gone())
           outgoing.finish(gone())
         }),
-        send: text => Effect.suspend(() => {
+        send: packet => Effect.suspend(() => {
           if (incoming.failure) return Effect.fail(incoming.failure)
           // The other end has closed, and this one does not know it yet.
           if (outgoing.failure) return Effect.void
-          const error = outgoing.submit(text, tick, partitioned)
+          const error = outgoing.submit(packet, tick, partitioned)
           if (!error) return Effect.void
           closed = true
           outgoing.close(new Transport.Failure({ reason: error.reason, direction: "inbound" }))

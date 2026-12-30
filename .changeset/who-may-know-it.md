@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-A game can say who may know something. This is the first part of games in which each page holds only what its player may know. It works on one machine for now, and `Room.open` refuses a game with secrets unless it has `shows`.
+A game can say who may know something. The page of a player then shows only what this player may know, on one machine and in a room.
 
 ```ts
 const cards = yield* Node.state([] as readonly number[], { known: Known.owner })

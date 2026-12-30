@@ -14,7 +14,7 @@ import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
 import {
-  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
+  Channel, type Codec, Current, type Image, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
 } from "../../internal/node/tree.js"
 import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
@@ -126,6 +126,8 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   /** A motion in the time of the match, for a body that has another one. The solver keeps 32 bits of it. */
   const paced = (motion: object, pace: number): Record<string, number> => pace === 1 ? { ...motion } as Record<string, number>
     : Object.fromEntries(Object.entries(motion as Record<string, number>).map(([name, value]) => [name, Math.fround(value * pace)]))
+  /** The least time in which the solver looks what touches what. */
+  const instant = 1e-6
   type Solving = Server & Measured & { settings: Settings }
 
   const same = (a: object, b: object): boolean => Object.entries(a).every(([name, value]) => {
@@ -144,6 +146,25 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     return found
   }
 
+  /** The nodes with a body, in the order they joined, and what the solver is told of each. */
+  function bodiesOf(tree: Tree) {
+    const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
+    const rows = nodes.map((node): Row<B> => {
+      const { definition, velocity, impulse, time: { pace } } = partOf(node)!
+      const at = flat(poseOf(node, space))
+      // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
+      if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
+      return {
+        entity: entityOf(refOf(node)), body: definition(), pose: at, pace,
+        velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
+        impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
+      }
+    })
+    return { nodes, rows }
+  }
+  const each = (rows: readonly Row<B>[]) =>
+    ({ count: rows.length, forEach: (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) } })
+
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
     const { frame, step, without } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
@@ -157,22 +178,10 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
       step: Effect.suspend(() => {
-        const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
-        const rows = nodes.map((node): Row<B> => {
-          const { definition, velocity, impulse, time: { pace } } = partOf(node)!
-          const at = flat(poseOf(node, space))
-          // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
-          if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
-          return {
-            entity: entityOf(refOf(node)), body: definition(), pose: at, pace,
-            velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
-            impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
-          }
-        })
+        const { nodes, rows } = bodiesOf(tree)
         const before = server.value as Frame
         if (rows.length === 0 && before.contacts.length === 0) return Effect.void
-        const forEach = (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) }
-        const now = step(system, before, { count: rows.length, forEach }, tree.dt)
+        const now = step(system, before, each(rows), tree.dt)
         server.value = now
         const put = (node: Live, at: number, value: object) => {
           if (same(value, node.cells[at] as object)) return
@@ -205,7 +214,22 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     tree.servers.set(key, made)
     return made
   }
-  const frameOf = (tree: Tree) => serverOf(tree).value as Frame
+  const guesses = new WeakMap<Image, Frame>()
+  /**
+   * The bodies as they stand. A page that a room tells of its part of a game gets nothing of the solver, which could say
+   * something of the bodies it does not know. So it puts those it knows in a world of its own when somebody asks, and lets
+   * no time go by.
+   */
+  function frameOf(tree: Tree): Frame {
+    const { value, settings } = serverOf(tree)
+    if (!tree.told) return value as Frame
+    const image = tree.at!.image, found = guesses.get(image)
+    if (found) return found
+    const { frame, step } = definitionOf(settings), rows = bodiesOf(tree).rows.map(row => ({ ...row, velocity: { ...still }, impulse: { ...still } }))
+    const made = rows.length === 0 ? frame.initial() : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant)
+    guesses.set(image, made)
+    return made
+  }
 
   function touches(node: Live, entered: Channel, exited: Channel): Touch {
     return {
