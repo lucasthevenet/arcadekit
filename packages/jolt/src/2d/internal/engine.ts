@@ -96,7 +96,7 @@ function joint(j: Joint.Definition): Joint3.Definition {
 }
 
 const space: Space<Types> = {
-  version: "jolt2d/5.6.0/1",
+  version: "jolt2d/5.6.0/2",
   flat: true,
   world: ({ gravity }) => ({ gravity: place(gravity), lengthUnit: 1 }),
   checkBody: Schema.decodeUnknownSync(Body.schema),

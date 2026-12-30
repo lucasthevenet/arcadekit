@@ -67,7 +67,7 @@ Distances are metres, time is seconds and angles are radians. `Shape.box` takes 
 | `velocity` | How it moves, as `x`, `y` and `angular`. Set it for a dynamic body or a kinematic platform. |
 | `push(impulse)` | Add a one-shot linear or angular impulse to a dynamic body. |
 | `slide(velocity)` | Move a kinematic body along what is in its way. See [Joints and character movement](/guides/constraints/). |
-| `definition` | What it is made of. Set it for a new shape or other groups. |
+| `definition` | What it is made of. Set it for a new shape or other groups. What the body still touches does not begin to touch again. |
 | `entered`, `exited` | Signals that say which body starts or stops touching this one. |
 | `touching` | The bodies that touch it now. |
 

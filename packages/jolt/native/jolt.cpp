@@ -202,6 +202,8 @@ struct World {
 	std::vector<Joint *> joints;
 	/// The contacts between bodies that sleep, which Jolt forgets.
 	std::map<uint64, std::vector<Found>> resting;
+	/// How bodies were turned before the last substep, where their spin does not tell it.
+	std::map<uint32, Quat> turned;
 	uint32 fresh = 0;
 	float unit = 1;
 	/// Bodies move in x and y and turn around z.
@@ -503,17 +505,21 @@ static const Contacts::ManifoldCache &cacheOf(World *w) {
 	const Contacts &c = w->system.mContactManager;
 	return c.mCache[c.mCacheWriteIdx ^ 1];
 }
+/// How a body was turned before the last substep, by its spin.
+static Quat unturned(World *w, const Body &body) {
+	if (body.IsStatic()) return body.GetRotation();
+	Vec3 spin = body.GetAngularVelocity() * w->system.mPreviousStepDeltaTime;
+	float angle = spin.Length();
+	return angle > 1e-6f ? Quat::sRotation(spin / angle, -angle) * body.GetRotation() : body.GetRotation();
+}
 /// A manifold where the bodies are now, with the normal from the first body of its key to the second.
 static Found read(World *w, const Contacts::MKeyValue *kv) {
 	const Contacts::CachedManifold &m = kv->GetValue();
 	const Body &a = w->body(kv->GetKey().GetBody1ID().GetIndexAndSequenceNumber()), &b = w->body(kv->GetKey().GetBody2ID().GetIndexAndSequenceNumber());
 	Found found;
 	// Jolt keeps the normal in the space of the second body, as that was before the bodies moved.
-	Quat turn = b.GetRotation();
-	if (!b.IsStatic()) {
-		Vec3 spin = b.GetAngularVelocity() * w->system.mPreviousStepDeltaTime;
-		if (float angle = spin.Length(); angle > 1e-6f) turn = Quat::sRotation(spin / angle, -angle) * turn;
-	}
+	auto kept = w->turned.find(b.GetID().GetIndexAndSequenceNumber());
+	Quat turn = kept == w->turned.end() ? unturned(w, b) : kept->second;
 	found.normal = (turn * Vec3::sLoadFloat3Unsafe(m.mContactNormal)).NormalizedOr(Vec3::sAxisY());
 	for (uint32 i = 0; i < m.mNumContactPoints; i++) {
 		const Contacts::CachedContactPoint &p = m.mContactPoints[i];
@@ -525,10 +531,41 @@ static Found read(World *w, const Contacts::MKeyValue *kv) {
 	return found;
 }
 /// Jolt looks 2 cm ahead for contacts. Bodies touch when they push each other, or are this near.
-static bool touching(World *w, const Found &found) { return found.impulse > 0 || found.gap <= 0.002f * w->unit; }
+static constexpr float cTouch = 0.002f;
+static bool touching(World *w, const Found &found) { return found.impulse > 0 || found.gap <= cTouch * w->unit; }
 
+/// Whether two bodies that nothing can push are not as near as bodies that touch. A contact says how far they are along its normal,
+/// as that was before they moved. It holds for bodies that stop each other, and not for one that goes on past a corner.
+static bool apart(World *w, uint32 a, uint32 b) {
+	struct Any final : CollideShapeCollector {
+		const Body &one, &two;
+		float reach;
+		bool flat, found = false;
+		Any(const Body &one, const Body &two, float reach, bool flat) : one(one), two(two), reach(reach), flat(flat) {}
+		void AddHit(const CollideShapeResult &hit) override {
+			CollideShapeResult r = hit;
+			RVec3 base = one.GetCenterOfMassPosition();
+			if (flat) flatten(r, Leaf(one, r.mSubShapeID1, base), Leaf(two, r.mSubShapeID2, base));
+			if (-r.mPenetrationDepth > reach) return;
+			found = true;
+			ForceEarlyOut();
+		}
+	};
+	const Body &one = w->body(a), &two = w->body(b);
+	if (one.IsDynamic() || two.IsDynamic()) return false;
+	Any any(one, two, cTouch * w->unit, w->flat);
+	CollideShapeSettings s;
+	s.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
+	s.mActiveEdgeMode = EActiveEdgeMode::CollideWithAll;
+	s.mMaxSeparationDistance = any.reach;
+	RVec3 base = one.GetCenterOfMassPosition();
+	CollisionDispatch::sCollideShapeVsShape(one.GetShape(), two.GetShape(), Vec3::sOne(), Vec3::sOne(),
+		one.GetCenterOfMassTransform().PostTranslated(-base), two.GetCenterOfMassTransform().PostTranslated(-base), {}, {}, s, any);
+	return !any.found;
+}
 /// The manifolds of two bodies that touch.
 static std::vector<Found> between(World *w, uint32 a, uint32 b) {
+	if (apart(w, a, b)) return {};
 	const Contacts::ManifoldCache &cache = cacheOf(w);
 	BodyPair key(BodyID(min(a, b)), BodyID(max(a, b)));
 	std::vector<Found> found;
@@ -550,6 +587,7 @@ static std::set<uint64> touches(World *w) {
 	for (const Contacts::BPKeyValue *pair : all) {
 		uint32 a = pair->GetKey().mBodyA.GetIndexAndSequenceNumber(), b = pair->GetKey().mBodyB.GetIndexAndSequenceNumber();
 		bool sensor = w->body(a).IsSensor() || w->body(b).IsSensor();
+		if (!sensor && apart(w, a, b)) continue;
 		for (uint32 at = pair->GetValue().mFirstCachedManifold; at != Contacts::ManifoldMap::cInvalidHandle; at = cache.FromHandle(at)->GetValue().mNextWithSameBodyPair)
 			if (sensor || touching(w, read(w, cache.FromHandle(at)))) { pairs.insert(pairOf(a, b)); break; }
 	}
@@ -649,12 +687,24 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	std::vector<uint32> events;
 	auto tell = [&](uint64 pair, uint32 begin, int substep) { events.insert(events.end(), { uint32(pair >> 32), uint32(pair), begin, uint32(substep) }); };
 	for (int i = 0; i < substeps; i++) {
-		for (uint64 pair : touch)
-			if (sleep(w, pair) && !w->resting.count(pair)) w->resting[pair] = between(w, uint32(pair >> 32), uint32(pair));
+		// A body that is hit in its sleep by a fast one has no contacts of its own before the next substep.
+		std::vector<uint64> slept;
+		for (uint64 pair : touch) {
+			if (!sleep(w, pair)) continue;
+			slept.push_back(pair);
+			if (!w->resting.count(pair)) w->resting[pair] = between(w, uint32(pair >> 32), uint32(pair));
+		}
+		std::vector<std::pair<uint32, Quat>> turns;
+		for (uint32 id : ids) if (const Body &body = w->body(id); !body.IsStatic()) turns.emplace_back(id, body.GetRotation());
 		if (w->system.Update(dt / substeps, 1, temp, jobs) != EPhysicsUpdateError::None) return -1;
+		// A fast body gets another spin from what it hits after it has turned.
+		w->turned.clear();
+		for (const auto &[id, turn] : turns)
+			if ((turn * unturned(w, w->body(id)).Conjugated()).GetXYZ().Length() > 5e-4f) w->turned.emplace(id, turn);
 		std::set<uint64> now = touches(w);
+		now.insert(slept.begin(), slept.end());
 		for (auto it = w->resting.begin(); it != w->resting.end();) {
-			if (touch.count(it->first) && sleep(w, it->first)) now.insert((it++)->first);
+			if (touch.count(it->first) && sleep(w, it->first)) ++it;
 			else it = w->resting.erase(it);
 		}
 		for (uint64 pair : touch) if (!now.count(pair)) tell(pair, 0, i);
@@ -696,6 +746,11 @@ API int save(World *w) {
 			for (Vec3 p : f.points) saved.Write(p);
 		}
 	}
+	saved.Write(uint32(w->turned.size()));
+	for (const auto &[id, turn] : w->turned) {
+		saved.Write(id);
+		saved.Write(turn);
+	}
 	return int(saved.bytes.size());
 }
 API uint8 *savedBytes() { return saved.bytes.data(); }
@@ -723,6 +778,12 @@ API int load(World *w, int length) {
 			for (uint32 points = size(); points > 0 && !from.failed; points--) { Vec3 p; from.Read(p); f.points.push_back(p); }
 			all.push_back(std::move(f));
 		}
+	}
+	w->turned.clear();
+	for (uint32 n = size(); n > 0 && !from.failed; n--) {
+		uint32 id;
+		from.Read(id);
+		from.Read(w->turned[id]);
 	}
 	return !from.failed && from.from == from.end;
 }

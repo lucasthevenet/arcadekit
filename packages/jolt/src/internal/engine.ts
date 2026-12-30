@@ -1,7 +1,7 @@
 import * as Equal from "effect/Equal"
 import { Entity } from "arcadekit/ecs"
 import { Physics } from "arcadekit/physics"
-import { compare, publish, touching } from "./contacts.js"
+import { compare, key, publish, touching } from "./contacts.js"
 import { native as load, type Native } from "./native.js"
 import { queries } from "./queries.js"
 import { Shapes } from "./shapes.js"
@@ -102,14 +102,19 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
         alive()
         const { links, retired } = reconcile<T>(previous?.links ?? [], rows, check)
         const before = touching(previous?.contacts ?? []), changes: Physics.Contact[] = [], woken: number[] = []
-        for (const [id, { a, b, sensor }] of before) {
+        const byIndex = new Map(links.map(l => [l.entity.index, l]))
+        /** Pairs of bodies that are built anew and may go on touching. */
+        const rebuilt = new Map<string, Physics.Contact>()
+        for (const [id, contact] of before) {
+          const { a, b, sensor } = contact
           const first = retired.has(a.index), second = retired.has(b.index)
           if (!first && !second) continue
           before.delete(id)
-          changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
+          const one = byIndex.get(a.index), two = byIndex.get(b.index)
+          if (one?.entity.generation === a.generation && two?.entity.generation === b.generation && !!(one.config.sensor || two.config.sensor) === sensor) rebuilt.set(id, contact)
+          else changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
           if (!first || !second) woken.push(first ? b.index : a.index)
         }
-        const byIndex = new Map(links.map(l => [l.entity.index, l]))
 
         const run = (contacts: number): Snapshot<T> => {
           const world = take(settings, previous, roomFor((links.at(-1)?.entity.index ?? 0) + 1, contacts))
@@ -156,11 +161,15 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
           const events = native.integers(size + count * 4)
           for (; at < events.length; at += 4) {
             const [a, b] = [events[at]!, events[at + 1]!].map(id => byIndex.get(id % 0x80_0000)!).sort((x, y) => compare(x.entity, y.entity)) as [Link<T>, Link<T>]
-            changes.push(new Physics.Contact({
+            const contact = new Physics.Contact({
               phase: events[at + 2] ? "begin" : "end", a: a.entity, b: b.entity,
               sensor: !!(a.config.sensor || b.config.sensor), substep: events[at + 3]!
-            }))
+            }), id = key(contact)
+            // The solver sees new bodies meet.
+            if (rebuilt.delete(id)) before.set(id, contact)
+            else changes.push(contact)
           }
+          for (const { a, b, sensor } of rebuilt.values()) changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
           return publish(before, changes, settings.substeps - 1)
         }
         return run(0)

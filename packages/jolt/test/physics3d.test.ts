@@ -226,7 +226,7 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
     close(Quat.rotate(Body.rotation(third.pose), Vec3.unitX).y, 1)
   }).pipe(Effect.provide(Jolt3D.layer)))
 
-it.effect("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
+it.effect("3D recycled entity slots end old contacts before starting new ones, and a new shape keeps them", () =>
   Effect.gen(function*() {
     const physics = Physics3D.define(zero)
     const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
@@ -263,7 +263,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
       story = yield* Story.simulate(game)
       story.restore(saved)
     }
-    assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "end", 2], [4, "begin", 2], [5, "stay", 2]])
+    assert.deepEqual(seen, [[1, "begin", 1], [2, "end", 1], [3, "begin", 2], [4, "stay", 2], [5, "stay", 2]])
   }).pipe(Effect.provide(Jolt3D.layer)))
 
 it.effect("bad rotations, illegal impulses and a later system failure leave the original solver usable", () =>
@@ -323,8 +323,8 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
     const save = story.checkpoint()
     const json = JSON.parse(save)
     const info = framesOf(json)[0]
-    assert.equal(info.solver, "jolt3d/5.6.0/3")
-    for (const patch of [{ solver: "rapier3d/0.21.0/1" }, { solver: "jolt3d/5.6.0/2" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
+    assert.equal(info.solver, "jolt3d/5.6.0/4")
+    for (const patch of [{ solver: "rapier3d/0.21.0/1" }, { solver: "jolt3d/5.6.0/3" }, { bytes: "invalid" }, { checksum: 0 }, { links: [] }]) {
       framesOf(json)[0] = { ...info, ...patch }
       assert.throws(() => story.restore(JSON.stringify(json)), Session.InvalidCheckpoint)
     }

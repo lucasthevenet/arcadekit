@@ -12,7 +12,7 @@ import { DropView, PadKeys } from "../../arcadekit/test/fixtures/landing/landing
 import { Landed, Landing, LandingGame, physics as landing } from "../../arcadekit/test/fixtures/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
-const solver = "jolt2d/5.6.0/1"
+const solver = "jolt2d/5.6.0/2"
 const zero = { gravity: { x: 0, y: 0 } }
 
 /** A game that is one world. */
@@ -203,7 +203,7 @@ it.effect("direct component writes reach the solver, impulses last one tick and 
     assert.deepEqual(seen, ["begin", "stay", "end"])
   }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect("despawn, slot reuse and shape changes retire contacts without transferring the old generation", () =>
+it.effect("despawn and slot reuse retire contacts without transferring the old generation, and a new shape keeps them", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const sensor = Body.fixed({ sensor: true, shape: Shape.circle(1) })
@@ -245,7 +245,7 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
     }
     assert.deepEqual(trace, [
       [1, "begin", 1], [2, "end", 1], [3, "begin", 2],
-      [4, "end", 2], [4, "begin", 2], [5, "stay", 2]
+      [4, "stay", 2], [5, "stay", 2]
     ])
   }).pipe(Effect.provide(Jolt2D.layer)))
 
