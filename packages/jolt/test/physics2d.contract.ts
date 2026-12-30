@@ -6,19 +6,19 @@ import { Body, Body2D, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Replay } from "arcadekit/replay"
 import { Property, Story } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { joinHost, many, openHost, shared } from "../../arcadekit/test/hosting.ts"
 
 declare const ref: Entity.Ref
 const physics: Physics2D.Definition = Physics2D.define({ gravity: { x: 0, y: -10 } })
-const running: Layer.Layer<Physics2D.Engine, Rapier2D.InitializationError> = Rapier2D.layer
+const running: Layer.Layer<Physics2D.Engine, Jolt2D.InitializationError> = Jolt2D.layer
 void running
 // @ts-expect-error the solver can fail to load
-const infallible: Layer.Layer<Physics2D.Engine> = Rapier2D.layer
+const infallible: Layer.Layer<Physics2D.Engine> = Jolt2D.layer
 // @ts-expect-error the options belong to the definition
-Rapier2D.layer({ substeps: 2 })
+Jolt2D.layer({ substeps: 2 })
 // @ts-expect-error a game never names the solver
-Rapier2D.define({ substeps: 2 })
+Jolt2D.define({ substeps: 2 })
 const orb = Body.dynamic({ shape: Shape.circle(0.5), groups: Groups.make(1, 2) })
 const prefab = Prefab.make("Orb", Body.parts)
 const level = World.define(physics)

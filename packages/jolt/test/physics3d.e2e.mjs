@@ -36,7 +36,7 @@ test("the domino chain matches 300 ticks of Node and renders in Three", async ({
     bundle: true, globalName: "checks", write: false, metafile: true
   })
   assert.equal(run.fallen, count, "the tabletop chain should have finished")
-  assert.ok(!Object.keys(bundle.metafile.inputs).some(path => /rapier|node_modules\/three\//.test(path)))
+  assert.ok(!Object.keys(bundle.metafile.inputs).some(path => /node_modules\/three\//.test(path)))
   const modules = Object.values(bundle.metafile.outputs).flatMap(output => Object.keys(output.inputs))
   assert.ok(!modules.some(path => /\/dist\/(?:browser|ui)\//.test(path)), "headless replay bundles no UI")
   const page = await browser.newPage({ viewport: { width: 1160, height: 880 } })

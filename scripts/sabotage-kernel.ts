@@ -13,15 +13,12 @@ const provided = "is that of the nodes below, also of those that join later, and
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const time = "internal/node/time.ts"
-const rapier = "./packages/rapier/src/internal/bodies.ts"
-const character = "./packages/rapier/src/internal/character.ts"
 const jolt = "./packages/jolt/src/internal/engine.ts"
 const joltWorld = "./packages/jolt/src/internal/world.ts"
 const joltSpace = "./packages/jolt/src/3d/internal/engine.ts"
 const joltPlane = "./packages/jolt/src/2d/internal/engine.ts"
+const cut = "./packages/jolt/src/2d/internal/outline.ts"
 const outline = "physics/internal/outline.ts"
-const cut = "./packages/rapier/src/2d/internal/outline.ts"
-const solids = "./packages/rapier/src/2d/internal/bodies.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
 const bodies = "physics/internal/nodes.ts"
@@ -607,18 +604,6 @@ const rules: readonly Sabotage[] = [
     edits: [["      this.reading = true\n      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales", "      return Effect.ensuring(\n        Effect.map(Effect.forEach(scales"]] },
 
   // Bodies at a pace of their own
-  { rule: "a slow body falls as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
-    edits: [["gravityScale * pace * pace", "gravityScale * pace"]] },
-  { rule: "a slow body is damped as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
-    edits: [["linearDamping * pace", "linearDamping"]] },
-  { rule: "a slow body stops turning as a fast one", breaks: "falls the same way in a slow branch", file: rapier,
-    edits: [["angularDamping * pace", "angularDamping"]] },
-  { rule: "a slow body falls asleep", breaks: "does not fall asleep", file: rapier,
-    edits: [["  if (pace < 1) rb.wakeUp()\n", ""]] },
-  { rule: "a body that stands still is pushed away", breaks: "is in the way like a wall", file: rapier,
-    edits: [["pace > 0 && kind === \"dynamic\"", "kind === \"dynamic\""]] },
-  { rule: "a body that stands still loses its contacts", breaks: "keeps its contacts while it stands still", file: rapier,
-    edits: [["types.Dynamic : types.KinematicVelocityBased", "types.Dynamic : pace > 0 ? types.KinematicVelocityBased : 1"]] },
   { rule: "a body forgets its motion while it stands still", breaks: "holds a body that stands still", file: bodies,
     edits: [["if (!part.velocity || pace === 0) return", "if (!part.velocity) return"]] },
   { rule: "a slow body moves at full speed", breaks: "falls the same way in a slow branch", file: bodies,
@@ -766,9 +751,6 @@ const rules: readonly Sabotage[] = [
   { rule: "noise on a line keeps a beat", breaks: "goes up and down on no beat", file: noise,
     edits: [["simplexPlane(s, 5 * x, 12 * x)", "[0, 1].reduce((sum, k) => { const i = Math.floor(13 * x), d = 13 * x - i - k; return sum + (1 - d * d) ** 4 * mix(s ^ i + k) * d }, 0)"]] },
   // What slides over the floor
-  { rule: "a flat floor is a slope to slip down", breaks: "goes as far as it is told in the plane", file: character, edits: [["const lean = 1e-5", "const lean = 0"]] },
-  { rule: "a floor of the solver that is not flat stops a character", breaks: "goes as far as it is told in the plane", file: character, edits: [["for (const lift of [0, little])", "for (const lift of [] as number[])"]] },
-  { rule: "a character that may not slide walks on", breaks: "stops at what it meets first when it may not slide", file: character, edits: [["if (!slide || rise > 0", "if (rise > 0"]] },
   // Polygons
   { rule: "an outline may cross itself", breaks: "refuses an outline that crosses itself", file: outline,
     edits: [["if (meet(a, b, p[j]!, p[(j + 1) % n]!))", "if (n > 9 && meet(a, b, p[j]!, p[(j + 1) % n]!))"]] },
@@ -777,14 +759,6 @@ const rules: readonly Sabotage[] = [
   { rule: "the last side of an outline is not looked at", breaks: "refuses an outline that crosses itself on the last side", file: outline, edits: [["j < n - (i ? 0 : 1)", "j < n - 1"]] },
   { rule: "an outline is checked in 64 bits", breaks: "refuses an outline that has a point twice in 32 bits", file: outline, edits: [["x: Math.fround(x), y: Math.fround(y)", "x, y"]] },
   { rule: "an outline may go back on itself", breaks: "refuses an outline that goes back on itself", file: outline, edits: [["(c.y - b.y) < 0", "(c.y - b.y) < -1e9"]] },
-  { rule: "a polygon becomes its hull", breaks: "is empty in its notch", file: cut, edits: [["|| way && Math.sign(t) !== way) return false", "|| way && Math.sign(t) !== way && way > 9) return false"]] },
-  { rule: "a convex polygon loses its slight corners", breaks: "weighs its area", file: cut, edits: [["const slight = 0.0012", "const slight = 0"]] },
-  { rule: "a polygon is cut in one winding only", breaks: "weighs its area", file: cut, edits: [["if (area < 0) ring.reverse()", "if (area < -1e9) ring.reverse()"]] },
-  { rule: "a triangle covers a corner of the outline", breaks: "weighs its area", file: cut, edits: [["t > 0 && !ring.some(k => k !== before", "t > 0 && !ring.some(k => k < 0 && k !== before"]] },
-  { rule: "a body catches on the edges in a polygon", breaks: "has no seams for a body that slides over it", file: solids, edits: [["R.CompoundFlags.FIX_INTERNAL_EDGES", "0 as never"]] },
-  { rule: "a body that moves hides the edges in it", breaks: "slides on a floor without a jump", file: solids, edits: [["geometry(shape, true)", "geometry(shape, false)"]] },
-  { rule: "a cut polygon turns as Rapier says", breaks: "turns around the middle of its mass", file: solids, edits: [[".setMassProperties(area * density, centre, inertia * density)", ".setDensity(density + 0 * (area + centre.x + inertia))"]] },
-  { rule: "a small convex polygon loses its short sides", breaks: "weighs its area", file: cut, edits: [["const short = 1e-6", "const short = 0"]] },
   { rule: "a hull is checked in 64 bits", breaks: "refuses a hull that is flat in 32 bits", file: hull, edits: [["points.map(p => ({ x: Math.fround(p.x), y: Math.fround(p.y), z: Math.fround(p.z) }))", "points"]] },
   { rule: "a hull is measured from its first point", breaks: "is thick enough or not", file: hull, edits: [["from(longest(near)[0], near)", "near"]] },
   { rule: "a hull may be too thin", breaks: "is thick enough or not", file: hull, edits: [["* 100 >", "* 250 >"]] },
@@ -795,12 +769,6 @@ const rules: readonly Sabotage[] = [
   { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["text(Float32Array.from(vertices))", "text(vertices instanceof Float32Array ? new Float32Array(vertices.buffer) : Float32Array.from(vertices))"]] },
   { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
-  { rule: "a polygon keeps a -0 that JSON does not have", breaks: "is the same body after JSON", file: solids, edits: [["({ x: x + 0, y: y + 0 })", "({ x, y })"]] },
-  { rule: "a world with a cut ground stays live between ticks", breaks: "with boxes on hills", file: solids,
-    edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind === \"dynamic\" &&"]] },
-  { rule: "a world with cut bodies stays live between ticks", breaks: "with stars on a box", file: solids,
-    edits: [["({ config: { shape } }: Binding) =>", "({ config: { shape, kind } }: Binding) => kind !== \"dynamic\" &&"]] },
-  { rule: "a loaded world leaves an object behind", breaks: "a world that goes on from its bytes leaves nothing", file: "./packages/rapier/src/internal/world.ts", edits: [["      raw.free()\n", ""]] },
   // Jolt
   { rule: "a body in space that is written by hand is not checked", breaks: "breaks one game only when a mesh written by hand", file: jolt, edits: [["    check(config)\n", "    if (config.density === -1) check(config)\n"]] },
   { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/internal/queries.ts", edits: [["if (space.hollow(body.config.shape)) {", "if (space.hollow(body.config.shape) && body.config.groups === 7) {"]] },
@@ -810,7 +778,9 @@ const rules: readonly Sabotage[] = [
   { rule: "what was joined to a body that is gone sleeps on", breaks: "goes on from its bytes as it does alive", file: joltWorld, edits: [["      this.shuffled = true\n", ""]] },
   { rule: "a slow body in the plane falls as a fast one", breaks: "falls the same way in a slow branch", file: joltPlane, edits: [["j.angular, pace)", "j.angular, pace && 1)"]] },
   { rule: "a body in the plane weighs a part of its outline", breaks: "weighs its area", file: joltPlane, edits: [["massOf(shape.points)", "massOf(shape.points.slice(0, 3))"]] },
-  { rule: "an outline becomes its hull in Jolt", breaks: "is empty in its notch", file: "./packages/jolt/src/2d/internal/outline.ts", edits: [["if (convex && p.length", "if ((convex || area) && p.length"]] },
+  { rule: "an outline becomes its hull in Jolt", breaks: "is empty in its notch", file: cut, edits: [["if (convex && p.length", "if ((convex || area) && p.length"]] },
+  { rule: "a polygon is cut in one winding only", breaks: "weighs its area", file: cut, edits: [["if (area < 0) ring.reverse()", "if (area < -1e9) ring.reverse()"]] },
+  { rule: "a triangle covers a corner of the outline", breaks: "is empty in its notch", file: cut, edits: [["t > 0 && !ring.some(k => k !== before", "t > 0 && !ring.some(k => k < 0 && k !== before"]] },
   // What a unit has room for on its path
   { rule: "a unit may clip a wall a little", breaks: passes, file: body, edits: [["square(radius * slack), margin", "square(radius * 0.95), margin"]] },
   { rule: "a unit that touches a wall is stopped by the last bit", breaks: slides, file: body, edits: [["square(radius * slack), margin", "square(radius * (2 - slack)), margin"]] },
@@ -922,11 +892,11 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "kernel", builds: ["@arcadekit/rapier...", "@arcadekit/jolt..."],
+  name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/rapier/test/time-scale.test.ts", "packages/rapier/test/slide.test.ts", "packages/rapier/test/hero.test.ts", "packages/rapier/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Bell, BellWalk, BellWalkGame, Hike, HikeKeys, Hiker, pin } from "./constraints.ts"
 
 const Page = Input.actions("Trail", { Restart: Input.button() })
@@ -66,7 +66,7 @@ const TrailView = Browser.node(Trail, h => h.main(
 ))
 
 const play = Browser.run(TrailView, document.getElementById("game")!, { swallow: ["ArrowLeft", "ArrowRight"] }).pipe(Effect.provide([
-  Rapier2D.layer,
+  Jolt2D.layer,
   Layer.provide(Input.layerStore({ key: "constraints" }), KeyValueStore.layerMemory), Input.layer(HikeKeys, PageKeys)
 ]))
 

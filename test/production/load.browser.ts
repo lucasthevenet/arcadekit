@@ -3,7 +3,7 @@ import { Input, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Profiler } from "@arcadekit/devtools"
 import { Replay } from "arcadekit/replay"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { PegDropGame } from "../../packages/devtools/test/fixtures/profiling/profiling.ts"
 import { services } from "../../packages/arcadekit/test/surfaces.ts"
 import { Board, PadKeys } from "./board.ts"
@@ -133,5 +133,5 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
       save: { rejected: rejected.detail?.split(":")[0], revision: prior.revision },
       graphics, seconds, budgets, total, windows, score: score() - before, ...drops(), resumes: clock.resumes
     }
-  })).pipe(Effect.provide([services, Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer]))
+  })).pipe(Effect.provide([services, Jolt2D.layer, Canvas.configure({ pixelRatio: 2 }).layer]))
 }

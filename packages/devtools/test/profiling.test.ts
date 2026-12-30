@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Collisions, Profiler } from "@arcadekit/devtools"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
@@ -13,7 +13,7 @@ import { CouriersGame, Dispatch } from "../../arcadekit/test/fixtures/couriers/c
 import { LandingGame } from "../../arcadekit/test/fixtures/landing/landing.ts"
 import { Drop, PegDropGame } from "./fixtures/profiling/profiling.ts"
 
-it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
+it.live("2D history exposes solver lines and contacts without changing future checkpoints", () =>
   Effect.gen(function*() {
     const session = yield* Session.run(LandingGame)
     const profile = yield* Profiler.attach(session)
@@ -37,7 +37,7 @@ it.live("Rapier 2D history exposes solver lines and contacts without changing fu
     const plain = yield* Session.run(LandingGame)
     for (let i = 0; i < 43; i++) yield* plain.tick()
     assert.equal(session.checkpoint(), plain.checkpoint())
-  }).pipe(Effect.provide(Rapier2D.layer)), 10_000)
+  }).pipe(Effect.provide(Jolt2D.layer)), 10_000)
 
 /** Sixty tiles in a row. Each is a node with a body, so one solver of the game steps them all. */
 class Tile extends Node.Service<Tile>()("Tile", {
@@ -106,4 +106,4 @@ it.live("Peg Drop records an identical score and checkpoint through replay after
     const end = yield* Replay.verify(PegDropGame, session.recording()!)
     assert.ok(end.state.game.read(game => game.score) > 0)
     assert.equal(end.checkpoint, session.checkpoint())
-  }).pipe(Effect.provide(Rapier2D.layer)), 10_000)
+  }).pipe(Effect.provide(Jolt2D.layer)), 10_000)

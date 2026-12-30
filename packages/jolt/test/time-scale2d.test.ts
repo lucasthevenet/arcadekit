@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 import { Node } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
-import { engines } from "./engines.ts"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 class Ball extends Node.Service<Ball>()("Ball", {
   make: Effect.fnUntraced(function*({ x, damping = 0 }: { readonly x: number; readonly damping?: number }) {
@@ -12,7 +12,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
     return { y: Effect.map(body.pose.get, pose => pose.y), at: body.pose.get, speed: body.velocity.get, push: body.push }
   })
 }) {}
-it.each(engines)("falls the same way in a slow branch, over more ticks, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("falls the same way in a slow branch, over more ticks", () => Effect.runPromise(Effect.gen(function*() {
   class Sky extends Node.Service<Sky>()("Sky", {
     make: Effect.fnUntraced(function*({ scale }: { readonly scale: number }) {
       const balls = yield* Node.box("World", Node.timeScale(Effect.map(Node.tick, tick => tick === 1 ? 1 : scale)), Effect.all({ free: Ball.add("Free", { x: 0 }), damped: Ball.add("Damped", { x: 50, damping: 0.8 }) }))
@@ -31,9 +31,9 @@ it.each(engines)("falls the same way in a slow branch, over more ticks, on $name
     expect(other[name].angle).toBeCloseTo(one[name].angle, 1)
   }
   expect(other.speed.y).toBeCloseTo(one.speed.y, 3)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("holds a body that stands still, which stops others and keeps its own motion, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("holds a body that stands still, which stops others and keeps its own motion", () => Effect.runPromise(Effect.gen(function*() {
   class Ice extends Node.Service<Ice>()("Ice", {
     make: Effect.gen(function*() {
       yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
@@ -57,9 +57,9 @@ it.each(engines)("holds a body that stands still, which stops others and keeps i
   const mass = Math.PI / 4
   expect(see().speed.x).toBeCloseTo(stopped.speed.x, 4)
   expect(see().speed.y).toBeCloseTo(stopped.speed.y + 3 / mass, 4)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("is in the way like a wall while it stands still, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("is in the way like a wall while it stands still", () => Effect.runPromise(Effect.gen(function*() {
   const shape = Shape.circle(0.5)
   class Post extends Node.Service<Post>()("Post", { make: Effect.asVoid(Body2D.make(Body.kinematic({ shape }), { x: 0, y: 0 })) }) {}
   class Lane extends Node.Service<Lane>()("Lane", {
@@ -77,9 +77,9 @@ it.each(engines)("is in the way like a wall while it stands still, on $name", ({
   const wall = yield* after(true), stopped = yield* after(false)
   expect(wall.x).toBeGreaterThan(1)
   expect(stopped).toEqual(wall)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("keeps its contacts while it stands still, so nothing is hit again when it goes on, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("keeps its contacts while it stands still, so nothing is hit again when it goes on", () => Effect.runPromise(Effect.gen(function*() {
   class Crate extends Node.Service<Crate>()("Crate", {
     make: Effect.gen(function*() {
       const body = yield* Body2D.make(Body.dynamic({ shape: Shape.box(1, 1) }), { x: 0, y: 0.1 })
@@ -98,9 +98,9 @@ it.each(engines)("keeps its contacts while it stands still, so nothing is hit ag
   const story = yield* Story.simulate(Node.simulation(Room))
   story.tick(100)
   expect(story.read(log => log)).toEqual(["in"])
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("does not fall asleep because its time is slow, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("does not fall asleep because its time is slow", () => Effect.runPromise(Effect.gen(function*() {
   class Crate extends Node.Service<Crate>()("Crate", {
     make: Effect.map(Body2D.make(Body.dynamic({ shape: Shape.box(1, 1) }), { x: 0, y: 0 }), body => body.pose.get)
   }) {}
@@ -109,9 +109,9 @@ it.each(engines)("does not fall asleep because its time is slow, on $name", ({ l
   story.tick(600)
   // One second of its own. It begins so slowly that the solver would leave it in the air.
   expect(story.read(at => at).y).toBeCloseTo(-9.81 / 2, 1)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("slides as far in its own time, stays where it is at 0, and is told its own speed, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("slides as far in its own time, stays where it is at 0, and is told its own speed", () => Effect.runPromise(Effect.gen(function*() {
   class Hero extends Node.Service<Hero>()("Hero", {
     make: Effect.gen(function*() {
       const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 1) }), { x: 0, y: 0 }), speed = yield* Node.state(0)
@@ -141,9 +141,9 @@ it.each(engines)("slides as far in its own time, stays where it is at 0, and is 
   const stopped = see()
   story.tick(20)
   expect(see()).toEqual(stopped)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("carries a hit stop: both stand still, the knockback waits for the end, and more hits stop them for less, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("carries a hit stop: both stand still, the knockback waits for the end, and more hits stop them for less", () => Effect.runPromise(Effect.gen(function*() {
   const ticks = (count: number) => `${count * 50 / 3} millis` as const
   class Fighter extends Node.Service<Fighter>()("Fighter", {
     make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
@@ -185,9 +185,9 @@ it.each(engines)("carries a hit stop: both stand still, the knockback waits for 
   expect(stood).toEqual({ attacker: [4, 5, 6, 7, 11, 12, 13], target: [4, 5, 6, 7, 11, 12, 13], other: [] })
   expect(new Set(x.slice(0, 7))).toEqual(new Set([5]))
   expect(x[7]! - x[6]!).toBeCloseTo(3 / (Math.PI / 4) / 60, 2)
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))
 
-it.each(engines)("comes out the same from any tick, with bodies that stop, go slow and go fast against each other, on $name", ({ layer }) => Effect.runPromise(Effect.gen(function*() {
+it("comes out the same from any tick, with bodies that stop, go slow and go fast against each other", () => Effect.runPromise(Effect.gen(function*() {
   class Pile extends Node.Service<Pile>()("Pile", {
     make: Effect.gen(function*() {
       yield* Body2D.make(Body.fixed({ shape: Shape.box(40, 1) }), { x: 0, y: -2 })
@@ -207,4 +207,4 @@ it.each(engines)("comes out the same from any tick, with bodies that stop, go sl
     story.tick(70 - tick)
     expect(story.checkpoint(), `from ${tick}`).toBe(end)
   })
-}).pipe(Effect.provide(layer))))
+}).pipe(Effect.provide(Jolt2D.layer))))

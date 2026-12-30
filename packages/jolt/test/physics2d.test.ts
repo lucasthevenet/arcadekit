@@ -1,20 +1,18 @@
 import { strict as assert } from "node:assert"
-import Rapier from "@dimforge/rapier2d-compat"
 import { it } from "@effect/vitest"
 import { Story } from "arcadekit/testing"
 import { Effect, Layer, Option } from "effect"
-import { vi } from "vitest"
 import { Input, type Message, Node, Player, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { type Component, Entity, Phase, Query, type Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
-import { type EngineLayer, engines } from "./engines.ts"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { DropView, PadKeys } from "../../arcadekit/test/fixtures/landing/landing-canvas.ts"
 import { Landed, Landing, LandingGame, physics as landing } from "../../arcadekit/test/fixtures/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
+const solver = "jolt2d/5.6.0/1"
 const zero = { gravity: { x: 0, y: 0 } }
 
 /** A game that is one world. */
@@ -29,9 +27,8 @@ const arena = (physics: Physics2D.Definition, ...bodies: ReturnType<typeof Body.
 /** The saved frame of the solver, in a checkpoint of such a game. */
 const framesOf = (json: any) => json.tree.root.children[0].cells[0].resources
 
-it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick, on $name", ({ name, layer }) =>
+it.effect("a sensor admits the ball, a solid stops it and mid-contact restore preserves each tick", () =>
   Effect.gen(function*() {
-    const [enters, leaves, lands] = name === "Rapier" ? [41, 47, 60] : [40, 46, 59]
     const live = yield* Story.simulate(LandingGame)
     const report: [number, boolean, string][] = []
     const read = () => live.read(({ air }) => air).resource(landing.frame)
@@ -58,14 +55,14 @@ it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-cont
       assert.deepEqual(mirrored, facts)
       assert.equal(clone.checkpoint(), live.checkpoint())
       assert.deepEqual(clone.read(({ air }) => air).resource(landing.frame).contacts, read().contacts)
-      assert.deepEqual(facts.map(e => e.tag), live.state.tick === lands ? ["Landed"] : [])
+      assert.deepEqual(facts.map(e => e.tag), live.state.tick === 59 ? ["Landed"] : [])
       for (const e of read().contacts) {
         assert.equal(e.a.index < e.b.index, true)
         if (e.phase !== "stay") report.push([live.state.tick, e.sensor, e.phase])
       }
     }
-    // Rapier notices a sensor one tick after the shapes meet or part.
-        assert.deepEqual(report, [[enters, true, "begin"], [leaves, true, "end"], [lands, false, "begin"]])
+    const [enters, leaves] = [40, 46]
+    assert.deepEqual(report, [[enters, true, "begin"], [leaves, true, "end"], [59, false, "begin"]])
     assert.deepEqual(live.state.model, { crossed: true, landed: true })
     assert.ok(Math.abs(live.read(({ air }) => air).rows(inspect)[2]!.pose.y - 0.25) < 0.01)
     const frame = read()
@@ -81,10 +78,10 @@ it.effect.each(engines)("a sensor admits the ball, a solid stops it and mid-cont
     restored.restore(live.checkpoint())
     assert.deepEqual(restored.read(({ air }) => air).resource(landing.frame).manifolds(a, b), [contact])
     // The fact the solver's contact produced carries the tick the ball landed on.
-    assert.deepEqual(live.emitted.map(fact => fact.message), [new Landed({ ticks: lands })])
-  }).pipe(Effect.provide(layer)))
+    assert.deepEqual(live.emitted.map(fact => fact.message), [new Landed({ ticks: 59 })])
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("queries normalize directions, apply filters, expose portable refs and keep older frames readable, on $name", ({ layer }) =>
+it.effect("queries normalize directions, apply filters, expose portable refs and keep older frames readable", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const game = arena(physics,
@@ -143,9 +140,9 @@ it.effect.each(engines)("queries normalize directions, apply filters, expose por
     assert.equal(copy.checkpoint(), story.checkpoint())
     assert.throws(() => frame.raycast(origin, origin, 1), /direction/)
     assert.throws(() => frame.raycast(origin, east, -1), /distance/)
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("collision masks are mutual and sensor transitions are ordered across substeps, on $name", ({ layer }) =>
+it.effect("collision masks are mutual and sensor transitions are ordered across substeps", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 8 })
     const gate = Body.fixed({ shape: Shape.box(0.4, 4), sensor: true, groups: Groups.make(1, 2) })
@@ -165,9 +162,9 @@ it.effect.each(engines)("collision masks are mutual and sensor transitions are o
     assert.ok(contacts[0]!.substep < contacts[1]!.substep)
     story.tick()
     assert.deepEqual(story.read(view => view).resource(physics.frame).contacts, [])
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("direct component writes reach the solver, impulses last one tick and contacts run afterward, on $name", ({ layer }) =>
+it.effect("direct component writes reach the solver, impulses last one tick and contacts run afterward", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 4 })
     const move = System.define("Steer", {
@@ -204,9 +201,9 @@ it.effect.each(engines)("direct component writes reach the solver, impulses last
     story.tick()
     assert.equal(story.read(view => view).rows(inspect)[0]!.pose.x, 4)
     assert.deepEqual(seen, ["begin", "stay", "end"])
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("despawn, slot reuse and shape changes retire contacts without transferring the old generation, on $name", ({ layer }) =>
+it.effect("despawn, slot reuse and shape changes retire contacts without transferring the old generation", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const sensor = Body.fixed({ sensor: true, shape: Shape.circle(1) })
@@ -250,9 +247,9 @@ it.effect.each(engines)("despawn, slot reuse and shape changes retire contacts w
       [1, "begin", 1], [2, "end", 1], [3, "begin", 2],
       [4, "end", 2], [4, "begin", 2], [5, "stay", 2]
     ])
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("a failed solver input or later system cannot advance the last published state, on $name", ({ layer }) =>
+it.effect("a failed solver input or later system cannot advance the last published state", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const Keys = Input.actions("Physics2d", {
@@ -289,9 +286,9 @@ it.effect.each(engines)("a failed solver input or later system cannot advance th
       story.tick()
       assert.equal(story.checkpoint(), expected)
     }
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("restore rejects corrupted snapshots, incompatible settings and invalid body mappings, on $name", ({ layer, version }) =>
+it.effect("restore rejects corrupted snapshots, incompatible settings and invalid body mappings", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define()
     const spec = Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
@@ -301,7 +298,7 @@ it.effect.each(engines)("restore rejects corrupted snapshots, incompatible setti
     const saved = story.checkpoint()
     const json = JSON.parse(saved)
     const frame = framesOf(json)[0]
-    assert.equal(frame.solver, version)
+    assert.equal(frame.solver, solver)
     for (const patch of [
       { solver: "old" }, { solver: undefined }, { checksum: -1 }, { bytes: "broken" }, { unexpected: true },
       { links: [] }, { links: [{ ...frame.links[0], body: 99 }] },
@@ -320,9 +317,9 @@ it.effect.each(engines)("restore rejects corrupted snapshots, incompatible setti
     const other = yield* Story.simulate(arena(Physics2D.define({ substeps: 3 }), spec))
     assert.throws(() => other.restore(saved), Session.InvalidCheckpoint)
     assert.equal(story.checkpoint(), saved)
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("scoped solvers are independent and released frames cannot access native resources, on $name", ({ layer }) => Effect.gen(function*() {
+it.effect("scoped solvers are independent and released frames cannot access native resources", () => Effect.gen(function*() {
   const physics = Physics2D.define()
   const game = arena(physics, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 }))
   const play = Effect.gen(function*() {
@@ -330,7 +327,7 @@ it.effect.each(engines)("scoped solvers are independent and released frames cann
     story.tick()
     const frame = story.read(view => view).resource(physics.frame)
     return { frame, story, save: story.checkpoint() }
-  }).pipe(Effect.provide(layer))
+  }).pipe(Effect.provide(Jolt2D.layer))
   const [a, b] = yield* Effect.all([play, play], { concurrency: 2 })
   assert.equal(a.save, b.save)
   assert.throws(() => a.frame.point({ x: 0, y: 0 }), /scope has closed/)
@@ -344,11 +341,11 @@ it.effect.each(engines)("scoped solvers are independent and released frames cann
     yield* steady.tick()
     yield* steady.tick()
     assert.equal(resumed.checkpoint(), steady.checkpoint())
-  }).pipe(Effect.provide(layer))
+  }).pipe(Effect.provide(Jolt2D.layer))
 }))
 
 /** A solver that says it is another version and counts its steps, over the real one. */
-const counted = (layer: EngineLayer, version: string, steps: string[]) =>
+const counted = (version: string, steps: string[]) =>
   Layer.effect(Physics2D.Engine)(Effect.map(Physics2D.Engine, engine => ({
     version,
     step(...input: Parameters<typeof engine.step>) {
@@ -356,13 +353,13 @@ const counted = (layer: EngineLayer, version: string, steps: string[]) =>
       return { ...engine.step(...input), solver: version }
     },
     restore: engine.restore
-  }))).pipe(Layer.provide(layer))
+  }))).pipe(Layer.provide(Jolt2D.layer))
 
 const drop = Physics2D.define()
 const Falling = arena(drop,
   Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
 
-it.effect.each(engines)("a session keeps the solver of the program that opened it, whichever program ticks it, on $name", ({ layer }) =>
+it.effect("a session keeps the solver of the program that opened it, whichever program ticks it", () =>
   Effect.gen(function*() {
     const steps: string[] = []
     const play = (version: string) => Effect.gen(function*() {
@@ -372,7 +369,7 @@ it.effect.each(engines)("a session keeps the solver of the program that opened i
         yield* Effect.yieldNow
       }
       return game.checkpoint()
-    }).pipe(Effect.provide(counted(layer, version, steps)))
+    }).pipe(Effect.provide(counted(version, steps)))
     const saves = yield* Effect.all([play("one"), play("two")], { concurrency: 2 })
     const solverOf = (save: string) => framesOf(JSON.parse(save))[0].solver
     assert.deepEqual(saves.map(solverOf), ["one", "two"])
@@ -381,28 +378,28 @@ it.effect.each(engines)("a session keeps the solver of the program that opened i
 
     yield* Effect.gen(function*() {
       const game = yield* Session.run(Falling)
-      yield* game.tick().pipe(Effect.provide(counted(layer, "inner", steps)))
+      yield* game.tick().pipe(Effect.provide(counted("inner", steps)))
       assert.equal(solverOf(game.checkpoint()), "outer")
-    }).pipe(Effect.provide(counted(layer, "outer", steps)))
+    }).pipe(Effect.provide(counted("outer", steps)))
   }))
 
-it.effect.each(engines)("a solver of another version refuses a save and a frame it did not write, on $name", ({ layer, version }) => Effect.gen(function*() {
-  const refusal = new RegExp(`saved by ${version}, and this program runs next`)
+it.effect("a solver of another version refuses a save and a frame it did not write", () => Effect.gen(function*() {
+  const refusal = new RegExp(`saved by ${solver}, and this program runs next`)
   const { frame, save } = yield* Effect.gen(function*() {
     const story = yield* Story.simulate(Falling)
     story.tick()
     return { frame: story.read(view => view).resource(drop.frame), save: story.checkpoint() }
-  }).pipe(Effect.provide(layer))
+  }).pipe(Effect.provide(Jolt2D.layer))
   yield* Effect.gen(function*() {
     const refused = yield* Effect.flip(Session.run(Falling, { resume: save }))
     assert.ok(refused instanceof Session.InvalidCheckpoint)
     assert.match(refused.message, refusal)
     const story = yield* Story.simulate(studio(World.define(drop), world => world.setResource(drop.frame, frame)))
     assert.throws(() => story.tick(), refusal)
-  }).pipe(Effect.provide(counted(layer, "next", [])))
+  }).pipe(Effect.provide(counted("next", [])))
 }))
 
-it.effect.each(engines)("two definitions under one layer keep their own gravity, wherever their nodes sit, on $name", ({ layer }) => Effect.gen(function*() {
+it.effect("two definitions under one layer keep their own gravity, wherever their nodes sit", () => Effect.gen(function*() {
   const ball = Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 })
   const falls = (y: number) =>
     World.add("World", World.define(Physics2D.define({ gravity: { x: 0, y } })), world => void world.spawn(Body.prefab, ball))
@@ -424,9 +421,9 @@ it.effect.each(engines)("two definitions under one layer keep their own gravity,
   assert.deepEqual([both.read(pair => pair.earth).rows(inspect), both.read(pair => pair.moon).rows(inspect)], rows)
   const landed = rows.map(([fallen]) => fallen!.pose.y)
   assert.ok(landed[0]! < 4 && landed[1]! > 4.7, `fell to ${landed}`)
-}).pipe(Effect.provide(layer)))
+}).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect("matches of one game that tick in turn never reload each other, and more than the solver keeps still agree", () =>
+it.effect("matches of one game that tick in turn agree, also when they are more than the solver keeps", () =>
   Effect.gen(function*() {
     const game = arena(landing, Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 }))
     const play = (count: number) => Effect.gen(function*() {
@@ -434,17 +431,12 @@ it.effect("matches of one game that tick in turn never reload each other, and mo
       for (let i = 0; i < 5; i++) for (const match of matches) match.tick()
       return new Set(matches.map(match => match.checkpoint()))
     })
-    const restore = vi.spyOn(Rapier.World, "fromRaw")
-    yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()))
-    const few = yield* play(8)
-    assert.equal(restore.mock.calls.length, 0)
-    const many = yield* play(40)
-    assert.ok(restore.mock.calls.length > 0)
+    const few = yield* play(8), many = yield* play(40)
     assert.equal(few.size, 1)
     assert.deepEqual(many, few)
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("a world that has not ticked needs no solver, and an untyped program without one is told which, on $name", ({ layer }) =>
+it.effect("a world that has not ticked needs no solver, and an untyped program without one is told which", () =>
   Effect.gen(function*() {
     // What a caller without types can do. The cast is the mistake under test.
     const asked = Story.simulate(Falling)
@@ -460,7 +452,7 @@ it.effect.each(engines)("a world that has not ticked needs no solver, and an unt
     story.restore(fresh)
     assert.equal(story.checkpoint(), fresh)
 
-    const missing = /Physics2D\.Engine is missing\..*Rapier2D\.layer from "@arcadekit\/rapier\/2d"/
+    const missing = /Physics2D\.Engine is missing\..*Jolt2D\.layer from "@arcadekit\/jolt\/2d"/
     assert.throws(() => story.tick(), missing)
     assert.equal(story.checkpoint(), fresh)
     const save = yield* Effect.gen(function*() {
@@ -468,11 +460,11 @@ it.effect.each(engines)("a world that has not ticked needs no solver, and an unt
       other.restore(fresh)
       other.tick()
       return other.checkpoint()
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(Jolt2D.layer))
     assert.throws(() => story.restore(save), missing)
   }))
 
-it.effect.each(engines)("a page reads a resumed world before its first tick, and shows a damaged one as a refused link, on $name", ({ layer }) =>
+it.effect("a page reads a resumed world before its first tick, and shows a damaged one as a refused link", () =>
   Effect.gen(function*() {
     const source = yield* Story.simulate(Falling)
     source.tick(20)
@@ -508,7 +500,7 @@ it.effect.each(engines)("a page reads a resumed world before its first tick, and
     const there = Option.getOrThrow(yield* good.read(view => view)).resource(drop.frame)
     assert.equal(there.point({ x: 0, y }).length, 1)
     assert.equal(Option.getOrThrow(yield* good.checkpoint), save)
-  }).pipe(Effect.scoped, Effect.provide(layer)))
+  }).pipe(Effect.scoped, Effect.provide(Jolt2D.layer)))
 
 it.effect("invalid dimensions, collision groups, settings and undeclared contact events fail early", () =>
   Effect.gen(function*() {
@@ -532,7 +524,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     }
   }))
 
-it.effect.each(engines)("a physical contact routes a match after the sensor has updated the node, on $name", ({ name, layer }) =>
+it.effect("a physical contact routes a match after the sensor has updated the node", () =>
   Effect.scoped(Effect.gen(function*() {
     const match = yield* Story.run(DropView).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* match.tick(45)
@@ -540,5 +532,5 @@ it.effect.each(engines)("a physical contact routes a match after the sensor has 
     yield* match.tick(15)
     // The page swaps the falling world for the result, so the landing session is no longer there to read.
     assert.equal(yield* match.look(Landing, landing => landing.crossed), undefined)
-    assert.equal(yield* match.read(drop => drop.ticks), name === "Rapier" ? 60 : 59)
-  })).pipe(Effect.provide([layer, Canvas.layer])))
+    assert.equal(yield* match.read(drop => drop.ticks), 59)
+  })).pipe(Effect.provide([Jolt2D.layer, Canvas.layer])))

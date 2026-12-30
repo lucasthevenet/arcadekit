@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Landed, Landing, LandingGame } from "./landing.ts"
 
 /** Space drops a new ball, and so does the page's button. */
@@ -80,6 +80,6 @@ export const DropView = Browser.node(Drop, Effect.fnUntraced(function*(h, drop) 
 /** The browser entry. Interrupt the fiber to release the host and the solver. */
 export const play = (element: HTMLElement) =>
   Effect.scoped(Browser.run(DropView, element).pipe(Effect.provide(Input.layer(PadKeys)))).pipe(Effect.provide([
-    Rapier2D.layer, Canvas.layer,
+    Jolt2D.layer, Canvas.layer,
     Layer.provide(Input.layerStore({ key: "landing" }), KeyValueStore.layerMemory)
   ]))

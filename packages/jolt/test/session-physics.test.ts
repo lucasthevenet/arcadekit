@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Input, Node, Player, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
-import { engines } from "./engines.ts"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { present } from "../../arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "../../arcadekit/test/hosting.ts"
 
@@ -39,7 +39,7 @@ const idle = Player.Id.make("idle")
 const empty: Input.Frame = { actions: {}, groups: [] }
 const roster = [pusher, idle]
 
-it.effect.each(engines)("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed, on $name", ({ layer }) =>
+it.effect("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed", () =>
   Effect.gen(function*() {
     const open = shared(many(Game, { room: "yard", seats: 2 }))
     const framed = Effect.gen(function*() {
@@ -79,9 +79,9 @@ it.effect.each(engines)("a prediction the solver has to re-simulate lands on the
     // Every tick from the shove on was simulated twice. The second pass is byte for byte the first match's.
     assert.notEqual(predicted, slow.checkpoint())
     assert.equal(slow.checkpoint(), clean.checkpoint())
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("a world restored from a checkpoint keeps simulating the same bytes, on $name", ({ layer }) =>
+it.effect("a world restored from a checkpoint keeps simulating the same bytes", () =>
   Effect.gen(function*() {
     const first = yield* Session.run(Game)
     for (let tick = 1; tick <= 12; tick++) yield* first.tick()
@@ -95,9 +95,9 @@ it.effect.each(engines)("a world restored from a checkpoint keeps simulating the
       yield* second.tick()
       assert.equal(second.checkpoint(), first.checkpoint())
     }
-  }).pipe(Effect.provide(layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 
-it.effect.each(engines)("the native world goes with the engine's scope, not with the session, on $name", ({ layer }) =>
+it.effect("the native world goes with the engine's scope, not with the session", () =>
   Effect.gen(function*() {
     const outside = yield* Effect.gen(function*() {
       const game = yield* Session.run(Game)
@@ -105,7 +105,7 @@ it.effect.each(engines)("the native world goes with the engine's scope, not with
       // A node that is freed and a prediction that is thrown away leave the solver with nothing to free: the
       // node holds its world as bytes, and the engine keeps one live native world behind them.
       return game
-    }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(Jolt2D.layer))
     const failure = yield* Effect.flip(outside.tick())
     assert.equal(failure._tag, "TickFailed")
     assert.match(String(failure.cause), /scope has closed/)

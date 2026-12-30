@@ -1,10 +1,9 @@
 ---
 "arcadekit": minor
 "@arcadekit/jolt": minor
-"@arcadekit/rapier": minor
 ---
 
-3D physics runs on [Jolt](https://github.com/jrouwe/JoltPhysics), in the new package `@arcadekit/jolt`. `@arcadekit/rapier` is for 2D only: `Rapier3D` and `@arcadekit/rapier/3d` are gone. Games in 2D stay as they are.
+3D physics runs on [Jolt](https://github.com/jrouwe/JoltPhysics), in the new package `@arcadekit/jolt`. `Rapier3D` and `@arcadekit/rapier/3d` are gone.
 
 Bodies, shapes, joints, queries and settings keep their names, so a game changes where the program provides the layer:
 
@@ -15,7 +14,7 @@ import { Jolt3D } from "@arcadekit/jolt/3d"
 await Effect.runPromise(run.pipe(Effect.provide(Jolt3D.layer)))
 ```
 
-1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @dimforge/rapier3d-compat`. Jolt has no peer of its own. Remove `@arcadekit/rapier` too if the game has no 2D physics.
+1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @arcadekit/rapier @dimforge/rapier3d-compat`. Jolt has no peer of its own.
 2. Replace `Rapier3D.layer` with `Jolt3D.layer`.
 3. Play the game. Bodies fall, slide and stack a little differently, so a jump or a tower that was tuned to the centimetre can need new numbers.
 

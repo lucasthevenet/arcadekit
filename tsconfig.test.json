@@ -10,6 +10,6 @@
     "incremental": true,
     "tsBuildInfoFile": "node_modules/.cache/tsc/test.tsbuildinfo"
   },
-  "include": ["packages/arcadekit/test", "packages/devtools/test", "packages/gpu/test", "packages/jolt/test", "packages/jolt/bench", "packages/rapier/test", "packages/three/test", "bench", "vitest.config.ts"],
+  "include": ["packages/arcadekit/test", "packages/devtools/test", "packages/gpu/test", "packages/jolt/test", "packages/jolt/bench", "packages/three/test", "bench", "vitest.config.ts"],
   "exclude": ["packages/arcadekit/test/browser/ui-field.test.ts"]
 }

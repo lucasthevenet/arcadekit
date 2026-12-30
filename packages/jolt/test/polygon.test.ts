@@ -1,12 +1,10 @@
-import Rapier from "@dimforge/rapier2d-compat"
 import { Effect, Option } from "effect"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { Node, Player, Session } from "arcadekit"
 import { Query, World } from "arcadekit/ecs"
 import type { Vec2 } from "arcadekit/math"
 import { Body, Body2D, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
-import { type EngineLayer, engines } from "./engines.ts"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
 
 type Points = readonly Vec2.Vec2[]
@@ -48,7 +46,7 @@ function dice(seed: number) {
 }
 
 const weightless = Physics2D.define({ gravity: { x: 0, y: 0 } }), earth = Physics2D.define()
-const run = <A>(layer: EngineLayer, effect: Effect.Effect<A, unknown, Physics2D.Engine>) => Effect.runPromise(effect.pipe(Effect.provide(layer)))
+const run = <A>(effect: Effect.Effect<A, unknown, Physics2D.Engine>) => Effect.runPromise(effect.pipe(Effect.provide(Jolt2D.layer)))
 /** A game that is one world of these bodies. */
 const arena = (physics: Physics2D.Definition, ...bodies: readonly ReturnType<typeof Body.at>[]) => Node.simulation(
   Node.Service<{ readonly Arena: true }>()("Arena", {
@@ -67,7 +65,7 @@ const play = Effect.fnUntraced(function*(physics: Physics2D.Definition, ticks: n
 })
 
 describe("a polygon", () => {
-  it.each(engines)("weighs its area, also with notches, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("weighs its area, also with notches", () => run(Effect.gen(function*() {
     const next = dice(7), outlines = [
       corner, corner.toReversed(), ground, wheel(3), wheel(8), wheel(179), wheel(180), wheel(181), wheel(240), wheel(1024), wheel(32, () => 5e-4),
       wheel(10, i => i % 2 ? 0.3 : 1), ...Array.from({ length: 1000 }, () => tangle(next))
@@ -78,7 +76,7 @@ describe("a polygon", () => {
     rows.forEach(({ velocity }, i) => expect(velocity.x, `outline ${i}`).toBeCloseTo(1, 4))
   })))
 
-  it.each(engines)("turns around the middle of its mass, as fast as a box of its size, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("turns around the middle of its mass, as fast as a box of its size", () => run(Effect.gen(function*() {
     // The middle of an L, and its moment of inertia about it, are known.
     const bodies = [[square, { x: 0, y: 0.5 }, 1 / 6], [cut, { x: 0, y: 0.5 }, 1 / 6], [corner, { x: 5 / 6, y: 5 / 6 }, 11 / 6]] as const
     const { rows } = yield* play(weightless, 30, ...bodies.map(([points], i) => ({
@@ -92,7 +90,7 @@ describe("a polygon", () => {
     })
   })))
 
-  it.each(engines)("is empty in its notch, and solid beside it, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("is empty in its notch, and solid beside it", () => run(Effect.gen(function*() {
     const { frame } = yield* play(weightless, 1, Body.at(Body.fixed({ shape: Shape.polygon(corner) }), { x: 0, y: 0 }))
     expect(frame.point({ x: 1.5, y: 1.5 })).toHaveLength(0)
     expect(frame.overlap(Shape.box(0.9, 0.9), { x: 1.5, y: 1.5 })).toHaveLength(0)
@@ -107,7 +105,7 @@ describe("a polygon", () => {
     expect(frame.overlap(Shape.polygon(corner), { x: -1.1, y: -1.1 })).toHaveLength(0)
   })))
 
-  it.each(engines)("rests on the ground as a box does, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("rests on the ground as a box does", () => run(Effect.gen(function*() {
     const floor = Body.at(Body.fixed({ shape: Shape.box(40, 1) }), { x: 0, y: -0.5 })
     const { rows: [, box, square, notched] } = yield* play(earth, 120, floor,
       Body.at(Body.dynamic({ shape: Shape.box(1, 1) }), { x: -5, y: 1 }),
@@ -118,7 +116,7 @@ describe("a polygon", () => {
     expect(notched!.pose.angle).toBeCloseTo(0, 2)
   })))
 
-  it.each(engines)("slides on a floor without a jump, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("slides on a floor without a jump", () => run(Effect.gen(function*() {
     const floors = [Body.at(Body.fixed({ shape: Shape.box(80, 1), friction: 0 }), { x: 0, y: -0.5 }), Body.at(Body.fixed({ shape: Shape.polygon(ground), friction: 0 }), { x: 0, y: 0 })]
     for (const [f, floor] of floors.entries()) for (const [p, points] of [cut, corner].entries()) for (const speed of [8, -8, 1]) {
       const session = yield* Session.run(arena(earth, floor, Body.at(Body.dynamic({ shape: Shape.polygon(points), friction: 0 }), { x: 0, y: 0, vx: speed })))
@@ -131,7 +129,7 @@ describe("a polygon", () => {
     }
   })))
 
-  it.each(engines)("has no seams for a body that slides over it, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+  it("has no seams for a body that slides over it", () => run(Effect.gen(function*() {
     for (const shape of [Shape.circle(0.5), Shape.box(1, 1)]) {
       const session = yield* Session.run(arena(earth, Body.at(Body.fixed({ shape: Shape.polygon(ground), friction: 0 }), { x: 0, y: 0 }),
         Body.at(Body.dynamic({ shape, friction: 0 }), { x: -25, y: 0.5, vx: 8 })))
@@ -168,7 +166,7 @@ class Path extends Node.Service<Path>()("Path", {
     return yield* Walker.add("Walker", { points })
   })
 }) {}
-it.each(engines)("walks with `slide` until its own outline meets a wall, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+it("walks with `slide` until its own outline meets a wall", () => run(Effect.gen(function*() {
   for (const [points, end] of [[corner, 1.75], [outline([0, 0], [2, 0], [2, 2], [0, 2]), 0.75]] as const) {
     const session = yield* Session.run(Node.simulation(Path), { props: { points } })
     for (let i = 0; i < 60; i++) yield* session.tick()
@@ -191,7 +189,7 @@ class Table extends Node.Service<Table>()("Table", {
     return entered.get
   })
 }) {}
-it.each(engines)("notices as an area only what is in its outline, and once, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+it("notices as an area only what is in its outline, and once", () => run(Effect.gen(function*() {
   const session = yield* Session.run(Node.simulation(Table))
   // Through the notch, from 1.8 to 1.3.
   for (let i = 0; i < 30; i++) yield* session.tick()
@@ -219,24 +217,11 @@ const scene = ({ ground, thing }: Scene) => Node.simulation(Node.Service<{ reado
   })
 }), { input: [Hands] })
 describe("a match that rolled back has the checkpoints of one that never did", () => {
-  it.each(engines)("with boxes on hills, on $name", ({ layer }) => run(layer, rollsBackAlike(scene({ ground: hills, thing: Shape.box(1, 1) }))))
-  it.each(engines)("with stars on a box, on $name", ({ layer }) => run(layer, rollsBackAlike(scene({ ground: Shape.box(60, 1), thing: star }))))
+  it("with boxes on hills", () => run(rollsBackAlike(scene({ ground: hills, thing: Shape.box(1, 1) }))))
+  it("with stars on a box", () => run(rollsBackAlike(scene({ ground: Shape.box(60, 1), thing: star }))))
 })
 
-it("a world that goes on from its bytes leaves nothing to the garbage collector, which may be late", () => run(Rapier2D.layer, Effect.gen(function*() {
-  const frees: (() => number)[] = [], { fromRaw } = Rapier.World
-  const load = vi.spyOn(Rapier.World, "fromRaw").mockImplementation(raw => {
-    const free = vi.spyOn(raw, "free")
-    frees.push(() => free.mock.calls.length)
-    return fromRaw(raw)
-  })
-  yield* Effect.addFinalizer(() => Effect.sync(() => load.mockRestore()))
-  yield* play(earth, 20, Body.at(Body.dynamic({ shape: Shape.polygon(cut) }), { x: 0, y: 1 }))
-  expect(frees.length).toBeGreaterThan(18)
-  expect(frees.every(count => count() === 1)).toBe(true)
-}).pipe(Effect.scoped)))
-
-it.each(engines)("is the same body after JSON, which has no -0, on $name", ({ layer }) => run(layer, Effect.gen(function*() {
+it("is the same body after JSON, which has no -0", () => run(Effect.gen(function*() {
   const box = [{ x: -0, y: -0 }, { x: 2, y: -0 }, { x: 2, y: 1 }, { x: -0, y: 1 }]
   for (const points of [box, [...box.slice(0, 3), { x: 1, y: 1 }, { x: 1, y: 0.5 }, { x: -0, y: 0.5 }]]) {
     const shape = Shape.polygon(points)

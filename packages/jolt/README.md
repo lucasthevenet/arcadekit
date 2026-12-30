@@ -53,6 +53,10 @@ A checkpoint carries the version of the solver that wrote it. A session or a rep
 
 ## Limits
 
+In both:
+
+- **Corners are a little round for a cast.** `castShape`, `slide` and `ccd` go past a corner that they would clip by up to 1.3 cm.
+
 In 3D:
 
 - **Two meshes do not report a contact.** Neither of them can be pushed, so nothing else changes.
@@ -63,7 +67,7 @@ In 2D:
 
 - **A box sinks under a much heavier one.** It sinks 1.2 cm under a box of its size that weighs 100 times as much, and 12 cm under one that weighs 1,000 times as much.
 - **A long chain with a heavy end needs more substeps.** A chain of 20 links with a last one that weighs 200 times as much stretches by 42 cm with 1 substep, and by 2.4 cm with 4.
-- **A long thin plank that is very fast can pass a floor of tiles.** Of 7,000 shots at 60 m/s with seven shapes, 7 got through, all of them planks of 1 m and 2 to 6 cm.
+- **A long thin plank that is very fast can pass a floor of tiles.** Of 7,000 shots at 60 m/s with seven shapes, 8 got through, all of them planks of 1 m and 2 to 6 cm.
 - **A kinematic body can press a small thing through the floor.** It has to crush it against a wall. On an open floor it does not happen.
 
 See the guides to [2D physics](https://arcadekit.dev/guides/physics2d/) and [3D physics](https://arcadekit.dev/guides/physics3d/) for a complete game.

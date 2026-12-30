@@ -78,7 +78,7 @@ The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arc
 
 Say what a page sounds like in its nodes: `Audio.cue` plays a clip when something happens, and `Audio.Sound` is music or an engine that comes from where its node is. `WebAudio.layer` from `arcadekit/browser` is the device.
 
-Make a node a physics body with `Body2D.make` from `arcadekit/physics/2d` or `Body3D.make` from `arcadekit/physics/3d`, or a trigger with `area`. Your program provides the solver as an Effect layer. In 2D, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) with `@dimforge/rapier2d-compat@0.21.0`, and provide `Rapier2D.layer` from `@arcadekit/rapier/2d`. `Jolt2D.layer` from `@arcadekit/jolt/2d` solves the same games. In 3D, install [`@arcadekit/jolt`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/jolt), and provide `Jolt3D.layer` from `@arcadekit/jolt/3d`.
+Make a node a physics body with `Body2D.make` from `arcadekit/physics/2d` or `Body3D.make` from `arcadekit/physics/3d`, or a trigger with `area`. Your program provides the solver as an Effect layer. Install [`@arcadekit/jolt`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/jolt), and provide `Jolt2D.layer` from `@arcadekit/jolt/2d` or `Jolt3D.layer` from `@arcadekit/jolt/3d`.
 
 For hundreds of equal things, put an ECS world in one node with `World.add` from `arcadekit/ecs`. A game does not need one otherwise.
 

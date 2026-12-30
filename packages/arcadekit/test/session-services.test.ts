@@ -8,7 +8,7 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 
 class Name extends Context.Service<Name, string>()("Name") {}
 
@@ -128,7 +128,7 @@ it.effect("one match has a solver that the program does not have", () => Effect.
       return { pose: match.predicted(ball => ball.pose) }
     })
   }) {}
-  const engine = Context.get(yield* Layer.build(Rapier2D.layer), Physics2D.Engine)
+  const engine = Context.get(yield* Layer.build(Jolt2D.layer), Physics2D.Engine)
   const story = yield* Story.run(Browser.node(Yard, h => h.main()), { props: { engine } })
   yield* story.tick(5)
   expect(Option.getOrThrow(yield* story.read(yard => yard.pose)).y).not.toBe(0)

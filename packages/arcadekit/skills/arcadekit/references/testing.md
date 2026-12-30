@@ -2,7 +2,7 @@
 
 Choose the smallest test that can observe the failure. Use `Story.simulate` for a game or a single node, `Story.run` for bindings, menus and services, and a browser for focus, drawing and teardown. Import `Story` and `Property` from `arcadekit/testing`.
 
-Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect` with a generator. `Story.simulate` is an Effect, and after that `tick`, `hold` and `read` are plain calls on the story. Every method of a `Story.run` story is an Effect. For a game with physics, end the test with `.pipe(Effect.provide(Rapier2D.layer))`.
+Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect` with a generator. `Story.simulate` is an Effect, and after that `tick`, `hold` and `read` are plain calls on the story. Every method of a `Story.run` story is an Effect. For a game with physics, end the test with `.pipe(Effect.provide(Jolt2D.layer))`.
 
 ## Specify behavior with a story
 

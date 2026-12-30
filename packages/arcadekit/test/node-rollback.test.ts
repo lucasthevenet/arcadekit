@@ -6,7 +6,7 @@ import { Clock, Context, Effect, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
-import { Rapier2D } from "@arcadekit/rapier/2d"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { program } from "../src/internal/kernel/program.js"
@@ -355,5 +355,5 @@ describe("physics", () => {
     }) {}
     everywhere(() => open(Node.simulation(Field, { input: [Pad] }), services),
       [press("Add"), press("Add"), quiet, press("End"), quiet, quiet, press("Add"), quiet, quiet])
-  }).pipe(Effect.provide(Rapier2D.layer)))
+  }).pipe(Effect.provide(Jolt2D.layer)))
 })

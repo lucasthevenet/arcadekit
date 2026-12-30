@@ -139,7 +139,7 @@ In a world, the packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `q
 
 3D physics ran on Rapier before. A game keeps its bodies, shapes, joints, queries and settings, and changes where the program provides the layer.
 
-1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @dimforge/rapier3d-compat`. Remove `@arcadekit/rapier` too if the game has no 2D physics.
+1. Run `pnpm add @arcadekit/jolt` and `pnpm remove @arcadekit/rapier @dimforge/rapier3d-compat`.
 2. Replace `Rapier3D` from `@arcadekit/rapier/3d` with `Jolt3D` from `@arcadekit/jolt/3d`.
 3. Play the game. Bodies fall, slide and stack a little differently, so a jump or a tower that was tuned to the centimetre can need new numbers. Small bodies that hit each other fast, such as dominoes, need more `substeps` to fall as fast.
 
