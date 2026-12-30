@@ -8,6 +8,7 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { unknown } from "../errors.js"
+import type { State } from "../kernel/records.js"
 import { type Hidden, unseen } from "./known.js"
 import { worldKey } from "./look.js"
 import { type Echo, type Image, least, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
@@ -117,6 +118,17 @@ function isOpen(saved: Saved, audience: Audience): boolean {
   return made
 }
 
+const owned = new WeakMap<Saved, readonly (readonly [player: string, node: number])[]>()
+/** The branches of all players below a node. A node in which nothing changed is searched once. */
+function branchesIn(saved: Saved): readonly (readonly [player: string, node: number])[] {
+  const known = owned.get(saved)
+  if (known) return known
+  const own: readonly (readonly [string, number])[] = saved.owner && !saved.freed ? [[saved.owner.id, saved.id]] : []
+  const all = [...own, ...saved.children.flatMap(branchesIn)]
+  owned.set(saved, all)
+  return all
+}
+
 /** Whether all of these players are among those who may know something. */
 const among = (players: readonly string[], who: Knowers = "everybody") =>
   who === "everybody" || players.length > 0 && players.every(id => who.has(id))
@@ -196,6 +208,18 @@ export class Sight {
     const now = Object.freeze({ ...saved, props, cells: Object.freeze(cells), children: Object.freeze(children) })
     this.last.set(saved, now)
     return now
+  }
+
+  /**
+   * How players steer of whom these know every branch and every node that asks for it. Somebody who knows only a part of
+   * that would learn by it what the hidden part does.
+   */
+  steers(view: View<unknown>, held: State["held"]): ReadonlyMap<string, readonly number[]> {
+    if (!held) return new Map()
+    const { has } = this.at(view), own = this.players(), whole = new Map<string, boolean>()
+    for (const [player, node] of branchesIn(view.image.root)) whole.set(player, whole.get(player) !== false && has(node))
+    return new Map([...held].flatMap(([player, { now, by }]) =>
+      whole.get(player) !== false && by.every(has) && !own.includes(player) ? [[player, now] as const] : []))
   }
 
   /** A value as those see it who know these nodes. It comes out as the same object for as long as those are the same. */

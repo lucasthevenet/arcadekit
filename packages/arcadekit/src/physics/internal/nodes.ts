@@ -90,6 +90,8 @@ interface Row<B> extends Physics.Paced {
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
   readonly impulse: Record<string, number>
+  /** The number of a node says when it joined, but not in a game with secrets. The rows are in that order in both. */
+  readonly inTurn: boolean
 }
 
 interface Part<B, M> {
@@ -155,7 +157,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
       if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
       return {
-        entity: entityOf(refOf(node)), body: definition(), pose: at, pace,
+        entity: entityOf(refOf(node)), body: definition(), pose: at, pace, inTurn: tree.secret !== undefined,
         velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
         impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
       }
@@ -177,6 +179,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
       without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
+      proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
       step: Effect.suspend(() => {
         const { nodes, rows } = bodiesOf(tree)
         const before = server.value as Frame
@@ -196,9 +199,14 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
           put(node, part.velocity.at, pace === 1 ? velocity : Object.fromEntries(Object.entries(velocity).map(([name, value]) => [name, value / pace])))
           put(node, part.impulse!.at, still)
         })
-        return Effect.forEach(now.contacts.filter(({ phase }) => phase !== "stay"), ({ phase, a, b }) => {
+        // Those who meet are told in the order in which they joined, which is the same on a page.
+        const met = now.contacts.filter(({ phase }) => phase !== "stay").flatMap(({ phase, substep, a, b }) => {
           const one = tree.byId.get(a.index), two = tree.byId.get(b.index)
-          if (!one || !two || one.freed || two.freed) return Effect.void
+          if (!one || !two) return []
+          return [one.seq < two.seq ? { phase, substep, one, two } : { phase, substep, one: two, two: one }]
+        }).sort((a, b) => a.substep - b.substep || a.one.seq - b.one.seq || a.two.seq - b.two.seq)
+        return Effect.forEach(met, ({ phase, one, two }) => {
+          if (one.freed || two.freed) return Effect.void
           const tell = (to: Live, other: Live) => partOf(to)![phase === "begin" ? "entered" : "exited"].tell(refOf(other))
           return Effect.andThen(tell(one, two), Effect.suspend(() => one.freed || two.freed ? Effect.void : tell(two, one)))
         }, { discard: true })
@@ -214,21 +222,22 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     tree.servers.set(key, made)
     return made
   }
-  const guesses = new WeakMap<Image, Frame>()
   /**
    * The bodies as they stand. A page that a room tells of its part of a game gets nothing of the solver, which could say
-   * something of the bodies it does not know. So it puts those it knows in a world of its own when somebody asks, and lets
-   * no time go by.
+   * something of the bodies it does not know. So it puts those it knows in a world of its own, and lets no time go by.
    */
+  function standing(tree: Tree, settings: Settings): Frame {
+    const { frame, step } = definitionOf(settings), rows = bodiesOf(tree).rows.map(row => ({ ...row, velocity: { ...still }, impulse: { ...still } }))
+    return rows.length === 0 ? frame.initial() : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant)
+  }
+  /** The bodies of the commits that a room told of, for those that somebody asked. */
+  const told = new WeakMap<Image, Frame>()
   function frameOf(tree: Tree): Frame {
     const { value, settings } = serverOf(tree)
-    if (!tree.told) return value as Frame
-    const image = tree.at!.image, found = guesses.get(image)
-    if (found) return found
-    const { frame, step } = definitionOf(settings), rows = bodiesOf(tree).rows.map(row => ({ ...row, velocity: { ...still }, impulse: { ...still } }))
-    const made = rows.length === 0 ? frame.initial() : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant)
-    guesses.set(image, made)
-    return made
+    if (!tree.told || tree.ahead) return value as Frame
+    const { image } = tree.at!, found = told.get(image) ?? standing(tree, settings)
+    told.set(image, found)
+    return found
   }
 
   function touches(node: Live, entered: Channel, exited: Channel): Touch {

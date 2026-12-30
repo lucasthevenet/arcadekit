@@ -143,9 +143,10 @@ describe("a room of a card game", () => {
     expect(yield* one.deck).toBeUndefined()
     expect(yield* one.left).toBe(2)
     expect([one.heard, two.heard]).toEqual([(real[0] as readonly number[]).map(card => `drew ${card}`), [`drew ${real[1]![0]}`]])
-    // It is not run here, so there is nothing to save, and nothing that was predicted.
+    // Only a part of it is here, so there is nothing to save.
     expect(yield* one.story.read(screen => screen.match.checkpoint)).toEqual(Option.none())
-    expect(yield* one.story.read(screen => screen.match.progress)).toEqual(Option.none())
+    const { predicted, confirmed } = Option.getOrThrow(yield* one.story.read(screen => screen.match.progress))
+    expect(predicted).toBeGreaterThan(confirmed)
     expect((yield* one.story.read(screen => screen.match.players)).map(({ slot, here }) => [slot, here])).toEqual([[0, true], [1, true]])
 
     yield* press(two, 0, Pad.Show)
@@ -292,17 +293,19 @@ describe("a room of a card game", () => {
     const one = yield* come(), slow = yield* come({ gate: Effect.suspend(() => gate.await) })
     yield* play(4)
     yield* Latch.close(gate)
+    // A page that hears nothing soon waits, and what its player does then is sent once it goes on.
+    yield* press(slow, 0, Pad.Draw)
     yield* press(one, 0, Pad.Show)
-    for (let i = 0; i < 2; i++) yield* press(slow, 0, Pad.Draw)
+    yield* press(slow, 0, Pad.Draw)
     yield* play(100)
     const before = slow.packets.length
     expect(slow.heard).toEqual([])
     yield* Latch.open(gate)
-    yield* play(3)
+    yield* play(6)
     // It hears each card once, and gets no packet for the ticks that it missed.
     expect(slow.heard).toEqual((yield* slow.hands)![1] === "?" ? [] : ((yield* slow.hands)![1] as readonly number[]).map(card => `drew ${card}`))
     expect(slow.heard).toHaveLength(2)
-    expect(slow.packets.length - before).toBeLessThan(6)
+    expect(slow.packets.length - before).toBeLessThan(9)
 
     gate = yield* Latch.make(false)
     yield* play(620)

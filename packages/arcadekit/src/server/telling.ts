@@ -88,6 +88,8 @@ class Eye {
   private newest = -1
   private root: Saved | undefined
   private players: readonly Placed[] | undefined
+  /** How others steer, as the other end knows it. */
+  private steers: ReadonlyMap<string, readonly number[]> = new Map()
   private tick = 0
   /** What they heard since the last packet. */
   private said: { readonly tick: number; readonly echo?: Echo; readonly fact?: { readonly tag: string; readonly json: unknown } }[] = []
@@ -109,7 +111,7 @@ class Eye {
     }
   }
 
-  tell(to: Writer, { tick, players, game }: State) {
+  tell(to: Writer, { tick, players, game, held }: State) {
     const { root, has } = this.sight.at(game), tree = game.tree.lease(game), before = this.root
     const fresh: Fresh[] = [], gone: Unit[] = [], changes = new Map<Unit, Changed>()
     const changed = (unit: Unit) => {
@@ -201,12 +203,24 @@ class Eye {
 
     to.place = id => this.places.get(id)
     const news = !equal(this.players, players)
+    const steers = this.sight.steers(game, held), slots = (all = players) => new Map(all.map(({ id, slot }) => [id, slot]))
+    const slotOf = slots(), slotWas = slots(this.players), stays = (id: string) => slotOf.get(id) === slotWas.get(id)
+    const others = [...steers].filter(([id, now]) => !stays(id) || !equal(this.steers.get(id), now))
+    const quiet = [...this.steers.keys()].filter(id => !steers.has(id) || !stays(id))
     // A node that came and went between two packets was never told of, and so nor is what it said.
     const freshly = new Set(fresh.flatMap(({ unit }) => unit.nodes.map(({ id }) => id)))
     const said = this.said.filter(({ echo }) => !echo || this.places.has(echo.by) || freshly.has(echo.by))
     to.byte((news ? Tells.players : 0) | (gone.length > 0 ? Tells.gone : 0) | (fresh.length > 0 ? Tells.fresh : 0) |
-      (changes.size > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0))
+      (changes.size > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0) | (others.length + quiet.length > 0 ? Tells.steers : 0))
     if (news) to.value(players)
+    if (others.length + quiet.length > 0) {
+      // A slot can be given to somebody else, so what is over comes first.
+      to.list(quiet, id => to.whole(slotWas.get(id)!))
+      to.list(others, ([id, now]) => {
+        to.whole(slotOf.get(id)!)
+        to.change(stays(id) ? this.steers.get(id) : undefined, now)
+      })
+    }
     if (gone.length > 0) to.list(gone, ({ alias }) => to.whole(alias))
     if (fresh.length > 0) this.introduce(to, fresh, isNew, read, propsOf)
     if (changes.size > 0) {
@@ -249,6 +263,7 @@ class Eye {
     }
     this.root = root
     this.players = players
+    this.steers = steers
     this.tick = tick
     this.said = []
   }
@@ -330,7 +345,7 @@ export class Telling {
   private eyes: readonly Eye[] = []
   private tick = -1
   private readonly count: Count = { nodes: 0 }
-  constructor(private readonly emits: Compiled["emits"], private readonly dt: number) {}
+  constructor(private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number) {}
 
   /** The tick of the last packet. */
   get last() { return this.tick }
@@ -351,9 +366,10 @@ export class Telling {
   /**
    * The next packet, for a machine that plays these. There is none when it has all of this commit, and none before the
    * commit has its first players. Who sits alone sees one thing, and where several do each sees their own, and all of
-   * them see what is drawn outside of their parts of the screen.
+   * them see what is drawn outside of their parts of the screen. `heard` is the newest tick that a frame of that machine
+   * came for, by which it knows how far to run ahead.
    */
-  packet(playing: readonly string[], state: State): Uint8Array | undefined {
+  packet(playing: readonly string[], state: State, heard = 0): Uint8Array | undefined {
     const wanted = playing.length < 2 ? [playing] : [...playing.map(id => [id]), playing]
     const there = playing.every(id => state.roster.includes(id))
     const eyes = !there ? this.eyes : wanted.map(ids =>
@@ -363,7 +379,11 @@ export class Telling {
     const to = new Writer(this.names), first = this.tick < 0
     to.whole(state.tick)
     to.byte((first ? Has.first : 0) | (others ? Has.eyes : 0))
-    if (first) to.double(this.dt)
+    if (first) {
+      to.double(this.dt)
+      to.whole(this.window)
+    }
+    to.whole(Math.max(0, state.tick + this.window - heard))
     if (others) to.list(eyes, ({ ids }) => to.list(ids, id => to.text(id)))
     for (const eye of eyes) eye.tell(to, state)
     this.eyes = eyes

@@ -13,6 +13,7 @@ import type { Beat } from "../../server/showing.js"
 import type { Mine } from "../kernel/wire.js"
 import type { Paused, State } from "../kernel/records.js"
 import type { Running } from "../kernel/session.js"
+import type { Progress } from "../kernel/timeline.js"
 
 type Shown = View<unknown, unknown, unknown>
 
@@ -25,6 +26,7 @@ export interface Driver<E, R> {
   readonly views: readonly Shown[] | undefined
   /** What the players here may know of a game with secrets that runs in a room. */
   readonly told?: Beat | undefined
+  readonly progress?: (() => Progress) | undefined
   readonly paused: Paused | undefined
   readonly play: (seats: readonly number[]) => void
   readonly freeze: (frozen: boolean) => void
@@ -69,7 +71,7 @@ export function attended(room: Attending): Driver<never, never> {
     get mine() { return mine },
     get told() { return told },
     get paused() { return room.paused },
-    play: room.play, freeze: room.freeze,
+    play: room.play, freeze: room.freeze, progress: room.progress,
     // What was told before the link broke has happened, so the page hears it all the same.
     advance: frames => Effect.ensuring(room.advance(frames), Effect.sync(() => {
       told = room.beat()

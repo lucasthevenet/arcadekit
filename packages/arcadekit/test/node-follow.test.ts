@@ -281,7 +281,7 @@ describe("in a match that goes back", () => {
 
 describe("what a page has heard", () => {
   const born = { tick: 0, random: 0 }
-  const says = (tick: number, value: string, at = 0) => ({ tick, node: 5, born, at, value })
+  const says = (tick: number, value: string, at = 0) => ({ tick, by: 5, born, at, value })
   type Said = ReturnType<typeof says>
   /** A match in which the test says what each beat brings. */
   const listening = () => {
@@ -342,9 +342,9 @@ describe("what a page has heard", () => {
     const { ears, listen, beat } = listening(), { heard, followed } = listen()
     beat(5, [says(10, "a")])
     ears.move(followed, 2)
-    beat(5, [{ ...says(10, "a"), node: 7 }, { ...says(11, "b"), node: 7 }, says(11, "of another")])
+    beat(5, [{ ...says(10, "a"), by: 7 }, { ...says(11, "b"), by: 7 }, says(11, "of another")])
     ears.forget(followed)
-    beat(5, [{ ...says(12, "c"), node: 7 }])
+    beat(5, [{ ...says(12, "c"), by: 7 }])
     expect(heard).toEqual(["a", "b"])
   })
 })

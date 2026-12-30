@@ -1,11 +1,16 @@
 /**
  * The part of a game that a room tells this machine of, as commits that a page reads like any other.
  *
- * Each `make` of the game runs here too, so a node offers here what it offers on the server. No handler, timer or process
- * runs. What `make` draws at random or reads from the clock of the match is not the same here, so what others have to
- * know of that is in a state.
+ * Each `make` of the game runs here too, so a node offers here what it offers on the server. What `make` draws at random or
+ * reads from the clock of the match is not the same here, so what others have to know of that is in a state.
+ *
+ * There are two trees. One has what the room told, and no rule runs in it. The other one is ahead of it by the time that a
+ * packet takes there and back. The rules run there on what this machine knows, with what its players do. When the room
+ * tells of a tick and this machine was right about it, nothing has to be done. Otherwise that tree goes back to what the
+ * room said and runs the ticks after it again.
  */
 import * as Schema from "effect/Schema"
+import { neutral } from "../input/frame.js"
 import { freeze } from "../internal/data.js"
 import { Refused } from "../internal/errors.js"
 import { jsonOf } from "../internal/json.js"
@@ -13,11 +18,14 @@ import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
 import { type Placed, Players } from "../internal/kernel/players.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
+import type { Correction, Progress } from "../internal/kernel/timeline.js"
 import { unseen } from "../internal/node/known.js"
 import { later } from "../internal/node/time.js"
 import {
-  bornOf, type Countdown, type Echo, least, type Live, type Owner, pathOf, touch, type Tree, View
+  bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
+import { foreseen, type Guess, right, type Steers } from "./guess.js"
+import type { Frames } from "./pacing.js"
 import { type Count, Has, nodesOf, paceOf, Tells } from "./units.js"
 
 interface Unit {
@@ -33,6 +41,7 @@ interface Unit {
 const space = 2 ** 20
 
 const readPlayers = Schema.decodeUnknownSync(Players)
+const readSteers = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
 const readOwner = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Tuple([Schema.String, Schema.Int])))
 
 const damaged = (what: string) => new TypeError(`This packet is damaged: ${what}`)
@@ -60,7 +69,20 @@ export class Eye {
   private readonly units = new Map<number, Unit>()
   /** The numbers from here on are above those of all nodes. */
   private end = 0
-  view!: View<unknown>
+  /** The newest tick that the room told of. */
+  sure!: View<unknown>
+  /** The ticks after it, as this machine thinks they go. */
+  private guesses: readonly Guess[] = []
+  /** Where the next guess goes on from. It has the same tick as `sure` when there is no guess, and what only a solver knows. */
+  private from: View<unknown> | undefined
+  /** Whether all nodes that came since the last correction were guessed too, so that the solver knows them. */
+  private known = true
+  /** What this machine guessed of the tick that the room told last, and whether its solver knew all bodies then. */
+  private guessed: Image | undefined
+  private solved = false
+  private steers: Steers = new Map()
+  /** The newest guess of before the last correction, and the one that took its place. */
+  private corrected: Corrected | undefined
   /** What they heard since somebody asked last. */
   private echoes: Echo[] = []
   private facts: Fact[] = []
@@ -72,12 +94,65 @@ export class Eye {
 
   numberOf(id: number) { return this.numbers.get(id) }
 
-  /** What was said since the last call. */
-  heard() {
-    const { echoes, facts } = this
+  /** Forget what nodes said before this tick. */
+  forget(tick: number) {
+    this.echoes = this.echoes.filter(echo => echo.tick >= tick)
+  }
+
+  /** The newest tick, whether it was told or guessed. */
+  get view() { return this.guesses.at(-1)?.view ?? this.sure }
+
+  /** What there is to see, and what was said and corrected since the last call. */
+  sees(): Sees {
+    const { view, sure, echoes, facts, corrected } = this
     this.echoes = []
     this.facts = []
-    return { echoes, facts }
+    this.corrected = undefined
+    return { view, sure, echoes, facts, guessed: this.guesses.flatMap(guess => guess.view.echoes), ...(corrected && { corrected }) }
+  }
+
+  /** Go on from what the room told last, up to a tick for which there are frames. It says whether this machine was wrong. */
+  correct(head: number, frames: (tick: number) => Frames): boolean {
+    const { sure, guesses } = this, { tick } = sure.image
+    if (this.ids.length === 0) return false
+    const at = guesses.findIndex(({ view }) => view.image.tick === tick), guess = guesses[at], later = guesses.slice(at + 1)
+    if (guess && this.known && right(sure, guess.view) && later.every(({ steers }) => steers === this.steers)) {
+      this.guesses = later
+      this.from = guess.view
+      return false
+    }
+    const was = this.newest()
+    this.guesses = []
+    this.from = undefined
+    this.guessed = guess?.view.image
+    this.solved = this.known
+    this.known = true
+    for (let next = tick + 1; next <= head; next++) this.run(frames(next))
+    const now = this.newest()
+    if (was && now && was.next.image.tick === now.next.image.tick) this.corrected = { was, now, depth: head - tick }
+    return guess !== undefined
+  }
+  private ahead: Tree | undefined
+  private newest() {
+    const [last = this.from, next] = this.guesses.slice(-2).map(({ view }) => view)
+    return next && last ? { last, next } : undefined
+  }
+
+  /** Run the next tick on what this machine knows. */
+  run(frames: Frames) {
+    if (this.ids.length === 0) return
+    const { ids, sure, steers } = this, { players } = sure.image
+    this.ahead ??= sure.tree.second(sure.image, true, true)
+    const from = this.guesses.at(-1)?.view ?? (this.from ??= this.ahead.proceed(sure.image, this.guessed, this.solved))
+    const own = ids.map(id => [id, frames.get(id) ?? neutral] as const)
+    const others = players.flatMap(({ id, slot }) => {
+      const now = steers.get(slot)
+      return now ? [[id, this.program.steering(now)] as const] : []
+    })
+    const view = this.program.ahead(from, {
+      players, frames: Object.fromEntries([...others, ...own]), works: player => ids.includes(player)
+    })
+    this.guesses = [...this.guesses, { view, steers }]
   }
 
   private unit(alias: number): Unit {
@@ -94,6 +169,7 @@ export class Eye {
   }
 
   read(from: Reader, tick: number) {
+    this.before = this.tree?.tick ?? tick
     this.pass(tick)
     const gone = new Map<number, Unit>()
     const at = ([alias, node]: Place): Live => {
@@ -105,6 +181,15 @@ export class Eye {
 
     const tells = from.byte()
     const players = tells & Tells.players ? freeze(readPlayers(from.value())) : this.tree?.players ?? []
+    if (tells & Tells.steers) {
+      const steers = new Map(this.steers)
+      from.many(() => { steers.delete(from.whole()) })
+      from.many(() => {
+        const slot = from.whole()
+        steers.set(slot, readSteers(from.value(steers.get(slot))))
+      })
+      this.steers = steers
+    }
     if (tells & Tells.gone) {
       const { tree } = this
       if (!tree) throw damaged(absent)
@@ -125,14 +210,14 @@ export class Eye {
       const [ago, signal] = half(from.whole())
       if (signal) {
         const node = at(from.spot()), which = from.whole()
-        this.echoes.push({ tick: tick - ago, node: node.seq, born: bornOf(node), at: which, value: freeze(from.value()), by: node.id })
+        this.echoes.push({ tick: tick - ago, by: node.id, born: bornOf(node), at: which, value: freeze(from.value()) })
         return
       }
       const tag = from.text(), declared = this.program.compiled.emits.get(tag)
       if (!declared) throw damaged(`the game has no message ${tag}`)
       this.facts.push({ tag, message: freeze(jsonOf(declared, "ignore").decode(from.value())) as Fact["message"] })
     })
-    this.view = tree.at = new View<unknown>(tree, tree.save())
+    this.sure = tree.at = new View<unknown>(tree, tree.save())
   }
 
   /** Go on to a tick. Timers count down by themselves, as fast as they went in the last commit. */
@@ -233,10 +318,17 @@ export class Eye {
   }
 
   private enter(group: Live, type: string, props: unknown, owner: Owner | undefined): Live {
-    const node = this.tree!.enter(group, type, props, owner, this.end)
-    this.end = this.tree!.next
+    const tree = this.tree!, guess = this.guesses.find(({ view }) => view.image.tick === tree.tick)
+    // A node that this machine saw coming is the same one, so what follows it on the page stays.
+    const expected = guess && foreseen(guess.view.image, group.id, { type, props, owner }, ({ id, born }) =>
+      born!.tick > this.before && !tree.byId.has(id) && !this.numbers.has(id))
+    if (!expected) this.known = false
+    const node = tree.enter(group, type, props, owner, this.end, expected)
+    this.end = tree.next
     return node
   }
+  /** The tick of the packet before the one that is read. */
+  private before = 0
 
   /** Give the new nodes numbers that say when they joined, between those that this machine knew before. */
   private arrange(from: Reader, at: (place: Place) => Live, fresh: readonly Unit[]) {
@@ -278,14 +370,34 @@ export class Eye {
 
 /** What those see who look at one thing together, and what they heard since the beat before. */
 export interface Sees {
+  /** The newest tick, as this machine thinks it is. */
   readonly view: View<unknown>
+  /** The newest tick that the room told of. */
+  readonly sure: View<unknown>
   readonly echoes: readonly Echo[]
+  /** What was said in the ticks after that, if this machine is right. */
+  readonly guessed: readonly Echo[]
   readonly facts: readonly Fact[]
+  readonly corrected?: Corrected
+}
+/** The newest tick as it was guessed before the page was corrected, and as it is after that, each with the one before it. */
+export interface Corrected {
+  readonly was: Newest
+  readonly now: Newest
+  /** How many ticks were run again. */
+  readonly depth: number
+}
+interface Newest {
+  readonly last: View<unknown>
+  readonly next: View<unknown>
 }
 
 /** What a machine shows in one beat. */
 export interface Beat {
+  /** The newest tick, which this machine may only guess. */
   readonly tick: number
+  /** The newest one that the room told of. */
+  readonly sure: number
   readonly players: readonly Placed[]
   readonly all: readonly Sees[]
   /** What one player of this machine sees, or without one what all of them may see together. */
@@ -297,7 +409,14 @@ export class Showing {
   private readonly names: string[] = []
   private eyes: readonly Eye[] = []
   private readonly count: Count = { nodes: 0 }
+  /** What the players here did in the ticks that the room has not told of. */
+  private readonly inputs = new Map<number, Frames>()
+  /** The newest tick that the room told of, and the newest one that this machine ran. */
   tick = 0
+  head = 0
+  /** How far this machine may run ahead, and the newest tick for which the room had frames of it. */
+  window = 0
+  heard = 0
   constructor(private readonly program: Program, private readonly dt: number) {}
 
   /** What the room calls a node of this machine. Nothing, when it is no node that the room has told of. */
@@ -311,9 +430,9 @@ export class Showing {
 
   /** What there is to show now, and what was said since the last call. */
   beat(): Beat {
-    const { eyes, tick } = this, all = eyes.map(eye => ({ view: eye.view, ...eye.heard() }))
+    const { eyes, tick, head } = this, all = eyes.map(eye => eye.sees())
     return {
-      tick, all, players: eyes[0]?.view.image.players ?? [],
+      tick: all.some(({ view, sure }) => view !== sure) ? head : tick, sure: tick, all, players: eyes[0]?.sure.image.players ?? [],
       // The room tells of each player first, and then of all together. Those are the same where there is only one.
       of: player => player === undefined ? all.at(-1) : all[eyes.findIndex(({ ids }) => ids.length === 1 && ids[0] === player)]
     }
@@ -325,6 +444,38 @@ export class Showing {
   /** Whether the room has told of anything yet. */
   get any() { return this.eyes.length > 0 }
 
+  /** Forget what nodes said longer ago than so many ticks. Nobody looked at the page then. */
+  forget(ticks: number) {
+    for (const eye of this.eyes) eye.forget(this.tick - ticks)
+  }
+
+  /** Run the next tick, with what the players here do in it. */
+  run(frames: Frames) {
+    this.inputs.set(++this.head, frames)
+    for (const eye of this.eyes) eye.run(frames)
+  }
+  /** Go on from what the room told last. It is done once for all packets that came together. */
+  correct() {
+    this.head = Math.max(this.head, this.tick)
+    for (const tick of this.inputs.keys()) if (tick <= this.tick) this.inputs.delete(tick)
+    const wrong = this.eyes.map(eye => eye.correct(this.head, tick => this.inputs.get(tick) ?? new Map())).some(one => one)
+    if (!wrong) return
+    this.mispredicted++
+    const depth = this.head - this.tick
+    if (depth > 0) {
+      this.rollbacks++
+      this.corrected = { tick: this.tick + 1, depth }
+    }
+  }
+  private mispredicted = 0
+  private rollbacks = 0
+  private corrected: Correction | undefined
+  /** How well this machine runs ahead. */
+  progress(): Progress {
+    const { tick, head, rollbacks, mispredicted, corrected } = this
+    return { confirmed: tick, predicted: Math.max(head, tick), rollbacks, mispredicted, corrected, missing: [] }
+  }
+
   read(packet: Uint8Array) {
     const from = new Reader(packet, this.names), tick = from.whole(), has = from.byte()
     if (tick < this.tick) throw damaged("it is older than the last one")
@@ -333,7 +484,9 @@ export class Showing {
       if (Math.abs(theirs - this.dt) > 1e-9) {
         throw new Refused({ reason: "version", detail: `Expected ${this.dt} seconds a tick, not ${theirs}` })
       }
+      this.window = from.whole()
     }
+    this.heard = Math.max(0, tick + this.window - from.whole())
     if (has & Has.eyes) {
       this.eyes = from.many(() => from.many(() => from.text())).map(ids => this.eye(ids) ?? new Eye(ids, this.program, this.count))
     }

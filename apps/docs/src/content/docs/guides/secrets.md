@@ -177,11 +177,61 @@ export class Online extends Node.Service<Online>()("Online", {
 }) {}
 ```
 
-The room runs the game. It sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
+The room runs the game. It sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. How others steer does, once the game [says so](#show-others-where-they-are-now). A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
 
-:::caution[It does not run ahead yet]
-A page in such a room shows the newest tick that the room told it of. What a player does shows once the room has answered, so on a slow link a hero starts to walk late. A game without secrets still predicts. `progress`, `checkpoint` and `recording` of such a match give nothing on a page, because the page does not have the match.
-:::
+`checkpoint` and `recording` of such a match give nothing on a page, because the page does not have the match.
+
+### What a page does ahead of the room
+
+A page runs the rules of the game on the part that it knows, a few ticks ahead of the room. So what a player does shows at once. When the room tells of a tick, the page compares it with what it had guessed. Was it right, nothing happens. Was it wrong, it goes on from what the room said and runs the ticks after that again. `match.predicted` and `match.read` [work as in any match](/guides/multiplayer/#show-what-is-confirmed-or-predicted), and so does `match.progress`.
+
+Most rules need nothing for that. A few do something else on a page:
+
+- **A rule that asks for something unknown does nothing at all there.** What it had done until then is taken back. The result comes from the room. `Known.wait` around a part of a rule makes that part wait, and the rest shows at once.
+- **A rule that draws a random number waits for the room too**, because only the room knows what it draws. The hand above gets its card one round trip after the press. What `make` draws does not wait.
+- **`Known.server` and `Known.reveal`** run only in the room.
+- **What another player does is unknown**, so a rule that reads their input waits.
+- **A rule that fails does nothing there either.** A page can be in a state that the room never has. The room fails in the same way when the rule itself is wrong.
+- **A bot that asks for a random number** makes all input of its player wait, because the page cannot tell what they do together. Draw it in a rule and keep it in a state that the bot reads.
+
+A page can be wrong. A ray passes over a body that it does not know, and a hero that the page thinks is dead may have been healed by somebody out of sight. Put what must not be taken back in `Known.server`, such as a death or the end of a round.
+
+### Show others where they are now
+
+What others do gets to a page late. Without more, it shows them where they were when the room last told of them. `shares` lets a page walk them on:
+
+```ts
+const Drive = Input.actions("Drive", { Gas: Input.axis(), Steer: Input.axis() })
+const Weapons = Input.actions("Weapons", { Fire: Input.button() })
+
+class Tank extends Node.Service<Tank>()("Tank", {
+  make: Effect.gen(function*() {
+    const at = yield* Node2D.place(), fuel = yield* Node.state(100, { known: Known.owner })
+    yield* Node.process(Effect.gen(function*() {
+      const { Gas, Steer } = yield* Input.read(Drive), dt = yield* Node.delta
+      yield* at.update(at => ({ x: at.x + Gas * 8 * dt, y: at.y + Steer * 8 * dt }))
+    }))
+    yield* Node.connect(Input.pressed(Weapons.Fire), () => Known.wait(fuel.update(fuel => fuel - 1)))
+  })
+}) {}
+
+class Battle extends Node.Service<Battle>()("Battle", {
+  make: Effect.asVoid(Player.each("Tanks", Tank))
+}) {}
+export const BattleGame = Node.simulation(Battle, { input: [Drive, Weapons], secrets: true, shares: [Drive] })
+```
+
+Whoever knows a player is now also told how that player holds `Gas` and `Steer`. The page takes it that they go on like that, and it is wrong only when they turn. In a test with 64 tanks and a round trip of 100 ms, others were 1.3 cm off on average with `shares`, and 10 cm without.
+
+- It takes whole groups of `input`. Put into a group of its own what others may know.
+- It tells what is held: an axis, or a button that is down. It never tells of a press or of a message.
+- It tells only those who know every [branch](/guides/multiplayer/) of the player and every node that asks for these actions. Who is out of sight stays so, and so does how they steer.
+- Ask for these actions in the branch of the player, or in a system of a world. When any other node asks, such as the root with `Player.anyone.read(Drive)`, nobody is told, because nothing says then whom that moves.
+- What a node holds back with `Input.capture` is told as not held.
+
+A place that was wrong is not corrected in one jump. The page draws it on its way to the right one, for about a tenth of a second. What was put somewhere else, such as a hero who comes back to life, is there at once.
+
+### What it asks of a game
 
 A page makes each node with the `make` of the game, and then fills in what it was told. That asks a few things of a game:
 
@@ -189,7 +239,7 @@ A page makes each node with the `make` of the game, and then fills in what it wa
 - **What `make` adds and declares follows from its props.** A `make` that sometimes declares a state more, by a random number, ends the link as `refused`.
 - **A class says `Known.only` in all of its nodes or in none.** Say `Known.only(Known.everybody)` where nobody is kept from one. A page then knows for which classes `all` cannot be answered. A class that a page has never seen is one of those.
 - **A ray and `touching` on a page meet the bodies that it knows.** The page works that out when you ask, which costs a step of the solver in each tick in which you do.
-- **A message can name a node.** `new Strike({ target: monster.self })` means the same monster in the room, for as long as the page is told of it. After that it means nothing.
+- **A message can name a node.** `new Strike({ target: monster.self })` means the same monster in the room, for as long as the page is told of it. A node that the page thinks is there, and that the room has not told of yet, means nothing in a message, and neither does one that is gone.
 - **What is sent is JSON**: states, props, signals and messages. Give what is not a `schema`.
 
 The props of the game itself go to every page in the match. So does the order in which the nodes joined that a page knows, but not how many others came in between.

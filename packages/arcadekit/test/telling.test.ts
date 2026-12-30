@@ -6,9 +6,9 @@ import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Transport } from "arcadekit/transport"
-import type { State } from "../src/internal/kernel/records.js"
-import { attend } from "../src/server/attend.js"
-import { look } from "../src/testing/twins.js"
+import type { State } from "../dist/internal/kernel/records.js"
+import { attend } from "../dist/server/attend.js"
+import { look } from "../dist/testing/twins.js"
 import { hosted, type Play } from "./hosted.ts"
 import { Cards, Drive, Pad, Shooter } from "./known-games.ts"
 
@@ -19,9 +19,16 @@ const drive: Play = (tick, id) => ({
 /** A game in which everything that a packet can tell of happens at random: nodes come, go, hide and hold others. */
 const Heat = Component.struct("Heat", { heat: Field.f32() }), Hot = Prefab.make("Hot", { heat: Heat })
 const Embers = World.define({ components: [Heat], systems: [] })
+/** Whether chance comes from the match, which no page knows, or from the tick, so that a page can run ahead and be right. */
+let fair = true
+const luck = (salt: number) => Effect.suspend(() => fair ? Random.next : Effect.map(Node.tick, tick => {
+  const wave = Math.sin(tick * 12.9898 + salt * 78.233) * 43758.5453
+  return wave - Math.floor(wave)
+}))
+const pick = (from: number, to: number) => Effect.map(luck(to), one => from + Math.floor(one * (to - from)))
 /** How likely something is in a tick. */
 const maybe = <A, R>(chance: number, what: Effect.Effect<A, never, R>) =>
-  Effect.flatMap(Random.next, luck => luck < chance ? Effect.asVoid(what) : Effect.void)
+  Effect.flatMap(luck(chance), luck => luck < chance ? Effect.asVoid(what) : Effect.void)
 /** Who may know it changes with a state that is any of these. */
 const audience = (at: number) => at === 0 ? Known.everybody : at === 1 ? Known.those(({ slot }) => slot === 0) : at === 2 ? Known.those(({ slot }) => slot === 1) : Known.nobody
 
@@ -31,7 +38,7 @@ class Coin extends Node.Service<Coin>()("Coin", {
     yield* Known.only(Effect.flatMap(at.get as Effect.Effect<number>, audience))
     const worth = yield* Node.state<{ readonly n: number; readonly all: readonly number[]; readonly next?: Node.Ref | null }>({ n, all: [n] })
     yield* Node.process(Known.wait(Effect.gen(function*() {
-      yield* maybe(0.05, Effect.flatMap(Random.nextIntBetween(0, 4), at.set))
+      yield* maybe(0.05, Effect.flatMap(pick(0, 4), at.set))
       yield* maybe(0.1, worth.update(({ n, all }) => ({ n: n + 0.5, all: all.length > 4 ? all.slice(2) : [...all, n], ...(n % 1 === 0 && { next }) })))
       yield* maybe(0.05, said.emit(n))
       yield* maybe(0.03, Node.free)
@@ -79,8 +86,8 @@ class Crate extends Node.Service<Crate>()("Crate", {
     // What `make` adds to a group is there at once.
     for (let n = 0; n < size; n++) yield* Effect.flatMap(coins.spawn({ n, next: null }), coin => lid.set(coin.self))
     yield* Node.process(Known.wait(Effect.gen(function*() {
-      yield* maybe(0.05, Effect.flatMap(Random.nextIntBetween(0, 4), at.set))
-      yield* maybe(0.05, Effect.flatMap(Random.nextIntBetween(0, 3), n => slow.set(n / 2)))
+      yield* maybe(0.05, Effect.flatMap(pick(0, 4), at.set))
+      yield* maybe(0.05, Effect.flatMap(pick(0, 3), n => slow.set(n / 2)))
       yield* maybe(0.08, fuse.start())
       yield* maybe(0.04, fuse.stop)
       yield* maybe(0.08, hush.start())
@@ -99,7 +106,7 @@ class Yard extends Node.Service<Yard>()("Yard", {
     const crates = yield* Node.group("Crates", Crate), embers = yield* World.add("Embers", Embers), deep = yield* Node.state({ a: 0, b: { c: 1 } })
     yield* crates.spawn({ size: 2 })
     yield* Node.process(Effect.gen(function*() {
-      yield* maybe(0.15, Effect.flatMap(Random.nextIntBetween(0, 4), size => crates.spawn({ size })))
+      yield* maybe(0.15, Effect.flatMap(pick(0, 4), size => crates.spawn({ size })))
       yield* maybe(0.2, embers.change(world => { world.spawn(Hot, { heat: { heat: 1 } }) }))
       yield* maybe(0.2, deep.update(({ a, b }) => ({ a: a + 1, b: a % 2 === 0 ? b : { c: b.c - 1 } })))
     }))
@@ -252,12 +259,13 @@ describe("a page that is told of a game with secrets", () => {
     expect(refused).toBeGreaterThan(100)
   }))
 
-  it.effect.each([0, 4, 8])("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on", first => Effect.sync(() => {
-    let most = 0, total = 0
+  it.effect.each([[0, "dice"], [4, "dice"], [8, "dice"], [0, "tick"], [4, "tick"]] as const)("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on, by the %s", ([first, by]) => Effect.sync(() => {
+    fair = by === "dice"
+    let most = 0, total = 0, right = 0
     type Page = ReturnType<ReturnType<typeof hosted>["page"]>
     /** The places of the nodes that joined a group, in the order in which they joined. */
     const orders = (page: Page, game?: State["game"]) => {
-      const view = game ? page.part.of(game) : page.showing.eye(page.ids)!.view, { places } = look(view)
+      const view = game ? page.part.of(game) : page.showing.eye(page.ids)!.sure, { places } = look(view)
       return view.tree.lease(view).nodes().filter(({ parent }) => parent?.join).sort((a, b) => a.seq - b.seq).map(({ id }) => places.get(id))
     }
     for (let seed = first; seed < first + 4; seed++) {
@@ -270,9 +278,11 @@ describe("a page that is told of a game with secrets", () => {
           // One page gets only some of the packets, and each of those tells of several ticks.
           if (i === 1 && tick % 4 !== 0) return void page.telling.hear(match.news)
           page.take()
+          // Two of them run ahead, each by another time. What the room tells is the same for those.
+          if (i !== 2) page.ahead(i === 0 ? 5 : 2)
           expect(page.differs(), `seed ${seed}, tick ${tick}, page ${i}`).toBeUndefined()
-          most = Math.max(most, page.showing.eye(page.ids)!.view.tree.nodes().length)
-          const { all } = page.showing.beat(), said = all.find(({ view }) => view === page.showing.eye(page.ids)!.view)!.echoes
+          most = Math.max(most, page.showing.eye(page.ids)!.sure.tree.nodes().length)
+          const { all } = page.showing.beat(), said = all.find(({ sure }) => sure === page.showing.eye(page.ids)!.sure)!.echoes
           heard[i]! += said.length
           expect(orders(page)).toEqual(orders(page, match.state.game))
           if (i !== 1) expect(said.map(({ value }) => value)).toEqual(match.news.flatMap(({ before, now }) =>
@@ -280,7 +290,12 @@ describe("a page that is told of a game with secrets", () => {
         })
       }
       total += heard[0]!
+      const { confirmed, mispredicted } = pages[0]!.showing.progress()
+      right += confirmed - mispredicted
     }
+    // By the tick it is often right, and then nothing has to run again. By the dice it seldom is, because nodes come at random.
+    if (by === "tick") expect(right).toBeGreaterThan(200)
+    fair = true
     expect(most).toBeGreaterThan(30)
     expect(total).toBeGreaterThan(5)
   }))

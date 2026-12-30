@@ -6,7 +6,7 @@ import type * as Message from "../../Message.js"
 import type { OnServer } from "../../Node.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
-import { partsOf } from "../parts.js"
+import { type Part, partsOf } from "../parts.js"
 import { isFromPlayer } from "../said.js"
 
 /** The types of a game. */
@@ -83,6 +83,8 @@ export interface Compiled {
    * those that a player sees say nothing about the others.
    */
   readonly secrets: boolean
+  /** The actions of which everybody who knows a player may know how that player holds them. */
+  readonly shares: readonly Part[]
 }
 
 export interface Options {
@@ -94,6 +96,7 @@ export interface Options {
   readonly rate?: number
   readonly version?: number
   readonly secrets?: boolean
+  readonly shares?: readonly Group[]
 }
 
 const byTag = <M extends Message.Any>(messages: readonly M[], list: string): ReadonlyMap<string, M> => {
@@ -111,7 +114,7 @@ function whole(what: string, value: number, most = Number.MAX_SAFE_INTEGER) {
 }
 
 export function gameOf(
-  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1, secrets = false }: Options
+  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1, secrets = false, shares = [] }: Options
 ): Game {
   if (players !== undefined) whole("players", players)
   if (rate !== undefined) whole("rate", rate, 1_000_000)
@@ -119,13 +122,16 @@ export function gameOf(
   const own = accepts.find(message => message.source === undefined)
   if (own) throw new TypeError(`${own.tag} is neither a Message.player nor a Message.authority, and nodes tell each other things with signals`)
   byTag(accepts, "accepts")
+  if (shares.length > 0 && !secrets) throw new TypeError("Everybody knows all of a game without `secrets: true`, so there is nothing to share")
+  if (shares.some(group => !input.includes(group))) throw new TypeError("A game shares only groups of actions that it lists in `input`")
   const declared = input.flatMap(group => Object.values(group)), actions = declared.flatMap(partsOf)
   const plays = accepts.filter(isFromPlayer), taken = plays.find(({ tag }) => [...declared, ...actions].some(({ id }) => id === tag))
   if (taken) throw new TypeError(`${taken.tag} is the name of an action and of a message. A frame has one entry for it`)
   return Object.freeze({
     name: kind.key,
     "~arcadekit/Game": Object.freeze({
-      kind, groups: Object.freeze([...input]), shows, players, rate, version, secrets, emits: byTag(emits, "emits"),
+      kind, groups: Object.freeze([...input]), shows, players, rate, version, secrets,
+      shares: Object.freeze(shares.flatMap(group => Object.values(group).flatMap(partsOf))), emits: byTag(emits, "emits"),
       accepts: byTag(accepts.filter(message => !isFromPlayer(message)), "accepts"),
       plays: byTag(plays, "accepts"),
       actions: new Set(actions.map(({ id }) => id)),

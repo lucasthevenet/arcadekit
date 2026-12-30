@@ -113,6 +113,18 @@ describe("two matches that differ in what one player may not know", () => {
     expect(yield* Story.twins(game(true), draws)).toMatchObject({ what: "shows of a Bot of player 0", one: false, other: true })
   }))
 
+  it.effect("find how somebody steers, where a game shares that with those who see them", () => Effect.gen(function*() {
+    const turn = { roster: [me, them], ticks: 4, blind: me, one: idle, other: (hands: Story.Hands<any>, tick: number) => { if (tick === 3) hands.hold(them, Drive.Steer, 1) } }
+    class Rock extends Node.Service<Rock>()("Rock", { make: Node.process(Effect.asVoid(Input.read(Drive))) }) {}
+    class Rocks extends Node.Service<Rocks>()("Rocks", { make: Effect.asVoid(Player.each("Rocks", Rock)) }) {}
+    const rocks = (shared: boolean) => Node.simulation(Rocks, { input: [Drive], secrets: true, ...(shared && { shares: [Drive] }) })
+    expect(yield* Story.twins(rocks(false), turn)).toBeUndefined()
+    expect(yield* Story.twins(rocks(true), turn)).toMatchObject({ tick: 3, what: "how player 1 steers" })
+    // What is pressed is told to nobody.
+    const press = { ...turn, other: (hands: Story.Hands<any>, tick: number) => { if (tick === 3) hands.raise(them, Drive.Fire) } }
+    expect(yield* Story.twins(rocks(true), press)).toBeUndefined()
+  }))
+
   it.effect("say nothing of tanks that drive and shoot out of sight", () => Effect.gen(function*() {
     const fight = {
       props: { squad: 1 }, roster: Array.from({ length: 8 }, (_, slot) => id(slot)), ticks: 180, blind: me,

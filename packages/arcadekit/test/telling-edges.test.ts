@@ -4,7 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Known, Message, Node, Node2D, Player } from "arcadekit"
 import { Avoidance } from "arcadekit/navigation"
 import { Tween } from "arcadekit/timeline"
-import { equal, Reader, Writer } from "../src/internal/kernel/bytes.js"
+import { equal, Reader, Writer } from "../dist/internal/kernel/bytes.js"
 import { hosted } from "./hosted.ts"
 
 const none = Context.empty(), still = () => ({}), secrets = true

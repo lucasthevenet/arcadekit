@@ -132,7 +132,9 @@ const Arena = Node.implement(Match, {
     return { shoot: (from, by) => Effect.flatMap(shells.spawn({ by }), shell => shell.launch(from)), tanks: tanks.known, shells: shells.known }
   })
 })
-export const Shooter = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, secrets: true })
+export const Shooter = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, secrets: true, shares: [Drive] })
+/** The same, where nobody is told how the others steer. */
+export const Alone = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, secrets: true })
 
 /** Tanks start on a grid of 8 by 8, and walls stand between them. */
 const Size = 160, cell = Size / 8

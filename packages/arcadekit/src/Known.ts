@@ -17,8 +17,9 @@
  * may know. Whatever is drawn outside of the branches shows what all who sit there may know. `Story.twins` tests that a
  * game gives nothing away.
  *
- * In a room a page gets only what its players may know. It does not run ahead of the room yet, so what a player does shows
- * once the room has answered.
+ * In a room a page gets only what its players may know, and it runs ahead of the room on that. What its player does shows at
+ * once. A rule that asks for what is not known here does nothing at all here, and what the room made of it comes later. So
+ * does a rule that draws a random number. Say `shares` in `Node.simulation` to let a page know how others steer.
  *
  * @example
  * ```ts
@@ -52,12 +53,13 @@
  * ```
  */
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import { jsonOf } from "./internal/json.js"
 import { cellOf } from "./internal/node/cell.js"
 import { own } from "./internal/node/controls.js"
 import { hide, secretive } from "./internal/node/known.js"
-import { Current, Making, within } from "./internal/node/tree.js"
+import { Current, Making, wholly, within } from "./internal/node/tree.js"
 import type { Deferred, Hides, InMatch, InTick, OnServer, Owned, Secrets } from "./Node.js"
 import * as Player from "./Player.js"
 
@@ -130,7 +132,8 @@ export const only = <R>(who: Who<R>): Effect.Effect<void, never, Making | Hides 
  * @category Where it is not known
  * @since 1.0.0-alpha.3
  */
-export const wait = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, R> => Effect.asVoid(rule) as never
+export const wait = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, R> =>
+  Effect.flatMap(Effect.serviceOption(Current), node => Effect.asVoid(Option.isSome(node) ? wholly(node.value, rule) : rule)) as never
 
 /** What a rule asks for, with the services of the program set apart. What the tree has is there on a page too. */
 type Apart<R> = R extends Current | Making ? R
@@ -165,7 +168,7 @@ type Apart<R> = R extends Current | Making ? R
 export const server = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, Current | Secrets | Apart<R>> =>
   Effect.flatMap(Current, node => {
     secretive(node)
-    return Effect.asVoid(rule)
+    return node.tree.told ? Effect.void : Effect.asVoid(rule)
   }) as never
 
 /**
@@ -184,6 +187,7 @@ export const reveal = <A, R>(
   const { tree } = node, cell = cellOf<A | null>(node, null, options.schema && jsonOf(options.schema))
   const work = Effect.flatMap(tree.asking(value as Effect.Effect<A>), cell.set)
   node.reveals.push(work)
-  // A node that is made again gets back what was saved, and the rest of the game has moved on by then.
-  return Effect.as(tree.restoring ? Effect.void : tree.later(() => Effect.asVoid(within(node, () => work))), cell.get as Effect.Effect<A>)
+  // A node that is made again gets back what was saved, and the rest of the game has moved on by then. One that a page
+  // thinks will come has to have all of it, or else it comes with the room.
+  return Effect.as(tree.restoring ? Effect.void : tree.later(() => Effect.asVoid(within(node, () => work, true))), cell.get as Effect.Effect<A>)
 }) as never
