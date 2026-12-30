@@ -6,7 +6,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { recall } from "./tree.js"
-import type { Live, Run, Tree } from "./tree.js"
+import type { Countdown, Live, Run, Tree } from "./tree.js"
 
 /** A duration in ticks of this tree. Anything that takes time takes one tick or more. */
 export function ticksIn({ dt }: Pick<Tree, "dt">, duration: Duration.Input): number {
@@ -111,4 +111,20 @@ export function deltaOf(node: Live): number {
 export function paceAt(around: number, scale: number): number {
   if (!(scale >= 0 && scale < Infinity)) throw new RangeError(`Time cannot go at ${scale}. A time scale is 0 or more`)
   return exact(around * scale)
+}
+
+/** What a countdown is after some more ticks at one pace, when nothing starts or stops it. */
+export function later(now: Countdown, pace: number, ticks: number): Countdown {
+  let at = now
+  for (let i = 0; i < ticks && at && pace > 0; i++) {
+    const { left, every }: NonNullable<Countdown> = at
+    if (left > pace) at = { left: exact(left - pace), every }
+    else if (every === 0) at = null
+    else {
+      let ago = exact(pace - left)
+      while (ago >= every) ago = exact(ago - every)
+      at = { left: exact(every - ago), every }
+    }
+  }
+  return at
 }
