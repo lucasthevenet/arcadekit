@@ -10,6 +10,7 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 
 const tree = "internal/node/tree.ts"
 const known = "Known.ts", hides = "internal/node/known.ts", sight = "spatial/Sight2D.ts"
+const part = "internal/node/part.ts", twins = "testing/twins.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
@@ -57,6 +58,12 @@ const shortWay = "go the short way, and an angle is not wrapped"
 const unseen = "says nothing of a hidden node in the numbers and the luck of one that is seen"
 const alike = "goes on the same from every checkpoint and after every rollback"
 const joined = "keeps the order in which its nodes joined"
+const whole = "has every value that a player may know as it is"
+const noWay = "has no way to a node that it does not know"
+const lastWords = "hears a node as it ends, and none that has just gone"
+const asksFor = "goes with whoever is asked for"
+const saysUnknown = "gives those it knows, and says that all of them are unknown"
+const ownHand = "shows each seat its own hand"
 const wholeTicks = "takes as many ticks as a time says, not one more or less"
 const cutStep = "is the same in one step as in two, also when it is too fast"
 const noFaster = "is never faster than what it steers for, or than it was"
@@ -450,7 +457,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node the game does not add is left out", breaks: "refuses a child the game does not add", file: tree,
     edits: [["      if (saved.children.length !== node.children.length ||", "      if ("]] },
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
-    edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
+    edits: [["    if (unknown !== undefined && !this.part) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
     edits: [["left: Ticks.check(Schema.isGreaterThan(0))", "left: Ticks"]] },
   { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
@@ -932,7 +939,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a game hides something and does not say so", breaks: "says so when the game does not say that it has secrets", file: hides, edits: [["if (!node.tree.secret)", "if (node.id < 0)"]] },
   { rule: "a rule for the server runs in a game that does not say so", breaks: "says so when the game does not say that it has secrets", file: known, edits: [["    secretive(node)\n", "    void [secretive, node]\n"]] },
   { rule: "an announcement for some goes out in a game that does not say so", breaks: "says so when the game does not say that it has secrets", file: "Node.ts",
-    edits: [["if (options?.known) secretive(node)", "if (options?.known) void secretive"]] },
+    edits: [["  secretive(node)\n  return Effect.map(named(", "  void secretive\n  return Effect.map(named("]] },
   { rule: "a child that is always there is hidden", breaks: "says so when what it hides is always there", file: hides, edits: [["node.kind.box || !node.parent?.join", "node.kind.box"]] },
   { rule: "a box of a member is hidden", breaks: "says so when what it hides is always there", file: hides, edits: [["node.kind.box || !node.parent?.join", "!node.parent"]] },
   { rule: "a node is hidden twice", breaks: "says so when what it hides is always there", file: hides, edits: [["cell === undefined)) {", "cell === -1)) {"]] },
@@ -953,14 +960,72 @@ const rules: readonly Sabotage[] = [
   { rule: "whatever is in between hides it", breaks: "is not a player with a wall in between", file: sight, edits: [["{ groups: past }", "past < 0 ? { groups: past } : {}"]] },
   { rule: "a player does not see what is where they are", breaks: "is not a player with a wall in between", file: sight, edits: [["distance < 0.01 ?", "distance < 0 ?"]] },
   { rule: "a node has two eyes", breaks: "refuses an eye that is no eye", file: sight, edits: [["if (node.parts.has(name))", "if (node.parts.has(name) && range < 0)"]] },
-  { rule: "an eye reaches endlessly far", breaks: "refuses an eye that is no eye", file: sight, edits: [["!Number.isFinite(range) || range < 0", "range < 0"]] }
+  { rule: "an eye reaches endlessly far", breaks: "refuses an eye that is no eye", file: sight, edits: [["!Number.isFinite(range) || range < 0", "range < 0"]] },
+  { rule: "a page has the nodes that its player may not know", breaks: whole, file: part,
+    edits: [["!saved.freed && among(players, audience.nodes.get(saved.id))", "!saved.freed"]] },
+  { rule: "a page has the values that its player may not know", breaks: whole, file: part,
+    edits: [["among(players, hidden?.get(at)) ?", "among(players, hidden?.get(at)) || at >= 0 ?"]] },
+  { rule: "what is below a hidden node can be told from nothing", breaks: noWay, file: part,
+    edits: [["walk(child, own)", "walk(child, there)"]] },
+  { rule: "a node that has ended tells its secrets", breaks: "keeps the secret of a node that has ended", file: part,
+    edits: [["if (node.freed) put(nobody)", "if (node.freed) put(node.id < 0 ? nobody : \"everybody\")"]] },
+  { rule: "a value says which hidden node it refers to", breaks: noWay, file: part,
+    edits: [["if (all.length === 0) return value", "if (all.length >= 0) return value"]] },
+  { rule: "what a node was made with says which hidden node it refers to", breaks: saysUnknown, file: part,
+    edits: [["saved.born ? this.bare(saved.props, has) : saved.props", "saved.props"]] },
+  { rule: "a reference stays unknown once its node is known", breaks: noWay, file: part,
+    edits: [["if (known?.has === those) return", "if (known) return"]] },
+  { rule: "a ray hits what is hidden", breaks: noWay, file: "physics/internal/frames.ts",
+    edits: [["...Arr.ensure(options?.exclude ?? []), ...bodies]", "...Arr.ensure(options?.exclude ?? []), ...bodies.slice(0, 0)]"]] },
+  { rule: "what one of two may know is known to both", breaks: asksFor, file: part,
+    edits: [["players.every(id => who.has(id))", "players.some(id => who.has(id))"]] },
+  { rule: "nobody knows everything", breaks: asksFor, file: part,
+    edits: [["players.length > 0 && players.every", "players.every"]] },
+  { rule: "a part is kept for the players of before", breaks: asksFor, file: part,
+    edits: [["if (known && known.for.length === players.length && known.for.every((id, i) => id === players[i])) return known", "if (known) return known"]] },
+  { rule: "a hidden node is heard", breaks: "hears only what it sees", file: part,
+    edits: [[": !has(by)) return undefined", ": by < 0) return undefined"]] },
+  { rule: "what is announced for some is heard by all who know the node", breaks: "tells a message only to those who may hear it", file: part,
+    edits: [["known ? !among(this.players(), known) : !has(by)", "known && by < 0 ? !among(this.players(), known) : !has(by)"]] },
+  { rule: "what a node says as it ends is lost", breaks: lastWords, file: part,
+    edits: [[" || !there.has(id) && before !== undefined && this.at(before).ids.has(id)", " || before === undefined && there.size < 0"]] },
+  { rule: "a node is heard after it has gone out of sight", breaks: lastWords, file: part,
+    edits: [["!there.has(id) && before !== undefined", "there.size >= 0 && before !== undefined"]] },
+  { rule: "a hidden node is felt", breaks: "are the same to a player who may not know it", file: part,
+    edits: [["isRef(value) && !has(value.node)", "isRef(value) && value.node < 0"]] },
+  { rule: "what a node says tells which hidden node it means", breaks: "hears only what it sees", file: part,
+    edits: [["return { of: without(value, has) }", "return { of: value }"]] },
+  { rule: "a hidden value is read", breaks: ownHand, file: hides,
+    edits: [["node.cells[at] === unseen ?", "node.cells[at] === null ?"]] },
+  { rule: "a page believes that it knows every node", breaks: saysUnknown, file: hides,
+    edits: [["Effect.suspend(() => hiding.has(type) ?", "Effect.suspend(() => hiding.size < 0 && type ?"]] },
+  { rule: "a page believes that there is no other node", breaks: saysUnknown, file: hides,
+    edits: [["Option.isNone(found) && hiding.has(type) ?", "Option.isNone(found) && hiding.size < 0 && type ?"]] },
+  { rule: "nobody remembers which classes hide", breaks: saysUnknown, file: hides,
+    edits: [["node.tree.hiding.add(node.kind.key)", "void node.tree.hiding"]] },
+  { rule: "everybody sees which buttons a bot holds", breaks: "say nothing of the buttons that a bot holds", file: asked,
+    edits: [["if (node.tree.secret) node.hidden.push", "if (node.id < 0) node.hidden.push"]] },
+  { rule: "everybody hears what a hidden node announces", breaks: "hears only what it sees", file: "Node.ts",
+    edits: [["beat.announce(message, node.tree.secret && { by })", "beat.announce(message, node.id < 0 ? { by } : undefined)"]] },
+  { rule: "a value that was unknown a tick ago is still unknown", breaks: "blends a value from the tick in which it comes to be known", file: "Node.ts",
+    edits: [["const then = Effect.catch(value, () => Effect.succeed(now))", "const then = value"]] },
+  { rule: "a page sees when a hidden timer ends", breaks: ownHand, file: "Node.ts",
+    edits: [["left: Effect.map(guarded(node, cell.at, cell.get), now", "left: Effect.map(cell.get, now"]] },
+  { rule: "two matches may differ in what a node was made with", breaks: "find what a node was made with", file: twins,
+    edits: [["if (!equal(a.props, b.props)) return", "if (a.id < 0) return"]] },
+  { rule: "two matches may differ in what is heard", breaks: "name the first thing that gives it away", file: twins,
+    edits: [["for (let i = 0; i < Math.max(one.heard.length, other.heard.length); i++)", "for (let i = 0; i < 0; i++)"]] },
+  { rule: "a game without secrets is compared", breaks: "are for a game with secrets", file: twins,
+    edits: [["if (!compiledOf(game).secrets) throw", "if (!compiledOf(game)) throw"]] },
+  { rule: "one of two matches runs ahead", breaks: "are for a game with secrets", file: twins,
+    edits: [["if (story.state.tick !== tick - 1) throw", "if (tick < 0) throw"]] }
 ]
 
 sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

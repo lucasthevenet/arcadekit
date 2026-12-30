@@ -1,5 +1,6 @@
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import type { Unknown } from "../Known.js"
 import * as Browser from "../browser/Browser.js"
@@ -20,6 +21,7 @@ import { filled } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { stations } from "../internal/kernel/station.js"
+import { ask } from "../internal/node/part.js"
 import { inside } from "../internal/node/routing.js"
 import type { Kind, Live } from "../internal/node/tree.js"
 import { lastBeats, type Presence } from "../internal/page/attention.js"
@@ -31,6 +33,7 @@ import { said } from "../internal/said.js"
 import type { Sent } from "../Message.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
+import { compare, type Leak } from "./twins.js"
 import { settledOf } from "../ui/UI.js"
 import type * as UI from "../ui/UI.js"
 
@@ -146,6 +149,73 @@ export function simulate<S extends Shape, R>(
     telling(game as Game<Shape, R>, services, (options[0] ?? {}) as Settings & { readonly props?: unknown })) as never
 }
 
+/** Something that a player can tell two matches apart by. */
+export type { Leak } from "./twins.js"
+
+/** What players do in one of two matches. Time moves by itself. */
+export type Hands<S extends Shape = Shape> =
+  Pick<Story<S>, "state" | "read" | "hold" | "raise" | "submit" | "roster" | "drop" | "back">
+
+/** Two matches that differ only in what one player may not know. */
+export interface Twins<S extends Shape = Shape> extends Settings {
+  /** The player who must not notice. */
+  readonly blind: Player.Id
+  readonly ticks: number
+  /** What everybody does before each tick of the first match, counted from 1. */
+  readonly one: (hands: Hands<S>, tick: number) => void
+  /** The same for the second match. Let something else happen here that `blind` may not know. */
+  readonly other: (hands: Hands<S>, tick: number) => void
+}
+
+/**
+ * Test that a game with secrets gives nothing away. It plays two matches with the same seed, and compares after every tick
+ * all that one player may know: the nodes, their props and values, the order they are in, the signals and the messages.
+ * It gives the first thing that differs, or nothing.
+ *
+ * The types say what a rule reads, and not what it writes. So a rule can still copy a secret to where everybody sees it,
+ * and this finds it, as far as the two matches go there.
+ *
+ * It cannot see a constant that `make` works out and offers. That is no state, so keep what comes from a draw in `Node.state`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Known, Node, Player } from "arcadekit"
+ * import { Story } from "arcadekit/testing"
+ *
+ * const Moves = Input.actions("Moves", { Hide: Input.button() })
+ *
+ * class Seeker extends Node.Service<Seeker>()("Seeker", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node.state(0, { known: Known.owner })
+ *     yield* Node.connect(Input.pressed(Moves.Hide), () => Known.wait(place.update(n => n + 1)))
+ *     return { place: place.get }
+ *   })
+ * }) {}
+ * class Garden extends Node.Service<Garden>()("Garden", { make: Player.each("Seekers", Seeker) }) {}
+ * const HideAndSeek = Node.simulation(Garden, { input: [Moves], secrets: true })
+ *
+ * const [me, them] = [Player.Id.make("0"), Player.Id.make("1")]
+ * export const leak = Story.twins(HideAndSeek, {
+ *   roster: [me, them], blind: me, ticks: 60,
+ *   one: () => {},
+ *   other: (hands, tick) => { if (tick === 10) hands.raise(them, Moves.Hide) }
+ * }) // undefined, because nobody sees where the other one hides
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function twins<S extends Shape, R>(
+  game: Game<S, R> & Closed<R>, options: Args<S, Twins<S>>[0] & {}
+): Effect.Effect<Leak | undefined, never, ServicesOf<Game<S, R>>> {
+  return Effect.map(Effect.context<never>(), services => {
+    const { blind, ticks, one, other, ...settings } = options as unknown as Twins & { readonly props?: unknown }
+    const tell = () => telling(game as Game<Shape, R>, services, settings)
+    return compare(game as Game<Shape, R>, [tell(), tell()], blind, ticks, [one, other])
+  }) as never
+}
+
 function telling(
   of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster, fill = 0 }: Settings & { readonly props?: unknown }
 ): Story {
@@ -245,10 +315,10 @@ export interface Local<out Root = unknown, E = never, R = never> {
   readonly read: <A>(what: (page: Root) => A | Effect.Effect<A, never, any>) => Effect.Effect<A>
   /**
    * Ask the first node of a class something, on the page or in what a session of it predicts. Nothing, when there is no
-   * such node.
+   * such node, or when those who sit at the page may not all know it.
    */
   readonly look: <const T extends Drawable, A>(
-    type: T, what: (node: Offered<T>) => A | Effect.Effect<A, never, any>
+    type: T, what: (node: Offered<T>) => A | Effect.Effect<A, Unknown, any>
   ) => Effect.Effect<A | undefined>
   /**
    * Hold a control on a seat until it is set again. A button is pressed on the first tick and held after it. An axis
@@ -455,7 +525,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       read: what => Effect.sync(() => page.read(what)),
       look: (type, what) => Effect.sync(() => {
         const found = first(type)
-        return found && found.tree.read(found.live, what as never)
+        return found && Option.getOrUndefined(ask(found.tree, found.live, what as never))
       }),
       hold: (seat, action, value) =>
         Effect.sync(() => {

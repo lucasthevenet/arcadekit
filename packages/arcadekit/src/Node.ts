@@ -71,7 +71,8 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
-import { hide, secretive } from "./internal/node/known.js"
+import { every as everyOf, guarded, hide, secretive, some } from "./internal/node/known.js"
+import { named } from "./internal/node/part.js"
 import type { Match } from "./internal/page/match.js"
 import { following } from "./internal/page/seats.js"
 import type { Unknown, Who } from "./Known.js"
@@ -309,8 +310,12 @@ export function state(
 ): Effect.Effect<any, never, any> {
   return Effect.map(Making, node => {
     const cell = cellOf(node, initial, schema && jsonOf(schema))
-    if (known) hide(node, { cell: cell.at, who: known })
-    return cell
+    if (!known) return cell
+    hide(node, { cell: cell.at, who: known })
+    const get = guarded(node, cell.at, cell.get)
+    // A tool finds the name of the value by what reads it.
+    node.reads[cell.at] = get
+    return { ...cell, get }
   })
 }
 
@@ -485,7 +490,7 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
   return {
     start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
     stop: cell.set(null),
-    left: Effect.map(cell.get, now => (now?.left ?? 0) * tree.dt)
+    left: Effect.map(guarded(node, cell.at, cell.get), now => (now?.left ?? 0) * tree.dt)
   }
 }) as never
 
@@ -569,12 +574,14 @@ export const part = <Self, Shape>(
  * @since 1.0.0-alpha.3
  */
 export const known = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
-  Effect.map(Current, node => {
-    const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
-    const guess = tree.page && those.find(it => it.guessed || followedOf(it))
-    if (guess) heed(guess)
-    return those.map(it => it.shape!.of as Shape)
-  })
+  Effect.map(Current, node => ofClass(node, type))
+
+function ofClass<Self, Shape>(node: Live, type: Context.Service<Self, Shape>): readonly Shape[] {
+  const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
+  const guess = tree.page && those.find(it => it.guessed || followedOf(it))
+  if (guess) heed(guess)
+  return those.map(it => it.shape!.of as Shape)
+}
 
 /**
  * Every node of this class in the game, in tree order. On a page, one that is still being made is not in it.
@@ -588,7 +595,8 @@ export const known = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.E
 export const all: {
   <Self, Shape, Props, R, Made extends Shape>(type: Class<Self, Shape, Props, R, string, Made> & Hiding<R>): Effect.Effect<readonly Shape[], Unknown, Current>
   <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current>
-} = known
+} = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
+  Effect.flatMap(Current, node => everyOf(node.tree, type.key, Effect.sync(() => ofClass(node, type)))) as never
 
 /**
  * Put a part of this node into a box. `own` says what the box is, such as `Node2D.place`, `Draw2D.item` or
@@ -681,9 +689,10 @@ export const group: {
     const all = Effect.sync(() => known(living()).map(offered<Shape>))
     return {
       spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>),
-      // Whether a class hides is known once one is made. The types offer this only where it does.
-      all, known: all,
-      find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>)),
+      // The types say of a class that hides that these can fail.
+      all: everyOf(holder.tree, type.key, all) as typeof all, known: all,
+      find: test => some(holder.tree, type.key, Effect.sync(() =>
+        Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>))) as Effect.Effect<Option.Option<Shape>>,
       free: (test = () => true) => Effect.sync(() => those(test).forEach(it => holder.tree.free(it)))
     }
   }) as never
@@ -746,12 +755,12 @@ export function told(message: Message.FromPlayer | Message.FromAuthority): Effec
  */
 export const announce = <T extends string, O extends { readonly known: Who<any> } = never>(
   message: { readonly _tag: T }, options?: O
-): Effect.Effect<void, never, Current | EachAnnounces<T> | Told<O>> => Effect.map(Current, node => {
-  const { beat } = rest(node)
+): Effect.Effect<void, never, Current | EachAnnounces<T> | Told<O>> => Effect.flatMap(Current, node => {
+  const { beat } = rest(node), by = node.id
   if (!beat) throw new TypeError("A game announces something only while it ticks")
-  // Every session runs all of its game for now, so there is no page yet that it has to be kept from.
-  if (options?.known) secretive(node)
-  beat.announce(message)
+  if (!options?.known) return Effect.sync(() => beat.announce(message, node.tree.secret && { by }))
+  secretive(node)
+  return Effect.map(named(node, options.known), known => beat.announce(message, { by, known }))
 }) as never
 /** What it asks for to tell only some players. */
 type Told<O> = [O] extends [never] ? never : O extends { readonly known: Who<infer R> } ? Secrets | R : never
@@ -1096,14 +1105,16 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * @since 1.0.0-alpha.3
  */
 export const between: {
-  <R>(value: Effect.Effect<number, never, R>): Effect.Effect<number, never, R | Current>
-  <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A): Effect.Effect<A, never, R | Current>
-} = <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A = numbers as never) =>
+  <R, E extends Unknown = never>(value: Effect.Effect<number, E, R>): Effect.Effect<number, E, R | Current>
+  <A, R, E extends Unknown = never>(value: Effect.Effect<A, E, R>, mix: (from: A, to: A, t: number) => A): Effect.Effect<A, E, R | Current>
+} = <A, R, E extends Unknown>(value: Effect.Effect<A, E, R>, mix: (from: A, to: A, t: number) => A = numbers as never) =>
   Effect.flatMap(Current, ({ tree }) => Effect.flatMap(value, now => {
     const { alpha, earlier } = tree
     if (alpha === 1 || earlier) return Effect.succeed(now)
     tree.earlier = true
-    return Effect.map(Effect.ensuring(value, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
+    // What was not known at the last tick comes as it is now, like a node that was not there.
+    const then = Effect.catch(value, () => Effect.succeed(now))
+    return Effect.map(Effect.ensuring(then, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
   }))
 
 /**
@@ -1141,8 +1152,8 @@ export const between: {
  * @category Pages
  * @since 1.0.0-alpha.3
  */
-export const confirmed = <A, R>(value: Effect.Effect<A, never, R>): Effect.Effect<A | undefined, never, R | Current> =>
-  Effect.flatMap(Current, ({ tree }): Effect.Effect<A | undefined, never, R> => {
+export const confirmed = <A, R, E extends Unknown = never>(value: Effect.Effect<A, E, R>): Effect.Effect<A | undefined, E, R | Current> =>
+  Effect.flatMap(Current, ({ tree }): Effect.Effect<A | undefined, E, R> => {
     if (tree.agreed) return value
     tree.agreed = true
     return value.pipe(

@@ -145,7 +145,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   }
 
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
-    const { frame, step } = definitionOf(settings)
+    const { frame, step, without } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
@@ -154,6 +154,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       idle: () => !configured && !tree.nodes().some(partOf),
       initial: frame.initial,
       codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
+      without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
       step: Effect.suspend(() => {
         const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)

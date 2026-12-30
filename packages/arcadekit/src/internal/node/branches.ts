@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { Placed } from "../kernel/players.js"
 import { cellOf } from "./cell.js"
+import { every, some } from "./known.js"
 import {
   adopt, Current, givenTo, type Kind, type Live, Making, type Owner, reach, rest, type Run, within, Wiring
 } from "./tree.js"
@@ -65,9 +66,9 @@ export const kept = (
   })
   const all = Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered))
   return {
-    all, known: all,
-    of: (player: string) => Effect.sync(() =>
-      Option.map(Option.fromUndefinedOr(living().find(it => it.owner!.id === player)), offered)),
+    all: every(holder.tree, kind.key, all), known: all,
+    of: (player: string) => some(holder.tree, kind.key, Effect.sync(() =>
+      Option.map(Option.fromUndefinedOr(living().find(it => it.owner!.id === player)), offered))),
     renew: (player: string): Run => Effect.flatMap(served.get, had => {
       const there = of(holder, player)
       // Somebody new gets the first one when their turn comes, and nobody gets two.
@@ -86,7 +87,7 @@ export const picked = (name: string, kind: Kind) =>
     })
     const all = Effect.sync(() => living().map(offered))
     return {
-      all, known: all,
+      all: every(holder.tree, kind.key, all), known: all,
       spawn: (player: string, props: unknown = {}): Run => Effect.suspend(() => {
         const there = of(holder, player)
         return there ? Effect.asVoid(holder.join!(props, ownerOf(there))) : Effect.void

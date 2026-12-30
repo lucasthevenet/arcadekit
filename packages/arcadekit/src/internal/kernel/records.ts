@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
 import type { Refusal } from "../errors.js"
+import type { Speaking } from "../node/part.js"
 import type { View } from "../node/tree.js"
 import type { Seed } from "../secret.js"
 import type { Member, Placed } from "./players.js"
@@ -21,6 +22,8 @@ export const Notes = Schema.Array(Schema.Struct({ tag: Schema.String, body: Sche
 export interface Fact {
   readonly tag: string
   readonly message: { readonly _tag: string }
+  /** Who said it and who may hear it, in a game with secrets. */
+  readonly from?: Speaking
 }
 
 /** Everything that enters one tick. The same commit and the same input make the same next commit, on every machine. */

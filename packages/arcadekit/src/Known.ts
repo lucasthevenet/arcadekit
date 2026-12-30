@@ -13,8 +13,9 @@
  *
  * The game says `secrets: true` in `Node.simulation`.
  *
- * For now this is what a game says, and nothing is kept from anybody yet. A session on one machine runs all of the game, so
- * nothing in it is unknown. A room refuses a game with secrets, unless it is given `shows`.
+ * A page on one machine runs all of the game, and what it draws in the branch of a seat is only what the player of that seat
+ * may know. Whatever is drawn outside of the branches shows what all who sit there may know. `Story.twins` tests that a
+ * game gives nothing away. A room refuses a game with secrets for now, unless it is given `shows`.
  *
  * @example
  * ```ts

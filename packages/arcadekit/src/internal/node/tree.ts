@@ -40,6 +40,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import type { Hidden } from "./known.js"
+import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
@@ -164,6 +165,8 @@ export interface Echo {
   readonly born: Born
   readonly at: number
   readonly value: unknown
+  /** The id of that node. */
+  readonly by: number
 }
 
 /** Which of all nodes it was to join. */
@@ -411,6 +414,8 @@ export interface Server {
   readonly initial: () => unknown
   readonly codec: Codec
   readonly step: Run
+  /** The same without these nodes, for a page that may not know of them. It only answers questions. */
+  readonly without?: (value: unknown, nodes: readonly number[]) => unknown
 }
 
 /** The node whose code is running. */
@@ -595,6 +600,9 @@ export interface Start extends Born {
   readonly solo?: boolean | undefined
   /** Set for a second tree of a game, which only makes again what the game has made. */
   readonly copy?: boolean | undefined
+  /** Set for a tree that has only what some players may know. It runs nothing, and is only read. */
+  readonly part?: boolean | undefined
+  readonly hiding?: Set<string> | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -615,7 +623,8 @@ export interface Beat {
   readonly frames: Readonly<Record<string, Frame>>
   /** Reads what players did out of their frames. */
   readonly read: (frames: Readonly<Record<string, Frame>>) => Done
-  readonly announce: (message: { readonly _tag: string }) => void
+  /** `from` says who said it and who may hear it, in a game with secrets. */
+  readonly announce: (message: { readonly _tag: string }, from?: Speaking) => void
   /** Told what the players and the bots do, before anything hears of it. */
   readonly done?: ((done: Done) => void) | undefined
   /** Measures the tick for a tool. */
@@ -690,6 +699,12 @@ export class Tree {
   readonly services: Context.Context<never>
   readonly page: Page | undefined
   readonly copy: boolean
+  readonly part: boolean
+  /**
+   * The classes with a node that said `Known.only`. Of these a page cannot say that it knows all. Only `make` tells, so
+   * all trees of a match share it.
+   */
+  readonly hiding: Set<string>
   readonly globals: ReadonlySet<string>
   readonly actions: Start["actions"]
   readonly plays: Tags
@@ -754,6 +769,8 @@ export class Tree {
     this.random = options.random
     this.page = options.page
     this.copy = options.copy ?? false
+    this.part = options.part ?? false
+    this.hiding = options.hiding ?? new Set()
     this.globals = options.globals ?? new Set()
     this.actions = options.actions
     this.plays = options.plays ?? new Set<string>()
@@ -968,7 +985,7 @@ export class Tree {
 
   /** Keep what a signal of a game said, until the commit of this tick takes it. Only a tick is heard outside. */
   echo({ node, at }: NonNullable<Channel["of"]>, value: unknown) {
-    if (this.beat && !this.page) this.echoes.push({ tick: this.tick, node: node.seq, born: bornOf(node), at, value })
+    if (this.beat && !this.page) this.echoes.push({ tick: this.tick, node: node.seq, born: bornOf(node), at, value, by: node.id })
   }
 
   /** Forget a node. One that its parent always adds stays there, freed, because the parent still holds what it offers. */
@@ -1316,7 +1333,8 @@ export class Tree {
       server.value = value === undefined ? server.initial() : decode ? server.codec.decode(value, this.services) : value
     }
     const unknown = Object.keys(image.servers).find(name => !this.servers.has(name))
-    if (unknown !== undefined) throw new TypeError(`Nothing in this game uses ${unknown}`)
+    // A part may have none of the nodes that use it.
+    if (unknown !== undefined && !this.part) throw new TypeError(`Nothing in this game uses ${unknown}`)
     this.tick = image.tick
     this.dt = image.dt
     this.next = image.next
@@ -1440,16 +1458,21 @@ export class Tree {
   /** A tree that stands at a commit: this one, or another that goes there. */
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
-    const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
-      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, secret: this.secret,
-      ...view.image.root.born!
-    })
+    const other = this.other ??= this.second(view.image, this.part)
     if (other.at !== view) {
       other.at = undefined
       other.restore(view.image)
       other.at = view
     }
     return other
+  }
+
+  /** Another tree of this game, for its commits or for parts of them. */
+  second({ dt, root }: Image, part: boolean): Tree {
+    return opened(this.root.kind, this.root.props, this.given, {
+      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, part, hiding: this.hiding, secret: this.secret,
+      ...root.born!
+    })
   }
 
   /** Read without changing anything. */

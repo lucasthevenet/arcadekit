@@ -1,7 +1,9 @@
+import * as Arr from "effect/Array"
 import * as Context from "effect/Context"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
+import type * as Entity from "../../ecs/Entity.js"
 import type * as Resource from "../../ecs/Resource.js"
 import type * as System from "../../ecs/System.js"
 import { freeze } from "../../internal/data.js"
@@ -139,6 +141,20 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
 
   return {
     frame: Object.freeze({ name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load }),
+    /** The same frame for whoever may not know of these entities, so that nothing meets them. */
+    without(frame: Frame, entities: readonly Entity.Ref[]): Frame {
+      const gone = new Set(entities.map(({ index }) => index))
+      const bodies = (steppedOf(frame)?.snapshot.links ?? []).flatMap(({ entity }) => gone.has(entity.index) ? [entity] : [])
+      const past = <O extends { readonly exclude?: Entity.Ref | readonly Entity.Ref[] }>(options?: O) =>
+        ({ ...options, exclude: [...Arr.ensure(options?.exclude ?? []), ...bodies] })
+      return Object.freeze({
+        ...frame,
+        raycast: (origin, direction, distance, filter) => frame.raycast(origin, direction, distance, past(filter)),
+        castShape: (shape, pose, direction, distance, filter) => frame.castShape(shape, pose, direction, distance, past(filter)),
+        overlap: (shape, pose, filter) => frame.overlap(shape, pose, past(filter)),
+        point: (point, filter) => frame.point(point, past(filter))
+      } satisfies Frame)
+    },
     /** Step the frame a system received. `system` is what its run function was given. */
     step(system: object, previous: Frame, rows: Rows, dt: number): Frame {
       const solver = solverIn((system as { readonly [PhysicsServices]: Context.Context<never> })[PhysicsServices])
