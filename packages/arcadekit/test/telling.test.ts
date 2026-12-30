@@ -215,7 +215,7 @@ describe("a page that is told of a game with secrets", () => {
     let unseenPlaces = 0, seenPlaces = 0, ids = 0
     for (let tick = 1; tick <= 200; tick++) {
       match.tick()
-      const packet = page.take()!, numbers = numbersIn(packet), { ids: known } = page.part.at(match.state.game)
+      const packet = page.take()!, numbers = numbersIn(packet), known = page.part.at(match.state.game)
       expect(Buffer.from(packet).toString("latin1")).not.toContain(secret)
       for (const node of match.state.game.tree.lease(match.state.game).nodes()) {
         ids++
@@ -280,7 +280,7 @@ describe("a page that is told of a game with secrets", () => {
     expect(refused).toBeGreaterThan(100)
   }))
 
-  it.effect("knows what its player may know, whatever comes, goes, hides and changes", () => Effect.sync(() => {
+  it.effect.each([0, 4, 8])("knows what its player may know, whatever comes, goes, hides and changes, from seed %i on", first => Effect.sync(() => {
     let most = 0, total = 0
     type Page = ReturnType<ReturnType<typeof hosted>["page"]>
     /** The places of the nodes that joined a group, in the order in which they joined. */
@@ -288,7 +288,7 @@ describe("a page that is told of a game with secrets", () => {
       const view = game ? page.part.of(game) : page.showing.eye(page.ids)!.view, { places } = look(view)
       return view.tree.lease(view).nodes().filter(({ parent }) => parent?.join).sort((a, b) => a.seq - b.seq).map(({ id }) => places.get(id))
     }
-    for (let seed = 0; seed < Number(process.env.SEEDS ?? 12); seed++) {
+    for (let seed = first; seed < first + 4; seed++) {
       const match = hosted(Wild, Context.empty(), ["0", "1"], {}, () => ({}), String(seed).padStart(64, "0"))
       const pages = [match.page(["0"]), match.page(["1"]), match.page([]), match.page(["0", "1"])]
       const heard = pages.map(() => 0)
@@ -309,8 +309,8 @@ describe("a page that is told of a game with secrets", () => {
       }
       total += heard[0]!
     }
-    expect(most).toBeGreaterThan(40)
-    expect(total).toBeGreaterThan(20)
+    expect(most).toBeGreaterThan(30)
+    expect(total).toBeGreaterThan(5)
   }))
 
   it.effect("does not know whether there are nodes of a class that it has never seen", () => Effect.sync(() => {

@@ -100,8 +100,7 @@ class Eye {
   }
 
   tell(to: Writer, { tick, players, game }: State) {
-    const { root, ids } = this.sight.at(game), tree = game.tree.lease(game), before = this.root
-    const has = (id: number) => ids.has(id)
+    const { root, has } = this.sight.at(game), tree = game.tree.lease(game), before = this.root
     const fresh: Fresh[] = [], gone: Unit[] = [], changes = new Map<Unit, Changed>()
     const changed = (unit: Unit) => {
       const found: Changed = changes.get(unit) ?? { nodes: new Map() }

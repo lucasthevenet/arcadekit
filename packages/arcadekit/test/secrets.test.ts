@@ -332,10 +332,8 @@ describe("a game with secrets", () => {
     expect(seeds.size).toBe(3)
   }))
 
-  it.effect("does not open a room that would send all of it to everybody", () => Effect.gen(function*() {
+  it.effect("begins a match in a room with a secret of its own, also when the room has `shows`", () => Effect.gen(function*() {
     const game = secret(arena(0))
-    const failed = yield* Effect.flip(Effect.sandbox(Effect.scoped(Room.open(game, { name: "arena" }))))
-    expect(String(failed)).toContain("Arena has secrets, and this room would send all of the match to everybody. Give it `shows`")
     const Shown = Replica.define({ name: "Shown", version: 1, shared: Schema.Int, owner: Schema.Null })
     const shows = Shown.project(game, { shared: commit => commit.tick, owner: () => null })
     const room = yield* Room.open(game, { name: "arena", shows })

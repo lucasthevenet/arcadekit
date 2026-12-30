@@ -653,7 +653,7 @@ A host also has an advantage without cheating. Their own input takes no trip ove
 
 The guest's page still applies the rules itself to the input the host confirms. A host whose state no longer follows from that input makes the link `desynced`, unless their changed code hides it.
 
-Every player of a rollback match can read its whole state, whoever hosts. [Replication](/guides/replication/) hides state from the guest, but never from the host.
+Every player of a rollback match can read its whole state, whoever hosts. A [game with secrets](/guides/secrets/) and [replication](/guides/replication/) hide state from the guest, but never from the host.
 
 Use a direct link for matches between friends. Run the host on [your own server](/guides/server/) for rankings, prizes and matches between strangers.
 

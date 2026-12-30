@@ -260,9 +260,10 @@ describe("a room of a card game", () => {
 
   it.effect("stands still while a page pauses it, and shows that tick to somebody who comes meanwhile", () => Effect.gen(function*() {
     const { room, come, play, press } = yield* table({ pause: { seconds: 60 } })
-    const one = yield* come()
+    const one = yield* come(), two = yield* come()
     yield* play(4)
     yield* press(one, 0, Pad.Draw)
+    yield* press(two, 0, Pad.Draw)
     one.wishes.frozen = true
     yield* play(30)
     expect(yield* one.link).toMatchObject({ status: "live", paused: { by: "0" } })
@@ -270,12 +271,15 @@ describe("a room of a card game", () => {
     const guest = yield* come({ playing: [], admission: { players: 1 } })
     yield* play(5)
     expect(yield* tick).toBe(at)
-    expect(yield* guest.left).toBe(4)
+    expect(yield* guest.left).toBe(3)
     guest.wishes.playing = [0]
+    expect((yield* two.hands)![1]).toHaveLength(1)
+    two.wishes.playing = []
     yield* play(5)
-    // It has a player in the next tick.
-    expect((yield* room.members).length).toBe(1)
-    expect(yield* guest.hands).toEqual(["?"])
+    // Who comes has a player in the next tick, and who gets up sees no more than everybody at once.
+    expect((yield* room.members).length).toBe(2)
+    expect(yield* guest.hands).toEqual(["?", "?"])
+    expect(yield* two.hands).toEqual(["?", "?"])
     one.wishes.frozen = false
     yield* play(20)
     expect(yield* tick).toBeGreaterThan(at)

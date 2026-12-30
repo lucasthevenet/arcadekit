@@ -33,7 +33,7 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { poseOf } from "../internal/node/place.js"
-import { Current, Making, pathOf, rest, within } from "../internal/node/tree.js"
+import { Current, Making, pathOf, rest, type Tree, type View, within } from "../internal/node/tree.js"
 import * as Known from "../Known.js"
 import type { Deferred, InMatch, InTick, Owned } from "../Node.js"
 import { type Pose, space } from "../Node2D.js"
@@ -66,18 +66,37 @@ export const eye = <R = Owned>(options: EyeOptions<R>): Effect.Effect<void, neve
   node.parts.set(name, { range, who } satisfies Eye)
 }) as never
 
+interface Looking {
+  readonly range: number
+  readonly at: Pose
+  readonly players: Effect.Effect<Known.Players, never, any>
+}
+const looking = new WeakMap<View<unknown>, readonly Looking[]>()
+/** Every eye of the game. In a commit nothing moves, so each says only once where it is and whose it is. */
+function eyesOf(tree: Tree): readonly Looking[] {
+  const known = tree.at && looking.get(tree.at)
+  if (known) return known
+  const eyes = tree.nodes().filter(it => it.parts.has(name)).map((from): Looking => {
+    const { range, who } = from.parts.get(name) as Eye
+    let players: Known.Players | undefined
+    const ask = Effect.map(within(from, () => who as Known.Who), those => players = those ?? [])
+    return { range, at: poseOf(from, space), players: tree.at ? Effect.suspend(() => players ? Effect.succeed(players) : ask) : ask }
+  })
+  if (tree.at) looking.set(tree.at, eyes)
+  return eyes
+}
+
 /** The players whose eyes reach this node, as far as `clear` lets them. */
 const reached = (
   clear: (from: Pose, to: Pose, distance: number) => Effect.Effect<boolean, never, any>
 ): Effect.Effect<Known.Players, never, any> =>
   Effect.gen(function*() {
     const node = yield* Current, { x, y, angle } = poseOf(node, space), seen = new Set<Id>()
-    const eyes = rest(node).nodes().filter(it => it.parts.has(name))
-    for (const from of eyes) {
-      const { range, who } = from.parts.get(name) as Eye, at = poseOf(from, space), distance = Math.hypot(at.x - x, at.y - y)
+    for (const { range, at, players: asked } of eyesOf(rest(node))) {
+      const distance = Math.hypot(at.x - x, at.y - y)
       if (distance > range) continue
-      const players = yield* within(from, () => who as Known.Who)
-      if (!players || players !== "everybody" && Array.from(players).every(id => seen.has(id))) continue
+      const players = yield* asked
+      if (players !== "everybody" && Array.from(players).every(id => seen.has(id))) continue
       if (!(yield* clear({ x, y, angle }, at, distance))) continue
       if (players === "everybody") return players
       for (const id of players) seen.add(id)
