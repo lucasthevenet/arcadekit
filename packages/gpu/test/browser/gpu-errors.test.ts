@@ -65,7 +65,7 @@ it.live("Gpu tells apart eyes that are seen from eyes that shine", () => Effect.
   expect(circle).toMatch(/"camera" and "sun" read each other's image.*Declare two eyes/)
 }))
 
-it.live("Gpu fails to load without WebGPU or what it needs of it", () => Effect.gen(function*() {
+it.live("Gpu fails to load without WebGPU", () => Effect.gen(function*() {
   const picture = Gpu.picture({ given: yard, sees: { camera: [], sun: [] }, show: yard.camera })
   const gpu = vi.spyOn(navigator, "gpu", "get").mockReturnValue(undefined as never)
   expect(yield* refused(picture)).toBe("This browser has no WebGPU")
@@ -73,12 +73,24 @@ it.live("Gpu fails to load without WebGPU or what it needs of it", () => Effect.
   const request = vi.spyOn(GPU.prototype, "requestAdapter").mockResolvedValue(null)
   expect(yield* refused(picture)).toBe("This browser has no graphics card for WebGPU")
   request.mockRestore()
-  const features = vi.spyOn(GPUAdapter.prototype, "features", "get").mockReturnValue(new Set() as never)
-  expect(yield* refused(picture)).toContain("indirect-first-instance")
-  features.mockRestore()
   // Trying again works.
   yield* Effect.scoped(Gpu.load(picture))
 }))
+
+it.live("Gpu refuses only rows with meshes of their own on a card without `indirect-first-instance`", () => Effect.gen(function*() {
+  vi.spyOn(GPUAdapter.prototype, "features", "get").mockReturnValue(new Set() as never)
+  const land = Gpu.given({ camera: Gpu.eye(), tiles: Gpu.list({ at: "vec3f", form: Gpu.mesh({ position: "vec3f" }) }) })
+  const tile = Gpu.thing({ each: land.tiles, shape: "form", color: () => Gpu.wgsl`vec3f(1.)` })
+  const message = yield* refused(Gpu.picture({ given: land, sees: { camera: [tile] }, show: land.camera }))
+  expect(message).toContain('Thing 1 that "camera" sees, for each of "tiles",')
+  expect(message).toContain("indirect-first-instance")
+  // Rows that share a mesh are all there.
+  const opened = devices(), game = yield* play(fieldPicture)
+  const shot = yield* game.ready({ ...calm, camera: above(4), dots: [{ at: [-1, 0, 0], color: red }, { at: [1, 0, 0], color: blue }] })
+  expect([1 / 3, 2 / 3].map(x => shot.hex(x, 0.5))).toEqual(["ff0000", "0000ff"])
+  expect(opened.map(({ features }) => features.has("indirect-first-instance"))).toEqual([false])
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("Gpu ends the page with the reason when it cannot replace a lost device", () => Effect.gen(function*() {
   const opened = devices(), game = yield* play(fieldPicture)

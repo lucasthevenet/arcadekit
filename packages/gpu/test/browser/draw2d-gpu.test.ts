@@ -205,6 +205,24 @@ it.live("writes a text again when its font comes in, and draws all of it on the 
   yield* presentUntil(handle, () => lit() === after)
 })))
 
+it.live("draws on a card without `indirect-first-instance`, also on the next device after a loss", () => inBrowser(Effect.gen(function*() {
+  vi.spyOn(GPUAdapter.prototype, "features", "get").mockReturnValue(new Set() as never)
+  const opens = devices()
+  let x = 0
+  const { at, handle } = yield* opened(Browser.surface(page(
+    Draw2D.Rect.add("Bar", { x: Effect.sync(() => x), y: 0, width: 100, height: 160, fill: "lime" })
+  ), { size }))
+  expect([at(50, 80), at(150, 80)]).toEqual([lime, black])
+  const first = opens[0]!
+  first.destroy()
+  yield* Effect.promise(() => first.lost)
+  // It moves only now, so only the next device can show it there.
+  x = 100
+  yield* presentUntil(handle, () => at(150, 80)[1] === 255)
+  expect([at(50, 80), at(150, 80)]).toEqual([black, lime])
+  expect(opens.map(({ features }) => features.has("indirect-first-instance"))).toEqual([false, false])
+})))
+
 it.live("does not take what a score costs for what the world costs", () => inBrowser(Effect.gen(function*() {
   let samples = 0, x = 0, turn = 0
   const rows = [[{ at: [0, 0, 0], color: 0xff0000 }], [{ at: [0, 0, 0], color: 0x0000ff }]] as const
