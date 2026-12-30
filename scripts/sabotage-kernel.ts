@@ -1104,8 +1104,8 @@ const rules: readonly Sabotage[] = [
     edits: [["showing.named(id)", "id + 0 * showing.tick"]] },
   { rule: "a room takes the number of a node from a page as it is", breaks: "means the same node in the room", file: authority,
     edits: [["telling.meant(number)", "number + 0 * telling.last"]] },
-  { rule: "a mode is taken for the one that a node began with", breaks: "knows what its player may know, whatever comes", file: showing,
-    edits: [["node.kind.key === type && ", "type !== "" && "]] },
+  { rule: "a page makes the mode that a node was in before", breaks: "knows what its player may know, whatever comes", file: mode,
+    edits: [["type?.slice(key.length + 1) ??", "type?.slice(type.length) ||"]] },
   { rule: "a number that a node had is still good once it is gone", breaks: "names a node by a number that is never given to another one", file: telling,
     edits: [["      nodes.forEach((_, node) => this.numbers.delete(number + node))\n", "      void number\n"]] }
 ]
