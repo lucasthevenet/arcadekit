@@ -152,7 +152,8 @@ export const make: {
 } = <A>(initial: A, mix: (from: A, to: A, t: number) => A = Scalar.lerp as never): Effect.Effect<Tween<A>, never, Making> =>
   Effect.map(Making, node => {
     const { tree } = node, clock = timeIn(node)
-    const still = (value: A): Glide<A> => ({ from: value, to: value, since: clock.now, ticks: 0, ease: "linear" })
+    // It has been there for ever, so it does not say since when the node is.
+    const still = (value: A): Glide<A> => ({ from: value, to: value, since: 0, ticks: 0, ease: "linear" })
     const cell = cellOf(node, still(initial))
     const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
     const now = ({ from, to, since, ticks, ease }: Glide<A>) => {

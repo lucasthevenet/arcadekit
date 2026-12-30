@@ -5,7 +5,7 @@
  * nothing. A reference to a node is written as a place that both ends know, and never as the number it has here. One to a
  * node that the other end does not know is written as a reference to nowhere.
  *
- * Both ends keep the list of the field names that were written. So the packets of a link are read in the order in which
+ * Both ends keep a list of the first field names that were written. So the packets of a link are read in the order in which
  * they were written.
  */
 import { isRef } from "../node/part.js"
@@ -25,7 +25,11 @@ const small = 32
 /** Where a node is: the unit it belongs to, and which node of that unit it is. */
 export type Place = readonly [unit: number, node: number]
 
-const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true })
+const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+/** Half of a pair of code units, without the other one. */
+const half = /\p{Surrogate}/u
+/** How many field names both ends keep. A name can come from a player, so there is no end to them otherwise. */
+const most = 4096
 
 type Fields = Readonly<Record<string, unknown>>
 const isObject = (value: unknown): value is object => typeof value === "object" && value !== null
@@ -78,9 +82,11 @@ export class Writer {
     this.at += 8
   }
   text(value: string) {
+    // Half of a pair is no letter, so UTF-8 would make another text of it. Such a text goes as the numbers that it is.
+    const whole = !half.test(value), bytes = whole ? encoder.encode(value)
+      : Uint8Array.from({ length: value.length * 2 }, (_, i) => value.charCodeAt(i >> 1) >> i % 2 * 8 & 255)
     // The length is in front, and most texts are short, so it is written once the bytes are there.
-    const bytes = encoder.encode(value)
-    this.whole(bytes.length)
+    this.whole(bytes.length * 2 + Number(!whole))
     this.room(bytes.length)
     this.bytes.set(bytes, this.at)
     this.at += bytes.length
@@ -94,7 +100,7 @@ export class Writer {
     const known = this.names.get(value)
     this.whole(known ?? 0)
     if (known !== undefined) return
-    this.names.set(value, this.names.size + 1)
+    if (this.names.size < most) this.names.set(value, this.names.size + 1)
     this.text(value)
   }
   private number(value: number) {
@@ -244,8 +250,11 @@ export class Reader {
     return this.view.getFloat64(this.take(8))
   }
   text() {
-    const size = this.whole(), from = this.take(size)
-    return decoder.decode(this.bytes.subarray(from, from + size))
+    const both = this.whole(), size = Math.floor(both / 2), from = this.take(size), bytes = this.bytes.subarray(from, from + size)
+    if (both % 2 === 0) return decoder.decode(bytes)
+    let text = ""
+    for (let i = 0; i + 1 < size; i += 2) text += String.fromCharCode(bytes[i]! + bytes[i + 1]! * 256)
+    return text
   }
   private name() {
     const known = this.whole()
@@ -255,7 +264,7 @@ export class Reader {
       return name
     }
     const name = this.text()
-    this.names.push(name)
+    if (this.names.length < most) this.names.push(name)
     return name
   }
   spot(): Place {

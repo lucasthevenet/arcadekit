@@ -17,6 +17,7 @@ import * as Transport from "../transport/Transport.js"
 import { wishes } from "./pause.js"
 import { sending, type SendingOptions } from "./sending.js"
 import { type Beat, Showing } from "./showing.js"
+import { naming } from "./units.js"
 
 export interface Attending {
   /** Whom this machine plays, by its seat. It is the same list until that changes. */
@@ -79,7 +80,8 @@ export function attend(
         yield* settle
         const ask = wish.beat()
         if (ask !== undefined) yield* say(connection, wire.ask(match, ask))
-        const packet = send(frames, showing.tick)
+        // A message can name a node. The room knows it by another number than this machine.
+        const packet = send(frames.map(frame => naming(frame, id => showing.named(id))), showing.tick)
         if (packet !== undefined) yield* say(connection, packet)
       }),
       beat: () => showing.beat()

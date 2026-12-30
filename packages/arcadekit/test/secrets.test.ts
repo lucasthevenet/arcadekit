@@ -172,7 +172,7 @@ describe("a game with secrets", () => {
     expect(story.read(hall => hall.log).slice(12)).toEqual(["end 12"])
   }))
 
-  it.effect("gives way to the unit that joined first", () => Effect.gen(function*() {
+  it.effect("gives way to one unit in each match, and draws which one", () => Effect.gen(function*() {
     const passage = Nav.grid(["...###...", "...###...", ".........", "...###...", "...###..."].map(row => [...row].map(cell => cell === "#" ? 0 : 1)))
     class Walker extends Node.Service<Walker>()("Walker", {
       props: Schema.Struct({ from: Schema.Number, to: Schema.Number }),
@@ -200,14 +200,17 @@ describe("a game with secrets", () => {
         return { done: Effect.flatMap(walkers.all, all => Effect.forEach(all, it => it.done)) }
       })
     }) {}
-    // Whose number is the lower one is another matter in each match.
+    // It is not the one that joined first, because the page of a player would learn who that is.
+    const firsts = new Set<boolean>()
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const story = yield* Story.simulate(secret(Node.simulation(Pass)), { seed })
       story.tick(700)
       const [first, second] = story.read(it => it.done)
-      expect(first).toBeGreaterThan(0)
-      expect(second).toBeGreaterThan(first!)
+      expect(Math.min(first!, second!)).toBeGreaterThan(0)
+      expect(Math.abs(first! - second!)).toBeGreaterThan(30)
+      firsts.add(first! < second!)
     }
+    expect(firsts.size).toBe(2)
   }))
 
   it.effect("says nothing of a hidden node in what the systems of a world draw", () => Effect.gen(function*() {

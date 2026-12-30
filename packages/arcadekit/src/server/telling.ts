@@ -6,7 +6,8 @@
  *   that is only good on this link.
  * - No reason why a node came or went. One that is out of sight goes in the same way as one that ended, and when it is
  *   back it is another one.
- * - Nothing that says how the match draws its random numbers, how many nodes there are, or since when one of them is.
+ * - Nothing that says how the match draws its random numbers, how many nodes there are, or since when one of them is. What
+ *   a rule itself puts into a state is told as it is.
  */
 import { NodeFailed } from "../internal/errors.js"
 import { jsonOf } from "../internal/json.js"
@@ -18,8 +19,8 @@ import { unseen } from "../internal/node/known.js"
 import { worldKey } from "../internal/node/look.js"
 import { Sight } from "../internal/node/part.js"
 import { later } from "../internal/node/time.js"
-import { type Codec, type Countdown, type Echo, type Live, type Saved, seqOf } from "../internal/node/tree.js"
-import { countdown, Has, nodesOf, paceOf, Tells } from "./units.js"
+import { type Codec, type Countdown, type Echo, least, type Live, type Saved, seqOf } from "../internal/node/tree.js"
+import { type Count, countdown, Has, nodesOf, paceOf, Tells } from "./units.js"
 
 /** One confirmed tick, and the one before it. */
 export interface Confirmed {
@@ -53,6 +54,8 @@ interface Kept {
 /** A unit as the other end knows it. */
 interface Unit {
   readonly alias: number
+  /** The number of its first node on this link. The others follow it. */
+  number: number
   nodes: readonly Saved[]
   readonly kept: readonly Kept[]
 }
@@ -79,15 +82,22 @@ class Eye {
   /** Names that were given back. */
   private readonly free: number[] = []
   private unused = 0
+  /** Which node it is that has a number on this link. */
+  private readonly numbers = new Map<number, number>()
+  /** The last one that joined of all that the other end was told of. */
+  private newest = -1
   private root: Saved | undefined
   private players: readonly Placed[] | undefined
   private tick = 0
   /** What they heard since the last packet. */
   private said: { readonly tick: number; readonly echo?: Echo; readonly fact?: { readonly tag: string; readonly json: unknown } }[] = []
 
-  constructor(readonly ids: readonly string[], private readonly emits: Compiled["emits"]) {
+  constructor(readonly ids: readonly string[], private readonly emits: Compiled["emits"], private readonly count: Count) {
     this.sight = new Sight(() => ids)
   }
+
+  /** The node that has this number on this link, for as long as the other end knows it. */
+  meant(number: number) { return this.numbers.get(number) }
 
   hear({ before, now, facts }: Confirmed) {
     for (const { tag, message, from } of facts) {
@@ -127,7 +137,7 @@ class Eye {
     const come = (saved: Saved, live: Live, group: Fresh["group"]) => {
       const nodes = nodesOf(saved), lives = nodesOf(live), alias = this.free.pop() ?? this.unused++
       const unit: Unit = {
-        alias, nodes, kept: lives.flatMap((live, node): readonly Kept[] => live.kind.key === worldKey
+        alias, number: 0, nodes, kept: lives.flatMap((live, node): readonly Kept[] => live.kind.key === worldKey
           ? [{ node, cell: 0, what: "world", json: undefined, pace: 0 }]
           : live.timers.map(({ cell }) => ({ node, cell, what: "timer", json: undefined, pace: 0 })))
       }
@@ -191,8 +201,11 @@ class Eye {
 
     to.place = id => this.places.get(id)
     const news = !equal(this.players, players)
+    // A node that came and went between two packets was never told of, and so nor is what it said.
+    const freshly = new Set(fresh.flatMap(({ unit }) => unit.nodes.map(({ id }) => id)))
+    const said = this.said.filter(({ echo }) => !echo || this.places.has(echo.by) || freshly.has(echo.by))
     to.byte((news ? Tells.players : 0) | (gone.length > 0 ? Tells.gone : 0) | (fresh.length > 0 ? Tells.fresh : 0) |
-      (changes.size > 0 ? Tells.changes : 0) | (this.said.length > 0 ? Tells.said : 0))
+      (changes.size > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0))
     if (news) to.value(players)
     if (gone.length > 0) to.list(gone, ({ alias }) => to.whole(alias))
     if (fresh.length > 0) this.introduce(to, fresh, isNew, read, propsOf)
@@ -210,8 +223,8 @@ class Eye {
         })
       })
     }
-    if (this.said.length > 0) {
-      to.list(this.said.filter(({ echo }) => !echo || this.places.has(echo.by)), ({ tick: then, echo, fact }) => {
+    if (said.length > 0) {
+      to.list(said, ({ tick: then, echo, fact }) => {
         to.whole((tick - then) * 2 + Number(echo !== undefined))
         if (echo) {
           to.spot(this.places.get(echo.by)!)
@@ -229,8 +242,9 @@ class Eye {
     }
 
     // The names that were given back were good until here, because what was said could still be about one of them.
-    for (const { alias, nodes } of gone) {
+    for (const { alias, number, nodes } of gone) {
       this.free.push(alias)
+      nodes.forEach((_, node) => this.numbers.delete(number + node))
       for (const { id } of nodes) this.places.delete(id)
     }
     this.root = root
@@ -239,26 +253,54 @@ class Eye {
     this.said = []
   }
 
-  /** Tell of nodes that are new to the other end: first that they are there, in the order in which they joined, and then what they hold. */
+  /**
+   * Where the nodes of new units are in the order in which all of them joined. Most of the time each unit joined at once and
+   * after all others, which is what the other end takes for granted when this is empty.
+   */
+  private orderOf(fresh: readonly Fresh[], isNew: ReadonlySet<Unit>): readonly Row[] {
+    const all = fresh.flatMap(({ unit: { nodes } }, which) => nodes.map(node => ({ which, seq: seqOf(node) })))
+    const inTurn = all.every(({ seq }, i) => seq > (i === 0 ? this.newest : all[i - 1]!.seq))
+    this.newest = all.reduce((most, { seq }) => Math.max(most, seq), this.newest)
+    if (inTurn) return []
+    const others = [...this.units.values()].filter(unit => !isNew.has(unit))
+      .flatMap(({ alias, nodes }) => nodes.map((node, i) => ({ seq: seqOf(node), at: [alias, i] as const }))).sort((a, b) => a.seq - b.seq)
+    const rows: Row[] = []
+    let next = 0
+    for (const { which, seq } of all.sort((a, b) => a.seq - b.seq)) {
+      while (next < others.length && others[next]!.seq < seq) next++
+      const before = others[next]?.at, last = rows.at(-1)
+      if (last && last.which === which && last.before === before) last.nodes++
+      else rows.push({ which, nodes: 1, before })
+    }
+    return rows
+  }
+
+  /** Tell of nodes that are new to the other end: first that they are there, then in which order they joined, and then what they hold. */
   private introduce(
     to: Writer, fresh: readonly Fresh[], isNew: ReadonlySet<Unit>,
     read: (live: Live, saved: Saved, cell: number) => unknown, propsOf: (live: Live, saved: Saved) => unknown
   ) {
-    const others = [...this.units.values()].filter(unit => !isNew.has(unit)).sort((a, b) => seqOf(a.nodes[0]!) - seqOf(b.nodes[0]!))
-    let next = 0
-    to.list(fresh, ({ unit: { alias, nodes }, live, group }) => {
-      const top = nodes[0]!
-      while (next < others.length && seqOf(others[next]!.nodes[0]!) < seqOf(top)) next++
+    to.list(fresh, ({ unit, live, group }) => {
+      const { alias, nodes } = unit, top = nodes[0]!
       to.whole(alias)
       if (group) {
         to.spot(group.at)
         // Which of the nodes it is that the `make` around the group adds. The other end has made those already.
         to.whole((group.live.made?.indexOf(top.id) ?? -1) + 1)
-        to.whole(next < others.length ? others[next]!.alias + 1 : 0)
         to.value(top.owner && [top.owner.id, top.owner.slot])
       }
       to.value(propsOf(live, top))
-      nodes.forEach(({ id }, node) => this.places.set(id, [alias, node]))
+      unit.number = this.count.nodes
+      nodes.forEach(({ id }, node) => {
+        this.places.set(id, [alias, node])
+        this.numbers.set(this.count.nodes++, id)
+      })
+    })
+    to.list(this.orderOf(fresh, isNew), ({ which, nodes, before }) => {
+      to.whole(which)
+      to.whole(nodes)
+      to.byte(Number(before !== undefined))
+      if (before) to.spot(before)
     })
     for (const { unit: { nodes, kept }, live } of fresh) {
       const lives = nodesOf(live)
@@ -273,15 +315,32 @@ class Eye {
   }
 }
 
+/** Some nodes of one new unit that joined one after the other, and the node known before that joined right after them. */
+interface Row {
+  readonly which: number
+  nodes: number
+  readonly before: Place | undefined
+}
+
 /** Everything that one link is told. */
 export class Telling {
   private readonly names = new Map<string, number>()
   private eyes: readonly Eye[] = []
   private tick = -1
+  private readonly count: Count = { nodes: 0 }
   constructor(private readonly emits: Compiled["emits"], private readonly dt: number) {}
 
   /** The tick of the last packet. */
   get last() { return this.tick }
+
+  /** Which node a message of the other end means. Nothing, when the other end does not know it any more. */
+  meant(name: number): number | undefined {
+    for (const eye of this.eyes) {
+      const id = eye.meant(name - least)
+      if (id !== undefined) return id
+    }
+    return undefined
+  }
 
   hear(confirmed: readonly Confirmed[]) {
     for (const one of confirmed) if (one.facts.length + one.now.game.echoes.length > 0) for (const eye of this.eyes) eye.hear(one)
@@ -296,7 +355,7 @@ export class Telling {
     const wanted = playing.length < 2 ? [playing] : [...playing.map(id => [id]), playing]
     const there = playing.every(id => state.roster.includes(id))
     const eyes = !there ? this.eyes : wanted.map(ids =>
-      this.eyes.find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i])) ?? new Eye(ids, this.emits))
+      this.eyes.find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i])) ?? new Eye(ids, this.emits, this.count))
     const others = eyes.length !== this.eyes.length || eyes.some((eye, i) => eye !== this.eyes[i])
     if (eyes.length === 0 || !others && state.tick <= this.tick) return undefined
     const to = new Writer(this.names), first = this.tick < 0

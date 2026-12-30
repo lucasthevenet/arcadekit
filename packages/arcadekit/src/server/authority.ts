@@ -40,6 +40,7 @@ import { closed, listen, type Packet, pressure } from "../transport/connection.j
 import * as Transport from "../transport/Transport.js"
 import { pauses } from "./pause.js"
 import { type Confirmed, Telling } from "./telling.js"
+import { naming } from "./units.js"
 
 export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
   /** The match every packet names. A packet for another match is rejected. */
@@ -390,7 +391,11 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       if (tick > confirmed.tick + window || tick <= confirmed.tick - lateness) return
       const speaking = peer.voices.filter(({ player, since }) => tick > since && Object.hasOwn(frames, player))
       if (speaking.length > 0) peer.heard = Math.max(peer.heard, tick)
-      for (const voice of speaking) hear(peer, voice, tick, frames[voice.player]!)
+      const { telling } = peer
+      for (const voice of speaking) {
+        const frame = frames[voice.player]!
+        hear(peer, voice, tick, telling ? naming(frame, number => telling.meant(number)) : frame)
+      }
     }
 
     const hear = (peer: Attached, voice: Voice, tick: number, sent: Frame) => {
@@ -532,6 +537,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
         yield* Effect.yieldNow
         beats++
+        // A link that has not taken all of its last packets yet. What this beat itself says before the match does not count.
+        const busy = new Set(attached.filter(({ outbox }) => Queue.sizeUnsafe(outbox) > 0))
         for (const [key, { until }] of [...waiting]) if (beats > until) forsake(key)
         // Whoever left makes a place for somebody who waits for one, so every link is asked in every beat.
         for (const peer of attached) seat(peer)
@@ -582,7 +589,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             const eyes = voices.length === 0 ? [null] : voices.map(({ player }) => player)
             for (const player of sights.keys()) if (!eyes.some(eye => eye === player)) sights.delete(player)
             // A link that has not taken its last view yet needs the newest one next, not every one between.
-            if (!peer.live || Queue.sizeUnsafe(peer.outbox) > 0) continue
+            if (!peer.live || busy.has(peer)) continue
             for (const player of eyes) {
               const sight = sights.get(player) ?? { publisher: projection.open(match, player), shown: undefined }
               sights.set(player, sight)
@@ -609,7 +616,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           news = []
           for (const peer of attached) {
             if (!peer.live) continue
-            const waits = Queue.sizeUnsafe(peer.outbox) > 0
+            const waits = busy.has(peer)
             peer.stuck = waits ? peer.stuck + 1 : 0
             // What was said waits in the memory of this machine, so it does not wait for ever.
             if (peer.stuck > lateness) {

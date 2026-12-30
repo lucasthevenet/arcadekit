@@ -3,7 +3,13 @@
  *
  * A unit is a node that joined a group, or the root, with all that its `make` added. Its nodes have an order that is the
  * same on both ends, because `make` adds the same ones every time. A group is one of them, and its members are units.
+ *
+ * Both ends also count the nodes that the room tells of. What a player sends names a node by that number. It is never used
+ * for another node, so it cannot come to mean one while it is on its way.
  */
+import type { Frame } from "../input/frame.js"
+import { isTold } from "../internal/input.js"
+import { renumbered } from "../internal/node/part.js"
 import type { Countdown, Live } from "../internal/node/tree.js"
 
 /** What a packet has besides its tick. */
@@ -28,3 +34,13 @@ export const countdown = (now: unknown) => typeof now === "object" && now !== nu
 
 /** How fast the timer with this cell goes. One of a node that has ended stands still. */
 export const paceOf = (node: Live, cell: number) => node.freed ? 0 : node.timers.find(timer => timer.cell === cell)!.time.pace
+
+/** How many nodes one link was told of. */
+export interface Count { nodes: number }
+
+/** The frame of a player, with other numbers for the nodes that its messages refer to. */
+export const naming = (frame: Frame, to: (node: number) => number | undefined): Frame =>
+  !Object.values(frame.actions).some(isTold) ? frame : Object.freeze({
+    ...frame, actions: Object.freeze(Object.fromEntries(Object.entries(frame.actions).map(([action, entry]) =>
+      [action, isTold(entry) ? renumbered(entry, to) : entry])))
+  })

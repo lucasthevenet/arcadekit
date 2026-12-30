@@ -189,9 +189,12 @@ A page makes each node with the `make` of the game, and then fills in what it wa
 - **What `make` adds and declares follows from its props.** A `make` that sometimes declares a state more, by a random number, ends the link as `refused`.
 - **A class says `Known.only` in all of its nodes or in none.** Say `Known.only(Known.everybody)` where nobody is kept from one. A page then knows for which classes `all` cannot be answered. A class that a page has never seen is one of those.
 - **A ray and `touching` on a page meet the bodies that it knows.** The page works that out when you ask, which costs a step of the solver in each tick in which you do.
+- **A message can name a node.** `new Strike({ target: monster.self })` means the same monster in the room, for as long as the page is told of it. After that it means nothing.
 - **What is sent is JSON**: states, props, signals and messages. Give what is not a `schema`.
 
 The props of the game itself go to every page in the match. So does the order in which the nodes joined that a page knows, but not how many others came in between.
+
+What a state says is told as it is. So a clip that plays since its node was made says how old the node is, and so does the clock of a node that `Node.timeScale` has slowed down. Start such a thing when the node comes into sight, if its age is a secret.
 
 A room for a game with secrets gives each connection one player by default, because somebody with two players sees for both sides. Set `players` of `room.admit` to let two people play at one screen. A seat that has no player there sees nothing of the match in its branch.
 

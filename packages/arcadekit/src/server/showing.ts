@@ -16,9 +16,9 @@ import type { Fact } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
 import { later } from "../internal/node/time.js"
 import {
-  bornOf, type Countdown, type Echo, type Live, type Owner, pathOf, touch, type Tree, View
+  bornOf, type Countdown, type Echo, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
-import { Has, nodesOf, paceOf, Tells } from "./units.js"
+import { type Count, Has, nodesOf, paceOf, Tells } from "./units.js"
 
 interface Unit {
   /** The node that joined a group, or the root. It is another object once the node was made again. */
@@ -65,7 +65,12 @@ export class Eye {
   private echoes: Echo[] = []
   private facts: Fact[] = []
 
-  constructor(readonly ids: readonly string[], private readonly program: Program) {}
+  /** The number that each node has on this link, by its id here. */
+  private readonly numbers = new Map<number, number>()
+
+  constructor(readonly ids: readonly string[], private readonly program: Program, private readonly count: Count) {}
+
+  numberOf(id: number) { return this.numbers.get(id) }
 
   /** What was said since the last call. */
   heard() {
@@ -104,8 +109,10 @@ export class Eye {
       const { tree } = this
       if (!tree) throw damaged(absent)
       for (const alias of from.many(() => from.whole())) {
-        gone.set(alias, this.unit(alias))
+        const unit = this.unit(alias)
+        gone.set(alias, unit)
         this.units.delete(alias)
+        for (const { id } of unit.nodes) this.numbers.delete(id)
       }
       for (const { top } of gone.values()) if (tree.byId.get(top.id) === top) tree.leave(top)
     }
@@ -182,15 +189,16 @@ export class Eye {
         top = this.tree.root
         this.end = this.tree.next
       } else {
-        const group = at(from.spot()), made = from.whole(), before = from.whole(), owner = readOwner(from.value()), json = from.value()
+        const group = at(from.spot()), made = from.whole(), owner = readOwner(from.value()), json = from.value()
         if (!group.join) throw damaged("a node joins one that is no group")
         const whose = owner && Object.freeze({ id: owner[0], slot: owner[1] })
-        top = this.adopt(group, made, json, whose) ?? this.enter(group, decoded({ kind: group.kind.of! } as Live, json), whose, before)
+        top = this.adopt(group, made, json, whose) ?? this.enter(group, decoded({ kind: group.kind.of! } as Live, json), whose)
         groups.add(group)
       }
       const unit = unitOf(top)
       this.units.set(alias, unit)
       fresh.push(unit)
+      for (const { id } of unit.nodes) this.numbers.set(id, this.count.nodes++)
     })
     const tree = this.tree!, known = new Set(Array.from(this.units.values(), ({ top }) => top.id))
     for (const { nodes } of fresh) for (const { made = [] } of nodes) {
@@ -200,6 +208,7 @@ export class Eye {
         if (node && !known.has(id)) tree.leave(node)
       }
     }
+    this.arrange(from, at, fresh)
     for (const group of groups) group.children = group.children.toSorted((a, b) => a.seq - b.seq)
     for (const { top, nodes, json } of fresh) {
       const ended = from.many(node => {
@@ -222,32 +231,47 @@ export class Eye {
     return undefined
   }
 
-  /** Make a node that joined right before another one, or after all of them. */
-  private enter(group: Live, props: unknown, owner: Owner | undefined, before: number): Live {
-    const tree = this.tree!
-    if (before === 0) {
-      const node = tree.enter(group, props, owner, this.end + space)
-      this.end = tree.next
-      return node
-    }
-    const next = this.unit(before - 1).top
-    const below = () => Math.max(...Array.from(tree.byId.values(), ({ seq }) => seq < next.seq ? seq : 0))
-    if (next.seq - below() < 4) this.spread()
-    const low = below(), node = tree.enter(group, props, owner, Math.floor((low + next.seq) / 2))
-    if (tree.next > next.seq) this.spread()
+  private enter(group: Live, props: unknown, owner: Owner | undefined): Live {
+    const node = this.tree!.enter(group, props, owner, this.end)
+    this.end = this.tree!.next
     return node
   }
 
-  /** Give the nodes other numbers in the same order, with room between them. */
-  private spread() {
-    const units = [...this.units.keys()].map(alias => this.unit(alias)).sort((a, b) => a.top.seq - b.top.seq)
-    units.forEach(({ top: { seq }, nodes }, i) => {
-      for (const node of nodes) {
-        node.seq += 1 + i * space - seq
-        if (!node.freed) touch(node)
-      }
+  /** Give the new nodes numbers that say when they joined, between those that this machine knew before. */
+  private arrange(from: Reader, at: (place: Place) => Live, fresh: readonly Unit[]) {
+    const give = (node: Live, seq: number) => {
+      node.seq = seq
+      if (!node.freed) touch(node)
+    }
+    const taken = fresh.map(() => 0), isNew = new Set(fresh), last: Live[] = [], before = new Map<Live, Live[]>()
+    from.many(() => {
+      const which = from.whole(), count = from.whole(), next = from.byte() ? at(from.spot()) : undefined
+      const nodes = fresh[which]?.nodes.slice(taken[which], taken[which]! + count) ?? []
+      if (nodes.length !== count) throw damaged(absent)
+      taken[which]! += count
+      const row = next ? before.get(next) ?? [] : last
+      if (next) before.set(next, row)
+      row.push(...nodes)
     })
-    this.end = units.length * space
+    if (before.size === 0) {
+      for (const node of last.length > 0 ? last : fresh.flatMap(({ nodes }) => nodes)) give(node, this.end += space)
+      return
+    }
+    const known = [...this.units.keys()].map(alias => this.unit(alias)).filter(unit => !isNew.has(unit))
+      .flatMap(({ nodes }) => nodes).sort((a, b) => a.seq - b.seq)
+    let low = 0, room = true
+    for (const node of known) {
+      const row = before.get(node) ?? [], step = Math.floor((node.seq - low) / (row.length + 1))
+      if (step === 0) room = false
+      row.forEach((one, i) => { give(one, low + step * (i + 1)) })
+      low = node.seq
+    }
+    for (const node of last) give(node, this.end += space)
+    if (room) return
+    // There is no number left between two of them, so all get others.
+    const all = [...known.flatMap(node => [...before.get(node) ?? [], node]), ...last]
+    all.forEach((node, i) => { give(node, (i + 1) * space) })
+    this.end = all.length * space
   }
 }
 
@@ -271,8 +295,18 @@ export interface Beat {
 export class Showing {
   private readonly names: string[] = []
   private eyes: readonly Eye[] = []
+  private readonly count: Count = { nodes: 0 }
   tick = 0
   constructor(private readonly program: Program, private readonly dt: number) {}
+
+  /** What the room calls a node of this machine. Nothing, when it is no node that the room has told of. */
+  named(id: number): number | undefined {
+    for (const eye of this.eyes) {
+      const number = eye.numberOf(id)
+      if (number !== undefined) return least + number
+    }
+    return undefined
+  }
 
   /** What there is to show now, and what was said since the last call. */
   beat(): Beat {
@@ -300,7 +334,7 @@ export class Showing {
       }
     }
     if (has & Has.eyes) {
-      this.eyes = from.many(() => from.many(() => from.text())).map(ids => this.eye(ids) ?? new Eye(ids, this.program))
+      this.eyes = from.many(() => from.many(() => from.text())).map(ids => this.eye(ids) ?? new Eye(ids, this.program, this.count))
     }
     for (const eye of this.eyes) eye.read(from, tick)
     from.end()

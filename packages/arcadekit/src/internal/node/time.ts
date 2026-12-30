@@ -34,6 +34,8 @@ export const Ticks = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export type Clock = typeof Clock.Type
 export const Clock = Schema.Struct({ at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks })
 
+const match: Clock = Object.freeze({ at: 0, since: 0, pace: 1 })
+
 /** Where a clock is after a tick of the match. The parts are multiplied as whole numbers, so nothing is lost. */
 export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
   exact(at + Math.round(pace * parts) * (tick - since) / parts)
@@ -54,6 +56,10 @@ export class Time {
   /** It never changes once the nodes above are made. Null is the match. */
   private keeper: Live | null | undefined
   constructor(private readonly node: Live, private readonly around: boolean) {}
+  /** The clock itself. That of the match says nothing of when somebody asks for it. */
+  get line(): Clock {
+    return this.clock() ?? match
+  }
   private clock(): Clock | undefined {
     const { node } = this
     let { keeper } = this

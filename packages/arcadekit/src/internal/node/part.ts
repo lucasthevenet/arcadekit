@@ -93,6 +93,14 @@ function without<A>(value: A, has: (id: number) => boolean): A {
     Object.fromEntries(Object.entries(value).map(([key, one]) => [key, without(one, has)])))) as A
 }
 
+/** A value of a message with other numbers for the nodes that it refers to. One that has none refers to nothing. */
+export function renumbered<A>(value: A, to: (id: number) => number | undefined): A {
+  if (typeof value !== "object" || value === null || refsIn(value).length === 0) return value
+  if (isRef(value)) return Object.freeze({ node: to(value.node) ?? nowhere.node }) as A
+  if (Array.isArray(value)) return Object.freeze(value.map(one => renumbered(one, to))) as A
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, one]) => [key, renumbered(one, to)]))) as A
+}
+
 const open = new WeakMap<Saved, boolean>()
 /**
  * Whether everybody who knows a node sees it and all below it as it is. Most of a game is like that, such as its walls, so
@@ -206,7 +214,7 @@ export class Sight {
    * know now, and one that ended in this tick when they knew it before.
    */
   hear<A>(before: View<unknown> | undefined, now: View<unknown>, { by, known }: Speaking, value: A): { readonly of: A } | undefined {
-    const here = this.at(now), there = now.tree.lease(now).byId
+    const here = this.at(now), { there } = audienceOf(now)
     const has = (id: number) => here.has(id) || !there.has(id) && before !== undefined && this.at(before).has(id)
     if (known ? !among(this.players(), known) : !has(by)) return undefined
     // Something that touches a node, and that they may not know of, is nothing they feel either.

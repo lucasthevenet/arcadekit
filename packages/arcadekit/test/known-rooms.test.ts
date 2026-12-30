@@ -1,7 +1,7 @@
 /** Rooms of games with secrets, with real pages in them: each page has what its players may know, and nothing else. */
-import { Effect, Exit, Latch, Layer, Option, Scope } from "effect"
+import { Effect, Exit, Latch, Layer, Option, Schema, Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, type Known, Node, Seat, Session } from "arcadekit"
+import { Input, Known, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
@@ -308,5 +308,81 @@ describe("a room of a card game", () => {
     yield* play(620)
     expect(yield* slow.link).toMatchObject({ status: "lost" })
     expect(yield* one.link).toMatchObject({ status: "live" })
+  }))
+
+  it.effect("plays on while a page asks for a pause and lets go of it in every tick", () => Effect.gen(function*() {
+    const { come, play } = yield* table({ pause: { seconds: 60 } })
+    const good = yield* come(), bad = yield* come()
+    yield* play(6)
+    const tick = good.story.read(screen => screen.match.tick), at = yield* tick
+    for (let i = 0; i < 100; i++) {
+      bad.wishes.frozen = i % 2 === 0
+      yield* play(1)
+    }
+    // It costs the time that it stood still, and nobody misses what happens in the rest.
+    expect(yield* tick).toBeGreaterThan(at + 20)
+    expect(yield* good.link).toMatchObject({ status: "live" })
+  }))
+})
+
+class Strike extends Message.player("Strike", { target: Schema.Struct({ node: Schema.Number }) }) {}
+class Monster extends Node.Service<Monster>()("Monster", {
+  make: Effect.fnUntraced(function*({ kind }: { readonly kind: string }) {
+    const health = yield* Node.state(3), lair = yield* Node.state(false, { known: Known.nobody })
+    yield* Known.only(Effect.map(lair.get as Effect.Effect<boolean>, hidden => hidden ? [] : "everybody" as const))
+    return { kind, self: yield* Node.self, health: health.get, hurt: health.update(n => n - 1), hide: lair.set(true) }
+  })
+}) {}
+class Zone extends Node.Service<Zone>()("Zone", {
+  make: Effect.gen(function*() {
+    const monsters = yield* Node.group("Monsters", Monster)
+    yield* Node.connect(Player.joined, () => Effect.forEach(["bat", "rat"], kind => monsters.spawn({ kind }), { discard: true }))
+    yield* Node.connect(Player.anyone.told(Strike), ({ data: { target } }) => Effect.flatMap(Node.part(target, Monster), Option.match({
+      onNone: () => Effect.void, onSome: ({ hurt }) => hurt
+    })))
+    yield* Node.after("1 second", Effect.flatMap(monsters.known, Effect.forEach(({ kind, hide }) => kind === "bat" ? hide : Effect.void, { discard: true })))
+    return { monsters: monsters.known }
+  })
+}) {}
+const ZoneGame = Node.simulation(Zone, { accepts: [Strike], secrets: true })
+class Hunt extends Node.Service<Hunt>()("Hunt", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.add("Zone", ZoneGame, { at: Session.room("zone") })
+    const seen = match.read(zone => Effect.flatMap(zone.monsters, Effect.forEach(({ kind, self, health }) => Effect.map(health, health => ({ kind, self, health })))))
+    return { seen: Effect.map(seen, Option.getOrElse(() => [])), link: match.link }
+  })
+}) {}
+const HuntView = Browser.node(Hunt, h => h.p("hunt"))
+
+describe("a message of a player that names a node", () => {
+  it.effect("means the same node in the room, and nothing once that is out of sight", () => Effect.gen(function*() {
+    const room = yield* Room.open(ZoneGame, { name: "zone" })
+    const story = yield* Story.run(HuntView).pipe(Effect.provide([seats(1), Layer.succeed(Session.Transport)(Session.Transport.of({
+      connect: () => Effect.gen(function*() {
+        const [here, there] = yield* Transport.pair({ capacity: 512 })
+        yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), caller => room.admit(caller))))
+        return here
+      })
+    }))]))
+    const play = (beats: number) => Effect.gen(function*() {
+      for (let i = 0; i < beats; i++) {
+        yield* story.tick()
+        yield* settle
+        yield* room.advance
+        yield* settle
+      }
+    })
+    const seen = story.read(hunt => hunt.seen), health = Effect.map(seen, all => Object.fromEntries(all.map(({ kind, health }) => [kind, health])))
+    yield* play(8)
+    const [bat, rat] = yield* seen
+    yield* story.click(Hunt, new Strike({ target: rat!.self }))
+    yield* play(12)
+    expect(yield* health).toEqual({ bat: 3, rat: 2 })
+    yield* play(60)
+    expect(yield* health).toEqual({ rat: 2 })
+    yield* story.click(Hunt, new Strike({ target: bat!.self }))
+    yield* play(12)
+    expect(yield* story.read(hunt => hunt.link)).toMatchObject({ status: "live" })
+    expect(yield* health).toEqual({ rat: 2 })
   }))
 })

@@ -421,9 +421,10 @@ export const timeScale = <R = never>(
   scale: number | Effect.Effect<number, never, R>
 ): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => Effect.map(Making, node => {
   if (!Effect.isEffect(scale)) paceAt(1, scale)
-  // It starts at the time around it, so it makes no difference what the node declared before this.
+  // It starts as the clock around it, so it makes no difference what the node declared before this, and it does not say
+  // since when the node is there.
   const around = timeAround(node), time = timeOf(node)
-  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
+  node.scaled ??= { cell: cellOf<Clock>(node, around.line, jsonOf(Clock)).at, scales: [] }
   node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
   node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
   // A tool names a cell by what the node offers of it.
