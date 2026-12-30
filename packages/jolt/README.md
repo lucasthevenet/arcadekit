@@ -70,6 +70,7 @@ In 2D:
 - **A long thin plank that is very fast can pass a floor of tiles.** Of 7,000 shots at 60 m/s with seven shapes, 8 got through, all of them planks of 1 m and 2 to 6 cm.
 - **Sticks can fall through thin tiles.** Of 7,200 bodies thrown at 8 to 25 m/s on tiles 10 cm thick, 27 fell through, most of them planks of 1 m. They all had `ccd`. None fell through tiles of 25 cm.
 - **Two ropes that cannot both hold throw what hangs on them.** A crate on two ropes whose other ends move apart reached 154 m/s. Give one of them slack, or use a spring.
+- **Joints between very light and very heavy bodies can blow up.** It happened in a few random scenes with weights up to 10,000 times apart. Keep the bodies of a joint closer in weight.
 - **A kinematic body can press a small thing through the floor.** It has to crush it against a wall. On an open floor it does not happen.
 
 See the guides to [2D physics](https://arcadekit.dev/guides/physics2d/) and [3D physics](https://arcadekit.dev/guides/physics3d/) for a complete game.
