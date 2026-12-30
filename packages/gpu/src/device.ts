@@ -95,6 +95,9 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
 
 function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
   const { thing: { shape, sides, blend, above } } = drawing, { depth, samples } = paperOf(paper)
+  if (shape.from === "row" && !device.features.has(needed)) {
+    throw new Error(`${drawing.what} has rows with meshes of their own, and this graphics card has no ${JSON.stringify(needed)} for WebGPU`)
+  }
   const colors: GPUColorTargetState[] = paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
   if (paper.motion) colors.push({ format: motions, ...blend && (blend === "over" ? { blend: premultiplied } : { writeMask: 0 }) })
   return draw(device, drawing, (vertex, fragment) => ({
@@ -147,15 +150,14 @@ const limits = [
   "maxSampledTexturesPerShaderStage", "maxSamplersPerShaderStage", "maxInterStageShaderVariables", "maxVertexAttributes",
   "maxVertexBufferArrayStride"
 ] as const
-/** Rows with meshes of their own are drawn from one list, where each mesh begins at another row. */
+/** Only rows with meshes of their own need it. They are drawn from one list, where each mesh begins at another row. */
 const needed = "indirect-first-instance"
 
 async function open(onError: (error: Error) => void): Promise<Card> {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })
   if (!adapter) throw new Error(navigator.gpu ? "This browser has no graphics card for WebGPU" : "This browser has no WebGPU")
-  if (!adapter.features.has(needed)) throw new Error(`This graphics card has no ${JSON.stringify(needed)} for WebGPU`)
   const device = await adapter.requestDevice({
-    requiredFeatures: [needed, ...adapter.features.has("timestamp-query") ? ["timestamp-query"] as const : []],
+    requiredFeatures: ([needed, "timestamp-query"] as const).filter(name => adapter.features.has(name)),
     // Not every browser knows all of them.
     requiredLimits: Object.fromEntries(limits.filter(name => name in adapter.limits).map(name => [name, adapter.limits[name]]))
   })
