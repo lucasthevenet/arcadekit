@@ -1,7 +1,7 @@
 /** A room of a game with secrets that is large or has slow links: it runs each tick once, and can tell its pages less often. */
 import { runInNewContext } from "node:vm"
 import { setFlagsFromString } from "node:v8"
-import { Context, Effect, Fiber, type Scope } from "effect"
+import { Context, Effect, Fiber, Latch, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Node, Player } from "arcadekit"
 import { Room } from "arcadekit/server"
@@ -31,10 +31,18 @@ class Root extends Node.Service<Root>()("Root", {
   }))
 }) {}
 const Heroes = Node.simulation(Root, { input: [Go], secrets: true, shares: [Go], players: 32 })
-const Open = Node.simulation(Root, { input: [Go], players: 32 })
+class Plain extends Node.Service<Plain>()("Plain", { make: Effect.void }) {}
+const Open = Node.simulation(Plain)
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
 const frame = (walk: number, wave = false): Input.Frame => ({ actions: { [Go.Walk.id]: walk, [Go.Wave.id]: { held: wave, pressed: wave } }, groups: [] })
 
+interface How {
+  readonly plays?: boolean
+  /** How many beats later each of its frames gets to the room. */
+  readonly up?: () => number
+  /** What a packet of the room waits for. */
+  readonly gate?: Effect.Effect<void>
+}
 /** A room, and pages at the end of slow links. */
 const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) => Effect.gen(function*() {
   const room = yield* Room.open(Heroes, { name: "heroes", seed: 5, ...options }), on: { readonly at: number; readonly send: Effect.Effect<unknown> }[] = []
@@ -55,10 +63,11 @@ const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) =>
   })
   /** The beats in which each link was told something of the match. */
   const told: number[][] = []
-  const enter = (late: number, { plays = true, up = () => late }: { readonly plays?: boolean; readonly up?: () => number } = {}) => Effect.gen(function*() {
+  const enter = (late: number, { plays = true, up = () => late, gate = Effect.void }: How = {}) => Effect.gen(function*() {
     const [here, there] = yield* Transport.pair({ capacity: 512 }), beats: number[] = []
     told.push(beats)
-    const down = slow(there, () => late, packet => { if (typeof packet !== "string") beats.push(beat) })
+    const way = slow(there, () => late, packet => { if (typeof packet !== "string") beats.push(beat) })
+    const down: Transport.Connection = { ...way, send: packet => Effect.andThen(gate, Effect.suspend(() => way.send(packet))) }
     yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(down), caller => room.admit(caller, { wait: true }))))
     yield* here.send(greeting({
       room: "heroes", game: Heroes.name, view: false, rules: compiledOf(Heroes).version, props: {}, pass: null, seats: plays ? [0] : []
@@ -85,7 +94,7 @@ const meeting = (options: Partial<Room.Options<never, never, typeof Heroes>>) =>
 }) as Effect.Effect<any, never, Scope.Scope> as Effect.Effect<{
   readonly room: Room.Room<never, never, any>
   readonly told: readonly (readonly number[])[]
-  readonly enter: (late: number, how?: { readonly plays?: boolean; readonly up?: () => number }) => Effect.Effect<Fiber.Fiber<Attending, unknown>, never, Scope.Scope>
+  readonly enter: (late: number, how?: How) => Effect.Effect<Fiber.Fiber<Attending, unknown>, never, Scope.Scope>
   readonly step: (pages: readonly Attending[], does: (which: number, beat: number) => Input.Frame) => Effect.Effect<void, unknown>
   readonly open: (coming: readonly Fiber.Fiber<Attending, unknown>[]) => Effect.Effect<readonly Attending[], unknown>
   readonly beat: number
@@ -153,6 +162,21 @@ describe("a room that sends fewer packets than it has ticks", () => {
     expect(yield* x()).toBe(stopped)
   }).pipe(Effect.scoped))
 
+  it.effect("tells a link that was slow in its turn as soon as that takes something, with all that was said", () => Effect.gen(function*() {
+    const gate = yield* Latch.make(true), at = yield* meeting({ packets: 4 })
+    const pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { gate: gate.await })]), heard: unknown[] = []
+    const step = (wave = false) => Effect.gen(function*() {
+      yield* at.step(pages, which => frame(0, wave && which === 0))
+      heard.push(...pages[1]!.beat().all[0]!.echoes.map(({ value }) => value))
+    })
+    yield* Latch.close(gate)
+    for (let i = 0; i < 40; i++) yield* step(i === 18 || i === 24 || i === 30)
+    expect(heard).toEqual([])
+    yield* Latch.open(gate)
+    for (let i = 0; i < 3; i++) yield* step()
+    expect(heard).toEqual(["0", "0", "0"])
+  }).pipe(Effect.scoped))
+
   it.effect("takes a number of packets that is one, in a game that has any to leave out", () => Effect.gen(function*() {
     for (const packets of [0, -1, NaN, Infinity]) {
       expect(String(yield* Effect.flip(Effect.sandbox(Room.open(Heroes, { name: "heroes", packets }))))).toMatch(/packets/)
@@ -167,8 +191,10 @@ describe("a room that sends fewer packets than it has ticks", () => {
 
 describe("a room of a game with secrets, when frames come late", () => {
   it.effect("runs each tick once, holds nobody up for one of them, and loses no press", () => Effect.gen(function*() {
+    const ways = [0, 0, 3, 0, 5, 0, 2, 4]
     let n = 0
-    const at = yield* meeting({}), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { up: () => n++ % 7 === 0 ? 5 : 0 })])
+    // Some of its frames come after their tick has run, and some while the room waits for them.
+    const at = yield* meeting({}), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { up: () => ways[n++ % ways.length]! })])
     for (let i = 0; i < 60; i++) yield* at.step(pages, () => frame(0))
     const ticks: number[] = [], tick = at.room.read(root => root.tick) as Effect.Effect<number>
     const from = yield* tick

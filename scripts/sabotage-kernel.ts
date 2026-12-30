@@ -59,6 +59,7 @@ const eachHand = "shows each page the hand of its own player"
 const onePlayer = "gives a machine one player, and a second one only when"
 const standsStill = "stands still while a page pauses it"
 const slowLink = "tells a link that was slow the newest tick and all that was said"
+const slowTurn = "tells a link that was slow in its turn as soon as that takes something"
 const seldom = "tells each page as often as it says, some in each beat"
 const runsOnce = "runs each tick once, holds nobody up for one of them"
 const jumps = "is the same for a target that jumps, whatever a step is"
@@ -984,7 +985,7 @@ const rules: readonly Sabotage[] = [
     edits: [["...Arr.ensure(options?.exclude ?? []), ...bodies]", "...Arr.ensure(options?.exclude ?? []), ...bodies.slice(0, 0)]"]] },
   { rule: "what one of two may know is known to both", breaks: asksFor, file: part,
     edits: [["players.every(id => who.has(id))", "players.some(id => who.has(id))"]] },
-  { rule: "nobody knows everything", breaks: asksFor, file: part,
+  { rule: "nobody knows everything", breaks: "shows somebody who comes to watch halfway", file: part,
     edits: [["players.length > 0 && players.every(id => who.has(id))", "players.every(id => who.has(id))"]] },
   { rule: "a part is kept for the players of before", breaks: asksFor, file: part,
     edits: [["if (known && known.for.length === players.length && known.for.every((id, i) => id === players[i])) return known", "if (known) return known"]] },
@@ -1068,7 +1069,7 @@ const rules: readonly Sabotage[] = [
     edits: [["freeze: room.freeze,", "freeze: () => {},"]] },
   { rule: "who gets up while a match stands still goes on to see their hand", breaks: standsStill, file: telling,
     edits: [["if (eyes.length === 0 || !others && state.tick", "if (eyes.length === 0 || state.tick"]] },
-  { rule: "a slow link misses what was said meanwhile", breaks: slowLink, file: authority,
+  { rule: "a slow link misses what was said meanwhile", breaks: slowTurn, file: authority,
     edits: [["              peer.telling!.hear(now)\n", "              if (!waits) peer.telling!.hear(now)\n"]] },
   { rule: "a link that takes nothing is kept for ever", breaks: slowLink, file: authority,
     edits: [["if (peer.stuck > lateness) {", "if (peer.stuck > Infinity) {"]] },
@@ -1146,6 +1147,8 @@ const rules: readonly Sabotage[] = [
     edits: [["phase: ++served * golden % 1", "phase: ++served * golden * 0"]] },
   { rule: "somebody who only watches sees a match that stands still between two packets", breaks: seldom, file: authority,
     edits: [["voices.length === 0 || Math.floor(", "voices.length < 0 || Math.floor("]] },
+  { rule: "a link that is slow in its turn waits for the next one", breaks: slowTurn, file: authority,
+    edits: [["peer.owed ||= due(peer)", "peer.owed = due(peer)"]] },
   { rule: "a page takes it that the room stands still between two packets", breaks: "keeps a page even and right", file: attend,
     edits: [["showing.tick + Math.min(since, skipped)", "showing.tick + Math.min(since, skipped, 0)"]] },
   { rule: "a page that gets few packets holds its keys down for long", breaks: "still lets go of what a hidden page held", file: attend,
