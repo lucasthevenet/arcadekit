@@ -195,10 +195,10 @@ export function page<E = never, R = never>(
   const followers = new Followers(matches, fork)
   /** The node of a spot on the page, or the one that holds its session, unless something in front holds everything back. */
   const usable = ({ source, node: id }: Spot, by: string = players[0]!): { readonly node: Live; readonly player: string } | undefined => {
-    const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
+    const match = matches.of(source), node = source === "" ? tree.byId.get(id) : match?.node
     if (!node || node.freed) return undefined
     const { modal } = route(tree, last, tree.spent, globals)
-    return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
+    return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id, source)) : whose(node) ?? by }
   }
   const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
   const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing(), attention = new Attention(options.presence), cursors = new Cursors()
@@ -310,15 +310,17 @@ export function page<E = never, R = never>(
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }
       const sources = new Map<string, Shown>([["", { seats: stations, now, confirmed: now }]])
       for (const [path, match] of matches.byPath) {
-        const shown = match.shown(past?.get(path))
-        if (shown) sources.set(path, shown)
+        for (const seen of match.sides()) {
+          const shown = seen.shown(past?.get(path))
+          if (shown) sources.set(seen.source, shown)
+        }
       }
       // Views compare their props. Two frames of one tick would compare the whole tree, which refers to itself, and that
       // can take longer than anyone waits.
       return Equal.byReferenceUnsafe<Drawn>({
         sources, past, holding,
         inert(source, id) {
-          const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
+          const node = source === "" ? tree.byId.get(id) : matches.of(source)?.node
           return modal !== undefined && node !== undefined && !inside(node, modal)
         }
       })

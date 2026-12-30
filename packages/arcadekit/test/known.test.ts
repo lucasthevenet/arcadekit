@@ -1,53 +1,14 @@
 /** What a game says of who may know something, while one machine still runs all of it. */
 import { Context, Effect, Option, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Known, Message, Mode, Node, Node2D, Player, Session } from "arcadekit"
+import { Input, Known, Mode, Node, Node2D, Player, Session } from "arcadekit"
 import { Body, Body2D, Groups, Shape } from "arcadekit/physics/2d"
 import { Room } from "arcadekit/server"
 import { Sight2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { does, everywhere, quiet, they } from "./everywhere.ts"
-
-const Pad = Input.actions("Pad", { Draw: Input.button(), Show: Input.button() })
-class Peeked extends Message.make("Peeked", { card: Schema.Int }) {}
-
-class Table extends Node.Contract<Table, { readonly take: Effect.Effect<number | undefined, Known.Unknown> }>()("Table") {}
-class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.gen(function*() {
-    const { slot } = yield* Player.Me, open = yield* Node.state(false)
-    const cards = yield* Node.state([] as readonly number[], {
-      known: Effect.flatMap(open.get, open => open ? Known.everybody : Known.owner)
-    })
-    const count = yield* Known.reveal(Effect.map(cards.get, cards => cards.length))
-    yield* Node.connect(Input.pressed(Pad.Draw), () => Known.wait(Effect.gen(function*() {
-      const card = yield* (yield* Table).take
-      if (card === undefined) return
-      yield* cards.update(cards => [...cards, card])
-      yield* Node.announce(new Peeked({ card }), { known: Known.owner })
-    })))
-    yield* Node.connect(Input.pressed(Pad.Show), () => open.set(true))
-    return { slot, cards: cards.get, count }
-  })
-}) {}
-const CardTable = Node.implement(Table, {
-  make: Effect.gen(function*() {
-    const deck = yield* Node.state<readonly number[]>(yield* Random.shuffle([1, 2, 3, 4, 5]), { known: Known.nobody })
-    const left = yield* Known.reveal(Effect.map(deck.get, deck => deck.length))
-    const over = yield* Node.state(false), fuse = yield* Node.timer("100 millis", over.set(true), { known: Known.nobody })
-    yield* Node.connect(Player.joined, () => fuse.start())
-    const hands = yield* Player.each("Hands", Hand)
-    return {
-      take: Effect.gen(function*() {
-        const [top, ...rest] = yield* deck.get
-        yield* deck.set(rest)
-        return top
-      }),
-      deck: deck.get, left, over: over.get, hands: hands.all, fuse: fuse.left
-    }
-  })
-})
-const Cards = Node.simulation(CardTable, { input: [Pad], emits: [Peeked], secrets: true })
+import { Cards, Pad, Peeked } from "./known-games.ts"
 
 describe("a game that hides something", () => {
   it.effect("runs whole on one machine, which knows all of it", () => Effect.gen(function*() {

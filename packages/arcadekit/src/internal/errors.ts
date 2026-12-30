@@ -65,6 +65,14 @@ export class Refused extends Data.TaggedError("Refused")<{
 /** The policies of a session fell further behind than its queue holds. */
 export class PolicyBusy extends Data.TaggedError("PolicyBusy") {}
 
+/** Somebody asked for what their player may not know. */
+export class Unseen extends Data.TaggedError("Unknown") {
+  override get message() {
+    return "The player of this page may not know this"
+  }
+}
+export const unknown = new Unseen()
+
 /** The code of a game failed during a tick. */
 export class TickFailed extends Data.TaggedError("TickFailed")<{
   readonly tick: number

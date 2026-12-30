@@ -74,7 +74,7 @@ export const placeOf = (node: Live): string =>
   `${node.parent ? `${placeOf(node.parent)}/` : ""}${node.name === "#" ? node.id : node.name}`
 
 /** `Node.state` takes no name. A node that offers a state has given it one, whether it offers all of it or `get` alone. */
-function cellsOf(node: Live): readonly Cell[] {
+export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[] {
   const names = new Map<unknown, string>()
   const offered = node.shape?.of
   if (typeof offered === "object" && offered !== null) {
@@ -86,7 +86,7 @@ function cellsOf(node: Live): readonly Cell[] {
   const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
   return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
     name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
-    value: node.shows[at]?.(value) ?? value
+    value: node.shows[at]?.(value) ?? value, at
   }])
 }
 
@@ -94,7 +94,7 @@ export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(
   id: node.id, path: placeOf(node), type: node.kind.key, props: node.props,
   owner: Context.getOrUndefined(node.services as Context.Context<Me>, Me),
   seat: Context.getOrUndefined(node.services as Context.Context<Here>, Here),
-  state: worldOf(node) ? [] : cellsOf(node),
+  state: worldOf(node) ? [] : cellsOf(node).map(({ name, value }) => ({ name, value })),
   pose: node.place?.own(), world: worldOf(node)
 }))
 

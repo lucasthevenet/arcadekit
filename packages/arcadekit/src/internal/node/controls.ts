@@ -8,6 +8,7 @@ import { partsOf, strongest } from "../parts.js"
 import { acting, isFromPlayer } from "../said.js"
 import { type Doing, doing, sending } from "./bots.js"
 import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
+import { nobody } from "./known.js"
 import { deltaOf } from "./time.js"
 import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest, type Run } from "./tree.js"
 
@@ -105,8 +106,11 @@ const bot = <A>(think: Run<A | undefined>, does: (said: A, node: Live) => Doing)
   asking((node, context) => {
     if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot plays in a game`)
     const { drives } = Context.getUnsafe(context as Context.Context<Making>, Making)
+    const down = cellOf<readonly string[]>(node, [])
+    // Who sees the node of a bot sees what it does, and not which buttons it holds.
+    if (node.tree.secret) node.hidden.push({ cell: down.at, who: nobody })
     drives.push({
-      player: own(node, context), down: cellOf<readonly string[]>(node, []),
+      player: own(node, context), down,
       think: Effect.map(think, said => said === undefined ? undefined : does(said, node))
     })
   })

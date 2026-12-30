@@ -122,9 +122,9 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         done: probe.input && (({ events }) => {
           for (const { player, action, data } of events) probe.input!(player, action, data)
         }),
-        announce(message) {
+        announce(message, from) {
           if (!emits.has(message._tag)) throw new TypeError(`${game.name} does not list ${message._tag} in emits`)
-          said.push(Object.freeze({ tag: message._tag, message: freeze(message) }))
+          said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(from && { from }) }))
         }
       }, Effect.forEach(told, tell => tell, { discard: true }))
       const next = commit(tree, players, state.seed, state)

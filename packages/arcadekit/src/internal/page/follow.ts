@@ -6,13 +6,15 @@
  * same birth and the same props, so what follows it survives a rollback with all it holds.
  */
 import * as Effect from "effect/Effect"
-import { NodeFailed } from "../errors.js"
+import * as Option from "effect/Option"
+import { NodeFailed, unknown } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
+import { ask } from "../node/part.js"
 import {
   bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, seqOf, type Space, type View
 } from "../node/tree.js"
-import type { Driven, Matches, Playing } from "./match.js"
+import type { Matches, Playing, Seen } from "./match.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -27,7 +29,8 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
   if (!a || !b) return false
   const one = a.saved, two = b.saved
   return (one === two || one.type === two.type && one.owner?.id === two.owner?.id && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
-    && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
+    // In a game with secrets the id is enough, and what a page may know of the props can change.
+    && (one.props === two.props || one.seq !== undefined && one.id === two.id || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
 }
 /**
  * Whether two commits have the same game node here. Its numbers are no part of that: when a correction adds a node before
@@ -71,7 +74,7 @@ export class Followed {
   /** The last commit that was asked whether it has the node, and the answer. */
   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
-    readonly match: Driven<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
+    readonly match: Seen, readonly heard: Ears, readonly above: Followed | undefined,
     public saved: Saved, public origin: Origin,
     /** Its number in the commit before it got the one it has. Without one it was not there. */
     public was: { readonly at: View<unknown> | undefined; readonly id: number | undefined }
@@ -86,7 +89,7 @@ export class Followed {
   /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
   drawn(): boolean {
     const { past } = this.match
-    return !past || this.isIn(past.game)
+    return !past || past.game !== undefined && this.isIn(past.game)
   }
   /** Whether a commit has this node. In another history the same number can belong to another one. */
   private isIn(at: View<unknown>): boolean {
@@ -227,15 +230,19 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
 }
 
 function asked(followed: Followed, pick: (shape: never) => unknown) {
-  let known: { readonly at: View<unknown>; readonly value: unknown } | undefined
+  let known: { readonly at: View<unknown>; readonly value: Option.Option<unknown> } | undefined
   let sure: typeof known
-  return Effect.sync(() => {
+  return Effect.suspend(() => {
+    const value = answer()
+    return Option.isSome(value) ? Effect.succeed(value.value) : Effect.fail(unknown)
+  })
+  function answer(): Option.Option<unknown> {
     const { earlier, agreed } = followed.match.node.tree
     if (agreed) {
       const at = followed.agreed()
       if (sure?.at !== at) {
         const { tree, live } = find(at, followed.saved.id)!
-        sure = { at, value: tree.read(live, pick as never) }
+        sure = { at, value: ask(tree, live, pick) }
       }
       return sure!.value
     }
@@ -243,10 +250,10 @@ function asked(followed: Followed, pick: (shape: never) => unknown) {
     if (!earlier && known && known.at === followed.at()) return known.value
     const found = followed.find(earlier)
     if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)
-    const value = found.tree.read(found.live, pick as never)
+    const value = ask(found.tree, found.live, pick)
     if (!earlier) known = { at: found.view, value }
     return value
-  })
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -287,7 +294,7 @@ export class Ears {
   private readonly late = new Set<Ear>()
   /** What was predicted a beat ago. Who starts to listen now has missed that. */
   private past: readonly Echo[] = []
-  constructor(readonly match: Driven<any, any>) {}
+  constructor(readonly match: Seen) {}
 
   private place(ear: Ear) {
     const name = nameOf(ear.key), there = this.byName.get(name) ?? new Set()
@@ -343,9 +350,9 @@ export class Ears {
    * of them to another tick. Neither is new. What a correction added is, even when its tick is a little in the past.
    */
   get beat(): Run {
-    const { running } = this.match
-    if (!running) return Effect.void
-    const { sure, guessed } = running.echoes(), settled = running.confirmed.tick
+    const said = this.match.said()
+    if (!said) return Effect.void
+    const { sure, guessed, settled } = said
     this.past = guessed
     this.settle(followed => !followed.isAway())
     if (sure.length + guessed.length + this.waiting.size + this.late.size === 0) return Effect.void
@@ -385,7 +392,7 @@ export class Ears {
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface Group extends Follow {
-  readonly match: Driven<any, any>
+  readonly match: Seen
   readonly ears: Ears
   readonly above: Followed | undefined
   /** The commit it was last compared with, and the part of that commit it looks at. */
@@ -402,24 +409,26 @@ interface Group extends Follow {
 
 export class Followers {
   private readonly groups = new Set<Group>()
-  private readonly ears = new Map<Driven<any, any>, Ears>()
+  private readonly ears = new Map<Seen, Ears>()
   constructor(private readonly matches: Matches<any, any>, private readonly fork: Page["fork"]) {}
 
   readonly add = (follow: Follow): Run => Effect.suspend(() => {
     const { holder, from } = follow, above = from ? undefined : followedBy(holder)
-    const match = from ? this.matches.byPath.get(placeOf(from)) : above?.match
-    if (!match) {
+    const seen = from ? this.matches.byPath.get(placeOf(from))?.seen(holder, follow.mine) : above && [above.match]
+    if (!seen) {
       throw new TypeError(from ? `${pathOf(from)} is no session that this page holds`
         : `${pathOf(holder.parent!)} follows no node of a game. Say in which match to look, with \`in\``)
     }
-    const ears = this.ears.get(match) ?? new Ears(match)
-    this.ears.set(match, ears)
-    const group: Group = {
-      ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, members: new Map(), leaving: new Set(), gone: []
-    }
-    this.groups.add(group)
-    holder.undo.push(() => this.groups.delete(group))
-    return this.compare(group)
+    return Effect.forEach(seen, match => {
+      const ears = this.ears.get(match) ?? new Ears(match)
+      this.ears.set(match, ears)
+      const group: Group = {
+        ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, members: new Map(), leaving: new Set(), gone: []
+      }
+      this.groups.add(group)
+      holder.undo.push(() => this.groups.delete(group))
+      return this.compare(group)
+    }, { discard: true })
   })
 
   /** What a page hears of its games between two ticks: who came, what happened, and then who is gone. */
