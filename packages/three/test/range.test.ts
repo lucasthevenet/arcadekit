@@ -1,5 +1,6 @@
 /** A node in space that is only drawn between two distances from the camera. */
 import { Effect } from "effect"
+import * as T from "three"
 import { describe, expect, it } from "vitest"
 import { Node, Node3D } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -44,6 +45,44 @@ const seen = (holds: (box: (name: string) => Effect.Effect<void, never, any>) =>
 const pair = (box: (name: string) => Effect.Effect<void, never, any>) => Effect.all([
   Node.box("Near", Draw3D.range({ to: 40 }), box("Fine")), Node.box("Far", Draw3D.range({ from: 40, to: 400 }), box("Rough"))
 ])
+
+describe("what is behind the camera", () => {
+  /** What a page shows of what `holds` adds behind the camera, frame by frame. */
+  const behind = (holds: Effect.Effect<unknown, never, any>, more: Effect.Effect<unknown, never, any> = Effect.void) => Effect.gen(function*() {
+    class Page extends Node.Service<Page>()("Page", {
+      make: () => Effect.all([
+        Node.box("Eye", Node3D.place({ x: 0, y: 0, z: 10 }), Draw3D.Camera.add("Camera", { far: 500 })),
+        Node.box("Back", Node3D.place({ x: 14, y: 8, z: 0 }), holds), more
+      ], { discard: true })
+    }) {}
+    const view = Browser.surface(Page, { size: [320, 180] }), story = yield* Story.run(view)
+    return () => split(story.paint(view) as readonly Three.Node[]).filter(off => !off).length
+  })
+  const casts = Draw3D.Box.add("Box", { castShadow: true })
+  const sun = (h: Three.Painting) => h.directionalLight("sun", { from: [1, 1, 0], shadow: { reach: 30 } })
+
+  it("is there for its shadow when a light is painted by hand", () => run(Effect.gen(function*() {
+    let on = false
+    const paint = yield* behind(casts, Three.paint(h => on ? [h.group("lamps", sun(h))] : []))
+    // It is drawn once in any case.
+    expect([paint(), paint()]).toEqual([1, 0])
+    on = true
+    // Already in the first frame of that light.
+    expect([paint(), paint()]).toEqual([2, 2])
+    on = false
+    paint()
+    expect(paint()).toBe(0)
+  })))
+
+  it("is shown when the points of its mesh get into the view", () => run(Effect.gen(function*() {
+    const geometry = new T.BoxGeometry().translate(0.1, 0, 0), material = new T.MeshBasicMaterial()
+    const paint = yield* behind(Draw3D.Mesh.add("Mesh", { geometry, material }))
+    paint()
+    expect(paint()).toBe(0)
+    geometry.scale(60, 1, 1)
+    expect([paint(), paint()]).toEqual([1, 1])
+  })))
+})
 
 describe("a range of distances", () => {
   it("shows one of two that meet, and keeps the other one", () => run(Effect.gen(function*() {

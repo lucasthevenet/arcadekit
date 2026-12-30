@@ -25,6 +25,11 @@ export interface Stage<N, P> {
    * to make for something that is out of view. Leave this out when a shape holds nothing, and it is not drawn at all.
    */
   readonly hide?: (node: N) => N
+  /**
+   * Whether there is a light in these shapes that throws shadows. A node that draws by hand does not say so itself. Leave
+   * this out when the renderer has no shadows.
+   */
+  readonly shines?: (nodes: readonly N[]) => boolean
 }
 
 /**
@@ -56,6 +61,8 @@ export function reading<P extends object>(props: Props<P>): () => P | Effect.Eff
 export interface Reach {
   readonly extent?: Decided | undefined
   readonly shade?: Decided | undefined
+  /** It always draws something, unless what that takes is not there yet. */
+  readonly due?: boolean
 }
 
 /**

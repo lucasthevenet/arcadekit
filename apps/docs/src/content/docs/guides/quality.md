@@ -77,9 +77,9 @@ export class SlimeView extends Node.Service<SlimeView>()("SlimeView", {
 }) {}
 ```
 
-- **Bounds are also the fastest.** Without them, a size that is bound to the game has to be asked for before it can be tested. In a crowd whose health bars change, only bounds save much.
+- **Bounds are also the fastest.** Without them, a size that is bound to the game has to be asked for before it can be tested. In a crowd whose health bars change, only bounds save much. While all of it is in view, asking for such sizes makes its drawing about a tenth slower.
 - **Make the box large enough.** What gets out of it disappears with the rest as soon as the box is out of view.
-- **`"everywhere"` turns it off** for a node and all below it. Use it when a picture of your own shows the scene from another place, such as a mirror that you draw in `beforeRender`.
+- **`"everywhere"` turns it off** for a node and all below it. Use it when a picture of your own shows the scene from another place, such as a mirror that you draw in `beforeRender`. It is also for what throws a shadow from a light that you add there, because nobody else knows of that light. A light that a node paints, or that is in a glTF model, is known.
 
 ### Know what is on the screen
 

@@ -765,12 +765,10 @@ export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undef
     let loaded: Exit.Exit<A, LoadError> | undefined
     pageOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
       loaded = exit
-      // How large something is can follow from it.
-      node.tree.changed(node)
       return Exit.isSuccess(exit) ? Effect.never : Effect.void
     }))
     const now = Effect.suspend(() => loaded ? Effect.orDie(loaded) : Effect.undefined)
-    loadings.set(now, () => loaded && Exit.isSuccess(loaded) ? loaded.value : undefined)
+    loadings.set(now, () => loaded)
     return now
   }) as never
 

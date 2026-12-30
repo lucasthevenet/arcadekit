@@ -110,3 +110,18 @@ it.live("draws the same picture as when nothing is left out", () => Effect.gen(f
   expect(colors.size).toBeGreaterThan(100)
   expect(left).toBeGreaterThan(40 * 120)
 }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("shows no fog that is out of range, not even once", () => Effect.gen(function*() {
+  const fogs: boolean[] = []
+  class Page extends Node.Service<Page>()("Page", {
+    make: () => Effect.all([
+      Draw3D.Camera.add("Camera"), Draw3D.Box.add("Box", { position: [0, 0, -5] }),
+      Node.box("Mist", Effect.andThen(Node3D.place({ x: 0, y: 0, z: -50 }), Draw3D.range({ to: 10 })),
+        Node.box("Low", Effect.void, Draw3D.Fog.add("Fog", { color: 0xffffff, near: 1, far: 9 })))
+    ], { discard: true })
+  }) {}
+  const element = yield* stage, { layer } = Three.configure({ beforeRender: scene => { fogs.push(scene.fog !== null) } })
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Page, { size: [width, height] }), element), layer)
+  yield* presentUntil(handle, () => fogs.length > 3)
+  expect(new Set(fogs)).toEqual(new Set([false]))
+}).pipe(Effect.scoped, Effect.provide(services)))

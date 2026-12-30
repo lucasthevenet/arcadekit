@@ -3,6 +3,7 @@ import { Cause, Deferred, Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
 import { Node, Node2D, Node3D, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, type Renderer } from "arcadekit/browser"
+import { Asset } from "arcadekit/assets"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 
@@ -171,9 +172,47 @@ describe("a node out of view", () => {
     expect([radius, fill]).toEqual([2, 2])
     move(500)
     move(500)
-    // The first of the two is to have it for later.
-    expect([radius, fill]).toEqual([4, 2])
+    expect([radius, fill]).toEqual([4, 4])
   })))
+
+  it("is not asked how large it is while it is hidden", () => run(Effect.gen(function*() {
+    let target: { readonly radius: number } | undefined
+    const { move } = yield* spotted(() => Node.box("Aim", Draw2D.item({ visible: Effect.sync(() => target !== undefined) }),
+      dot("Dot", Effect.sync(() => target!.radius))))
+    for (const x of [50, 500, 50]) expect(move(x)).toEqual([])
+    target = { radius: 200 }
+    expect(move(500)).toHaveLength(1)
+    target = { radius: 1 }
+    expect([move(50), move(500), move(500)].map(({ length }) => length)).toEqual([1, 0, 0])
+  })))
+
+  it.each([true, false])("is drawn once more when what it loads is there, with bounds: %s", bounded => run(Effect.gen(function*() {
+    const there = yield* Deferred.make<void>()
+    const ref = Asset.from("dot.png", Asset.loader("dot", { decode: () => Effect.as(Deferred.await(there), { width: 2, height: 2 } as HTMLCanvasElement) }))
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.gen(function*() {
+        // The node that loads it is not the one that moves.
+        const image = yield* Node.load(ref)
+        yield* Spot.add("Spot", {
+          x: Effect.succeed(500),
+          holds: Effect.asVoid(Effect.all([
+            bounded ? Draw2D.bounds(Bounds2.make(Vec2.make(-1, -1), Vec2.make(1, 1))) : Effect.void,
+            Draw2D.Image.add("Picture", { image, x: -1, y: -1, width: 2, height: 2 }), dot("Dot")
+          ]))
+        })
+      })
+    }) {}
+    const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+    const paint = () => JSON.stringify(story.paint(view)).includes('"width":2')
+    expect([paint(), paint()]).toEqual([false, false])
+    yield* Deferred.succeed(there, undefined)
+    let made = false
+    for (let i = 0; i < 400 && !made; i++) {
+      yield* Effect.sleep("1 millis")
+      made = paint()
+    }
+    expect([made, paint(), paint()]).toEqual([true, false, false])
+  }).pipe(Effect.provide(Asset.layer({ fetch: async () => new Response("1") })))))
 
   it("reaches as far as it does when it is turned", () => run(Effect.gen(function*() {
     let at = { x: 100, y: -40, angle: 0 }

@@ -13,7 +13,7 @@ import type { Drawing, Live, Seen, Space, Tree } from "../node/tree.js"
 import type { Frustum } from "./camera3d.js"
 import type { Stage } from "./drawing.js"
 import { followedOf } from "./follow.js"
-import type { Spot } from "./standing.js"
+import { layerOf, type Spot } from "./standing.js"
 
 interface Corner { readonly x: number; readonly y: number; readonly z?: number }
 /** A box as it is seen from a node. */
@@ -22,6 +22,8 @@ export interface Extent {
   readonly max: Corner
   /** Whether what is in it throws a shadow, which can be in view when the box is not. */
   readonly casts?: boolean
+  /** For something that can be changed in place: whether it was, so that this no longer holds. */
+  readonly changed?: () => boolean
 }
 /** Where a light throws shadows, as a ball that is seen from its node. A sun stands `from` there in the world. */
 export interface Shade extends Vec3.Vec3 {
@@ -35,6 +37,8 @@ export interface Decided {
   readonly fixed: boolean
   /** What it is now, as an effect when it can change. Nothing, while that is not known. */
   readonly now: (at: Seen) => unknown
+  /** For what is fixed: how to find out that `now` would say something else than it did last. Nothing, when it never does. */
+  readonly outdated?: () => (() => boolean) | undefined
 }
 /** How much a picture shows of a box that is seen from a spot. */
 export type Field = (spot: Spot<unknown>, extent: Extent) => Sees
@@ -77,27 +81,30 @@ function shades({ x, y, z, radius: reach, from }: Shade, at: Vec3.Vec3, radius: 
   return frustum.planes.every(plane => plane.x * at.x + plane.y * at.y + plane.z * at.z + plane.d >= -radius
     || plane.x * sun.x + plane.y * sun.y + plane.z * sun.z < 0)
 }
-/** A picture of a space. It tests the ball around a box, which no turn changes. `lamps` are the lights with a shadow, in the picture. */
-export const deepField = (frustum: Frustum, lamps: () => readonly Shade[]): Field => ({ here }, { min, max, casts }) => {
+/** A picture of a space. It tests the ball around a box, which no turn changes. `lamps` are the lights with a shadow, in the picture, or `"unknown"`. */
+export const deepField = (frustum: Frustum, lamps: () => readonly Shade[] | "unknown"): Field => ({ here }, { min, max, casts }) => {
   const { x, y, z, rotation } = here as Node3D.Pose, low = min.z ?? 0, high = max.z ?? 0
   const middle = Quat.rotate(rotation, { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (low + high) / 2 })
   const at = { x: x + middle.x, y: y + middle.y, z: z + middle.z }, radius = Math.hypot(max.x - min.x, max.y - min.y, high - low) / 2
   const depth = frustum.depth(at)
   if (depth >= radius) return "all"
   if (depth >= -radius - 1e-9) return "part"
-  return casts && lamps().some(lamp => shades(lamp, at, radius, frustum)) ? "part" : "none"
+  if (!casts) return "none"
+  const all = lamps()
+  return all === "unknown" || all.some(lamp => shades(lamp, at, radius, frustum)) ? "part" : "none"
 }
+
+/** The surfaces that are not there any more. */
+export const closed = new WeakSet<object>()
 
 type Tagged<T extends Drawing["_tag"]> = Extract<Drawing, { readonly _tag: T }>
 const tagged = <T extends Drawing["_tag"]>(node: Live, stage: unknown, tag: T) => node.drawings.find((drawing): drawing is Tagged<T> =>
   drawing._tag === tag && drawing.by.renderer.stage === stage)
 /** How far a shape reaches, when that is known and stays so. */
 export const reachOf = ({ extent }: Tagged<"Shapes">, at: Seen) => extent?.fixed ? extent.now(at) as Extent | undefined : undefined
-export const boundsOf = (node: Live, stage: unknown) => tagged(node, stage, "Bounds")
 /** Whether a node or one above it is always drawn. */
-export const everywhere = (node: Live, stage: unknown): boolean =>
-  boundsOf(node, stage)?.box === "everywhere" || node.parent !== undefined && everywhere(node.parent, stage)
-export const rangeOf = (node: Live, stage: unknown) => tagged(node, stage, "Range")
+export const everywhere = (node: Live, stage: Stage<any, any>): boolean =>
+  traitsOf(node, stage).bounds?.box === "everywhere" || node.parent !== undefined && everywhere(node.parent, stage)
 
 /** What a page declares that counts for a picture as a whole, each with its node. */
 interface Declared {
@@ -107,6 +114,8 @@ interface Declared {
   readonly watches: readonly (readonly [Live, Tagged<"Watch">])[]
   /** What can be a light with a shadow. */
   readonly lamps: readonly (readonly [Live, Decided])[]
+  /** What does not say whether there are lights in it. */
+  readonly others: readonly (readonly [Live, Tagged<"Shapes">])[]
   /** The nodes with a layer somewhere below them. That is a picture of its own, so where they are says nothing about it. */
   readonly layered: ReadonlySet<Live>
 }
@@ -116,19 +125,22 @@ export function declaredIn(tree: Tree): Declared {
   const order = tree.nodes(), known = declared.get(tree)
   if (known?.order === order) return known
   const cameras: (readonly [Live, Tagged<"Camera">])[] = [], watches: (readonly [Live, Tagged<"Watch">])[] = []
-  const lamps: (readonly [Live, Decided])[] = [], layered = new Set<Live>()
+  const lamps: (readonly [Live, Decided])[] = [], others: (readonly [Live, Tagged<"Shapes">])[] = [], layered = new Set<Live>()
   for (const node of order) for (const drawing of node.drawings) {
     if (drawing._tag === "Camera") cameras.push([node, drawing])
     if (drawing._tag === "Watch") watches.push([node, drawing])
-    if (drawing._tag === "Shapes" && drawing.shade) lamps.push([node, drawing.shade])
+    if (drawing._tag === "Shapes") {
+      if (drawing.shade) lamps.push([node, drawing.shade])
+      else others.push([node, drawing])
+    }
     if (drawing._tag === "Layer") for (let at = node.parent; at && !layered.has(at); at = at.parent) layered.add(at)
   }
-  const now = { order, cameras, watches, lamps, layered }
+  const now = { order, cameras, watches, lamps, others, layered }
   declared.set(tree, now)
   return now
 }
 
-/** What stays where it is below a node, as one box, and what does not. It holds until a node comes or leaves there. */
+/** What stays where it is below a node, as one box, and what does not. It holds until a node comes or leaves there, or one of `outdated` says so. */
 export interface Still {
   readonly extent: Extent | undefined
   /** Something in it does not say how far it reaches, so nobody knows whether it is in view. */
@@ -137,34 +149,60 @@ export interface Still {
   readonly asked: readonly (readonly [Live, Decided])[]
   /** Whether nodes move below it that the box does not hold. Each of them is tested by itself. */
   readonly moving: boolean
+  readonly outdated: readonly (() => boolean)[]
   /** What a renderer is given while none of it is in view, and the node that is drawn first when it is. */
   kept?: { readonly nodes: readonly unknown[]; readonly first: number | undefined } | undefined
 }
 /** Whether a node can be somewhere else in a space than the one above it, or have another size. */
 const moves = (node: Live, space: Space<any>) => node.place?.space === space || node.control?.space === space || followedOf(node) !== undefined
   || node.drawings.some(({ _tag, by }) => _tag === "Scale" && by.renderer.stage.space === space)
-/** Whether a node is tested by itself. Any other one is a part of what is tested above it. */
-export const apart = (node: Live, stage: Stage<any, any>) =>
-  moves(node, stage.space) || boundsOf(node, stage) !== undefined || rangeOf(node, stage) !== undefined
+
+/** What a node said for one stage. It is looked up once, until a node comes or leaves below it. */
+export interface Traits {
+  readonly stage: unknown
+  readonly layer: Tagged<"Layer"> | undefined
+  readonly range: Tagged<"Range"> | undefined
+  readonly bounds: Tagged<"Bounds"> | undefined
+  readonly around: Tagged<"Around"> | undefined
+  readonly items: readonly Tagged<"Item">[]
+  /** Whether it is tested by itself. Any other one is a part of what is tested above it. */
+  readonly apart: boolean
+  still?: Still
+  /** The same for another stage. */
+  readonly next: Traits | undefined
+}
+export function traitsOf(node: Live, stage: Stage<any, any>): Traits {
+  for (let one = node.traits; one; one = one.next) if (one.stage === stage) return one
+  const range = tagged(node, stage, "Range"), bounds = tagged(node, stage, "Bounds")
+  return node.traits = {
+    stage, range, bounds, layer: layerOf(stage.space, node), around: tagged(node, stage, "Around"),
+    items: node.drawings.filter((drawing): drawing is Tagged<"Item"> => drawing._tag === "Item" && drawing.by.renderer.stage === stage),
+    apart: moves(node, stage.space) || bounds !== undefined || range !== undefined, next: node.traits
+  }
+}
 
 export function stillOf(root: Live, stage: Stage<any, any>, at: Seen): Still {
-  const known = (root.still ??= new Map()).get(stage)
-  if (known) return known
+  const traits = traitsOf(root, stage), known = traits.still
+  if (known && (known.outdated.length === 0 || !known.outdated.some(changed => changed()))) return known
   let extent: Extent | undefined, open = declaredIn(root.tree).layered.has(root), moving = false
-  const asked: (readonly [Live, Decided])[] = []
+  const asked: (readonly [Live, Decided])[] = [], outdated: (() => boolean)[] = []
   const add = (own: Extent | undefined) => {
     if (own) extent = extent ? unite(extent, own) : own
     else open = true
   }
   const visit = (node: Live) => {
-    const said = boundsOf(node, stage)
+    const said = traitsOf(node, stage).bounds
     if (said) add(said.box === "everywhere" ? undefined : said.box)
     for (const drawing of node.drawings) {
       if (drawing.by.renderer.stage !== stage) continue
       if (drawing._tag === "Around") open ||= !said
       if (drawing._tag !== "Shapes" || said) continue
       if (!drawing.stays && drawing.extent?.fixed === false) asked.push([node, drawing.extent])
-      else add(drawing.stays ? undefined : reachOf(drawing, at))
+      else {
+        add(drawing.stays ? undefined : reachOf(drawing, at))
+        const changed = drawing.extent?.outdated?.()
+        if (changed) outdated.push(changed)
+      }
     }
     if (said) return
     for (const child of node.children) {
@@ -173,7 +211,5 @@ export function stillOf(root: Live, stage: Stage<any, any>, at: Seen): Still {
     }
   }
   visit(root)
-  const still: Still = { extent, open, asked, moving }
-  root.still.set(stage, still)
-  return still
+  return traits.still = { extent, open, asked, moving, outdated }
 }

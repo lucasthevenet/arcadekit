@@ -72,6 +72,12 @@ const answers = async (keep: Keep, apart = false) => {
   }
 }
 
+/** A node of its own that holds this. */
+const boxed = <A>(name: string, own: Effect.Effect<A, never, any>) => Effect.gen(function*() {
+  let made!: A
+  yield* Node.box(name, Effect.map(own, one => { made = one }), Effect.void)
+  return made
+})
 const isMine = (owner: string | null) => owner === "0"
 /** Counts the ones it has. */
 class Toast extends Node.Service<Toast>()("Toast", {
@@ -125,6 +131,15 @@ const guesses: Record<string, Keep> = {
     yield* Node.connect(taken, by => isMine(by) ? soon.start() : Effect.void)
     return mine.get
   }),
+  "how fast time goes above it": ({ owner }) => boxed("Slow", Effect.andThen(
+    Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 1 : 0.5)),
+    boxed("Half", Effect.gen(function*() {
+      yield* Node.timeScale(0.5)
+      const mine = yield* Node.state(false)
+      yield* Node.process(Effect.flatMap(Node.delta, delta => mine.set(delta > 1 / 200)))
+      return mine.get
+    }))
+  )),
   "a tween": ({ taken }) => Effect.gen(function*() {
     const shade = yield* Tween.make(0)
     yield* Node.connect(taken, by => shade.to(isMine(by) ? 1 : 0, "20 millis"))
@@ -228,6 +243,14 @@ describe("what a page keeps of a prediction", () => {
       yield* Node.connect(taken, () => glow.set(true))
       yield* Node.connect(taken.confirmed, by => lost.set(by === "1"))
       return lost.get
+    }),
+    "beside a node whose time goes by a guess": ({ owner }) => Effect.gen(function*() {
+      yield* boxed("Slow", Effect.andThen(Node.timeScale(Effect.map(owner, owner => isMine(owner) ? 0.5 : 1)), Node.process(Effect.void)))
+      return yield* boxed("Beside", Effect.gen(function*() {
+        const lost = yield* Node.state(false)
+        yield* Node.process(Effect.flatMap(Node.confirmed(owner), owner => lost.set(owner === "1")))
+        return lost.get
+      }))
     }),
     "a node that reads the prediction while it is made": ({ owner, taken }) => Effect.gen(function*() {
       yield* owner

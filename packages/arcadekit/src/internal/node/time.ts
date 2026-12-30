@@ -53,18 +53,25 @@ const keeperAround = ({ parent, beside }: Live): Live | undefined =>
   parent && (beside ? keeperAround(parent) : keeperOf(parent))
 const keeperOf = (node: Live): Live | undefined => node.scaled ? node : keeperAround(node)
 
+const steady = { pace: 1, guessed: false }
+
 /** The time of one node, or the time around it. */
 export class Time {
   /** It never changes once the nodes above are made. Null is the match. */
   private keeper: Live | null | undefined
   constructor(private readonly node: Live, private readonly around: boolean) {}
-  private clock(): Clock | undefined {
+  /** The node whose clock counts here, or null for the match. */
+  private kept(): Live | null {
     const { node } = this
     let { keeper } = this
     if (keeper === undefined) {
       keeper = (this.around ? keeperAround(node) : keeperOf(node)) ?? null
       if (node.tree.making === 0) this.keeper = keeper
     }
+    return keeper
+  }
+  private clock(): Clock | undefined {
+    const keeper = this.kept()
     if (keeper === null) return undefined
     const { cell } = keeper.scaled!
     recall(keeper, cell)
@@ -79,6 +86,13 @@ export class Time {
   /** How many ticks the last tick of the match was, which is 1 without a scale and 0 while time stands still. */
   get pace(): number {
     return this.clock()?.pace ?? 1
+  }
+  /** The same for the library itself, which can ask outside of what a node does. It does not count as asking for a prediction. */
+  get quiet(): { readonly pace: number; readonly guessed: boolean } {
+    const keeper = this.kept()
+    if (keeper === null) return steady
+    const { cell } = keeper.scaled!
+    return { pace: (keeper.cells[cell] as Clock).pace, guessed: keeper.guesses?.has(cell) === true }
   }
 }
 

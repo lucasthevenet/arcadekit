@@ -418,9 +418,9 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   if (own) sized.add(own)
   return {
     object, ...(compatible && { compatible }),
-    update(next, previous) {
+    update(next, previous, shown) {
       transform(object, next.props)
-      update?.(next, previous)
+      update?.(next, previous, shown)
     },
     destroy() {
       if (own) sized.delete(own)

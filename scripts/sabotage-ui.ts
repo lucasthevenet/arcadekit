@@ -109,7 +109,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a control that is left out is drawn", breaks: "draws nothing of what is not visible", file: scene,
     edits: [["if (node.freed || node.control?.space === space && node.control.at === undefined) return", "if (node.freed) return"]] },
   { rule: "a control on a picture of its own is drawn in the one around it", breaks: "draws a menu in its own picture, where its layout says",
-    file: scene, edits: [["paint(node, own, picture, picture.nodes,", "paint(node, own, picture, into,"]] },
+    file: scene, edits: [["paint(node, traits, own, picture, picture.nodes,", "paint(node, traits, own, picture, into,"]] },
   { rule: "the space at the end of a line is counted", breaks: broken, file: letters,
     edits: [["fits(font, (line + part).trimEnd(), width)", "fits(font, line + part, width)"]] },
   { rule: "a word that is longer than a line goes over the edge", breaks: broken, file: letters,

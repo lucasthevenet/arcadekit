@@ -28,7 +28,7 @@ import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
-import type { Decided, Extent, Still } from "../page/culling.js"
+import type { Decided, Extent, Traits } from "../page/culling.js"
 import type { Cursors } from "../page/cursors.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
@@ -244,7 +244,7 @@ export interface Process {
   readonly run: Run
   readonly time?: Time
 }
-const goes = ({ time }: Process) => !time || time.pace > 0
+const goes = ({ time }: Process) => !time || time.quiet.pace > 0
 
 export interface Clocked {
   readonly cell: number
@@ -296,7 +296,7 @@ export class Live {
   /** How many signals it declared. */
   signals = 0
   /** What stays where it is below this node, for each kind of picture. A page keeps it until a node comes or leaves there. */
-  still: Map<object, Still> | undefined
+  traits: Traits | undefined
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
   readonly drawings: Drawing[] = []
   /** What runs before each displayed frame, with the seconds since the last one. */
@@ -351,14 +351,16 @@ export type Drawing = { readonly by: By } & (
    */
   | {
     readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown
-    readonly extent?: Decided | undefined; readonly shade?: Decided | undefined
+    readonly extent?: Decided | undefined; readonly shade?: Decided | undefined; readonly due?: boolean
     /** What was drawn last, and the same as a renderer hides it. */
     last?: { readonly shapes: readonly unknown[]; hidden?: readonly unknown[] } | undefined
+    /** Whether there was a light with a shadow in it that it does not say itself. */
+    shines?: boolean
   }
   /** The box that the node and all below it never leave. Those that are `"everywhere"` are always drawn. */
   | { readonly _tag: "Bounds"; readonly box: Extent | "everywhere" }
-  /** Hears after each picture whether some of a box was in view. */
-  | { readonly _tag: "Watch"; readonly box: Extent; readonly tell: (seen: boolean) => void }
+  /** Hears after each picture whether some of a box was in view, and on which surface. */
+  | { readonly _tag: "Watch"; readonly box: Extent; readonly tell: (on: object, seen: boolean) => void }
   /** The node and all below it are only drawn this far from the camera. */
   | { readonly _tag: "Range"; readonly from: number; readonly to: number }
   /**
@@ -956,7 +958,7 @@ export class Tree {
   /** What is below a node is not what it was. */
   changed(node: Live | undefined) {
     this.order = undefined
-    for (let at = node; at; at = at.parent) at.still = undefined
+    for (let at = node; at; at = at.parent) at.traits = undefined
   }
 
   /** Every node, each before those below it and in the order they were added. */
@@ -996,7 +998,7 @@ export class Tree {
    * the same for all of it. Whatever is around the node has gone on by then.
    */
   private wind(node: Live): Run | undefined {
-    const { cell, scales } = node.scaled!, around = timeAround(node).pace, asked: Run<number>[] = []
+    const { cell, scales } = node.scaled!, asked: Run<number>[] = []
     let scale = 1
     for (const one of scales) if ("ask" in one) asked.push(one.ask)
     else scale *= one.now()
@@ -1008,12 +1010,13 @@ export class Tree {
       node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
     }
     if (asked.length === 0) {
-      if (node.guesses) mark(node, cell, false)
-      set(paceAt(around, scale))
+      const { pace, guessed } = timeAround(node).quiet
+      if (guessed || node.guesses) mark(node, cell, guessed)
+      set(paceAt(pace, scale))
       return undefined
     }
     const read = within(node, () => {
-      const { reading } = this
+      const { reading } = this, around = timeAround(node).pace
       this.reading = true
       return Effect.ensuring(
         Effect.map(Effect.forEach(asked, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
@@ -1133,11 +1136,15 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)
+        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)
         for (const node of there) {
           if (!node.processes.some(goes)) continue
           const started = timer?.now()
-          for (const process of node.processes) if (goes(process)) yield* within(node, () => process.run)
+          for (const process of node.processes) if (goes(process)) yield* within(node, () => {
+            // What it does follows from how fast time goes, which can be a prediction.
+            void process.time?.pace
+            return process.run
+          })
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
         for (const [name, { step }] of this.serving()) {
@@ -1156,7 +1163,7 @@ export class Tree {
   private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run {
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
-    const { pace } = time, { left, every } = now
+    const { pace } = time.quiet, { left, every } = now
     touch(node)
     if (left > pace) {
       write(node, cell, { every, left: exact(left - pace) })
@@ -1168,6 +1175,7 @@ export class Tree {
       write(node, cell, next)
       const told = within(node, () => {
         recall(node, cell)
+        void time.pace
         return run
       })
       if (every === 0 || ago < every) return told
@@ -1519,4 +1527,4 @@ export function pageOf(node: Live): Page {
 }
 
 /** What is there of something that a page node loads. Once it is there it stays the same. */
-export const loadings = new WeakMap<object, () => unknown>()
+export const loadings = new WeakMap<object, () => Exit.Exit<unknown, unknown> | undefined>()

@@ -5,7 +5,7 @@ import type { Model } from "./gltf.js"
 import type { Joints } from "./joints.js"
 import type { DirectionalLight, PointLight, SpotLight } from "./lights.js"
 import type { ModelProps } from "./models.js"
-import type { Shape, Transform } from "./Three.js"
+import type { Node, Shape, Transform } from "./Three.js"
 
 const placed = ["position", "rotation", "quaternion", "scale", "castShadow"] as const
 const place = new T.Vector3(), turn = new T.Quaternion(), size = new T.Vector3(), matrix = new T.Matrix4(), box = new T.Box3()
@@ -22,19 +22,27 @@ const unit = new T.Box3(new T.Vector3(-0.5, -0.5, -0.5), new T.Vector3(0.5, 0.5,
 /** What is 1 wide, high and deep at most. */
 export const solid: Renderer.Reaches<Shape> = { of: placed, extent: props => through(unit, props, props.castShadow === true) }
 
-/** Points that move say nothing about where they go next. */
-const settled = ({ morphAttributes, attributes: { position } }: T.BufferGeometry) =>
-  position instanceof T.BufferAttribute && position.usage === T.StaticDrawUsage && position.version === 0 && !morphAttributes.position
+interface Points { readonly position: T.BufferAttribute; readonly version: number; readonly box: T.Box3 }
+const seen = new WeakMap<T.BufferGeometry, Points>()
+const moved = ({ attributes }: T.BufferGeometry, { position, version }: Points) => attributes.position !== position || position.version !== version
+/** The points of a geometry, as they were when it was first drawn. Once they move, they say nothing about where they go next. */
+function pointsOf(geometry: T.BufferGeometry): Points | undefined {
+  const { morphAttributes, attributes: { position } } = geometry, known = seen.get(geometry)
+  if (known) return moved(geometry, known) ? undefined : known
+  if (!(position instanceof T.BufferAttribute) || position.usage !== T.StaticDrawUsage || morphAttributes.position) return undefined
+  const points = { position, version: position.version, box: new T.Box3().setFromBufferAttribute(position) }
+  seen.set(geometry, points)
+  return points
+}
 export const meshed: Renderer.Reaches<Transform & { readonly geometry: T.BufferGeometry | undefined }> = {
   of: [...placed, "geometry"],
   extent({ geometry, ...props }) {
-    if (!geometry || !settled(geometry)) return undefined
-    if (!geometry.boundingBox) geometry.computeBoundingBox()
-    return through(geometry.boundingBox!, props, props.castShadow === true)
+    const points = geometry && pointsOf(geometry)
+    return points && { ...through(points.box, props, props.castShadow === true), changed: () => moved(geometry, points) }
   }
 }
 
-interface Around { readonly box: T.Box3; readonly casts: boolean }
+interface Around { readonly box: T.Box3; readonly casts: boolean; readonly changed: () => boolean }
 /** How far the origin of a joint can get from that of the model, and how much what is on it can grow. */
 interface Swing { readonly far: number; readonly grown: number }
 
@@ -58,7 +66,7 @@ function furthest({ animations }: Model) {
 function swept(model: Model): Around | undefined {
   const most = furthest(model)
   if (!most) return undefined
-  const swings = new Map<T.Object3D, Swing>(), meshes: T.Mesh[] = []
+  const swings = new Map<T.Object3D, Swing>(), meshes: T.Mesh[] = [], shapes: (readonly [T.BufferGeometry, Points])[] = []
   let known = true
   model.scene.traverse(node => {
     const above = swings.get(node.parent!) ?? { far: 0, grown: 1 }, name = T.PropertyBinding.sanitizeNodeName(node.name) || node.uuid
@@ -70,7 +78,10 @@ function swept(model: Model): Around | undefined {
     if (node instanceof T.Mesh) meshes.push(node)
     // A light shines on what is around the model, and the rest has no size to go by.
     if (node instanceof T.Light || node instanceof T.Sprite || node instanceof T.InstancedMesh || !node.frustumCulled) known = false
-    if ("geometry" in node && !(node instanceof T.Mesh && settled(node.geometry))) known = false
+    if (!("geometry" in node)) return
+    const points = node instanceof T.Mesh ? pointsOf(node.geometry) : undefined
+    if (points) shapes.push([(node as T.Mesh).geometry, points])
+    else known = false
   })
   let radius = 0
   const point = new T.Vector3()
@@ -95,12 +106,15 @@ function swept(model: Model): Around | undefined {
     }
   }
   if (!known) return undefined
-  return { box: new T.Box3(new T.Vector3().setScalar(-radius), new T.Vector3().setScalar(radius)), casts: meshes.some(({ castShadow }) => castShadow) }
+  return {
+    box: new T.Box3(new T.Vector3().setScalar(-radius), new T.Vector3().setScalar(radius)),
+    casts: meshes.some(({ castShadow }) => castShadow), changed: () => shapes.some(([geometry, points]) => moved(geometry, points))
+  }
 }
 const models = new WeakMap<Model, Around | false>()
 function around(model: Model) {
   let known = models.get(model)
-  if (known === undefined) models.set(model, known = swept(model) ?? false)
+  if (known === undefined || known && known.changed()) models.set(model, known = swept(model) ?? false)
   return known || undefined
 }
 export const modelled: Renderer.Reaches<ModelProps & { readonly model?: Model | undefined; readonly joints?: Joints | undefined }> = {
@@ -108,9 +122,43 @@ export const modelled: Renderer.Reaches<ModelProps & { readonly model?: Model | 
   extent({ model, joints, ...props }) {
     // Joints can be put anywhere.
     const own = model && !joints ? around(model) : undefined
-    return own && through(own.box, props, props.castShadow ?? own.casts)
+    return own && { ...through(own.box, props, props.castShadow ?? own.casts), changed: own.changed }
   }
 }
+
+const lit = new WeakMap<Model, boolean>()
+/** Whether there is a light in some shapes that throws shadows. */
+export const shines = (nodes: readonly Node[]): boolean => nodes.some(node => {
+  switch (node._tag) {
+    case "Directional":
+    case "Point":
+    case "Spot": return node.props.shadow !== undefined
+    case "Group":
+    case "Layer": return shines(node.children)
+    case "Model": {
+      let own = lit.get(node.model)
+      if (own === undefined) {
+        own = false
+        node.model.scene.traverse(one => { own ||= one instanceof T.Light && one.castShadow })
+        lit.set(node.model, own)
+      }
+      return own
+    }
+    case "Camera":
+    case "Ambient":
+    case "Fog":
+    case "Box":
+    case "Sphere":
+    case "Plane":
+    case "Mesh":
+    case "Instances":
+    case "Billboards": return false
+    default: {
+      const never: never = node
+      throw new TypeError(`Unknown node ${JSON.stringify(never)}`)
+    }
+  }
+})
 
 export const sun: Renderer.Reaches<DirectionalLight> = {
   of: ["shadow", "from"], shade: ({ shadow, from }) => shadow && { x: 0, y: 0, z: 0, radius: shadow.reach, from }

@@ -263,6 +263,32 @@ describe("a node that is active near somebody", () => {
 
   it("comes out the same after a rollback and from a checkpoint", () => everywhere(Game, script))
 
+  it("gets one answer at the very edge, however many ask", () => {
+    class Post extends Node.Service<Post>()("Post", {
+      make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+        yield* Node2D.place({ x, y: 0 })
+        yield* Spatial2D.member({ radius: 0.1 })
+      })
+    }) {}
+    class Asker extends Node.Service<Asker>()("Asker", {
+      make: Effect.gen(function*() {
+        yield* Node2D.place({ x: -2.1, y: 0 })
+        return { pace: yield* Node.active(Spatial2D.within(Post, 2.3)) }
+      })
+    }) {}
+    class Edge extends Node.Service<Edge>()("Edge", {
+      make: Effect.gen(function*() {
+        yield* Post.add("Near", { x: 0.3 })
+        yield* Post.add("Far", { x: 50 })
+        const askers = yield* Effect.forEach(Array.from({ length: 150 }, (_, i) => `Asker ${i}`), name => Asker.add(name))
+        return { paces: Effect.all(askers.map(({ pace }) => pace)) }
+      })
+    }) {}
+    const Crowd = Node.simulation(Edge, { players: 1 })
+    for (const paces of through(Crowd, Edge, quiet(3), root => root.paces)) expect(new Set(paces).size).toBe(1)
+    everywhere(Crowd, quiet(4))
+  })
+
   it("is one of a thousand, of which each finds its own answer", () => {
     class Post extends Node.Service<Post>()("Post", {
       make: Effect.fnUntraced(function*({ x, y }: { readonly x: number; readonly y: number }) {

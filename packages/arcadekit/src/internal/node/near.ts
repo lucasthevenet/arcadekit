@@ -40,6 +40,13 @@ interface Crowd<P> {
 /** From this many questions about one commit on, a tree costs less than reading the list each time (measured). */
 const Many = 100
 
+/**
+ * How much of a number can be lost where a distance is worked out. The box of a member is larger by that, and a box counts
+ * as nearer by it, so the tree never leaves out somebody whom reading the list would find. A rollback can ask the one
+ * where the first time asked the other.
+ */
+const Lost = 2 ** -46
+
 const scan = <L extends Leaf>(leaves: readonly L[]): Search<L> => (_, distance, limit, visit) => {
   for (const leaf of leaves) {
     const d = distance(leaf)
@@ -67,12 +74,12 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
       }
       const center = coordinates(pose)
       if (!center.every(Number.isFinite)) throw new RangeError(`${pathOf(node)} is at ${center.slice(0, dimensions).join(", ")}, which is no place`)
-      const [x, y, z] = center, depth = dimensions === 3 ? radius : 0, type = actor(node).kind.key
+      const [x, y, z] = center, wide = radius + (Math.abs(x) + Math.abs(y) + Math.abs(z) + radius) * Lost, type = actor(node).kind.key
       const crowd = crowds.get(type) ?? { members: [], asked: 0 }
       crowds.set(type, crowd)
       crowd.members.push({
         at: crowd.members.length, id: node.id, pose, center, radius,
-        min: [x - radius, y - radius, z - depth], max: [x + radius, y + radius, z + depth]
+        min: [x - wide, y - wide, z - wide], max: [x + wide, y + wide, z + wide]
       })
     }
     known.set(tree, { root, crowds })
@@ -96,7 +103,7 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
     const search = crowd.asked++ < Many ? scan(crowd.members) : crowd.tree ??= bvh(crowd.members)
     const distance = (box: Box | Member<P>) => "radius" in box
       ? Math.max(0, magnitude(box.center[0] - x, box.center[1] - y, box.center[2] - z) - box.radius)
-      : magnitude(Math.max(0, box.min[0] - x, x - box.max[0]), Math.max(0, box.min[1] - y, y - box.max[1]), Math.max(0, box.min[2] - z, z - box.max[2]))
+      : magnitude(Math.max(0, box.min[0] - x, x - box.max[0]), Math.max(0, box.min[1] - y, y - box.max[1]), Math.max(0, box.min[2] - z, z - box.max[2])) * (1 - Lost)
     let best: { readonly member: Member<P>; readonly node: Live; readonly distance: number } | undefined
     search(undefined, distance, within, (member, d) => {
       const limit = best?.distance ?? within

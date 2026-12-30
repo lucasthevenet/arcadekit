@@ -109,12 +109,12 @@ const rules: readonly Sabotage[] = [
   ] },
   { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
     ["        yield* mail\n", ""],
-    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n", "        yield* mail\n        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n"]
+    ["        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n", "        yield* mail\n        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n"]
   ] },
   { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n", ""],
+    ["        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n", ""],
     ["        for (const [name, { step }] of this.serving()) {",
-      "        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n        for (const [name, { step }] of this.serving()) {"]
+      "        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n        for (const [name, { step }] of this.serving()) {"]
   ] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
@@ -224,7 +224,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
     edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
   { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
-    ["        for (const [node, timer, now] of running) if (timer.time.pace > 0) yield* this.count(node, timer, now)\n",
+    ["        for (const [node, timer, now] of running) if (timer.time.quiet.pace > 0) yield* this.count(node, timer, now)\n",
       "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
       "          if (now) yield* this.count(node, timer, now)\n        }\n"]
   ] },
@@ -575,17 +575,19 @@ const rules: readonly Sabotage[] = [
   { rule: "a time scale adds up errors", breaks: "is followed to the tick by everything", file: time,
     edits: [["Number.isInteger(ticks) ? ticks : Math.round(ticks * parts) / parts", "Number.isInteger(ticks) ? ticks : ticks * parts / parts"]] },
   { rule: "a time scale of 0 does not stop a process", breaks: "is followed to the tick by everything", file: tree,
-    edits: [["!time || time.pace > 0", "!time || time.pace >= 0"]] },
+    edits: [["!time || time.quiet.pace > 0", "!time || time.quiet.pace >= 0"]] },
   { rule: "a condition of a node is only that it has one", breaks: "is 0 while a condition of the node", file: "Node.ts",
     edits: [["holds => holds ? 1 : 0)", "() => 1)"]] },
   { rule: "a node that rests is asked once and never again", breaks: "rests while nobody is", file: tree,
-    edits: [["else scale *= one.now()", "else scale *= around && (node.cells[cell] as Kept).pace && one.now()"]] },
+    edits: [["else scale *= one.now()", "else scale *= (node.cells[cell] as Kept).pace && one.now()"]] },
   { rule: "any member at all is near", breaks: "rests while nobody is", file: "internal/node/near.ts",
     edits: [["find(asker, type, distance, true)", "find(asker, type, Infinity, true)"]] },
+  { rule: "a crowd leaves out who is at the very edge", breaks: "gets one answer at the very edge", file: "internal/node/near.ts",
+    edits: [["const Lost = 2 ** -46", "const Lost = 0"]] },
   { rule: "a time scale above 1 loses the beats of a timer", breaks: "is followed to the tick by everything", file: tree,
     edits: [["if (every === 0 || ago < every) return told", "if (every === 0 || ago >= 0) return told"]] },
   { rule: "a time scale takes the place of the one above it", breaks: "multiplies down the tree", file: tree,
-    edits: [["set(paceAt(around, scale))", "set(paceAt(around && 1, scale))"]] },
+    edits: [["set(paceAt(pace, scale))", "set(paceAt(pace && 1, scale))"]] },
   { rule: "the time scale of a node reaches what it declares unscaled", breaks: "stops a fighter that hits", file: time,
     edits: [["node.apart ? timeAround(node) : timeOf(node)", "timeOf(node)"]] },
   { rule: "the clock of a time scale starts at nothing", breaks: "counts from when its node joins", file: "Node.ts",
@@ -593,7 +595,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a time scale writes its clock in every tick", breaks: "writes its clock when the pace changes", file: tree,
     edits: [["      if (pace === was.pace) return\n", ""]] },
   { rule: "a time scale answers without the ones above it", breaks: "says how fast time goes", file: tree,
-    edits: [["around = timeAround(node).pace, asked", "around = 0 * timeAround(node).pace + 1, asked"]] },
+    edits: [["around = timeAround(node).pace\n", "around = 0 * timeAround(node).pace + 1\n"]] },
   { rule: "what a time scale does not reach is told it stands still", breaks: "gives what is unscaled the seconds", file: time,
     edits: [["node.apart ? inTime(node, true, run) : run", "node.apart && node.timers.length < 0 ? inTime(node, true, run) : run"]] },
   { rule: "what a timeline does goes by the time of its node, also in Node.unscaled", breaks: "tells what a timeline does the seconds", file: playback,
