@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect"
 import type { Box } from "../../browser/Canvas.js"
 import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
-import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
+import { type Drawing, hold, type Live, Making, pageOf, type Run, type Seen, type Sees, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
 import { layerOf, standing, viewpoint } from "./standing.js"
 
@@ -37,12 +37,14 @@ export interface Optics<P, Look extends object, State, View extends { readonly p
   readonly step: (was: State, goal: P, look: Look, area: Box, dt: number) => State
   /** What it shows between two ticks. `here` is where its node is drawn. */
   readonly view: (was: State, now: State, alpha: number, here: P, look: Look, area: Box) => View
+  /** Whether some of what lies around a point may be in that view. */
+  readonly sees: (view: View) => Sees
   /** What it answers beside what every camera does. */
   readonly answers: (view: Reading<View>) => Answers
 }
 
 /** What the drawing of a camera gives for one frame: the view, and the props it comes from. */
-export interface Sight<View = unknown> { readonly view: View; readonly look: object }
+export interface Sight<View = unknown> { readonly view: View; readonly look: object; readonly sees: () => Sees }
 
 /** The part of the surface that the picture of a node fills. */
 function areaOf(space: Space<any>, node: Live, [width, height]: Seen["size"]): Run<Box> {
@@ -66,15 +68,15 @@ export const partOf = (space: Space<any>, picture: Live): Run<Box> => {
 
 type Eye = Extract<Drawing, { readonly _tag: "Camera" }>
 /** The camera of a picture that was made current last, or the first one when none was. */
-export function cameraIn(space: Space<any>, picture: Live): { readonly node: Live; readonly pose: Run<unknown> } | undefined {
-  let found: { readonly node: Live; readonly pose: Eye["pose"] } | undefined, last = -1
+export function cameraIn(space: Space<any>, picture: Live): { readonly node: Live; readonly pose: Run<unknown>; readonly drawing: Eye } | undefined {
+  let found: { readonly node: Live; readonly pose: Eye["pose"]; readonly drawing: Eye } | undefined, last = -1
   const visit = (node: Live) => {
     if (node.freed || node !== picture && layerOf(space, node)) return
     for (const drawing of node.drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space || drawing.chosen() <= last) continue
       if (!standing(space, node, node.tree.alpha)) continue
       last = drawing.chosen()
-      found = { node, pose: drawing.pose }
+      found = { node, pose: drawing.pose, drawing }
     }
     node.children.forEach(visit)
   }
@@ -118,9 +120,11 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
       return Effect.ensuring(Effect.zipWith(asked(all), areaOf(space, node, size), (look, area) => {
         const here = viewpoint(space, node, alpha) ?? space.identity
         const still = now ?? optics.begin(viewpoint(space, node, 1) ?? here, look, area)
-        return { look, view: optics.view(was ?? still, still, alpha, here, look, area) }
+        const view = optics.view(was ?? still, still, alpha, here, look, area)
+        return { look, view, sees: () => optics.sees(view) }
       }), Effect.sync(() => { asking = false }))
     })
+    hold(node)
     node.drawings.push({
       _tag: "Camera", by: { name: service.key, renderer }, chosen: () => chosen,
       look: moment => Effect.map(sight(moment), sight => {

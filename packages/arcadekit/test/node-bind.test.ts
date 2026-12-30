@@ -70,7 +70,7 @@ describe("a node that is where an Effect says", () => {
     run(Effect.gen(function*() {
       const story = yield* Story.run(PageView).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick(2)
-      yield* test(story as never, (alpha = 1) => spots(story.paint(PageView, { alpha }) as readonly Canvas.Node[]))
+      yield* test(story as never, (alpha = 1) => spots(story.paint(PageView, { alpha, size: [0, 0] }) as readonly Canvas.Node[]))
     }).pipe(Effect.provide(Canvas.layer)))
 
   it("moves with the display along its own way, and carries what is below it", () => inPage((story, drawn) => Effect.gen(function*() {

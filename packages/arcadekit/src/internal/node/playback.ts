@@ -136,7 +136,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     const { at, since, over } = now
     if (running?.cursor === now) return round(running.at)
     if (since === null || over || since === clock.now) return round(at)
-    return round(exact(at + clock.now - since - (tree.beat && turn !== tree.beat ? clock.pace : 0)))
+    return round(exact(at + Math.max(0, clock.done(!tree.beat || turn === tree.beat) - since)))
   }
   /** Where it is for whoever looks. While a page is drawn, the display is on its way from the last tick to this one. */
   const seen = ({ at, since, over }: Cursor) => {
@@ -184,20 +184,21 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
     Effect.andThen(cell.set({ at, since, over: true }), arrive(due, finished))
   const begin: Run = Effect.suspend(() => length === 0 ? end(0, null, opening) : arrive(opening))
 
-  node.processes.push(Effect.suspend(() => {
+  node.process(Effect.suspend(() => {
     turn = tree.beat
     recall(node, cell.at)
     const { at, since, over } = cursor()
     const { now, pace } = clock
     if (since === null || over || since === now || pace === 0) return Effect.void
-    const to = exact(at + now - since), from = exact(to - pace)
+    // One that began between two turns has less behind it than this turn takes.
+    const to = exact(at + now - since), from = Math.max(at, exact(to - pace))
     // Somebody sought its end, where the calls stay silent.
     if (!loop && from >= length) return end(length, null, [])
     const due = passed(from, to)
     if (loop || to < length) return arrive(due)
     // What comes before the end can still keep it from getting there.
     return arrive(due.filter(it => it.at < length), end(to, now, due.filter(it => it.at >= length)))
-  }))
+  }), clock)
 
   const sample = ({ initial, segments }: Track, time: number) => {
     const at = segments.findIndex(it => it.end > time), next = segments[at]

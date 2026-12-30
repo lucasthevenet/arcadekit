@@ -43,7 +43,7 @@ const flat = (nodes: readonly Shape[], above: Mat3.Mat3 = Mat3.identity): readon
       return { ...Mat3.transformPoint(above, { x: row.x + row.width / 2, y: row.y + row.height / 2 }), size: row.width, alpha: row.alpha }
     })] as const]
   })
-const size = [100, 100] as const
+const size = [200, 200] as const
 const still = { capacity: 50, lifetime: [10, 10], speed: [0, 0], size: [2, 2] } as const
 const near = (...of: readonly (readonly [x: number, y: number])[]) =>
   of.map(([x, y]) => expect.objectContaining({ x: expect.closeTo(x, 6), y: expect.closeTo(y, 6) }))

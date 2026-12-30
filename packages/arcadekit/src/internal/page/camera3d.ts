@@ -133,6 +133,10 @@ export const optics3D: Optics<Node3D.Pose, Look3D, State, View3D, Answers3D> = {
       }
     }
   },
+  sees(view) {
+    const { sphere } = view.frustum()
+    return ({ x, y, z = 0 }, radius) => sphere(Vec3.make(x, y, z), radius)
+  },
   answers: view => ({
     worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
     screenToWorld: (point, distance) => Effect.map(view, view => view.screenToWorld(point, distance)),

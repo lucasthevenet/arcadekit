@@ -91,7 +91,7 @@ export class Desk {
     this.tended.add(tree)
     let root = node
     while (root.parent) root = root.parent
-    root.processes.push(Effect.sync(() => this.beat(tree)))
+    root.process(Effect.sync(() => this.beat(tree)))
     root.undo.push(() => {
       for (const [cue, { shot }] of this.waiting) if (shot.tree === tree) this.waiting.delete(cue)
       for (const [holder, shot] of this.shots) if (shot.tree === tree) {
@@ -163,7 +163,7 @@ export class Desk {
       }
     }
     // The nodes that follow a game are made before any process runs, so what is still here then is wanted by none of them.
-    node.processes.push(Effect.sync(() => {
+    node.process(Effect.sync(() => {
       this.beat(node.tree)
       check()
     }))

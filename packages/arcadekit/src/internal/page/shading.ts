@@ -70,6 +70,9 @@ export function given(source: Source, numbers: Readonly<Record<string, Kinds[key
   return { source, numbers: Float32Array.from(row) } satisfies Shaded as unknown as Opaque
 }
 
+/** Whether it draws beyond the sides of its sprite. */
+export const beyond = (shader: Opaque | undefined): boolean => shader !== undefined && (shader as unknown as Shaded).source.reach > 0
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What is compiled
 // ---------------------------------------------------------------------------------------------------------------------

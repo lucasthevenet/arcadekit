@@ -5,7 +5,7 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { recall } from "./tree.js"
+import { bornOf, recall } from "./tree.js"
 import type { Live, Run, Tree } from "./tree.js"
 
 /** A duration in ticks of this tree. Anything that takes time takes one tick or more. */
@@ -30,18 +30,64 @@ export const Ticks = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 /**
  * The clock of a node with a `Node.timeScale`. It was at `at` after tick `since` of the match, and goes on by `pace` in each
  * tick after that. So it is written when the pace changes, and not while time passes.
+ *
+ * It goes on between two turns of the node as well. So what begins there is timed from that moment, and whoever looks
+ * then sees a tween, a timeline or a cooldown where it is by now. A turn takes in one step what has gone by since the last.
  */
 export type Clock = typeof Clock.Type
-export const Clock = Schema.Struct({ at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks })
+export const Clock = Schema.Struct({
+  at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks,
+  /** It has a turn in each of this many ticks, and takes all of them in one step then. */
+  every: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** Which of the turns are its own. See `turnsOf`. */
+  whose: Schema.Int,
+  /** How much of `at` has gone by since its last turn. */
+  owed: Ticks,
+  /** Which tier it is in, for a node that is awake near somebody. */
+  tier: Schema.Int
+})
 
-/** Where a clock is after a tick of the match. The parts are multiplied as whole numbers, so nothing is lost. */
-export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
-  exact(at + Math.round(pace * parts) * (tick - since) / parts)
+/**
+ * Which of the turns are those of a node. Nodes of one class often have numbers with the same distance, and would all have
+ * theirs in the same tick. So the number is scattered first.
+ */
+export const turnsOf = (id: number): number => Math.imul(id, 0x9e3779b1) >>> 16
+
+/** The last tick in which it had its turn, or `since` when it had none after that. */
+export const turnAt = ({ since, every, whose, pace }: Clock, tick: number): number =>
+  pace === 0 ? since : Math.max(since, tick - (tick + whose) % every)
+
+/** How far it goes in some ticks of the match. The parts are multiplied as whole numbers, so nothing is lost. */
+const wayIn = ({ pace }: Clock, ticks: number): number => Math.round(pace * parts) * ticks / parts
+/** Where a clock is after a tick of the match. */
+export const clockAt = (clock: Clock, tick: number): number => tick === clock.since ? clock.at : exact(clock.at + wayIn(clock, tick - clock.since))
+/** How much of its time has gone by since its last turn, after a tick of the match. */
+export const lagAt = (clock: Clock, tick: number): number => {
+  const turn = turnAt(clock, tick)
+  return exact((turn === clock.since ? clock.owed : 0) + wayIn(clock, tick - turn))
+}
+/** How much time its turn in a tick of the match takes, which is nothing in a tick without one. */
+export const stepIn = (clock: Clock, tick: number): number => {
+  const { since, every, pace, owed } = clock
+  if (every === 1 && owed === 0) return pace
+  const turn = turnAt(clock, tick)
+  return turn !== tick || turn === since ? 0 : exact(pace + lagAt(clock, tick - 1))
+}
 
 /** What a node declared about its time: the cell of its clock, and what says how fast it goes. */
 export interface Scaled {
   readonly cell: number
-  readonly scales: Run<number>[]
+  /** How fast it goes by what never changes, and what is asked for the rest in each tick. */
+  scale: number
+  readonly asked: Run<number>[]
+  /** For a node that is awake near somebody: the tier it is in now, and how often it has a turn in each. */
+  tiers?: { readonly now: () => number; readonly every: (tier: number) => number; readonly rate: (tier: number) => number }
+  /**
+   * The next tick in which it is asked how fast it goes, and the one in which it has its next turn. Both follow from the clock.
+   * They are not part of a commit, so they count for nothing once the tree has gone to another one.
+   */
+  asks: number
+  next: number
 }
 
 /** The node whose clock counts for what is around this one. Nothing is the clock of the match. */
@@ -54,13 +100,18 @@ export class Time {
   /** It never changes once the nodes above are made. Null is the match. */
   private keeper: Live | null | undefined
   constructor(private readonly node: Live, private readonly around: boolean) {}
-  private clock(): Clock | undefined {
+  /** The node whose clock it goes by. Null is the match. */
+  whose(): Live | null {
     const { node } = this
     let { keeper } = this
     if (keeper === undefined) {
       keeper = (this.around ? keeperAround(node) : keeperOf(node)) ?? null
       if (node.tree.making === 0) this.keeper = keeper
     }
+    return keeper
+  }
+  clock(): Clock | undefined {
+    const keeper = this.whose()
     if (keeper === null) return undefined
     const { cell } = keeper.scaled!
     recall(keeper, cell)
@@ -68,13 +119,31 @@ export class Time {
   }
   /** The ticks that have gone by. Only the difference between two moments means something. */
   get now(): number {
-    const clock = this.clock()
-    const { tick } = this.node.tree
+    const clock = this.clock(), { tick } = this.node.tree
     return clock ? clockAt(clock, tick) : tick
   }
-  /** How many ticks the last tick of the match was, which is 1 without a scale and 0 while time stands still. */
+  /** How many ticks its turn in the last tick of the match took. It is 1 without a scale, and 0 while time stands still or between two turns. */
   get pace(): number {
+    const clock = this.clock()
+    return clock ? stepIn(clock, this.node.tree.tick) : 1
+  }
+  /** How fast it goes, also between its turns, as a body does. */
+  get rate(): number {
     return this.clock()?.pace ?? 1
+  }
+  /** How much of it has gone by since the last turn. */
+  get lag(): number {
+    const clock = this.clock()
+    return clock ? lagAt(clock, this.node.tree.tick) : 0
+  }
+  /** The same for something that has yet to do what it does in this tick. That tick has not gone by for it. */
+  since(had: boolean): number {
+    const { pace } = this
+    return had || pace === 0 ? this.lag : exact(pace - this.rate)
+  }
+  /** Up to when something has gone on that does so at the turns. `had` says whether it has done what it does in this tick. */
+  done(had: boolean): number {
+    return exact(this.now - this.lag - (had ? 0 : this.pace))
   }
 }
 
@@ -95,16 +164,27 @@ export const inTime = (node: Live, apart: boolean, run: Run): Run => Effect.susp
 export const timed = (node: Live, run: Run): Run => node.apart ? inTime(node, true, run) : run
 
 /** Run something in each tick in which time goes on for what declares it. */
-export function paced(node: Live, run: Run): Run {
+export function paced(node: Live, run: Run) {
   const time = timeIn(node), own = timed(node, run)
-  return Effect.suspend(() => time.pace === 0 ? Effect.void : own)
+  // What a page does here follows from a prediction when its time does.
+  node.process(node.tree.page ? Effect.suspend(() => (time.clock(), own)) : own, time)
 }
 
 /** Seconds that go by for a node in one tick of the match. While it is made that is a whole tick, whenever that is. */
 export function deltaOf(node: Live): number {
   const { tree } = node
   if (!node.shape) return tree.dt
-  return tree.dt * (tree.apart === node ? timeAround(node) : timeOf(node)).pace
+  const time = tree.apart === node ? timeAround(node) : timeOf(node), { pace } = time, clock = time.clock()
+  if (!clock || clock.every === 1) return tree.dt * pace
+  // One that joined since the last turn was not there for all of this one.
+  const { tick } = bornOf(node), young = clock.since <= tick && turnAt(clock, tree.tick - 1) <= tick
+  return tree.dt * (young ? Math.min(pace, exact(wayIn(clock, tree.tick - tick))) : pace)
+}
+
+/** How fast time goes for whoever asks, also between two turns. While a node is made it goes as fast as the match. */
+export function rateOf(node: Live): number {
+  if (!node.shape) return 1
+  return (node.tree.apart === node ? timeAround(node) : timeOf(node)).rate
 }
 
 /** How many ticks a node goes on in one tick of what is around it. */

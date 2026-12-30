@@ -40,7 +40,7 @@ export function make(config: Config) {
       way[2] = axis.z * cos + (side.z * c + other.z * s) * sin
       return 2 * Math.PI * random()
     }
-  })
+  }, 3)
   const [x, y, z] = pool.place as [Float64Array, Float64Array, Float64Array]
   const [vx, vy, vz] = pool.velocity as [Float64Array, Float64Array, Float64Array]
   return {
@@ -51,6 +51,18 @@ export function make(config: Config) {
     id: pool.id,
     /** Take one step on. With a place, `rate` particles are born there. `by` is how many ticks the step stands for. */
     step: pool.step,
+    /** Take a step without a look at any particle. `at` is asked for the place when some are born. */
+    rest: pool.rest,
+    /** Go on to now after a rest, with the same particles in another order. Before that, what is asked here is what was there at its begin. */
+    wake: pool.wake,
+    /** How many ticks it has rested. */
+    get slept() { return pool.slept },
+    /** Whether this is so for the space of a radius around a place where some were born during the rest. */
+    owes: pool.owes,
+    /** A ball around all there are, in the last tick and in this one. Nothing, while there are none. */
+    extent: pool.extent,
+    /** How far one of them can get from where it is born. */
+    far: pool.far,
     /** Write one particle. `alpha` is how far the display is from the last tick to this one. */
     write(out: Billboard, index: number, alpha = 1) {
       const left = pool.look(out, index, alpha)

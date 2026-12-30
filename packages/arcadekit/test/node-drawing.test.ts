@@ -126,7 +126,7 @@ it("draws the match that each node of a page holds where that node is, between t
     }) {}
     const view = Browser.surface(Hall, { size }), story = yield* Story.run(view)
     yield* story.tick(6)
-    const all = drawn(story, view, { alpha: 0.5 })
+    const all = drawn(story, view, { alpha: 0.5, size: [600, 100] })
     expect(all).toMatchObject([{ x: 155, y: 0, fill: "55" }, { x: 500, y: 40, fill: "0" }, { x: 25, y: 90, fill: "25" }])
     expect(new Set(all.map(({ key }) => key)).size).toBe(3)
   })))
@@ -199,6 +199,8 @@ it("hides a node with all below it, or lets what is behind them through", () => 
   }) {}
   const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
   const paint = () => story.paint(view) as readonly Canvas.Node[]
+  // The spark is there from the first tick on, and an emitter without any is not drawn.
+  yield* story.tick(1)
   const near = (list: readonly (readonly [string, number])[]) => list.map(([fill, seen]) => [fill, expect.closeTo(seen, 6)])
   expect(seen(paint())).toEqual(near([
     ["white", 1], ["blue", 0.8], ["red", 0.4], ["lime", 0.2], ["red", 0], ["lime", 0], ["particles", 0.8], ["red", 0.2], ["lime", 0.1]

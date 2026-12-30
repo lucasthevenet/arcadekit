@@ -10,9 +10,10 @@ import * as Vec2 from "../../math/Vec2.js"
 import * as Node2D from "../../Node2D.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Bound, Content, Props } from "../../browser/Renderer.js"
-import type { Deferred, OnPage } from "../../Node.js"
-import { answering, type By, type Clip, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
-import { cameras, type Sight } from "./cameras.js"
+import type { Deferred, OnPage, Reading } from "../../Node.js"
+import { sightOf } from "../node/sight.js"
+import { answering, type By, type Clip, type Drawing, hold, type Lingers, type Live, Making, pageOf, type Screen, type Seen, type Sees, type Tree } from "../node/tree.js"
+import { cameraIn, cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
@@ -29,6 +30,10 @@ interface Picture {
   camera?: { readonly chosen: number; readonly look: (nodes: readonly unknown[]) => readonly unknown[] }
   /** The part of the surface that it fills, when that is not all of it, and what cuts it to that. */
   readonly part: { readonly box: Box; readonly clip: Clip } | undefined
+  /** The node that it belongs to. */
+  readonly of: Live
+  /** What of it is seen, once something says how far it reaches. */
+  sees?: Sees
 }
 
 /** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
@@ -50,6 +55,12 @@ interface Bent {
   readonly list: () => Spot<unknown> | undefined
 }
 type Scaling = Extract<Drawing, { readonly _tag: "Scale" }>
+/** What is out of sight, and what says so. */
+interface Hidden { readonly sees: Sees; readonly at: Node2D.Pose; readonly radius: number }
+/** How many times as long a line can be after a matrix. */
+function stretchOf(m: Mat3.Mat3) {
+  return (Math.hypot(m[0] + m[4], m[1] - m[3]) + Math.hypot(m[0] - m[4], m[1] + m[3])) / 2
+}
 /** What is so small that nobody can see it is left out, so that a renderer can turn every matrix around. */
 const nothing = 1e-12
 const sized = (matrix: Mat3.Mat3) => Math.abs(areaOf(matrix)) > nothing
@@ -91,12 +102,45 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
 function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
   const { tree } = root, { space } = stage, pictures: Picture[] = []
   let behind: number | undefined
-  const open = (key: string, part?: Picture["part"]) => {
-    const picture: Picture = { key, nodes: [], part }
+  const open = (key: string, of: Live, part?: Picture["part"]) => {
+    const picture: Picture = { key, nodes: [], part, of }
     pictures.push(picture)
     return picture
   }
-  const ask = asking(tree, at)
+  const ask = asking(tree, at), sights = new Map<Drawing, Sight>()
+  /** What a camera shows, asked once for each frame. */
+  const viewOf = (node: Live, drawing: Extract<Drawing, { readonly _tag: "Camera" }>) => {
+    const found = sights.get(drawing) ?? ask<Sight>(node, drawing.look)
+    sights.set(drawing, found)
+    return found
+  }
+  /** The camera can come after what it looks at, so it is looked for as soon as somebody wants to know. */
+  const seesOf = (picture: Picture): Sees => {
+    const [width, height] = picture.part ? [picture.part.box.width, picture.part.box.height] : at.size
+    // A test can draw without a size.
+    if (width === 0 || height === 0) return () => true
+    const eye = cameraIn(space, picture.of)
+    if (eye) return viewOf(eye.node, eye.drawing).sees()
+    return space !== Node2D.space ? () => true
+      : ({ x, y }, radius) => x + radius >= 0 && y + radius >= 0 && x - radius <= width && y - radius <= height
+  }
+  /** How far a node reaches that is drawn at a spot, if it is out of sight with all below it. */
+  const unseen = (node: Live, { here, frame }: Spot<unknown>, picture: Picture): Hidden | undefined => {
+    if (!tree.reaches) return undefined
+    for (const drawing of node.drawings) {
+      if (drawing._tag !== "Reach" || drawing.by.renderer.stage !== stage) continue
+      const sees = picture.sees ??= seesOf(picture), at = here as Node2D.Pose
+      const radius = drawing.radius * (frame ? stretchOf(frame.matrix) : 1)
+      if (!sees(at, radius)) return { sees, at, radius }
+    }
+    return undefined
+  }
+  /** Whether an emitter has nothing in the picture, and nothing that it emits can be there. It knows that itself. */
+  const spent = ({ lingers }: { readonly lingers?: Lingers | undefined }, { here }: Spot<unknown>, picture: Picture) =>
+    lingers !== undefined && !lingers(picture.sees ??= seesOf(picture), here as Node2D.Pose, 0)
+  /** Whether a shape of which the size is certain is out of sight. */
+  const outOf = (radius: number | undefined, { here, frame }: Spot<unknown>, picture: Picture) => radius !== undefined
+    && !(picture.sees ??= seesOf(picture))(here as Node2D.Pose, radius * (frame ? stretchOf(frame.matrix) : 1))
   /** What a node says of itself multiplies with what is said around it. */
   const seeing = (node: Live, around: Seeing) => {
     let seen = around
@@ -136,7 +180,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
       }
       case "Camera": {
         // Each one is asked, so one that is not current knows what it would show.
-        const { view, look } = ask<Sight>(node, drawing.look), chosen = drawing.chosen()
+        const { view, look } = viewOf(node, drawing), chosen = drawing.chosen()
         if (picture.camera && chosen <= picture.camera.chosen) return
         picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes) }
         return
@@ -144,7 +188,8 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
       case "Around":
       case "Layer":
       case "Scale":
-      case "Item": return
+      case "Item":
+      case "Reach": return
       default: {
         const unknown: never = drawing
         throw new TypeError(`Unknown drawing ${String(unknown)}`)
@@ -153,28 +198,60 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
   }
   /** Begin to scale at a node, whose list is where it would be without its own scale. */
   const scaling = (node: Live, matrix: Mat3.Mat3): Bent => ({ matrix, put: putOf(node), list: () => spotted(space, node, at.alpha)?.carried })
-  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined) => {
+  /** The first node that has shapes. It is still what is drawn first while it is out of sight, so no crossfade begins when it leaves. */
+  const firstOf = (node: Live): number | undefined => {
+    if (node.freed) return undefined
+    if (node.drawings.some(({ _tag, by }) => _tag === "Shapes" && by.renderer.stage === stage)) return node.id
+    for (const child of node.children) {
+      const found = firstOf(child)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  /** Whether a drawing goes on out of sight: a camera looks, a light shines, and smoke can still be in the picture. */
+  const lasts = (drawing: Drawing, { sees, at, radius }: Hidden) => drawing.by.renderer.stage === stage
+    && (drawing._tag === "Camera" || drawing._tag === "Shapes" && drawing.lingers !== undefined && drawing.lingers(sees, at, radius))
+  const goesOn = (node: Live, hidden: Hidden): boolean => node.holds > 0 && !node.freed
+    && (layerOf(space, node) !== undefined || node.drawings.some(drawing => lasts(drawing, hidden)) || node.children.some(child => goesOn(child, hidden)))
+  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined, hidden: Hidden | undefined) => {
     // A control that the layout left out has no place.
     if (node.freed || node.control?.space === space && node.control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
     const { moved, scale } = own, layer = layerOf(space, node)
-    const picture = layer ? open(String(node.id), layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
+    const picture = layer ? open(String(node.id), node, layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
+    // What is around a picture of its own says nothing about what that shows.
+    const away = (layer ? undefined : hidden) ?? unseen(node, own, picture)
+    if (away && away !== hidden) {
+      behind ??= firstOf(node)
+      if (!node.drawings.some(drawing => lasts(drawing, away)) && !node.children.some(child => goesOn(child, away))) return
+    }
     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
+    if (!away && seen.opacity !== undefined) node.seen = tree.tick
+    if (!node.control?.away) node.drawings.forEach((drawing, i) => {
+      if (away) {
+        if (!lasts(drawing, away)) return
+        node.seen = tree.tick
+      }
+      if (drawing._tag === "Shapes" && drawing.by.renderer.stage === stage && (outOf(drawing.radius, own, picture) || !away && spent(drawing, own, picture))) {
+        if (seen.opacity !== undefined) behind ??= node.id
+        return
+      }
+      said(node, drawing, i, picture, inner, seen, bent)
+    })
     const cut = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
     // The list of what is cut is at the node itself, with its scale.
     const below: unknown[] = cut ? [] : inner, inside = cut && bent ? { ...bent, matrix: Mat3.identity, list: () => spotted(space, node, at.alpha) } : bent
-    for (const child of node.children) visit(child, own, picture, below, seen, inside)
-    if (cut?._tag === "Around") {
+    for (const child of node.children) if (!away || goesOn(child, away)) visit(child, own, picture, below, seen, inside, away)
+    if (cut?._tag === "Around" && !(away && below.length === 0)) {
       const shapes = cut.around(`${node.id}/around`, below)
       inner.push(...bent ? drawnBy(bent, `${node.id}/around/scaled`, shapes) : shapes)
     }
     if (moved && !around && inner.length > 0) base.push(stage.place(String(node.id), moved, inner))
   }
-  const base = open("")
-  visit(root, outside(space), base, base.nodes, whole, undefined)
+  const base = open("", root)
+  visit(root, outside(space), base, base.nodes, whole, undefined, undefined)
   const nodes = pictures.flatMap(picture => {
     const { part, camera } = picture
     let { nodes } = picture as { readonly nodes: readonly unknown[] }
@@ -221,6 +298,7 @@ export function sheets(
           `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
         )
       }
+      if (ready) root.tree.drawn = root.tree.tick
       const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
       if (over) made[0] = { open, flat: false, holds: holds || below!.holds, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
       else made.push({ open, flat: flat(painter), holds, nodes, behind })
@@ -278,7 +356,7 @@ export interface Nodes<I, S extends Drawer<any, any>> {
     view: (h: H & Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
   ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
   /** The `make` of a node that is one shape. Its props may be bound. */
-  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>) =>
+  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>, options?: ShapeOptions<P>) =>
     (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
   /**
    * The `make` of a node that emits particles. `make` gives the emitter for its props, `whole` completes a place that a
@@ -293,11 +371,27 @@ export interface Nodes<I, S extends Drawer<any, any>> {
   readonly camera: ReturnType<typeof cameras<I, S>>
   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
+  /**
+   * Say how far what this node and those below it draw reaches from it, so that it is left out while no camera sees any of
+   * that. It gives whether some of it was in the last picture.
+   */
+  readonly reach: (radius: number) => Effect.Effect<Reading<boolean>, never, Making | OnPage | I>
   /** Say how much is seen of this node and those below it: a part of 1, or nothing to hide them. */
   readonly item: <P extends object>(
     opacity: (props: P) => number | undefined, fade: (renderer: S) => (key: string, opacity: number, shape: ShapeOf<S>) => ShapeOf<S>
   ) => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
 }
+/** What a renderer says of a kind of shape. */
+export interface ShapeOptions<P> {
+  /**
+   * How far it reaches from its node, and the props that say so. When none of those is bound its size is certain, so it is
+   * not asked for while no camera sees it. Nothing says that it is not certain after all.
+   */
+  readonly size?: { readonly from: readonly (keyof P)[]; readonly radius: (props: P) => number | undefined }
+  /** It changes the picture from anywhere, as a light does, so it is drawn wherever its node is. */
+  readonly everywhere?: boolean
+}
+const always = () => true
 type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 
 const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) => Drawing) => Effect.gen(function*() {
@@ -308,10 +402,10 @@ const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) =
 
 /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
 export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: Clip } }>(service: Context.Service<I, S>) =>
-  (box: Bound<Box>) => declaring(service)(by => ({
+  (box: Bound<Box>) => Effect.andThen(declaring(service)(by => ({
     _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box),
     clip: (key, box, shapes) => (by.renderer as S).draw.clip(key, box, shapes)
-  }))
+  })), Effect.map(Making, hold))
 
 /** How large a node is drawn, with all below it. */
 export interface Scaled {
@@ -339,20 +433,29 @@ export const scales = <I, S extends Drawer<any, Node2D.Pose> & {
 })
 
 export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
-  const declare = declaring(service), draw = drawing(service)
+  const declare = declaring(service), draw = drawing(service), far = drawing(service, false, always)
   return {
     draw,
     paint: painting(service),
-    shape: make => props => {
+    shape: (make, { everywhere = false, size } = {}) => props => {
       const read = reading(props)
-      return draw((renderer, key) => {
+      const radius = size && !size.from.some(name => Effect.isEffect(props[name])) ? size.radius(props as never) : undefined
+      // What is not a number is for the renderer to refuse.
+      return (everywhere ? far : drawing(service, false, undefined, radius !== undefined && radius >= 0 && radius < Infinity ? radius : undefined))((renderer, key) => {
         const now = read()
         return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<never>, props => make(renderer, key, props)) : make(renderer, key, now)
       })
     },
     particles: particles(service) as Nodes<I, S>["particles"],
     camera: cameras(service),
-    layer: declare(by => ({ _tag: "Layer", by })),
+    layer: Effect.andThen(declare(by => ({ _tag: "Layer", by })), Effect.map(Making, hold)),
+    reach: radius => {
+      if (!(radius >= 0 && radius < Infinity)) throw new RangeError(`Invalid reach ${radius}`)
+      return Effect.andThen(declare(by => ({ _tag: "Reach", by, radius })), Effect.map(Making, node => {
+        node.tree.reaches = true
+        return Effect.sync(sightOf(node))
+      }))
+    },
     item: (opacity, fade) => props => declare(by => {
       const read = reading(props)
       return {

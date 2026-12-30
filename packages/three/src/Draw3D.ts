@@ -87,17 +87,32 @@ export interface JointsProps extends Omit<Three.ModelProps, "clips"> {
   readonly clips?: never
 }
 
+/**
+ * Say how far what this node and all below it draw reaches from it, at most, as `Draw2D.reach` does in the plane. Lights
+ * and fog are always there. What throws a shadow reaches as far as that falls.
+ *
+ * @category Nodes
+ */
+export const reach = nodes.reach
+
+/** How far a shape reaches that has this radius before it is scaled. Its shadow can fall anywhere. */
+const sized = (own: number): NonNullable<Renderer.ShapeOptions<Three.Shape>["size"]> => ({
+  from: ["position", "scale", "castShadow"],
+  radius: ({ position = [0, 0, 0], scale = 1, castShadow = false }) => castShadow ? undefined
+    : Math.hypot(...position) + own * (typeof scale === "number" ? Math.abs(scale) : Math.max(...scale.map(Math.abs)))
+})
+
 /** A box that is 1 wide, high and deep. `scale` gives it another size. */
 export class Box extends Node.Service<Box>()("Box", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.box(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.box(key, props), { size: sized(Math.sqrt(3) / 2) })
 }) {}
 /** A sphere with a diameter of 1. */
 export class Sphere extends Node.Service<Sphere>()("Sphere", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.sphere(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.sphere(key, props), { size: sized(0.5) })
 }) {}
 /** A square with sides of 1 that faces along z. */
 export class Plane extends Node.Service<Plane>()("Plane", {
-  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.plane(key, props))
+  make: nodes.shape<Three.Shape>(({ draw }, key, props) => draw.plane(key, props), { size: sized(Math.SQRT1_2) })
 }) {}
 /** A geometry and a material of your own. Whoever made them disposes of them, so nodes can share them. */
 export class Mesh extends Node.Service<Mesh>()("Mesh", {
@@ -183,7 +198,7 @@ export class Particles extends Node.Service<Particles>()("Particles", {
 
 /** Light from everywhere. It throws no shadow. */
 export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
-  make: nodes.shape<Three.AmbientLight>(({ draw }, key, props) => draw.ambientLight(key, props))
+  make: nodes.shape<Three.AmbientLight>(({ draw }, key, props) => draw.ambientLight(key, props), { everywhere: true })
 }) {}
 /**
  * Light like that of the sun. It comes `from` the same direction everywhere, so it does not matter for the light where its
@@ -207,25 +222,25 @@ export class AmbientLight extends Node.Service<AmbientLight>()("AmbientLight", {
  * ```
  */
 export class DirectionalLight extends Node.Service<DirectionalLight>()("DirectionalLight", {
-  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props))
+  make: nodes.shape<Three.DirectionalLight>(({ draw }, key, props) => draw.directionalLight(key, props), { everywhere: true })
 }) {}
 /** Light from one point into all directions, as far as its `reach`. It needs one to throw a shadow. */
 export class PointLight extends Node.Service<PointLight>()("PointLight", {
-  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props))
+  make: nodes.shape<Three.PointLight>(({ draw }, key, props) => draw.pointLight(key, props), { everywhere: true })
 }) {}
 /**
  * Light in a cone, such as that of a torch or of a lamp on a ceiling. It shines along -z of its node, as a camera looks, or
  * at a point of the world with `lookAt`.
  */
 export class SpotLight extends Node.Service<SpotLight>()("SpotLight", {
-  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props))
+  make: nodes.shape<Three.SpotLight>(({ draw }, key, props) => draw.spotLight(key, props), { everywhere: true })
 }) {}
 /**
  * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
  * picture is used, and the next one when that is gone. A {@link layer} has its own, or none.
  */
 export class Fog extends Node.Service<Fog>()("Fog", {
-  make: nodes.shape<Three.Fog>(({ draw }, key, props) => draw.fog(key, props))
+  make: nodes.shape<Three.Fog>(({ draw }, key, props) => draw.fog(key, props), { everywhere: true })
 }) {}
 
 /** How a camera sees. Where it is and which way it looks is up to the node that adds it. */

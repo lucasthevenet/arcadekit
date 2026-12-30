@@ -159,12 +159,12 @@ export const make: {
       const time = exact(clock.now - since) - (1 - tree.alpha) * clock.pace
       return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
     }
-    node.processes.push(Effect.suspend(() => {
+    node.process(Effect.suspend(() => {
       recall(node, cell.at)
       const { since, ticks } = node.cells[cell.at] as Glide<A>
       const past = exact(clock.now - since - ticks)
       return ticks > 0 && past >= 0 && past < clock.pace ? arrived.emit() : Effect.void
-    }))
+    }), clock)
     return {
       get: Effect.map(cell.get, now), set: value => Effect.suspend(() => cell.set(still(value))), arrived,
       to: (value, duration, ease = "linear") => Effect.suspend(() => {

@@ -46,8 +46,9 @@
 import * as Effect from "effect/Effect"
 import { jsonOf } from "../internal/json.js"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
-import { paced, timeOf } from "../internal/node/time.js"
-import { adopt, Channel, type Current, Making } from "../internal/node/tree.js"
+import { Resting, sightOf } from "../internal/node/sight.js"
+import { exact, timeOf } from "../internal/node/time.js"
+import { adopt, Channel, type Current, Making, mark, type Run, write } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 import type { Definition, Layer, PlayOptions, Pose, State } from "./clips.js"
 
@@ -91,21 +92,68 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     const { tree } = node, time = timeOf(node), state = cellOf<State<K>>(node, clips.initial, jsonOf(clips.schema))
     const signal = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
     const markers = new Map(clips.marker.literals.map(mark => [mark, signal<void>()])), ended = signal<K>()
-    node.processes.push(paced(node, Effect.gen(function*() {
-      const now = yield* state.get, speeds = new Map<K, number>()
+    /** Whether its speed ever followed something else. It can catch up only at what that is by then, so it rests just where a reach says so. */
+    let follows = false
+    const near = sightOf(node)
+    /** Do something with how fast the clips go now. Most have a speed that nobody has to be asked for. */
+    const paced = (now: State<K>, then: (speeds: (clip: K) => number) => Run): Run => {
+      const speeds = new Map<K, number>(), asked: Effect.Effect<unknown, never, R>[] = []
       for (const { clip } of now) {
         const own = speed(clip)
-        speeds.set(clip, Effect.isEffect(own) ? yield* own as Effect.Effect<number> : own)
+        if (Effect.isEffect(own)) asked.push(Effect.map(own as Effect.Effect<number, never, R>, one => speeds.set(clip, one)))
+        else speeds.set(clip, own)
       }
-      const next = clips.step(now, clip => speeds.get(clip)!, time.pace)
-      yield* state.set(next.state)
-      for (const mark of next.markers) yield* markers.get(mark)!.emit()
-      if (next.ended !== null) yield* ended.emit(next.ended)
-    })))
+      const speedOf = (clip: K) => speeds.get(clip)!
+      follows ||= asked.length > 0
+      return asked.length === 0 ? then(speedOf) : Effect.flatMap(Effect.all(asked, { discard: true }), () => then(speedOf))
+    }
+    const step: Run = Effect.flatMap(state.get, now => paced(now, speeds => {
+      const next = clips.step(now, speeds, time.pace)
+      return Effect.andThen(state.set(next.state), next.markers.length === 0 && next.ended === null ? Effect.void : Effect.gen(function*() {
+        for (const mark of next.markers) yield* markers.get(mark)!.emit()
+        if (next.ended !== null) yield* ended.emit(next.ended)
+      }))
+    }))
+    /** Go on by some ticks at once, after it has rested. Nobody listened meanwhile. */
+    const skip = (ticks: number) => {
+      const speeds = (clip: K): number => {
+        const own = speed(clip)
+        return Effect.isEffect(own) ? tree.read(node, () => own as Effect.Effect<number>) : own
+      }
+      for (let left = ticks; left > 0;) {
+        const now = node.cells[state.at] as State<K>, [{ clip, time: from }] = now, next = clips.step(now, speeds, left)
+        mark(node, state.at)
+        write(node, state.at, next.state)
+        // What follows a clip begins where that one ended.
+        left = next.ended !== null && next.state[0].time === 0 ? exact(left - (clips.duration(clip) - from) / speeds(clip)) : 0
+      }
+    }
+    const heard = [...markers.values(), ended].map(it => it["~arcadekit/Node/Signal"] as Channel)
+    /** The tick in which somebody last asked for it. When the last picture did not, nobody sees it. */
+    let read = tree.tick
+    // Who listens hears each marker in its tick, so it goes on for them.
+    const resting: Resting | undefined = tree.page && new Resting(node, time, () => tree.drawn === undefined || read >= tree.drawn || follows && near(), () => heard.some(it => it.heard), Effect.suspend(() => {
+      const by = resting!.go(), { pace } = time
+      if (by > pace) skip(exact(by - pace))
+      return by === 0 ? Effect.void : step
+    }))
+    if (!resting) node.process(step, time)
+    const settle = () => {
+      if (resting && resting.behind > 0) skip(resting.go())
+    }
+    const settled = <A>(then: (now: State<K>) => A) => Effect.map(state.get, now => {
+      read = tree.tick
+      if (!resting || resting.behind === 0) return then(now)
+      settle()
+      return then(node.cells[state.at] as State<K>)
+    })
     return {
-      clip: Effect.map(state.get, ([{ clip }]) => clip),
-      pose: Effect.map(state.get, now => clips.pose(now, tree.dt)),
-      play: (clip, options) => state.update(now => clips.play(now, clip, options)),
+      clip: settled(([{ clip }]) => clip),
+      pose: settled(now => clips.pose(now, tree.dt)),
+      play: (clip, options) => Effect.suspend(() => {
+        settle()
+        return state.update(now => clips.play(now, clip, options))
+      }),
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }
   })

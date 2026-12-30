@@ -103,7 +103,7 @@ export const cueing = (
     node.undo.push(() => { if (!speaker?.maySpeak()) leave() })
   }
   ;(node.parting ??= []).push(() => { was = spots(desk, node, shot) })
-  if (followed) node.processes.push(Effect.sync(() => followed.look()))
+  if (followed) node.process(Effect.sync(() => followed.look()))
   if (!Effect.isEffect(signal)) return join(signal)
   yield* tree.later(() => tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Heard<unknown>>, join))))
 })

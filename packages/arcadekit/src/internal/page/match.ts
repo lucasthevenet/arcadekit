@@ -34,6 +34,7 @@ import { placeOf } from "../node/look.js"
 import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
 import { alone, type Driver, joined, watched } from "./driver.js"
 import { unknownSeat } from "./seats.js"
+import { Glides } from "./poses.js"
 import { find } from "./views.js"
 
 /** What a page can change of a match while it runs. Each is read before every beat. */
@@ -132,6 +133,8 @@ export interface Driven<E = never, R = never> {
   readonly speaker: (node: number) => SeatId
   /** What a view draws, or nothing while there is no game. */
   readonly shown: (past?: State) => Shown | undefined
+  /** Where the nodes of its game are in a picture. */
+  readonly glides: Glides
   /** The earlier commit that is drawn right now, when a development tool asked for one. */
   readonly past: State | undefined
   /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
@@ -317,7 +320,7 @@ export function held<E, R>(
   }
 
   const match: Driven<E, R> = {
-    node, name,
+    node, name, glides: new Glides(),
     accepts: game ? compiledOf(game).plays : new Map(view!.accepts?.map(message => [message.tag, message])),
     given: [],
     get link() { return link },

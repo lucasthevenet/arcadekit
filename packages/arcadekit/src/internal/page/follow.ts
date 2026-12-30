@@ -13,32 +13,11 @@ import {
   bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
 import type { Driven, Matches, Playing } from "./match.js"
+import { alike, type Origin, type Origined } from "./origin.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
-/** What makes a node of a commit the one it is: the nearest node that joined a group, and the ones that holds. */
-interface Origin {
-  readonly saved: Saved
-  readonly above: Origin | undefined
-}
-
-const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
-  if (a === b) return true
-  if (!a || !b) return false
-  const one = a.saved, two = b.saved
-  return (one === two || one.type === two.type && one.owner?.id === two.owner?.id && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
-    && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
-}
-/**
- * Whether two commits have the same game node here. Its number is no part of that: when a correction adds a node before
- * this one, all later ones get another number. Within what was made together the numbers always have the same distance.
- */
-const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) =>
-  a.saved.type === b.saved.type && a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)
-
-interface Found {
-  readonly saved: Saved
-  readonly origin: Origin
+interface Found extends Origined {
   /** The player whose branch it is in. */
   readonly owner: Owner | undefined
 }
@@ -154,14 +133,10 @@ export class Followed {
   }
   /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */
   other<P>(space: Space<P>, alpha: number, id: number): P | undefined {
-    const { tree } = this.match.node
+    const { match, match: { node: { tree } } } = this
     tree.suspect()
-    const last = tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
-    const game = last ?? shown?.now.game, here = game && posesOf(game, space).get(id)
-    if (!here || last) return here?.pose
-    // After a correction the same number can name another node.
-    const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)
-    return then?.type === here.type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+    const last = tree.agreed ? this.agreed() : this.last(), shown = match.shown()
+    return last ? posesOf(last, space).get(id)?.pose : shown?.now.game && match.glides.pose(space, shown, alpha, id, id)
   }
   /** Whether it is somewhere, or what carries it is. */
   placed(space: Space<any>): boolean {
@@ -170,18 +145,16 @@ export class Followed {
   }
   /** Where it is between the last tick and this one. */
   pose<P>(space: Space<P>, alpha: number): P {
-    const { id, type } = this.saved
-    if (this.match.node.tree.agreed) return posesOf(this.agreed(), space).get(id)?.pose ?? space.identity
-    this.match.node.tree.suspect()
+    const { id } = this.saved, { match } = this
+    if (match.node.tree.agreed) return posesOf(this.agreed(), space).get(id)?.pose ?? space.identity
+    match.node.tree.suspect()
     const last = this.last()
     if (last) {
-      if (this.rest?.at !== last || this.rest.space !== space) this.rest = { at: last, space, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
+      if (this.rest?.at !== last || this.rest.space !== space) this.rest = { at: last, space, pose: match.glides.end(space, last, id) }
       return this.rest.pose as P
     }
-    const game = this.match.shown()?.now.game, past = this.earlier()
-    const here = game && posesOf(game, space).get(id), then = past && posesOf(past.at, space).get(past.id)
-    if (!here) return space.identity
-    return then?.type === type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+    const shown = match.shown()
+    return shown?.now.game && match.glides.pose(space, shown, alpha, id, this.earlier()?.id) || space.identity
   }
 }
 

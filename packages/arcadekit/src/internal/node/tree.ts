@@ -36,7 +36,7 @@ import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
-import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
+import { type Clock as Kept, clockAt, exact, lagAt, paceAt, type Scaled, Ticks, type Time, timeAround, turnsOf } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
 
@@ -242,13 +242,30 @@ export interface Clocked {
   readonly cell: number
   readonly run: Run
   readonly time: Time
+  /** The tick in which it was last counted or started. Before that, the tick has not gone by for it. */
+  turn?: Beat | undefined
 }
 
-/** The state of a countdown, in ticks. A stopped one is null. */
+/** The state of a countdown, in ticks from the last turn of its node on. A stopped one is null. */
 export type Countdown = typeof Countdown.Type
 export const Countdown = Schema.NullOr(Schema.Struct({
   left: Ticks.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
+
+/** Something that a node does in each tick. */
+interface Process {
+  readonly run: Run
+  /** It does nothing in a tick in which this stands still. */
+  readonly time: Time | undefined
+  /** Whether this tick can go without it, for what is only there to be seen. */
+  readonly rests: (() => boolean) | undefined
+}
+
+/** A node that does something in a tick, and the clock that all of that goes by. */
+interface Worker {
+  readonly node: Live
+  readonly by: Scaled | undefined
+}
 
 /** What a cell of a page held before a tick changed it. */
 interface Before {
@@ -278,8 +295,10 @@ export class Live {
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
-  readonly processes: Run[] = []
+  readonly processes: Process[] = []
   readonly timers: Clocked[] = []
+  /** Found once from its timers and processes. */
+  worker: Worker | undefined
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
   readonly drives: Drive[] = []
@@ -289,6 +308,10 @@ export class Live {
   signals = 0
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
   readonly drawings: Drawing[] = []
+  /** The tick of the newest picture that showed something of it. Only what says how far it reaches is looked at. */
+  seen = -1
+  /** How many cameras, pictures of their own and shapes that linger are at this node or below it. */
+  holds = 0
   /** What runs before each displayed frame, with the seconds since the last one. */
   readonly frames: ((seconds: number) => Run)[] = []
   /** What a node that follows another one still plays when that one is gone. */
@@ -328,14 +351,22 @@ export class Live {
     this.guessed = tree.guess
     this.beside = parent?.apart ?? false
   }
+  /** Do something in each tick, or in those in which a time goes on. */
+  process(run: Run, time?: Time, rests?: () => boolean) {
+    this.processes.push({ run, time, rests })
+    this.worker = undefined
+    this.tree.works()
+  }
 }
 
 /** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, how large they are, or what is around them. */
 export type Drawing = { readonly by: By } & (
   /** Draws something around the shapes of all that is below the node, such as what cuts them. */
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
-  /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
+  /** What `stays` is drawn from the origin of the picture, whatever carries the node. `radius` is how far it reaches from the node, where that is certain. */
+  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown; readonly lingers?: Lingers | undefined; readonly radius?: number | undefined }
+  /** How far what the node and all below it draw reaches from it. */
+  | { readonly _tag: "Reach"; readonly radius: number }
   /**
    * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
    * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
@@ -353,6 +384,10 @@ export type Drawing = { readonly by: By } & (
    */
   | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
 )
+/** Whether some of what lies this far around a point is in a picture. */
+export type Sees = (at: { readonly x: number; readonly y: number; readonly z?: number }, radius: number) => boolean
+/** Whether some of what a node draws may be in a picture, although the `radius` around a point that has the node is not. */
+export type Lingers = (sees: Sees, at: Parameters<Sees>[0], radius: number) => boolean
 /** Show only what lies in the box. */
 export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown
 /** The renderer that a node draws with, and the name that a program provides it under. */
@@ -393,6 +428,12 @@ export interface Server {
   readonly initial: () => unknown
   readonly codec: Codec
   readonly step: Run
+}
+
+/** Say that a node holds something that is looked at although the node is out of the picture. */
+export function hold(node: Live) {
+  for (let at: Live | undefined = node; at; at = at.parent) at.holds++
+  node.undo.push(() => { for (let at: Live | undefined = node; at; at = at.parent) at.holds-- })
 }
 
 /** The node whose code is running. */
@@ -699,6 +740,10 @@ export class Tree {
   seq = 0
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
+  /** The tick of the last picture that was drawn of this page. Nothing, before the first one. */
+  drawn: number | undefined
+  /** Whether any node ever said how far it reaches, so that there is something to leave out. */
+  reaches = false
   focus: Focus | undefined
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
@@ -711,6 +756,9 @@ export class Tree {
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
   private wound: readonly Live[] | undefined
+  private working: readonly Worker[] | undefined
+  /** Whether it went to another commit, so that nothing is known of when somebody has a turn. */
+  private moved = false
   /** The node of which something runs that goes with the time around it. */
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
@@ -929,7 +977,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = this.wound = undefined
+    this.held = this.tended = this.driving = this.wound = this.working = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -958,29 +1006,68 @@ export class Tree {
     return this.wound = this.nodes().filter(node => node.scaled !== undefined)
   }
 
+  /** The nodes that do something in a tick, in their order, and the clock that all of that goes by, if it is a single one. */
+  private workers(): readonly Worker[] {
+    if (this.order && this.working) return this.working
+    const workers: Worker[] = []
+    for (const node of this.nodes()) {
+      const { time, timers, processes } = node
+      if (timers.length + processes.length === 0) continue
+      const one = () => timers.every(it => it.time === time) && processes.every(it => it.time === time)
+      workers.push(node.worker ??= { node, by: one() ? time?.whose()?.scaled : undefined })
+    }
+    return this.working = workers
+  }
+  /** A node does something new in each tick. */
+  works() {
+    this.working = undefined
+  }
+
   /**
    * Let the clock of a node go on by this tick. How fast it goes is asked before anything happens in the tick, so it is
    * the same for all of it. Whatever is around the node has gone on by then.
    */
   private wind(node: Live): Run {
-    const { cell, scales } = node.scaled!
+    const { cell, scale: fixed, asked, tiers } = node.scaled!, since = this.tick - 1, was = node.cells[cell] as Kept
+    // Who is near is asked right after a turn. So nothing is owed when it stands still from then on.
+    const asks = tiers !== undefined && (was.every === 1 || (since + was.whose) % was.every === 0)
+    const tier = asks ? tiers.now() : was.tier
+    const wound = (pace: number | undefined) => {
+      mark(node, cell, this.learned)
+      if (pace === undefined) return
+      const above = timeAround(node).clock(), own = tiers?.every(tier) ?? 1
+      const every = Math.max(own, above?.every ?? 1), whose = every === 1 ? 0 : own >= every ? turnsOf(node.id) : above!.whose
+      if (pace === was.pace && every === was.every && whose === was.whose && tier === was.tier) return
+      touch(node)
+      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace, every, whose, owed: lagAt(was, since), tier })
+    }
+    const known = fixed * (tiers?.rate(tier) ?? 1)
+    if (asked.length === 0) {
+      // It follows from a prediction when what is around it does.
+      const pace = paceAt(timeAround(node).rate, known)
+      this.learned = this.guess
+      wound(pace)
+      return Effect.void
+    }
     const read = within(node, () => {
-      const around = timeAround(node).pace, reading = this.reading
-      let scale = 1
+      const around = timeAround(node).rate, reading = this.reading
+      let scale = known
       this.reading = true
       return Effect.ensuring(
-        Effect.map(Effect.forEach(scales, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
+        Effect.map(Effect.forEach(asked, one => Effect.map(one, by => { scale *= by }), { discard: true }), () => paceAt(around, scale)),
         Effect.sync(() => { this.reading = reading })
       )
     })
-    return Effect.map(read, pace => {
-      const was = node.cells[cell] as Kept
-      mark(node, cell, this.learned)
-      if (pace === undefined || pace === was.pace) return
-      const since = this.tick - 1
-      touch(node)
-      node.cells[cell] = Object.freeze({ at: clockAt(was, since), since, pace })
-    })
+    return Effect.map(read, pace => wound(pace as number | undefined))
+  }
+
+  /** Note when a clock that was just asked has its next turn, which can be now, and when it is asked again. */
+  private plan(node: Live) {
+    const { tick } = this, scaled = node.scaled!, { every, whose, pace } = node.cells[scaled.cell] as Kept
+    const past = (tick + whose) % every, turn = past === 0 ? tick : tick + every - past
+    scaled.next = pace > 0 ? turn : Infinity
+    // Before that turn nothing about it can change, unless something is asked in each tick or there is a clock around it.
+    scaled.asks = scaled.asked.length > 0 || timeAround(node).whose() !== null ? tick + 1 : turn + 1
   }
 
   /** The bots, in the order in which they joined. */
@@ -1057,14 +1144,26 @@ export class Tree {
     const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
     let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
     this.beat = { ...beat, ...done }
-    const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (() => Run)[] = []
-    for (const node of there) for (const timer of node.timers) {
-      const now = node.cells[timer.cell] as Countdown
-      if (now) running.push(() => this.count(node, timer, now))
-    }
+    const clocks = this.clocks(), workers = this.workers(), tenders = this.tenders(), { moved } = this
+    this.moved = false
+    const { guess } = this
+    const running: { readonly node: Live; readonly timer: Clocked; readonly now: NonNullable<Countdown> }[] = []
     try {
       this.now(Effect.gen({ self: this }, function*() {
-        for (const node of clocks) yield* this.wind(node)
+        for (const node of clocks) {
+          // Thousands can be between two turns, so a look at one of them has to be this short.
+          if (!moved && node.scaled!.asks > beat.tick) continue
+          const asked = this.wind(node)
+          if (asked !== Effect.void) yield* asked
+          this.plan(node)
+          // What comes after this has not asked how fast it goes.
+          this.guess = guess
+        }
+        const there = workers.filter(({ by }) => !by || by.next === beat.tick)
+        for (const { node } of there) for (const timer of node.timers) {
+          const now = node.cells[timer.cell] as Countdown
+          if (now && this.goes(timer.time)) running.push({ node, timer, now })
+        }
         if (this.bots().length > 0) {
           const frames = yield* this.think(sent)
           done = beat.read(frames)
@@ -1087,12 +1186,18 @@ export class Tree {
           yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const count of running) yield* count()
-        for (const node of there) {
-          if (node.processes.length === 0) continue
-          const started = timer?.now()
-          for (const process of node.processes) yield* within(node, () => process)
-          timer?.system(node.kind.key, "process", started!, timer.now())
+        for (const { node, timer, now } of running) {
+          const due = this.count(node, timer, now)
+          if (due !== Effect.void) yield* due
+        }
+        for (const { node } of there) {
+          let started: number | undefined
+          for (const { run, time, rests } of node.processes) {
+            if (time && !this.goes(time) || rests && this.glance(rests)) continue
+            started ??= timer?.now()
+            yield* within(node, () => run)
+          }
+          if (started !== undefined) timer!.system(node.kind.key, "process", started, timer!.now())
         }
         for (const [name, { step }] of this.serving()) {
           const started = timer?.now()
@@ -1107,20 +1212,26 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run, time }: Clocked, now: NonNullable<Countdown>): Run {
+  private count(node: Live, timer: Clocked, now: NonNullable<Countdown>): Run {
+    const { cell, run, time } = timer, { left, every } = now
     // One that was stopped, or started over since the tick began, is another countdown.
     if (node.freed || node.cells[cell] !== now) return Effect.void
-    const { pace } = time, { left, every } = now
-    if (pace === 0) return Effect.void
+    const { guess } = this, { pace } = time, guessed = this.guess
+    this.guess = guess
+    const put = (now: Countdown) => {
+      write(node, cell, now)
+      if (guessed) mark(node, cell, true)
+    }
+    timer.turn = this.beat
     touch(node)
     if (left > pace) {
-      write(node, cell, { every, left: exact(left - pace) })
+      put({ every, left: exact(left - pace) })
       return Effect.void
     }
     /** It was due this long ago. Where time goes fast, that can be long enough for the next turns too. */
     const due = (ago: number): Run => {
       const next = every > 0 ? { every, left: ago < every ? exact(every - ago) : every } : null
-      write(node, cell, next)
+      put(next)
       const told = within(node, () => {
         recall(node, cell)
         return run
@@ -1162,6 +1273,18 @@ export class Tree {
    */
   suspect() {
     if (this.busy && !this.agreed && this.making === 0) this.guess = true
+  }
+  /** Ask something that decides only whether a run is left out. What comes after it does not follow from a prediction because of it. */
+  private glance(ask: () => boolean): boolean {
+    const { guess } = this, answer = ask()
+    this.guess = guess
+    return answer
+  }
+  /** The same for whether a time goes on in this tick. */
+  private goes(time: Time): boolean {
+    const { guess } = this, { pace } = time
+    this.guess = guess
+    return pace > 0
   }
   /** Run something because of a prediction. */
   guessing(run: Run): Run {
@@ -1229,6 +1352,7 @@ export class Tree {
     this.spent = image.spent ?? nobody
     this.routing = undefined
     this.order = undefined
+    this.moved = true
   }
 
   /** Whether a node can become what was saved by taking its values, without being made again. */

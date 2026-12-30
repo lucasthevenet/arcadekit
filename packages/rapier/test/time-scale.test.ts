@@ -1,9 +1,11 @@
 /** Bodies in a branch with a time of its own, on the real solver. */
 import { Effect } from "effect"
 import { expect, it } from "vitest"
-import { Node } from "arcadekit"
+import { Input, Node, Node2D } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
+import { Spatial2D } from "arcadekit/spatial"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 class Ball extends Node.Service<Ball>()("Ball", {
@@ -207,3 +209,70 @@ it("comes out the same from any tick, with bodies that stop, go slow and go fast
     expect(story.checkpoint(), `from ${tick}`).toBe(end)
   })
 }).pipe(Effect.provide(Rapier2D.layer))))
+
+it("moves a body in every tick, also when its node has a turn in each fourth only", () => Effect.runPromise(Effect.gen(function*() {
+  class Post extends Node.Service<Post>()("Post", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
+  class Puck extends Node.Service<Puck>()("Puck", {
+    make: Effect.gen(function*() {
+      const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.2) }), { x: 0, y: 0, vx: 6 })
+      yield* Spatial2D.awakeNear(Post, [{ within: 100, every: 4 }])
+      return { at: body.pose.get }
+    })
+  }) {}
+  class Rink extends Node.Service<Rink>()("Rink", {
+    make: Effect.gen(function*() {
+      yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+      yield* Node.box("Wall", Effect.void, Body2D.make(Body.fixed({ shape: Shape.box(0.1, 20) }), { x: 5, y: 0 }))
+      yield* Post.add("Post")
+      return yield* Puck.add("Puck")
+    })
+  }) {}
+  const story = yield* Story.simulate(Node.simulation(Rink)), x = () => story.read(puck => puck.at).x
+  story.tick(10)
+  for (let tick = 0; tick < 8; tick++) {
+    const before = x()
+    story.tick(1)
+    expect(x() - before).toBeCloseTo(0.1, 4)
+  }
+  story.tick(100)
+  expect(x()).toBeLessThan(5)
+}).pipe(Effect.provide(Rapier2D.layer))))
+
+it("carries what its node carries between two turns, also in the picture", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  class Post extends Node.Service<Post>()("Post", { make: Effect.andThen(Node2D.place({ x: 0, y: 0 }), Spatial2D.member()) }) {}
+  class Flag extends Node.Service<Flag>()("Flag", { make: Effect.asVoid(Node2D.place({ x: 0, y: 2 })) }) {}
+  class Puck extends Node.Service<Puck>()("Puck", {
+    make: Effect.gen(function*() {
+      yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.2) }), { x: 0, y: 0, vx: 6 })
+      yield* Spatial2D.awakeNear(Post, [{ within: 100, every: 4 }])
+      yield* Flag.add("Flag")
+    })
+  }) {}
+  class Rink extends Node.Service<Rink>()("Rink", {
+    make: Effect.gen(function*() {
+      yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+      yield* Post.add("Post")
+      yield* Puck.add("Puck")
+    })
+  }) {}
+  const now = { puck: 0, flag: 0 }
+  const saw = (name: keyof typeof now) => Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: Effect.map(Node2D.pose, ({ x }) => (now[name] = x, "red")) })
+  class PuckView extends Node.Service<PuckView>()("PuckView", { make: Effect.fnUntraced(function*(_: Node.Observed<typeof Puck>) { yield* saw("puck") }) }) {}
+  class FlagView extends Node.Service<FlagView>()("FlagView", { make: Effect.fnUntraced(function*(_: Node.Observed<typeof Flag>) { yield* saw("flag") }) }) {}
+  class RinkView extends Node.Service<RinkView>()("RinkView", {
+    make: Effect.fnUntraced(function*(_: Node.Observed<typeof Rink>) {
+      yield* Node.follow(Puck, PuckView)
+      yield* Node.follow(Flag, FlagView)
+    })
+  }) {}
+  const view = Browser.game(Node.simulation(Rink, { players: 1 }), RinkView, { size: [200, 200] }), story = yield* Story.run(view)
+  yield* story.tick(12)
+  let last = NaN
+  for (let i = 0; i < 40; i++) {
+    if (i % 2 === 0) yield* story.tick(1)
+    story.paint(view, { alpha: i % 2 === 0 ? 0.5 : 1, size: [0, 0] })
+    expect(now.flag).toBeCloseTo(now.puck, 6)
+    if (i > 0) expect(now.puck - last).toBeCloseTo(0.05, 4)
+    last = now.puck
+  }
+}).pipe(Effect.provide([Rapier2D.layer, Canvas.layer, Input.layer()]))) as Effect.Effect<void>))

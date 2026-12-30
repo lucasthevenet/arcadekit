@@ -66,3 +66,47 @@ export const member: (options?: { readonly radius?: number }) => Effect.Effect<v
 export const nearest = <Self, Shape>(
   type: Context.Service<Self, Shape>, options?: { readonly within?: number }
 ): Reading<Option.Option<Near<Shape>>> => nodes.nearest(type, options?.within) as Reading<Option.Option<Near<Shape>>>
+
+/** How often a node has its turn while somebody is this near. See {@link awakeNear}. */
+export type Tier = Nearby.Tier
+
+/**
+ * Say how often this node and all below it have a turn, by how near a member of a class is. With `400` it goes on in each
+ * tick up to that distance. With tiers, such as `[{ within: 200 }, { within: 400, every: 4 }]`, it has a turn in each
+ * fourth tick between 200 and 400.
+ *
+ * Time that goes by between two turns is made up: `Node.delta` is that of all the ticks since the last one, and so is what
+ * timers, tweens and animations take in. Bodies move in each tick. Further away than all of it the time of the node stands
+ * still, as with a `Node.timeScale` of 0, and is not made up. It still hears signals, presses and messages at once.
+ *
+ * It asks where the members were after the last tick, which is the same on every machine. No camera has a say in it, so
+ * choose a distance that is larger than what any player can see. Say it once for a whole room or area where that is
+ * enough, because then nothing in it is asked. A node says it once.
+ *
+ * It gives whether somebody is near enough for it to go on.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Spatial2D } from "arcadekit/spatial"
+ *
+ * class Hero extends Node.Service<Hero>()("Hero", {
+ *   make: Effect.gen(function*() {
+ *     yield* Node2D.place({ x: 0, y: 0 })
+ *     yield* Spatial2D.member()
+ *   })
+ * }) {}
+ *
+ * export class Slime extends Node.Service<Slime>()("Slime", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 900, y: 0 })
+ *     yield* Spatial2D.awakeNear(Hero, [{ within: 200 }, { within: 400, every: 4 }])
+ *     yield* Node.process(Effect.flatMap(Node.delta, dt => place.update(at => ({ ...at, x: at.x - 20 * dt }))))
+ *   })
+ * }) {}
+ * ```
+ */
+export const awakeNear = <Self, Shape>(
+  type: Context.Service<Self, Shape>, near: number | readonly Tier[]
+): Effect.Effect<Reading<boolean>, never, Making> => nodes.awakeNear(type, near)

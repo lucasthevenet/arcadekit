@@ -158,7 +158,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       step: Effect.suspend(() => {
         const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
         const rows = nodes.map((node): Row<B> => {
-          const { definition, velocity, impulse, time: { pace } } = partOf(node)!
+          const { definition, velocity, impulse, time: { rate: pace } } = partOf(node)!
           const at = flat(poseOf(node, space))
           // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
           if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)

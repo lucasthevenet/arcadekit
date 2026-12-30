@@ -43,7 +43,7 @@ import * as Effect from "effect/Effect"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import { type Look2D, optics2D } from "../internal/page/camera2d.js"
 import { scales, viewports } from "../internal/page/scene.js"
-import { define, given, shaded } from "../internal/page/shading.js"
+import { beyond, define, given, shaded } from "../internal/page/shading.js"
 import type { Mat3 } from "../math/Mat3.js"
 import type { Vec2 } from "../math/Vec2.js"
 import * as Node from "../Node.js"
@@ -233,22 +233,73 @@ function opacityOf({ visible = true, opacity = 1 }: Seen) {
   if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
   return visible ? opacity : undefined
 }
-const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
+type Sized<P> = NonNullable<Renderer.ShapeOptions<P>["size"]>
+const boxed: Sized<Box> = {
+  from: ["x", "y", "width", "height"],
+  radius: ({ x, y, width, height }) => Math.hypot(Math.max(Math.abs(x), Math.abs(x + width)), Math.max(Math.abs(y), Math.abs(y + height)))
+}
+/** A shader can draw beyond the box, by pixels of a picture that may not be there yet. So the size of such a one is not certain. */
+const shadedBox: Sized<Box & Shades> = {
+  from: [...boxed.from, "shader"], radius: ({ shader, ...box }) => beyond(shader) ? undefined : boxed.radius(box)
+}
+const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown, size?: Sized<P>) =>
   nodes.shape<P & Seen>(({ draw: vocabulary }, key, props) => {
     const { visible: _, opacity: __, ...own } = props, opacity = opacityOf(props)
     const made = opacity === undefined ? null : draw(vocabulary, key, own as unknown as P)
     return made === null || opacity === undefined || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
-  })
-const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
-  shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P))
+  }, size && { size: size as Sized<P & Seen> })
+const pictured = <P extends { readonly image: unknown }>(
+  draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown, size: Sized<Pictured<P>>
+) => shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P), size)
+
+/**
+ * Say how far what this node and all below it draw reaches from it, at most. While no camera shows any of that, its shapes
+ * are not asked for, and its animations and particles rest. When it comes back they are where they would be now, so nobody
+ * can tell the difference.
+ *
+ * A circle, rectangle, picture or sprite is left out by itself when its place and size are plain numbers, and so are an
+ * animation that no picture asks for and particles. Say a reach for the rest: text, what you paint by hand, and a size that
+ * is bound.
+ *
+ * It is a radius in units of the node, so the `scale` of an `item` makes it larger too. Say too much rather than too
+ * little: what reaches further goes and comes in one piece at the edge. Particles need no room in it, because they are drawn
+ * until they have left the picture themselves.
+ * In a `Node.box`, say it in the first effect, as an `item`. In the second it is about the node around the box.
+ *
+ * What the game or the page does goes on: handlers, timers, tweens, sounds, and every `Node.process` and `Node.frame`.
+ *
+ * It gives whether some of it was in the last picture, on any surface, and says yes before the first one. Ask that in work of
+ * your own that only moves what is seen.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * class Sheep extends Node.Service<Sheep>()("Sheep", { make: Node2D.place({ x: 0, y: 0 }) }) {}
+ *
+ * export class SheepView extends Node.Service<SheepView>()("SheepView", {
+ *   make: Effect.fn(function*(_: Node.Observed<typeof Sheep>) {
+ *     yield* Draw2D.reach(12)
+ *     yield* Draw2D.Rect.add("Wool", { x: -8, y: -8, width: 16, height: 16, fill: "white", radius: 6 })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ */
+export const reach = nodes.reach
 
 /** A filled circle. */
 export class Circle extends Node.Service<Circle>()("Circle", {
-  make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
+  make: shape<CircleShape>((draw, key, props) => draw.circle(key, props), {
+    from: ["x", "y", "radius"], radius: ({ x, y, radius }) => Math.hypot(x, y) + radius
+  })
 }) {}
 /** A filled rectangle. `radius` rounds its corners, and `stroke` is a line inside its edge. */
 export class Rect extends Node.Service<Rect>()("Rect", {
-  make: shape<RectShape>((draw, key, props) => draw.rect(key, props))
+  make: shape<RectShape>((draw, key, props) => draw.rect(key, props), boxed as Sized<RectShape>)
 }) {}
 /** A line of text. */
 export class Text extends Node.Service<Text>()("Text", {
@@ -259,11 +310,12 @@ export class Image extends Node.Service<Image>()("Image", {
   make: pictured<ImageShape & Shades>((draw, key, { shader, ...props }) => {
     const made = shaded(shader, props)
     return made ? draw.sprite(key, made) : draw.image(key, props)
-  })
+  }, shadedBox as Sized<Pictured<ImageShape & Shades>>)
 }) {}
 /** A part of a picture. For one that changes with time, use {@link AnimatedSprite}. */
 export class Sprite extends Node.Service<Sprite>()("Sprite", {
-  make: pictured<SpriteShape & Shades>((draw, key, { shader, ...props }) => draw.sprite(key, shaded(shader, props) ?? props))
+  make: pictured<SpriteShape & Shades>((draw, key, { shader, ...props }) => draw.sprite(key, shaded(shader, props) ?? props),
+    shadedBox as Sized<Pictured<SpriteShape & Shades>>)
 }) {}
 
 export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape & Shades>, "region"> {
@@ -306,7 +358,7 @@ export class AnimatedSprite extends Node.Service<AnimatedSprite>()("AnimatedSpri
       const sprite = draw.sprite(own, shaded(shader, part) ?? part)
       return seen === 1 ? sprite : draw.fade(`${own}/fade`, seen, sprite)
     })
-  })
+  }, { size: shadedBox as Sized<AnimatedSpriteProps & Seen> })
 }) {}
 
 export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {

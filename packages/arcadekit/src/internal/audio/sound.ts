@@ -156,7 +156,7 @@ export const sounding = (props: Playing): Effect.Effect<Sounding, never, Making 
     own.join(step)
   }))
 
-  node.processes.push(Effect.gen(function*() {
+  node.process(Effect.gen(function*() {
     // Its end is heard after it, so the device has to go on.
     desk.beat(tree)
     if (told) return

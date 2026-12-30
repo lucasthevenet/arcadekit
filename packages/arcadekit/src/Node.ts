@@ -62,10 +62,11 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, type Clocked, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
-import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
+import { scaledBy } from "./internal/node/clocks.js"
+import { deltaOf, exact, paced, paceAt, ticksIn, timed, timeIn } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -322,7 +323,7 @@ export const connect = <A, R, R2 = never>(
  * @since 1.0.0-alpha.3
  */
 export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
-  Effect.map(Making, node => void node.processes.push(paced(node, Effect.asVoid(effect)))) as never
+  Effect.map(Making, node => paced(node, Effect.asVoid(effect))) as never
 
 /**
  * The number of this tick. The first one is 1. A page counts its own. It says where the match is, so no {@link timeScale}
@@ -377,13 +378,7 @@ export const timeScale = <R = never>(
   scale: number | Effect.Effect<number, never, R>
 ): Effect.Effect<Effect.Effect<number>, never, Making | Deferred<R>> => Effect.map(Making, node => {
   if (!Effect.isEffect(scale)) paceAt(1, scale)
-  // It starts at the time around it, so it makes no difference what the node declared before this.
-  const around = timeAround(node), time = timeOf(node)
-  node.scaled ??= { cell: cellOf<Clock>(node, { at: around.now, since: node.tree.tick, pace: around.pace }, jsonOf(Clock)).at, scales: [] }
-  node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
-  node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
-  // A tool names a cell by what the node offers of it.
-  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
+  return scaledBy(node, scale as number | Effect.Effect<number>)
 }) as never
 
 /**
@@ -431,16 +426,25 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
   readonly started?: boolean
 }): Effect.Effect<Timer, never, Making | Deferred<R>> => Effect.map(Making, node => {
   const { tree } = node, { duration = 0, every = false, started = false } = given
-  const from = (time: Duration.Input): Countdown => {
-    const left = ticksIn(tree, time)
-    return { left, every: every ? left : 0 }
+  const time = timeIn(node)
+  // The next turn takes what has gone by since the last one too, so a countdown that starts in between has that on top.
+  const from = (duration: Duration.Input): Countdown => {
+    const ticks = ticksIn(tree, duration)
+    return { left: exact(ticks + time.lag), every: every ? ticks : 0 }
   }
   const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
-  node.timers.push({ cell: cell.at, run: timed(node, Effect.asVoid(effect) as Effect.Effect<void>), time: timeIn(node) })
+  const timer: Clocked = { cell: cell.at, run: timed(node, Effect.asVoid(effect) as Effect.Effect<void>), time, turn: tree.beat }
+  node.timers.push(timer)
+  /** How much is left for whoever asks now. What is due does not happen before the next turn. */
+  const leftOf = (now: Countdown) => now ? Math.max(0, exact(now.left - time.since(!tree.beat || timer.turn === tree.beat))) : 0
+  node.shows[cell.at] = (now: Countdown) => now && { left: leftOf(now), every: now.every }
   return {
-    start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
+    start: (time = duration) => Effect.suspend(() => {
+      timer.turn = tree.beat
+      return cell.set(from(time))
+    }),
     stop: cell.set(null),
-    left: Effect.map(cell.get, now => (now?.left ?? 0) * tree.dt)
+    left: Effect.map(cell.get, now => leftOf(now) * tree.dt)
   }
 }) as never
 
@@ -876,7 +880,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
       }))
     })
     holder.join = props => tree.mount(kind, "#", props, holder)
-    holder.processes.push(compare)
+    holder.process(compare)
     // The node that has the list is ready then.
     return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })

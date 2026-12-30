@@ -141,7 +141,7 @@ export const cursor = <const Id extends string, R = never>(
   yield* on(Keys.Right, along(1))
   yield* on(Keys.Accept, (at, _, by) => reach(at, "key", chosen.emit({ id: at.id as Id, by })))
   // The items are not its own, so any of them can go at any time, also while the time of the node stands still.
-  node.processes.push(Effect.flatMap(now, ({ at, was }) => !at || Equal.equals(at, was) ? Effect.void
+  node.process(Effect.flatMap(now, ({ at, was }) => !at || Equal.equals(at, was) ? Effect.void
     : Effect.andThen(stand.set(at), was && was.id !== at.id ? moved.emit(at.id as Id) : Effect.void)))
   const inner: Inner = { node, now: () => node.tree.read(node, () => now), go: go("element"), choose: choose("element") }
   cursors.add(inner)

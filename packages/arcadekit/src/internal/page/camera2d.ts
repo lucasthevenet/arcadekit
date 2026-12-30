@@ -117,6 +117,11 @@ export const optics2D: Optics<Node2D.Pose, Look2D, State, View2D, Answers2D> = {
       worldToScreen: point => Mat3.transformPoint(matrix, point), screenToWorld: point => Mat3.transformPoint(inverse, point)
     }
   },
+  sees: ({ visible: { min, max } }) => ({ x, y }, radius) => {
+    // It is asked for every shape in every frame, so it makes nothing.
+    const across = Math.max(min.x - x, x - max.x, 0), down = Math.max(min.y - y, y - max.y, 0)
+    return across * across + down * down <= radius * radius
+  },
   answers: view => ({
     worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
     screenToWorld: point => Effect.map(view, view => view.screenToWorld(point)),

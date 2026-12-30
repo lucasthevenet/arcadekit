@@ -295,7 +295,7 @@ export const make = <Name extends string, R, R2 = never>(
     /** The last tick that the tree is done with, whether it had a turn in it or not. Before that, a tick does not count yet. */
     let done: Beat | undefined
     /** How far the clock of the node is, for this tree. */
-    const reached = () => exact(time.now - (node.tree.beat && done !== node.tree.beat ? time.pace : 0))
+    const reached = () => time.done(!node.tree.beat || done === node.tree.beat)
     /** How many ticks of the node ago the running task began. */
     const age = (now: Cursor) => now ? exact(reached() - now.since) : 0
     node.shows[cursor.at] = (now: Cursor) => ({ active: now?.active ?? null, elapsed: age(now) })
@@ -314,9 +314,9 @@ export const make = <Name extends string, R, R2 = never>(
       )
     })
     // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
-    node.processes.push(paced(node, Effect.andThen(
+    paced(node, Effect.andThen(
       options.turn ? Effect.when(tick, options.turn) : tick, Effect.sync(() => { done = node.tree.beat })
-    ) as Effect.Effect<void>))
+    ) as Effect.Effect<void>)
     // Whoever asks for a new start is not in the time of the tree, and what has to run then is.
     const restart = inTime(node, node.apart, Effect.flatMap(cursor.get, now =>
       Effect.andThen(cursor.set(null), interrupt(plan, now?.active ?? null))))
