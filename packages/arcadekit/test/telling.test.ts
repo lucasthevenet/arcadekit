@@ -5,11 +5,13 @@ import { type Input, Known, Node, type Node2D, Player } from "arcadekit"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
+import { Transport } from "arcadekit/transport"
 import { type Game, stepOf } from "../src/internal/kernel/game.js"
 import { present } from "../src/internal/kernel/players.js"
 import { program } from "../src/internal/kernel/program.js"
 import type { Fact, State } from "../src/internal/kernel/records.js"
 import { Part } from "../src/internal/node/part.js"
+import { attend } from "../src/server/attend.js"
 import { Showing } from "../src/server/showing.js"
 import { type Confirmed, Telling } from "../src/server/telling.js"
 import { difference, look } from "../src/testing/twins.js"
@@ -88,6 +90,8 @@ class Lid extends Node.Service<Lid>()("Lid", {
   make: Effect.gen(function*() {
     const open = yield* Node.state(false)
     yield* Node.after("300 millis", Node.free)
+    // It can also end while nothing else of it changes.
+    yield* Node.process(Known.wait(maybe(0.05, Node.free)))
     return { open: open.get }
   })
 }) {}
@@ -264,6 +268,8 @@ describe("a page that is told of a game with secrets", () => {
       match.tick()
       packets.push(good.take()!)
     }
+    const more = new Uint8Array([...packets[0]!, 0])
+    expect(() => match.page(["0"]).showing.read(more)).toThrow()
     let refused = 0
     for (let which = 0; which < packets.length; which++) for (let at = 0; at < packets[which]!.length; at++) {
       const fresh = match.page(["0"]).showing, broken = packets[which]!.slice()
@@ -311,6 +317,25 @@ describe("a page that is told of a game with secrets", () => {
     }
     expect(most).toBeGreaterThan(30)
     expect(total).toBeGreaterThan(5)
+  }))
+
+  it.effect("goes on with the room while its page stands still", () => Effect.gen(function*() {
+    const match = hosted(Cards, Context.empty(), ["0"], {}, tick => ({ [Pad.Draw.id]: tick === 90 })), { telling } = match.page(["0"])
+    const [here, there] = yield* Transport.pair({ capacity: 512 })
+    const tell = Effect.suspend(() => {
+      match.tick()
+      telling.hear(match.news)
+      return there.send(telling.packet(["0"], match.state)!)
+    })
+    yield* tell
+    const page = yield* attend(Cards, here, Context.empty(), { match: "table" })
+    for (let i = 0; i < 20; i++) yield* Effect.andThen(tell, Effect.yieldNow)
+    // It takes what has come when its page asks, and not before, for as long as the page runs.
+    expect(page.beat().tick).toBe(1)
+    for (let i = 0; i < 100; i++) yield* Effect.andThen(tell, Effect.yieldNow)
+    for (let i = 0; i < 20; i++) yield* Effect.yieldNow
+    // Nothing has asked it, and it has all of it, so it does not have to catch up when the page returns.
+    expect(page.beat().tick).toBe(match.state.tick)
   }))
 
   it.effect("does not know whether there are nodes of a class that it has never seen", () => Effect.sync(() => {
