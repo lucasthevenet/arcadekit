@@ -24,10 +24,14 @@ function joints<T extends Types>(links: readonly Link<T>[]): readonly Wanted<T>[
   }))
 }
 
+/** The place that Jolt keeps a body at. It is in the low bits of its id. */
+export const slotOf = (id: number) => id % 0x80_0000
+
 /** A native world and the links behind its bodies. */
 export class World<T extends Types> {
   readonly pointer: Pointer
   readonly links = new Map<number, Link<T>>()
+  private readonly slots = new Map<number, Link<T>>()
   /** The shape that each body took. The one of its link is equal, and may be another object after a load. */
   private readonly held = new Map<number, T["shape"]>()
   private joined: readonly Made<T>[] = []
@@ -60,8 +64,18 @@ export class World<T extends Types> {
       this.shapes.leave(c.shape)
       throw new Error("Jolt has no room for a body")
     }
-    this.links.set(link.entity.index, link)
+    this.hold(link)
     this.held.set(link.entity.index, c.shape)
+  }
+
+  private hold(link: Link<T>) {
+    this.links.set(link.entity.index, link)
+    this.slots.set(slotOf(link.body), link)
+  }
+
+  /** The link of the body that Jolt calls by this id. */
+  named(id: number): Link<T> {
+    return this.slots.get(slotOf(id))!
   }
 
   /** What was joined to it wakes up. */
@@ -75,6 +89,7 @@ export class World<T extends Types> {
     this.joined = this.joined.filter(j => j.link !== link && j.parent !== link)
     this.native.removeBody(this.pointer, link.body)
     this.links.delete(link.entity.index)
+    this.slots.delete(slotOf(link.body))
     this.shapes.leave(this.held.get(link.entity.index)!)
     this.held.delete(link.entity.index)
   }
@@ -131,7 +146,7 @@ export class World<T extends Types> {
       const other = next.get(index)
       if (!other || other.body !== link.body || !Equal.equals(other.config, link.config)) this.remove(link)
       // Joints are found by the link they are of, so it has to be the same object.
-      else this.links.set(index, other)
+      else this.hold(other)
     }
     this.joined = this.joined.flatMap(j => {
       const link = this.links.get(j.link.entity.index)!, parent = this.links.get(j.parent.entity.index)!
