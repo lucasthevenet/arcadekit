@@ -44,7 +44,7 @@ const Cube = (hud: Effect.Effect<any, never, any>) => {
     })
   }) {}
 }
-const over = (hud: Effect.Effect<any, never, any>) => Effect.map(Gpu.load(picture), loaded => {
+const over = (hud: Effect.Effect<any, never, any>, load = Gpu.load) => Effect.map(load(picture), loaded => {
   const Thing = Cube(hud)
   return Browser.surface(page(Effect.gen(function*() {
     yield* Gpu.show(loaded, { camera: ahead, cubes: Gpu.fromNodes })
@@ -116,6 +116,23 @@ it.live("leaves the plane to another renderer, whose canvas lies over the world"
   expect(below!.getContext("webgpu")).toBeInstanceOf(GPUCanvasContext)
   expect([...above!.getContext("2d")!.getImageData(10, 10, 1, 1).data]).toEqual([0, 255, 0, 255])
   expect([...above!.getContext("2d")!.getImageData(100, 90, 1, 1).data]).toEqual([0, 0, 0, 0])
+})))
+
+it.live("lets the page show through where nothing covers it", () => inBrowser(Effect.gen(function*() {
+  const glass = Draw2D.Rect.add("Glass", { x: 80, y: 0, width: 60, height: 160, fill: "white", opacity: 0.5 })
+  const { layer, load } = Gpu.configure({ background: "transparent" })
+  const seen = (view: unknown) => Effect.gen(function*() {
+    const { element, handle } = yield* opened(view, layer), copy = new OffscreenCanvas(...size), ctx = copy.getContext("2d")!
+    present(handle)
+    ctx.drawImage(element.querySelector("canvas")!, 0, 0)
+    // Bare, glass alone, the cube alone, and glass over the cube.
+    return [[10, 10], [100, 10], [70, 80], [100, 80]].map(([x, y]) => [...ctx.getImageData(x!, y!, 1, 1).data])
+  })
+  const close = (color: readonly number[]) => color.map(n => expect.closeTo(n, -0.4))
+  const bare = [0, 0, 0, 0], half = close([255, 255, 255, 128])
+  expect(yield* seen(yield* over(glass, load))).toEqual([bare, half, [255, 0, 0, 255], close([255, 128, 128, 255])])
+  // Without a world, the plane is all there is.
+  expect(yield* seen(Browser.surface(page(glass), { size }))).toEqual([bare, half, bare, half])
 })))
 
 // ---- What it keeps

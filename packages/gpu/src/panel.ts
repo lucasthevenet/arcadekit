@@ -61,9 +61,10 @@ function pictures(card: Card) {
 function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, { background = 0, pixels = false }: Settings, typefaces: Pictures.Typefaces) {
   const { store, format, encoded, squares } = card, { device } = store
   const watch = stopwatch(device), held = pictures(card)
+  const clear = background === "transparent", behind = clear ? 0 : background
   /** Only for a canvas on which nodes have drawn shapes. */
   let flat: Plane | undefined
-  context.configure({ device, format, viewFormats: [encoded], alphaMode: "opaque" })
+  context.configure({ device, format, viewFormats: [encoded], alphaMode: clear ? "premultiplied" : "opaque" })
   let shown: readonly (readonly [Frame, number])[] | undefined
 
   /** Returns whether a picture of the world is another one than before. */
@@ -78,17 +79,17 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
     }
     const texture = context.getCurrentTexture()
     const open = (as: GPUTextureFormat, [r, g, b]: readonly [number, number, number], loadOp: GPULoadOp) => store.encoder.beginRenderPass({
-      label: "canvas", colorAttachments: [{ view: texture.createView({ format: as }), clearValue: [r, g, b, 1], loadOp, storeOp: "store" }]
+      label: "canvas", colorAttachments: [{ view: texture.createView({ format: as }), clearValue: [r, g, b, clear ? 0 : 1], loadOp, storeOp: "store" }]
     })
     const pictures = frames.length > 0 || !flat?.any
     if (pictures) {
-      const pass = open(encoded, linear(background), "clear")
+      const pass = open(encoded, linear(behind), "clear")
       for (const { shown, hard } of frames) store.copy(pass, encoded, shown.view, hard || same(shown.size, [width, height]) ? "hard" : "soft")
       pass.end()
     }
     // The light of a world adds up as light. Shapes blend as on every other canvas of the page, so they see it as it is stored.
     if (flat?.any) {
-      const n = rgb(background), pass = open(format, [(n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255], pictures ? "load" : "clear")
+      const n = rgb(behind), pass = open(format, [(n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255], pictures ? "load" : "clear")
       flat.draw(pass)
       pass.end()
     }
@@ -175,6 +176,8 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
       if (!current.present(gather(nodes), size, extent.size, ratio)) return
       settings.sample?.(Math.max(performance.now() - started, current.cost() ?? 0))
     },
+    /** A surface whose card is lost stays until the next picture, and what it cost says nothing about the next card. */
+    gpuCost: () => current?.card === shared.card ? current?.cost() : undefined,
     destroy() { current?.destroy() }
   }
 }
@@ -195,11 +198,12 @@ export function builder(settings: Settings): Configured {
         games.add(game)
         yield* Scope.provide(device, game)
       }
-      const { present } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
+      const { present, gpuCost } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
       let extent: Extent = { size: initial }
       return {
         present: nodes => present(nodes, extent),
-        resize: (size, display) => { extent = { size, display } }
+        resize: (size, display) => { extent = { size, display } },
+        gpuCost
       }
     })
 
@@ -230,5 +234,5 @@ export function builder(settings: Settings): Configured {
       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
     }
   })
-  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open, opaque: true })), load: cast(load) }
+  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open, opaque: settings.background !== "transparent" })), load: cast(load) }
 }

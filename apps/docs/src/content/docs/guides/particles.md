@@ -60,7 +60,7 @@ export class Page extends Node.Service<Page>()("Page", {
 - **Particles end with their node.** `drain` emits nothing more from `rate` and waits until the last one is gone, so give it to `Node.ending`. An explosion that is a node of its own can end with `Effect.andThen(sparks.drain, Node.free)` in a `Node.fork`.
 - **`image` replaces the plain square**, and `colors` tint it. Use a picture that `Node.load` gives, which each renderer uploads or tints once. `blend: "add"` makes what is behind brighter, for sparks and flames.
 
-They look the same with `Canvas.layer`, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer`. A page takes them one step on each tick and draws them on their way between two ticks. When the page pauses, they stand still.
+They look the same with `Canvas.layer`, `Pixi.layer` and `Gpu.layer`. A page takes them one step on each tick and draws them on their way between two ticks. When the page pauses, they stand still.
 
 ## Particles in space
 
@@ -103,4 +103,4 @@ path.step(Vec2.unitX)
 
 Create such a pool in `make` of a node of the page, and advance it once per tick in `Node.process`. Pass a point for continuous emission or omit it to age existing particles. All rates, motion and lifetimes use these ticks. Angles use radians. Independent random state resets with `reset()`. Excess births increment `dropped`, and expired rows compact in place. Indices may change, and `sparks.id(index)` is a number that a particle keeps. These mutable pools are not state of the game. Rebuild from recorded events on seek if the effect must match a replay.
 
-In `Canvas.paint`, `Pixi.paint` or `Vgpu.paint`, `sparks.write(out, index, h.alpha)` writes one particle where it is between the last tick and this one. Pass `sparks.count, sparks.write` as the final arguments to a vgpu batch, or create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Particles3D.make` is the emitter in space, and `h.billboards(key, count, write)` of `Three.paint` draws it. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `pnpm run test:particles` for browser controls, `pnpm run test:renderers` for GPU integration and `pnpm run bench:particles` for CPU updates and batch writes.
+In `Canvas.paint` or `Pixi.paint`, `sparks.write(out, index, h.alpha)` writes one particle where it is between the last tick and this one. Create a Pixi writer with `sparks.sprite(textureWidth, textureHeight)`. `Particles3D.make` is the emitter in space, and `h.billboards(key, count, write)` of `Three.paint` draws it. `Trail.forEach` visits samples oldest first with strength from one down to zero. Run `pnpm run test:particles` for browser controls, `pnpm run test:renderers` for GPU integration and `pnpm run bench:particles` for CPU updates and batch writes.

@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.test.json",
   "compilerOptions": { "skipLibCheck": true, "tsBuildInfoFile": "node_modules/.cache/tsc/adapters.tsbuildinfo" },
-  "include": ["test", "packages/pixi/test", "packages/vgpu/test", "packages/arcadekit/test/browser/ui-field.test.ts"],
+  "include": ["test", "packages/pixi/test", "packages/arcadekit/test/browser/ui-field.test.ts"],
   "exclude": []
 }

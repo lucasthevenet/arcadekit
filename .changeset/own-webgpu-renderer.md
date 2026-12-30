@@ -28,4 +28,4 @@ No list has a size to declare: memory grows and goes back with what the game has
 
 A shader can also ask an eye how far away something is, where it is and how far it has moved. A paint can read its own last picture. `Gpu.rows` makes rows on the graphics card, such as grass or sparks, and `Gpu.table` hands over numbers in bulk, such as bones. That is enough for soft smoke, smooth edges out of many pictures, streaks and an eye that adapts to the light.
 
-[The guide](https://arcadekit.dev/guides/gpu/) shows a whole game, shadows, lamps, images and these effects, and lists what this first version cannot do yet. `@arcadekit/vgpu` stays as it is.
+[The guide](https://arcadekit.dev/guides/gpu/) shows a whole game, shadows, lamps, images and these effects, and lists what this first version cannot do yet.

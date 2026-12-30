@@ -3,7 +3,6 @@
 "@arcadekit/gpu": minor
 "@arcadekit/pixi": minor
 "@arcadekit/three": minor
-"@arcadekit/vgpu": patch
 ---
 
 `Browser.surface` shows everything that the nodes of a page draw, flat with `Draw2D` and in space with `Draw3D` or `Gpu`:

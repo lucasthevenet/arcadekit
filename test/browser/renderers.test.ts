@@ -1,17 +1,14 @@
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { Node, Session } from "arcadekit"
-import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
-import { prepareShader } from "@vgpu/wgsl/prepare"
-import type { Surface } from "vgpu"
 import { run as webgl } from "../pixi-three.browser.ts"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
-import { run as webgpu } from "../vgpu.browser.ts"
 import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
+import { census, devices } from "../../packages/gpu/test/browser/gpu-pictures.ts"
 
 guard()
 
@@ -20,109 +17,73 @@ it.live.each(["Pixi", "Three"] as const)("%s restores WebGL resources after repe
     expect(yield* webgl(name)).toEqual({ x: 152, cycles: 5 })
   }))
 
-it.live("Vgpu replaces lost devices and releases the remounted host", () => Effect.gen(function*() {
-  expect(yield* webgpu).toEqual({ cycles: 5, devices: 7, errors: [] })
-}))
-
-/** One flat color as an image, which a browser reads as sRGB. */
-const swatch = (color: string) => {
-  const canvas = document.createElement("canvas")
-  canvas.width = canvas.height = 4
-  const ctx = canvas.getContext("2d")!
-  ctx.fillStyle = color
-  ctx.fillRect(0, 0, 4, 4)
-  return canvas.toDataURL()
+/** The pixels of a canvas with how much they cover, in the task that drew it. */
+function look(canvas: HTMLCanvasElement) {
+  const copy = document.createElement("canvas"), ctx = copy.getContext("2d")!
+  copy.width = canvas.width
+  copy.height = canvas.height
+  ctx.drawImage(canvas, 0, 0)
+  return (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data]
 }
+const red = [255, 0, 0, 255], lime = [0, 255, 0, 255], blue = [0, 0, 255, 255]
 
-/** Brighter than white, in the first eight columns only. */
-const glow = prepareShader(`
-  @fragment fn fs_main(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    if (at.x >= 8) { discard; }
-    return vec4f(1.5, 0.25, 0, 1);
-  }
-`)
-
-type Color = readonly [red: number, green: number, blue: number, alpha: number]
-const red: Color = [1, 0, 0, 1], black: Color = [0, 0, 0, 1]
-/** An sRGB red in Display P3, which can show a redder one. */
-const mapped: Color = [.918, .2, .139, 1]
-const looks: readonly {
-  readonly name: string
-  readonly settings: Vgpu.Settings
-  readonly effect: Color
-  readonly sprite: Color
-  readonly empty: Color
-}[] = [
-  { name: "its defaults", settings: {}, effect: [1, .25, 0, 1], sprite: red, empty: black },
-  {
-    name: "Display P3", settings: { colorSpace: "display-p3" },
-    effect: [1, .25, 0, 1], sprite: mapped, empty: black
-  },
-  {
-    name: "a float format", settings: { format: "rgba16float" },
-    effect: [1.5, .25, 0, 1], sprite: red, empty: black
-  },
-  {
-    name: "a smooth, transparent canvas in P3 floats",
-    settings: { format: "rgba16float", colorSpace: "display-p3", alphaMode: "premultiplied", antialias: true },
-    effect: [1.5, .25, 0, 1], sprite: mapped, empty: [0, 0, 0, 0]
-  },
-  {
-    name: "a background and alpha", settings: { alphaMode: "premultiplied", background: 0x0000ff },
-    effect: [1, .25, 0, 1], sprite: red, empty: [0, 0, 1, 1]
-  }
-]
-class Swatch extends Node.Service<Swatch>()("Swatch", {
-  make: Effect.fnUntraced(function*() {
-    const image = yield* Node.load(Asset.texture(swatch("#ff0000")))
-    yield* Vgpu.paint(Effect.fnUntraced(function*(h) {
-      return [
-        h.effect("glow", glow),
-        h.rect("rect", { x: 8, y: 0, width: 8, height: 8, fill: 0x00ff00 }),
-        h.sprite("sprite", (yield* image)!, { x: 16, y: 0, width: 8, height: 8 }),
-        h.batch("batch", null, 1, out => {
-          out.x = 24
-          out.width = out.height = 8
-          out.tint = 0xff00ff
-        })
-      ]
+it.live("Gpu replaces lost devices and releases the remounted host", () => Effect.gen(function*() {
+  const opened = devices(), all = census(), cycles = 5
+  let x = 0
+  class Field extends Node.Service<Field>()("Field", {
+    make: Effect.fnUntraced(function*() {
+      yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 64, height: 64, fill: "blue" })
+      yield* Draw2D.Rect.add("Marker", { x: Effect.sync(() => x), y: 0, width: 16, height: 64, fill: "red" })
+    })
+  }) {}
+  const { layer } = Gpu.configure({ pixelRatio: 2 }), FieldView = Browser.surface(Field, { size: [64, 64] })
+  for (const mount of [1, 2]) {
+    yield* Effect.scoped(Effect.gen(function*() {
+      const element = yield* stage, handle = yield* Effect.provide(Browser.attach(FieldView, element), layer)
+      const canvas = () => element.querySelector("canvas")
+      const shows = (at: number, color: readonly number[]) => canvas()?.width === 128 && look(canvas()!)(at, 64).join() === color.join()
+      x = 0
+      yield* presentUntil(handle, () => shows(8, red) && shows(72, blue))
+      for (let i = 0; mount === 1 && i < cycles; i++) {
+        const lost = opened.at(-1)!
+        lost.destroy()
+        yield* Effect.promise(() => lost.lost)
+        yield* handle.tick
+        x = 32 - x
+        yield* presentUntil(handle, () => shows(2 * x + 8, red) && shows(72 - 2 * x, blue))
+        expect(opened).toHaveLength(i + 2)
+      }
     }))
-    return { ready: Effect.map(image, one => one !== undefined) }
+    expect(all.things).toBe(0)
+  }
+  expect(opened).toHaveLength(cycles + 2)
+}).pipe(Effect.provide(services)))
+
+/** A red wall of Three.js behind a bar of the plane. */
+class Wall extends Node.Service<Wall>()("Wall", {
+  make: Effect.fnUntraced(function*() {
+    yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 64, near: -5 })
+    yield* Draw3D.Plane.add("Wall", { scale: 200, color: 0xff0000 })
+    yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 64, height: 16, fill: "lime" })
   })
 }) {}
-const SwatchView = Browser.surface(Swatch, { size: [40, 8], until: swatch => swatch.ready })
+const WallView = Browser.surface(Wall, { size: [64, 64] })
 
-it.live.each(looks)(
-  "Vgpu draws shapes, images and shaders with $name", ({ settings, effect, sprite, empty }) =>
-    Effect.gen(function*() {
-      const failures: string[] = []
-      let surface: Surface | undefined
-      const { layer } = Vgpu.configure({
-        ...settings,
-        onError: error => { failures.push(error.message) },
-        beforeRender: (_gpu, target) => { surface = target }
-      })
-      const element = yield* stage
-      const handle = yield* Effect.provide(Browser.attach(SwatchView, element), layer)
-      yield* presentUntil(handle, () => surface !== undefined)
-      present(handle)
-      const { width } = surface!.canvas
-      const pixels = yield* Effect.promise(() => surface!.color.readFloats({ mipLevel: 0, region: "all" }))
-      const at = (x: number) => Array.from(pixels.subarray((4 * width + x) * 4, (4 * width + x) * 4 + 4))
-      const near = (x: number, color: readonly number[]) =>
-        at(x).forEach((value, i) => expect(value, `x ${x}, channel ${i}`).toBeCloseTo(color[i]!, 2))
-      near(4, effect)
-      near(12, [0, 1, 0, 1])
-      near(20, sprite)
-      near(28, [1, 0, 1, 1])
-      near(36, empty)
+it.live("Gpu draws the plane over a world of Three when its background is transparent", () => Effect.gen(function*() {
+  const element = yield* stage, plane = Gpu.configure({ background: "transparent" }).layer
+  const handle = yield* Effect.provide(Browser.attach(WallView, element), Layer.merge(Three.layer, plane))
+  const canvases = () => [...element.querySelectorAll("canvas")]
+  yield* presentUntil(handle, () => canvases().length === 2 && canvases().every(canvas => look(canvas)(8, 8)[3] === 255))
+  const [world, above] = canvases().map(look)
+  expect([world!(8, 8), world!(8, 40)]).toEqual([red, red])
+  expect([above!(8, 8), above!(8, 40)]).toEqual([lime, [0, 0, 0, 0]])
+}).pipe(Effect.scoped, Effect.provide(services)))
 
-      const configured = surface!.context.getConfiguration()!
-      expect(configured.format).toBe(settings.format ?? navigator.gpu.getPreferredCanvasFormat())
-      expect(configured.colorSpace).toBe(settings.colorSpace ?? "srgb")
-      expect(configured.alphaMode).toBe("premultiplied")
-      expect(failures).toEqual([])
-    }).pipe(Effect.scoped, Effect.provide(services)))
+it.live.each([{}, { background: 0x102030 }])("Gpu does not hide a world of Three behind the background of %o", settings => Effect.gen(function*() {
+  const run = Browser.run(WallView, yield* stage).pipe(Effect.provide(Layer.merge(Three.layer, Gpu.configure(settings).layer)))
+  const exit = yield* Effect.exit(run)
+  expect(Exit.isFailure(exit) && String((Cause.squash(exit.cause) as Error).cause)).toContain("would hide what is drawn in space")
+}).pipe(Effect.scoped, Effect.provide(services)))
 
 class Tile extends Node.Service<Tile>()("Tile", {
   make: ({ x }: { readonly x: number }) => Effect.succeed({ x })
@@ -163,19 +124,20 @@ it.live("all GPU hosts paint two nodes of one class in tree order on one surface
         yield* Node.follow(Tile, ThreeTile)
       })
     }) {}
-    class VgpuTile extends Node.Service<VgpuTile>()("VgpuTile", {
-      make: ({ x }: Node.Observed<typeof Tile>) => Vgpu.paint(h => h.rect("tile", shape(x)))
+    class GpuTile extends Node.Service<GpuTile>()("GpuTile", {
+      make: ({ x }: Node.Observed<typeof Tile>) =>
+        Draw2D.Rect.add("Tile", { x: Effect.sync(() => seen(x)), y: 0, width: 24, height: 48, fill: "#08f" })
     }) {}
-    class VgpuPair extends Node.Service<VgpuPair>()("VgpuPair", {
+    class GpuPair extends Node.Service<GpuPair>()("GpuPair", {
       make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
         yield* Draw2D.Rect.add("Divider", { x: 24, y: 0, width: 1, height: 48, fill: "white" })
-        yield* Node.follow(Tile, VgpuTile)
+        yield* Node.follow(Tile, GpuTile)
       })
     }) {}
     const screens = {
       Pixi: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, PixiPair, { size: small }), at), Pixi.layer),
       Three: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, ThreePair, { size: small }), at), Three.layer),
-      Vgpu: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, VgpuPair, { size: small }), at), Vgpu.layer)
+      Gpu: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, GpuPair, { size: small }), at), Gpu.layer)
     }
     for (const [name, open] of Object.entries(screens)) {
       yield* Effect.scoped(Effect.gen(function*() {

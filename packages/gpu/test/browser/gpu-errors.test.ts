@@ -80,6 +80,18 @@ it.live("Gpu fails to load without WebGPU or what it needs of it", () => Effect.
   yield* Effect.scoped(Gpu.load(picture))
 }))
 
+it.live("Gpu ends the page with the reason when it cannot replace a lost device", () => Effect.gen(function*() {
+  const opened = devices(), game = yield* play(fieldPicture)
+  yield* game.ready({ ...calm, dots: crowd(1) })
+  vi.spyOn(GPU.prototype, "requestAdapter").mockResolvedValue(null)
+  opened[0]!.destroy()
+  yield* Effect.promise(() => opened[0]!.lost)
+  // The game goes on until it is known that there is no other one.
+  game.draw({ ...calm, dots: crowd(1) })
+  yield* Effect.sleep("20 millis")
+  expect(fault(() => game.draw({ ...calm, dots: crowd(1) }))).toContain("This browser has no graphics card for WebGPU")
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("Gpu refuses a picture of another renderer, or one whose scope has closed", () => Effect.gen(function*() {
   const one = Gpu.configure({ pixelRatio: 1 }), other = Gpu.configure({ pixelRatio: 1 })
   const show = (loaded: Gpu.Loaded<typeof field>, options = {}) => Effect.gen(function*() {

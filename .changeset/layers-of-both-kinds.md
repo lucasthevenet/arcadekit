@@ -1,6 +1,5 @@
 ---
 "arcadekit": minor
-"@arcadekit/vgpu": patch
 ---
 
 What `Draw2D` draws can lie over a world in space, on the same canvas, when one renderer draws both as `@arcadekit/gpu` does. It has places in the plane, whatever its node stands on.

@@ -1,5 +1,5 @@
 /**
- * Coral Loop on PixiJS. One game, one course, one surface; only the drawing vocabulary differs from the others.
+ * Coral Loop on PixiJS. One game, one course, one surface; only the drawing vocabulary differs from Three.js.
  *
  * The car texture is the picture's, so the node that draws the car loads it and holds the lease.
  */

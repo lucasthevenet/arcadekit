@@ -3,7 +3,6 @@
 "@arcadekit/gpu": patch
 "@arcadekit/pixi": patch
 "@arcadekit/three": minor
-"@arcadekit/vgpu": patch
 ---
 
 `Draw2D.Camera` and `Draw3D.Camera` do everything that a camera does. Add one to a node, and it follows that node with `smoothing` and an `offset`. In the plane it also keeps to its `limits`, waits for its `drag` margins, and shows all of a world with `zoom: "fit"`. It is in the same place whether the display shows 30, 60 or 144 frames per second.

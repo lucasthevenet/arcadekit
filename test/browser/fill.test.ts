@@ -7,11 +7,11 @@ import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services } from "../../packages/arcadekit/test/surfaces.ts"
+import { devices } from "../../packages/gpu/test/browser/gpu-pictures.ts"
 
 type Size = readonly [number, number]
-const renderers = ["Canvas", "Pixi", "Three", "Gpu", "Vgpu"] as const
+const renderers = ["Canvas", "Pixi", "Three", "Gpu"] as const
 type Name = typeof renderers[number]
 
 const Pad = Input.actions("Fill", {
@@ -88,19 +88,6 @@ const boards = {
       })
     }) {}
     return { view: Browser.surface(ThreeBoard, { size: "fill" }), layer: Three.configure(settings).layer }
-  },
-  Vgpu(settings: Renderer.Resolution, seen: Seen) {
-    class VgpuBoard extends Node.Service<VgpuBoard>()("VgpuBoard", {
-      make: Effect.fnUntraced(function*() {
-        yield* Vgpu.paint(h => {
-          seen(h.size)
-          const { ground, corner } = flat(h.size, 0x00ff00, 0xff0000)
-          return [h.rect("ground", ground), h.rect("corner", corner)]
-        })
-        return yield* Board.add("Board")
-      })
-    }) {}
-    return { view: Browser.surface(VgpuBoard, { size: "fill" }), layer: Vgpu.configure(settings).layer }
   }
 }
 
@@ -512,17 +499,25 @@ it.live.each(["Pixi", "Three"] as const)("%s comes back at the size its element 
     expect(look(page.canvas)).toEqual({ buffer: [300, 120], middle: green, corner: red })
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Vgpu comes back at the size of its element on a new device", () => Effect.gen(function*() {
-  const devices: { readonly gpu: { destroy(): void } }[] = []
-  const page = yield* opened("Vgpu", {
-    beforeRender: (gpu: { readonly gpu: { destroy(): void } }) => { if (devices.at(-1) !== gpu) devices.push(gpu) }
-  } as Vgpu.Settings)
-  yield* presentUntil(page.handle, () => devices.length === 1)
+it.live("Gpu comes back at the size of its element on a new device", () => Effect.gen(function*() {
+  const all = devices(), page = yield* opened("Gpu", {})
+  yield* page.drawn
   yield* changed(page.canvas, () => { page.element.style.width = "300px" }, () => {})
-  devices[0]!.gpu.destroy()
-  yield* presentUntil(page.handle, () => devices.length === 2)
-  present(page.handle)
+  all[0]!.destroy()
+  yield* presentUntil(page.handle, () => all.length === 2 && look(page.canvas).middle[1] === 255)
   expect(look(page.canvas)).toEqual({ buffer: [300, 120], middle: green, corner: red })
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu follows an element past the largest texture of the card with fewer pixels", () => Effect.gen(function*() {
+  vi.spyOn(GPUSupportedLimits.prototype, "maxTextureDimension2D", "get").mockReturnValue(1024)
+  const page = yield* opened("Gpu", { pixelRatio: 2 })
+  yield* page.drawn
+  const buffer = (width: string, height: string) => changed(page.canvas, () => {
+    Object.assign(page.element.style, { width, height })
+  }, () => look(page.canvas, page.canvas.width / parseFloat(width)))
+  expect(yield* buffer("500px", "100px")).toEqual({ buffer: [1000, 200], middle: green, corner: red })
+  expect(yield* buffer("640px", "160px")).toEqual({ buffer: [1024, 256], middle: green, corner: red })
+  expect(yield* buffer("240px", "120px")).toEqual({ buffer: [480, 240], middle: green, corner: red })
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a renderer that cannot follow its element says so", () => Effect.gen(function*() {

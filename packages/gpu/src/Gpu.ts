@@ -148,8 +148,11 @@ export function picture<const D extends Declared>(options: PictureOptions<D>): P
 }
 
 export interface Settings extends Renderer.Resolution {
-  /** What shows where a picture covers nothing. Defaults to black. */
-  readonly background?: number
+  /**
+   * What shows where a picture covers nothing. Defaults to black. With `"transparent"` that is the page behind the canvas,
+   * or a world that another renderer draws, such as `Three.layer` below the shapes of `Draw2D`.
+   */
+  readonly background?: number | "transparent"
   /** Hard pixels in the images and sprites of `Draw2D`, for pixel art. Otherwise they blend. */
   readonly pixels?: boolean
   /** What the graphics card refuses while a game runs. Defaults to `console.error`. */

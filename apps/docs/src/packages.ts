@@ -4,7 +4,6 @@ import gpu from "../../../packages/gpu/package.json" with { type: "json" }
 import jolt from "../../../packages/jolt/package.json" with { type: "json" }
 import pixi from "../../../packages/pixi/package.json" with { type: "json" }
 import three from "../../../packages/three/package.json" with { type: "json" }
-import vgpu from "../../../packages/vgpu/package.json" with { type: "json" }
 
 interface Manifest {
   name: string
@@ -16,7 +15,7 @@ interface Manifest {
 // The reference index and its sidebar use the same package and module ordering.
 export const packageGroups: { label: string; packages: Manifest[] }[] = [
   { label: "Core", packages: [core] },
-  { label: "Renderers", packages: [pixi, three, gpu, vgpu] },
+  { label: "Renderers", packages: [pixi, three, gpu] },
   { label: "Physics", packages: [jolt] },
   { label: "Tools", packages: [devtools] }
 ]

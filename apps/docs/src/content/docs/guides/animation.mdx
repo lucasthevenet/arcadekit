@@ -99,6 +99,6 @@ const layers = Bird.pose(state)
 
 Call `step` once per tick. Use `Bird.clip` and `Bird.marker` as fields of messages.
 
-`Animation.sheet` also works alone. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for `Draw2D.Sprite`, PixiJS or vgpu. The sheet accepts optional pixel spacing and margins.
+`Animation.sheet` also works alone. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for `Draw2D.Sprite` or PixiJS. The sheet accepts optional pixel spacing and margins.
 
 Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to play 512 birds with nodes and with functions.

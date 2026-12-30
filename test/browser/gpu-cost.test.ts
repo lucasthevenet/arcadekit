@@ -3,17 +3,16 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
-import { prepareShader } from "@vgpu/wgsl/prepare"
-import * as V from "vgpu"
 import { Node } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
-import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
 import { drag, offer } from "../../packages/arcadekit/test/browser/cards.ts"
 import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
+import { devices } from "../../packages/gpu/test/browser/gpu-pictures.ts"
 
 guard()
 
@@ -34,48 +33,47 @@ function working(loops = cheap): Work {
   return { loops, readings, read: ({ cost, gpuCost }) => { readings.push({ cost, gpuCost }) } }
 }
 
-const burn = prepareShader(`
-  @group(0) @binding(0) var<uniform> loops: u32;
-  @fragment fn fs_main(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    var x = at.x;
-    for (var i = 0u; i < loops; i++) { x = fract(sin(x) * 43758.5453 + 0.1); }
-    return vec4f(x, 0, 0, 1);
-  }
-`)
+const kitchen = Gpu.given({ loops: "u32", draw: "f32" })
+const burn = Gpu.paint({ name: "burn", color: ({ uv }) => Gpu.wgsl`
+  var x = ${uv}.x + ${kitchen.draw};
+  for (var i = 0u; i < ${kitchen.loops}; i++) { x = fract(sin(x) * 43758.5453 + 0.1); }
+  return vec4f(x, 0., 0., 1.);` })
+const stove = Gpu.picture({ given: kitchen, sees: {}, show: burn })
 const repeated = `
   float x = gl_FragCoord.x;
   for (int i = 0; i < loops; i++) x = fract(sin(x) * 43758.5453 + 0.1);
 `
 
-class Stove extends Node.Service<Stove>()("Stove", {
-  make: ({ work }: { readonly work: Work }) => Vgpu.paint(Effect.fnUntraced(function*(h) {
-    work.read(yield* Browser.screen)
-    return h.effect("burn", burn, { loops: work.loops })
-  }))
-}) {}
-const StoveView = Browser.surface(Stove, { size })
-
 const { onSubmittedWorkDone } = GPUQueue.prototype
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-function webgpu(settings: Vgpu.Settings = {}) {
-  let gpu: V.Gpu | undefined
-  const { layer } = Vgpu.configure({ ...settings, pixelRatio: 1, beforeRender: next => { gpu = next } })
+function webgpu(settings: Gpu.Settings = {}) {
+  const opened = devices(), renderer = Gpu.configure({ ...settings, pixelRatio: 1 })
+  let draws = 0
   /** A page with a canvas for each of these. They share a device. */
-  const kitchen = (...works: readonly Work[]) => {
+  const show = (picture: typeof stove, element: Element, works: readonly Work[]) => Effect.gen(function*() {
+    const loaded = yield* renderer.load(picture)
+    class Stove extends Node.Service<Stove>()("Stove", {
+      make: ({ work }: { readonly work: Work }) => Gpu.show(loaded, {
+        loops: Effect.map(Browser.screen, screen => (work.read(screen), work.loops)),
+        // A picture in which nothing has changed is not painted again.
+        draw: Effect.sync(() => ++draws % 1024 / 1024)
+      })
+    }) {}
+    const StoveView = Browser.surface(Stove, { size })
     class Kitchen extends Node.Service<Kitchen>()("Kitchen", {
       make: () => Effect.forEach(works, (work, i) => Stove.add(`Stove${i}`, { work }), { discard: true })
     }) {}
-    return Browser.node(Kitchen, h => h.main(...h.nodes(StoveView)))
-  }
+    const page = Browser.node(Kitchen, h => h.main(...h.nodes(StoveView)))
+    return yield* Effect.provide(Browser.attach(page, element), renderer.layer)
+  })
   return {
-    layer,
-    attach: (work: Work, element: Element, ...more: readonly Work[]) =>
-      Effect.provide(Browser.attach(kitchen(work, ...more), element), layer),
-    done: () => onSubmittedWorkDone.call(gpu!.gpu.queue),
+    opened, show,
+    attach: (work: Work, element: Element, ...more: readonly Work[]) => show(stove, element, [work, ...more]),
+    done: () => onSubmittedWorkDone.call(opened.at(-1)!.queue),
     async lose() {
-      const lost = gpu!
-      lost.gpu.destroy()
+      const lost = opened.at(-1)!
+      lost.destroy()
       await lost.lost
     },
     restore: async () => {}
@@ -112,7 +110,7 @@ const webgl = {
 const apple = (await navigator.gpu.requestAdapter())?.info.vendor === "apple"
 const webgpuCards = [
   ...(apple ? [] : [{
-    name: "Vgpu with timestamps",
+    name: "Gpu with timestamps",
     open() {
       // The other way to measure never answers here, so every number below is one of the card's own.
       vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone").mockReturnValue(new Promise(() => {}))
@@ -120,9 +118,9 @@ const webgpuCards = [
     }
   }]),
   {
-    name: "Vgpu without timestamps",
+    name: "Gpu without timestamps",
     open() {
-      vi.spyOn(GPUAdapter.prototype, "features", "get").mockReturnValue(new Set())
+      offer("middle")
       return webgpu()
     }
   }
@@ -379,31 +377,20 @@ it.live("a WebGL surface without a timer stops asking about its draws when it lo
 it.live.each([
   ...(apple ? [] : [{ card: "a card that keeps its passes in order", vendor: undefined }]),
   { card: "an Apple card", vendor: "apple" }
-])("Vgpu has the compute passes of h.frame in gpuCost on $card", ({ vendor }) => Effect.gen(function*() {
+])("Gpu has the rows that a shader makes in gpuCost on $card", ({ vendor }) => Effect.gen(function*() {
   if (vendor) vi.spyOn(GPUAdapterInfo.prototype, "vendor", "get").mockReturnValue(vendor)
   const stamps = vi.spyOn(GPUDevice.prototype, "createQuerySet")
-  const { layer, done } = webgpu()
-  const cells = Vgpu.resource(gpu => V.storage(gpu, 4 * 4096))
-  const crunch = Vgpu.resource((gpu, use) => V.compute(gpu, prepareShader(`
-    @group(0) @binding(0) var<uniform> loops: u32;
-    @group(0) @binding(1) var<storage, read_write> cells: array<f32>;
-    @compute @workgroup_size(64) fn cs_main(@builtin(global_invocation_id) id: vec3u) {
-      var x = f32(id.x);
-      for (var i = 0u; i < loops; i++) { x = fract(sin(x) * 43758.5453 + 0.1); }
-      cells[id.x] = x;
-    }
-  `), { set: { cells: use(cells) } }))
+  const { show, done } = webgpu()
+  const cells = Gpu.rows({
+    name: "cells", many: 4096, fields: { x: "f32" }, make: ({ index, row }) => Gpu.wgsl`
+      var x = f32(${index}) + ${kitchen.draw};
+      for (var i = 0u; i < ${kitchen.loops}; i++) { x = fract(sin(x) * 43758.5453 + 0.1); }
+      ${row.x} = x;
+      return true;`
+  })
+  const one = Gpu.paint({ name: "one", color: () => Gpu.wgsl`vec4f(${cells.read.x}(0u))` })
   const work = working()
-  class Mill extends Node.Service<Mill>()("Mill", {
-    make: () => Vgpu.paint(Effect.fnUntraced(function*(h) {
-      work.read(yield* Browser.screen)
-      return h.frame("crunch", ({ frame, use }) => {
-        use(crunch).set({ loops: work.loops })
-        frame.computePass(pass => pass.dispatch(use(crunch), 64))
-      })
-    }))
-  }) {}
-  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Mill, { size: [16, 16] }), yield* stage), layer)
+  const handle = yield* show(Gpu.picture({ given: kitchen, sees: {}, show: one }), yield* stage, [work])
   yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
   const [quick] = yield* medians(handle, done, work)
   work.loops = 1500
@@ -417,16 +404,38 @@ it.live.each([
 it.live.each(webgpuCards)(
   "$name does not charge a surface for the slow one before it on the same device", ({ open }) =>
     Effect.gen(function*() {
-      const requested = vi.spyOn(GPUAdapter.prototype, "requestDevice")
-      const { attach, done } = open()
+      const { attach, done, opened } = open()
       const works = [working(slow), working()] as const
       const handle = yield* attach(works[0], yield* stage, works[1])
       yield* presentUntil(handle, () => works.every(({ readings }) => readings.at(-1)?.gpuCost !== undefined))
       const [, after] = yield* medians(handle, done, ...works)
-      expect(requested).toHaveBeenCalledTimes(1)
+      expect(opened).toHaveLength(1)
       expect(after!.gpuCost).toBeGreaterThan(0)
       expect(after!.gpuCost).toBeLessThan(after!.wall / 3)
     }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu skips a timestamp that runs backwards, and asks the queue once the card writes none", () => Effect.gen(function*() {
+  const nanoseconds = [[2_000_000n, 5_000_000n], [6_000_000n, 1_000_000n], [0n, 7_000_000n]], { getMappedRange } = GPUBuffer.prototype
+  const { attach, done } = webgpu(), work = working()
+  vi.spyOn(GPUBuffer.prototype, "getMappedRange").mockImplementation(function(this: GPUBuffer, ...part) {
+    const stamps = Reflect.apply(getMappedRange, this, part)
+    if (this.size === 16 && this.mapState === "mapped" && nanoseconds.length) new BigUint64Array(stamps).set(nanoseconds.shift()!)
+    return stamps
+  })
+  const handle = yield* attach(work, yield* stage)
+  yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
+  expect(work.readings.at(-1)!.gpuCost).toBe(3)
+  while (nanoseconds.length) {
+    expect(work.readings.at(-1)!.gpuCost).toBe(3)
+    present(handle)
+    yield* Effect.promise(done)
+    yield* Effect.sleep("8 millis")
+  }
+  const asked = vi.spyOn(GPUQueue.prototype, "onSubmittedWorkDone")
+  yield* presentUntil(handle, () => work.readings.at(-1)!.gpuCost !== 3)
+  expect(asked).toHaveBeenCalled()
+  expect(work.readings.at(-1)!.gpuCost).toBeGreaterThan(0)
+}).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each([
   { level: "strong", lowest: 1 }, { level: "middle", lowest: 0.5 }, { level: "weak", lowest: 0.25 }
@@ -436,21 +445,18 @@ it.live.each([
     const quality = Quality.adaptive(options), processorOnly = Quality.adaptive(options)
     offer(level)
     const done = drag(level, () => { const { width, height } = document.querySelector("canvas")!; return width * height })
-    const renderer = webgpu({ resolution: quality.resolution })
-    const work = working()
-    const sampled: number[] = []
-    class Tuned extends Node.Service<Tuned>()("Tuned", {
-      make: () => Vgpu.paint(Effect.fnUntraced(function*(h) {
-        const screen = yield* Browser.screen
-        work.read(screen)
+    const { attach } = webgpu({ resolution: quality.resolution })
+    const sampled: number[] = [], { read, ...work } = working()
+    const handle = yield* attach({
+      ...work,
+      read(screen) {
+        read(screen)
         const cost = Math.max(screen.cost, screen.gpuCost ?? 0)
         sampled.push(cost)
         quality.sample(cost)
         processorOnly.sample(screen.cost)
-        return h.effect("burn", burn, { loops: work.loops })
-      }))
-    }) {}
-    const handle = yield* Effect.provide(Browser.attach(Browser.surface(Tuned, { size }), yield* stage), renderer.layer)
+      }
+    }, yield* stage)
     work.readings.length = sampled.length = 0
     yield* presentUntil(handle, () => work.readings.length > 0)
     expect(sampled).toEqual([0])
