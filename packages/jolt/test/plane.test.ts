@@ -1,10 +1,12 @@
 /** What the plane adds to Jolt, which only has space. The suites in `packages/rapier/test` hold what every 2D engine does. */
 import { describe, expect, it } from "vitest"
+import { Option } from "effect"
 import { Vec2 } from "arcadekit/math"
+
 import { Physics } from "arcadekit/physics"
 import { Body, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { floats, random } from "./scene.ts"
-import { hillAt, hills2D, joint2D, notched, Scene2D, shape2D, withSolver2D } from "./scene2d.ts"
+import { corners, hillAt, hills2D, joint2D, notched, Scene2D, shape2D, withSolver2D } from "./scene2d.ts"
 
 const square = [{ x: -0.5, y: -0.5 }, { x: 0.5, y: -0.5 }, { x: 0.5, y: 0.5 }, { x: -0.5, y: 0.5 }]
 /** Bodies with these meet only what is fixed. */
@@ -65,6 +67,108 @@ describe("a floor of tiles", () => {
     for (const { pose } of shots) expect(Math.max(Math.abs(pose.x - 4), Math.abs(pose.y - 4))).toBeLessThan(3.5)
   }))
 })
+
+it.each([0.1, 0.3, 1])("holds a crate of %d m in the corner of a floor and a wall of tiles", size => withSolver2D(solver => {
+  const r = random(1)
+  for (let n = 0; n < 60; n++) {
+    const scene = new Scene2D(solver)
+    for (const [x, y] of [[-1, -1], [1, -1], [3, -1], [-1, 1], [-1, 3]] as const) scene.spawn(Body.fixed({ shape: Shape.box(2, 2) }), { x, y })
+    const crate = scene.spawn(Body.dynamic({ shape: Shape.box(size, size) }), {
+      x: size * r.between(0.75, 1.5), y: size * r.between(0.75, 3), angle: r.between(-3, 3), vx: r.between(-3, 0)
+    })
+    scene.run(150, tick => expect(Math.min(crate.pose.x, crate.pose.y), `crate ${n} in tick ${tick}`).toBeGreaterThan(size * 0.4))
+  }
+}))
+
+it("holds what lies in the groove between two round stones", () => withSolver2D(solver => {
+  for (const [shape, gap, angle] of [[Shape.circle(1), 1, 0], [Shape.capsule(1, 0.3), 0.9, Math.PI / 2]] as const) {
+    const r = random(5), scene = new Scene2D(solver)
+    for (let i = -10; i <= 10; i++) scene.spawn(Body.fixed({ shape, groups: ground }), { x: i * gap, y: 0, angle })
+    const things = [Shape.circle(0.015), Shape.circle(0.1), Shape.box(0.05, 0.05), Shape.box(0.4, 0.4), Shape.box(0.4, 0.05)]
+    const drops = Array.from({ length: 150 }, () => scene.spawn(Body.dynamic({ shape: r.one(things), groups: alone }), { x: r.between(-3, 3), y: r.between(1.6, 3), angle: r.between(-3, 3) }))
+    scene.run(240)
+    expect(drops.filter(({ pose }) => pose.y < 0).length, shape.kind).toBe(0)
+  }
+}))
+
+it("leaves on the floor what a kinematic body pushes along it", () => withSolver2D(solver => {
+  // Over the floor by 1 cm, on it, and 1 cm in it.
+  for (const y of [0.91, 0.9, 0.89]) for (const speed of [1, 3, 10]) for (const [shape, up] of [[Shape.circle(0.2), 0.2], [Shape.box(0.3, 0.3), 0.15], [Shape.box(0.5, 0.05), 0.025]] as const) {
+    const scene = new Scene2D(solver)
+    scene.spawn(Body.fixed({ shape: Shape.box(60, 2) }), { x: 0, y: -1 })
+    scene.spawn(Body.kinematic({ shape: Shape.box(0.8, 1.8) }), { x: -5, y, vx: speed })
+    const pushed = Array.from({ length: 8 }, (_, i) => scene.spawn(Body.dynamic({ shape }), { x: -3 + i * 0.8, y: up }))
+    scene.run(Math.ceil(600 / speed))
+    for (const { pose } of pushed) expect(pose.y, `${shape.kind} at ${speed} from ${y}`).toBeGreaterThan(0)
+  }
+}))
+
+it("holds a fast stick that spins", () => withSolver2D(solver => {
+  const r = random(9), scene = new Scene2D(solver, { gravity: Vec2.zero })
+  scene.spawn(Body.fixed({ shape: Shape.box(200, 1), groups: ground }), { x: 0, y: -0.5 })
+  const shots = Array.from({ length: 600 }, () => {
+    const way = Vec2.fromAngle(r.between(0.3, 2.8))
+    return scene.spawn(Body.dynamic({ shape: Shape.capsule(0.5, 0.1), groups: alone, ccd: true }), {
+      x: 0, y: r.between(1, 3), angle: r.between(-3, 3), vx: way.x * 60, vy: way.y * -60, angular: r.between(-10, 10)
+    })
+  })
+  scene.run(60)
+  expect(shots.filter(({ pose }) => pose.y < 0).length).toBe(0)
+}))
+
+describe("thin bodies", () => {
+  const thin = [Shape.capsule(0.9, 0.05), Shape.box(0.1, 1)]
+  it("lie on their side and on each other", () => withSolver2D(solver => {
+    for (const shape of thin) {
+      const scene = new Scene2D(solver)
+      for (const [x, y, width, height] of [[0, -0.5, 8, 1], [-1.05, 4, 1, 9], [1.05, 4, 1, 9]] as const) scene.spawn(Body.fixed({ shape: Shape.box(width, height) }), { x, y })
+      const pile = Array.from({ length: 10 }, (_, i) => scene.spawn(Body.dynamic({ shape }), { x: 0, y: 0.05 + i * 0.11, angle: Math.PI / 2 + (i % 2 ? 0.05 : -0.05) }))
+      scene.run(300)
+      pile.forEach(({ pose }, i) => expect(Math.abs(pose.y - 0.05 - i * 0.1), `${shape.kind} ${i}`).toBeLessThan(0.05))
+    }
+  }))
+
+  it("come apart in the plane when they cross", () => withSolver2D(solver => {
+    for (const shape of thin) {
+      const scene = new Scene2D(solver, { gravity: Vec2.zero })
+      scene.spawn(Body.fixed({ shape }), { x: 0, y: 0 })
+      const other = scene.spawn(Body.dynamic({ shape }), { x: 0.4, y: 0, angle: Math.PI / 2 })
+      scene.run(1)
+      const hit = Option.getOrThrow(scene.frame().castShape(shape, { x: 0.4, y: 0, angle: Math.PI / 2 }, { x: -1, y: 0 }, 1))
+      expect(Vec2.length(hit.normal)).toBeCloseTo(1, 4)
+      scene.run(300)
+      expect(other.pose.x, shape.kind).toBeGreaterThan(0.54)
+    }
+  }))
+})
+
+it.each([2, 10])("tells the normal of a ball that rolls at %d m/s, whichever of the two came first", speed => withSolver2D(solver => {
+  for (const floorFirst of [true, false]) {
+    const scene = new Scene2D(solver), spawn = [
+      () => scene.spawn(Body.fixed({ shape: Shape.box(200, 1) }), { x: 0, y: -0.5 }), () => scene.spawn(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 0.5, vx: speed, angular: -2 * speed })
+    ]
+    const [one, two] = (floorFirst ? spawn : spawn.toReversed()).map(add => add()), [floor, ball] = floorFirst ? [one!, two!] : [two!, one!]
+    scene.run(30)
+    expect(scene.frame().manifolds(floor.entity, ball.entity)[0]!.normal.y).toBeGreaterThan(0.99999)
+  }
+}))
+
+it("draws every side of an outline with notches", () => withSolver2D(solver => {
+  const scene = new Scene2D(solver)
+  scene.spawn(Body.fixed({ shape: notched }), { x: 0, y: 0 })
+  scene.run(1)
+  const lines = [...scene.frame().lines()], drawn = (x: number, y: number) => lines.some((_, i) => i % 2 === 0 && Math.hypot(lines[i]! - x, lines[i + 1]! - y) < 1e-3)
+  expect(corners.filter(({ x, y }) => !drawn(x, y))).toEqual([])
+}))
+
+it("turns a body to an angle of any size", () => withSolver2D(solver => {
+  for (const angle of [-3, 100, 1e6, 1e12]) {
+    const scene = new Scene2D(solver, { gravity: Vec2.zero }), { pose } = scene.spawn(Body.dynamic({ shape: Shape.box(1, 0.2) }), { x: 0, y: 0, angle })
+    const set = Vec2.fromAngle(Math.fround(angle))
+    scene.run(1)
+    expect(Vec2.dot(Vec2.fromAngle(pose.angle), set), `${angle}`).toBeGreaterThan(0.9999)
+  }
+}))
 
 it("lets nothing sink into an outline of hills, however thin or small", () => withSolver2D(solver => {
   const shapes = {

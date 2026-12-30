@@ -266,15 +266,17 @@
  			max_lambda = FLT_MAX;
 --- a/Jolt/Physics/PhysicsSystem.cpp
 +++ b/Jolt/Physics/PhysicsSystem.cpp
-@@ -1792,7 +1792,7 @@
+@@ -1792,8 +1792,8 @@
  	// Settings
  	ShapeCastSettings settings;
  	settings.mUseShrunkenShapeAndConvexRadius = true;
 -	settings.mBackFaceModeTriangles = EBackFaceMode::IgnoreBackFaces;
+-	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
 +	settings.mBackFaceModeTriangles = EBackFaceMode::CollideWithBackFaces;
- 	settings.mBackFaceModeConvex = EBackFaceMode::IgnoreBackFaces;
++	settings.mBackFaceModeConvex = sCastHit != nullptr? EBackFaceMode::CollideWithBackFaces : EBackFaceMode::IgnoreBackFaces; // The hook decides which way is out
  	settings.mReturnDeepestPoint = true;
  	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
+ 	settings.mActiveEdgeMode = mPhysicsSettings.mCheckActiveEdges? EActiveEdgeMode::CollideOnlyWithActive : EActiveEdgeMode::CollideWithAll;
 @@ -1836,12 +1836,16 @@
  			{
  			}
@@ -294,18 +296,22 @@
  					// Normalize normal
  					Vec3 normal = inResult.mPenetrationAxis.Normalized();
  
-@@ -1854,7 +1858,9 @@
+@@ -1853,8 +1857,12 @@
+ 					float denominator = normal.Dot(mCCDBody.mDeltaPosition);
  					if (denominator > mCCDBody.mMaxPenetration) // Avoid dividing by zero, if extra hit fraction > 1 there's also no point in continuing
  					{
- 						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
+-						float fraction_plus_slop = fraction + mCCDBody.mMaxPenetration / denominator;
 -						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop)
++						// A body that starts in the other one has used up some of what it may penetrate
++						float max_penetration = fraction > 0.0f? mCCDBody.mMaxPenetration : max(0.01f * mCCDBody.mMaxPenetration, mCCDBody.mMaxPenetration - max(0.0f, inResult.mPenetrationDepth));
++						float fraction_plus_slop = fraction + max_penetration / denominator;
 +						// The order of the bodies here depends on the history of the broad phase, so the lower ID wins a tie
 +						if (fraction_plus_slop < mCCDBody.mFractionPlusSlop
 +							|| (fraction_plus_slop == mCCDBody.mFractionPlusSlop && !mCCDBody.mBodyID2.IsInvalid() && inResult.mBodyID2 < mCCDBody.mBodyID2))
  						{
  							const Body &body2 = mBodyManager.GetBody(inResult.mBodyID2);
  
-@@ -1982,6 +1988,13 @@
+@@ -1982,6 +1990,13 @@
  				if (mBody1.GetID() == inResult.mBodyID)
  					return;
  
@@ -319,7 +325,7 @@
  				// Avoid treating duplicates, if both bodies are doing CCD then only consider collision if body ID < other body ID
  				const Body &body2 = mBodyManager.GetBody(inResult.mBodyID);
  				const CCDBody *ccd_body2 = sGetCCDBody(body2, mStep);
-@@ -2007,12 +2020,12 @@
+@@ -2007,12 +2022,12 @@
  				AABox bounds = body2.GetWorldSpaceBounds();
  				bounds.mMin -= mBody1Extent;
  				bounds.mMax += mBody1Extent;
@@ -335,7 +341,7 @@
  				mCollector.mValidateBodyPair = true;
  				mCollector.mRejectAll = false;
  
-@@ -2026,11 +2039,13 @@
+@@ -2026,11 +2041,13 @@
  				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
  				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
  

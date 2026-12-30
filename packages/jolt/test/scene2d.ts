@@ -48,7 +48,8 @@ export function hillAt(x: number) {
   const from = -22 + Math.floor((x + 22) / cell) * cell, low = wave(from)
   return low + (wave(from + cell) - low) * (x - from) / cell
 }
-export const notched = Shape.polygon([{ x: -0.4, y: -0.4 }, { x: 0.6, y: -0.4 }, { x: 0.6, y: -0.1 }, { x: -0.1, y: -0.1 }, { x: -0.1, y: 0.6 }, { x: -0.4, y: 0.6 }])
+export const corners = [{ x: -0.4, y: -0.4 }, { x: 0.6, y: -0.4 }, { x: 0.6, y: -0.1 }, { x: -0.1, y: -0.1 }, { x: -0.1, y: 0.6 }, { x: -0.4, y: 0.6 }]
+export const notched = Shape.polygon(corners)
 
 export const shape2D = (r: Random): Shape.Shape => r.one<() => Shape.Shape>([
   () => Shape.circle(r.between(0.1, 0.5)), () => Shape.box(r.between(0.1, 1), r.between(0.1, 1)), () => Shape.capsule(r.between(0.1, 0.6), r.between(0.1, 0.3)),

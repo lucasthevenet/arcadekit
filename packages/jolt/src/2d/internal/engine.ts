@@ -24,8 +24,9 @@ function unknown(kind: never): never {
 const cut = new WeakMap<object, ReturnType<typeof parts>>()
 
 /**
- * Prisms, spheres and capsules around z = 0. A prism is as deep as it is thin, twice: two of them always come apart sooner
- * in the plane than out of it.
+ * Prisms, spheres and capsules around z = 0. A prism is as deep as it is thin, twice. Two that only touch then come apart
+ * sooner in the plane than out of it. For two that cross, `flatten` in `native/flat.h` finds the way.
+
  */
 function write(words: Words, shape: Shape.Shape): void {
   switch (shape.kind) {

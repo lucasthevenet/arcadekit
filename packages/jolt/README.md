@@ -63,6 +63,8 @@ In 2D:
 
 - **A box sinks under a much heavier one.** It sinks 1.2 cm under a box of its size that weighs 100 times as much, and 12 cm under one that weighs 1,000 times as much.
 - **A long chain with a heavy end needs more substeps.** A chain of 20 links with a last one that weighs 200 times as much stretches by 42 cm with 1 substep, and by 2.4 cm with 4.
+- **A long thin plank that is very fast can pass a floor of tiles.** Of 7,000 shots at 60 m/s with seven shapes, 7 got through, all of them planks of 1 m and 2 to 6 cm.
+- **A kinematic body can press a small thing through the floor.** It has to crush it against a wall. On an open floor it does not happen.
 
 See the guides to [2D physics](https://arcadekit.dev/guides/physics2d/) and [3D physics](https://arcadekit.dev/guides/physics3d/) for a complete game.
 

@@ -1,6 +1,7 @@
 import { Option } from "effect"
 import { Body, type Physics3D } from "arcadekit/physics/3d"
-import { Body as Body2 } from "arcadekit/physics/2d"
+import { Body as Body2, Shape as Shape2 } from "arcadekit/physics/2d"
+
 import { hills, joint, random, rowsOf, Scene, settings, solid, withSolver } from "./scene.ts"
 import { hills2D, joint2D, Scene2D, shape2D, withSolver2D } from "./scene2d.ts"
 
@@ -42,7 +43,8 @@ const inSpace = () => withSolver(solver => Array.from({ length: 20 }, (_, i) => 
 /** The same in the plane. */
 const inPlane = () => withSolver2D(solver => Array.from({ length: 20 }, (_, i) => {
   const r = random(i + 1), scene = new Scene2D(solver, { substeps: i % 3 + 1 }), bytes = hasher(), answers = hasher()
-  scene.spawn(Body2.fixed({ shape: hills2D }), { x: 0, y: 0 })
+  if (i % 2) scene.spawn(Body2.fixed({ shape: hills2D }), { x: 0, y: 0 })
+  else for (let x = -12; x <= 12; x++) scene.spawn(x % 4 ? Body2.fixed({ shape: Shape2.box(1, 1) }) : Body2.kinematic({ shape: Shape2.box(1, 1) }), { x, y: 0 })
   const walker = scene.spawn(Body2.kinematic({ shape: shape2D(r) }), { x: 0, y: 1.5 })
   for (let n = 0; n < 40; n++) {
     const near = r.one(scene.rows), linked = n > 5 && r.next() < 0.3

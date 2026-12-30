@@ -505,7 +505,13 @@ static Found read(World *w, const Contacts::MKeyValue *kv) {
 	const Contacts::CachedManifold &m = kv->GetValue();
 	const Body &a = w->body(kv->GetKey().GetBody1ID().GetIndexAndSequenceNumber()), &b = w->body(kv->GetKey().GetBody2ID().GetIndexAndSequenceNumber());
 	Found found;
-	found.normal = (b.GetRotation() * Vec3::sLoadFloat3Unsafe(m.mContactNormal)).NormalizedOr(Vec3::sAxisY());
+	// Jolt keeps the normal in the space of the second body, as that was before the bodies moved.
+	Quat turn = b.GetRotation();
+	if (!b.IsStatic()) {
+		Vec3 spin = b.GetAngularVelocity() * w->system.mPreviousStepDeltaTime;
+		if (float angle = spin.Length(); angle > 1e-6f) turn = Quat::sRotation(spin / angle, -angle) * turn;
+	}
+	found.normal = (turn * Vec3::sLoadFloat3Unsafe(m.mContactNormal)).NormalizedOr(Vec3::sAxisY());
 	for (uint32 i = 0; i < m.mNumContactPoints; i++) {
 		const Contacts::CachedContactPoint &p = m.mContactPoints[i];
 		Vec3 one = a.GetCenterOfMassTransform() * Vec3::sLoadFloat3Unsafe(p.mPosition1), two = b.GetCenterOfMassTransform() * Vec3::sLoadFloat3Unsafe(p.mPosition2);
@@ -624,8 +630,10 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	plane = w->flat ? &w->system : nullptr;
 	ContactConstraintManager::sSolvePairs = w->flat;
 	PhysicsSystem::sCastHit = !w->flat ? nullptr : [](const Body &a, const Body &b, RVec3Arg base, ShapeCastResult &r) {
-		r.mPenetrationAxis.SetZ(0);
-		return b.IsDynamic() || Outline{ *plane, a, b, base, true }.mend(r);
+		Leaf own(a, r.mSubShapeID1, base), part(b, r.mSubShapeID2, base);
+		if (r.mFraction == 0) flatten(r, own, part);
+		else r.mPenetrationAxis.SetZ(0);
+		return b.IsDynamic() || Outline{ *plane, a, b, base, true }.mend(r, own, part, r.mFraction > 0);
 	};
 	std::set<uint64> touch;
 	for (int i = 0; i < pairs; i++) { uint32 a = r.u(), b = r.u(); touch.insert(pairOf(a, b)); }
@@ -749,6 +757,7 @@ struct Nearest final : CastShapeCollector {
 	float length, gap;
 	Vec3 way;
 	RVec3 base;
+	const RShapeCast *cast;
 	bool leaving;
 	/// The cast is exact to about four digits. Where it met a face, the normal of the face is exact.
 	Vec3 exact(const ShapeCastResult &r) const {
@@ -757,7 +766,9 @@ struct Nearest final : CastShapeCollector {
 		if (face.Dot(normal) < 0) face = -face;
 		return face.Dot(normal) > 0.9995f ? face : normal;
 	}
-	void AddHit(const ShapeCastResult &r) override {
+	void AddHit(const ShapeCastResult &hit) override {
+		ShapeCastResult r = hit;
+		if (w->flat && r.mFraction == 0) flatten(r, Leaf(cast->mShape, r.mSubShapeID1, Vec3::sZero(), cast->mCenterOfMassStart.GetQuaternion()), Leaf(w->body(r.mBodyID2.GetIndexAndSequenceNumber()), r.mSubShapeID2, base));
 		Vec3 normal = exact(r);
 		float toward = -normal.Dot(way);
 		if (leaving && toward <= 1e-5f) return;
@@ -784,7 +795,9 @@ static Sweep sweep(World *w, const Shape *shape, Mat44Arg middle, Vec3Arg way, f
 	RVec3 base = middle.GetTranslation();
 	nearest.w = w;
 	nearest.base = base;
-	w->system.GetNarrowPhaseQueryNoLock().CastShape(RShapeCast(shape, Vec3::sOne(), middle, way * length), s, base, nearest, {}, {}, ask);
+	RShapeCast cast(shape, Vec3::sOne(), middle, way * length);
+	nearest.cast = &cast;
+	w->system.GetNarrowPhaseQueryNoLock().CastShape(cast, s, base, nearest, {}, {}, ask);
 	Sweep &hit = nearest.best;
 	if (!hit.hit) return hit;
 	hit.point += base;
@@ -889,24 +902,29 @@ API int manifolds(World *w, uint32 a, uint32 b) {
 }
 
 API int lines(World *w) {
+	// Only a shape that is no compound can say what its triangles are.
+	struct Leaves final : TransformedShapeCollector {
+		std::vector<TransformedShape> hits;
+		void AddHit(const TransformedShape &shape) override { hits.push_back(shape); }
+	};
 	output.clear();
 	BodyIDVector ids;
 	w->system.GetBodies(ids);
 	for (const BodyID &id : ids) {
-		TransformedShape shape = w->body(nameOf(id)).GetTransformedShape();
-		Shape::GetTrianglesContext context;
-		shape.GetTrianglesStart(context, AABox::sBiggest(), RVec3::sZero());
-		Float3 corners[3 * 64];
-		while (int n = shape.GetTrianglesNext(context, 64, corners))
-			for (int t = 0; t < n; t++) {
-				if (w->flat) {
+		Leaves leaves;
+		w->body(nameOf(id)).GetTransformedShape().CollectTransformedShapes(AABox::sBiggest(), leaves);
+		for (const TransformedShape &shape : leaves.hits) {
+			Shape::GetTrianglesContext context;
+			shape.GetTrianglesStart(context, AABox::sBiggest(), RVec3::sZero());
+			Float3 corners[3 * 64];
+			while (int n = shape.GetTrianglesNext(context, 64, corners))
+				for (int t = 0; t < n; t++) {
 					StaticArray<Vec3, 3> face;
 					for (int e = 0; e < 3; e++) face.push_back(Vec3(corners[3 * t + e]));
-					if (Side side = cut(face); side.any) for (Vec3 p : { side.from, side.to }) { put(p.GetX()); put(p.GetY()); }
-					continue;
+					if (!w->flat) for (int e = 0; e < 3; e++) { put(face[e]); put(face[(e + 1) % 3]); }
+					else if (Side side = cut(face); side.any) for (Vec3 p : { side.from, side.to }) { put(p.GetX()); put(p.GetY()); }
 				}
-				for (int e = 0; e < 3; e++) { put(Vec3(corners[3 * t + e])); put(Vec3(corners[3 * t + (e + 1) % 3])); }
-			}
+		}
 	}
 	return int(output.size());
 }
