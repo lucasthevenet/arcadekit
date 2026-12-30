@@ -31,6 +31,9 @@ const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
+const secrets = "internal/secret.ts"
+const session = "internal/kernel/session.ts"
+const authority = "server/authority.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
@@ -50,6 +53,9 @@ const extreme = "ends at its target for extreme times, and never at NaN"
 const farSide = "take a target that came past the far side for one that was put there"
 const signs = "keep the sign of a rotation, and make a target as long as 1"
 const shortWay = "go the short way, and an angle is not wrapped"
+const unseen = "says nothing of a hidden node in the numbers and the luck of one that is seen"
+const alike = "goes on the same from every checkpoint and after every rollback"
+const joined = "keeps the order in which its nodes joined"
 const wholeTicks = "takes as many ticks as a time says, not one more or less"
 const cutStep = "is the same in one step as in two, also when it is too fast"
 const noFaster = "is never faster than what it steers for, or than it was"
@@ -122,7 +128,7 @@ const rules: readonly Sabotage[] = [
     edits: [["      order.push(at)\n      at.children.forEach(visit)",
       "      at.children.forEach(visit)\n      order.push(at)"]] },
   { rule: "listeners hear in the order they connected", breaks: "tells listeners in the order in which nodes joined",
-    file: tree, edits: [["a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq", "a.seq - b.seq"]] },
+    file: tree, edits: [["a.node.seq - b.node.seq || a.owner.seq - b.owner.seq || a.seq - b.seq", "a.seq - b.seq"]] },
   { rule: "a node is told the number of the tick before", breaks: "a node knows the number of the tick, and the first is 1",
     file: "Node.ts",
     edits: [["Effect.map(Current, node => node.tree.tick)", "Effect.map(Current, node => node.tree.tick - 1)"]] },
@@ -189,7 +195,7 @@ const rules: readonly Sabotage[] = [
     edits: [["    this.random = image.random\n", ""]] },
   { rule: "going back makes every value anew", breaks: "keeps the identity of what no handler touched", file: tree,
     edits: [["      if (!decode) return value\n", "      if (!decode) return structuredClone(value)\n"]] },
-  { rule: "a node is made again with another id", breaks: again, file: tree, edits: [["    this.next = saved.id\n", ""]] },
+  { rule: "a node is made again with another id", breaks: again, file: tree, edits: [["    this.next = seqOf(saved)\n", ""]] },
   { rule: "a node is made again with other random numbers", breaks: again, file: tree,
     edits: [["    this.random = saved.born!.random\n", ""]] },
   { rule: "a node is made again in the tick the tree is at", breaks: again, file: tree,
@@ -330,7 +336,7 @@ const rules: readonly Sabotage[] = [
     edits: [["    if ((best.player === undefined) !== (next.player === undefined)) return best.player === undefined ? best : next\n",
       ""]] },
   { rule: "the first capture is in front", breaks: "made last is in front", file: routing,
-    edits: [["best.node.id > next.node.id ? best : next", "best.node.id < next.node.id ? best : next"]] },
+    edits: [["best.node.seq > next.node.seq ? best : next", "best.node.seq < next.node.seq ? best : next"]] },
   { rule: "a captor beats those inside it", breaks: "of a player inside one of everybody keeps the input", file: routing,
     edits: [["return nested.length > 0 ? front(nested) : winner", "return nested.length > 0 ? winner : winner"]] },
   { rule: "a node may hold back a global action by its name", breaks: "is refused for a global action", file: asked,
@@ -430,12 +436,12 @@ const rules: readonly Sabotage[] = [
     file: checkpoint,
     edits: [["if (textOf(state.game.image.players) !== textOf(joined)) throw", "if (textOf(joined) === \"\") throw"]] },
   { rule: "an id may be given out again", breaks: "refuses an id that is given out again", file: tree,
-    edits: [["if (ids.has(id) || id >= image.next) throw", "if (ids.has(id)) throw"]] },
+    edits: [["if (ids.has(id) || seqs.has(seq) || seq >= image.next) throw", "if (ids.has(id) || seqs.has(seq)) throw"]] },
   { rule: "a node may be made after the save", breaks: "refuses a node made after the save", file: tree,
     edits: [["if (born && born.tick > image.tick) throw", "if (born && born.tick < 0) throw"]] },
   { rule: "members of a group may stand in another order than they joined", breaks: "refuses group members in another order",
     file: tree,
-    edits: [["if (children.some((child, i) => child.id <= (children[i - 1]?.id ?? id))) {", "if (children.length < 0) {"]] },
+    edits: [["if (children.some((child, i) => seqOf(child) <= seqOf(children[i - 1] ?? node))) {", "if (children.length < 0) {"]] },
   { rule: "a node takes the values of another class", breaks: "refuses a child of another class", file: tree,
     edits: [["    if (node.kind.key !== saved.type) throw", "    if (saved.type === \"\") throw"]] },
   { rule: "a node may keep other state than the game declares", breaks: "refuses a value too few", file: tree,
@@ -634,8 +640,34 @@ const rules: readonly Sabotage[] = [
     edits: [["scalar(Number(level), control.steps)", "control.steps ? Number(level) : scalar(Number(level), control.steps)"]] },
   { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
     edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
+  { rule: "all nodes of a game with secrets draw from one source", breaks: unseen, file: tree,
+    edits: [["const { actor } = this, found = this.drawing.get(actor)", "const actor = 0, found = this.drawing.get(actor)"]] },
+  { rule: "the numbers of a game with secrets are counted", breaks: unseen, file: tree,
+    edits: [["if (!secret) return this.next\n", "if (!secret || this.next > 1) return this.next\n"]] },
+  { rule: "the number of a new member says how many others were added", breaks: unseen, file: tree,
+    edits: [["before = counts.get(actor) ?? 0", "before = [...counts.values()].reduce((sum, n) => sum + n, 0)"]] },
+  { rule: "what a world draws for a key says how many nodes there are", breaks: "says nothing of a hidden node in what the systems of a world draw", file: tree,
+    edits: [["if (this.secret) return this.secret.draws(Use.world, [node.id, this.tick], key)", "if (this.secret) return this.secret.draws(Use.world, [node.seq, this.tick], key)"]] },
+  { rule: "a member that is made again gets a new number", breaks: alike, file: tree, edits: [["    this.known = parent && saved.id\n", ""]] },
+  { rule: "what a node adds and draws while it is made is of whoever added it", breaks: alike, file: tree, edits: [["return this.maker ?? this.running?.id ?? 0", "return this.running?.id ?? 0"]] },
+  { rule: "a node keeps the place in the order that it had in another history", breaks: "keeps the numbers of what a player starts in another order after a rollback", file: tree,
+    edits: [["    node.seq = seqOf(saved)\n", ""]] },
+  { rule: "two nodes may have one number", breaks: "gives a node another number when somebody has the first one", file: tree,
+    edits: [["while (this.byId.has(id)) id = number(++turn)", "void turn"]] },
+  { rule: "listeners hear in the order of their numbers", breaks: joined, file: tree,
+    edits: [["a.node.seq - b.node.seq || a.owner.seq - b.owner.seq || a.seq - b.seq", "a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq"]] },
+  { rule: "the capture with the highest number is in front", breaks: joined, file: routing,
+    edits: [["best.node.seq > next.node.seq ? best : next", "best.node.id > next.node.id ? best : next"]] },
+  { rule: "the unit with the lowest number goes first in a game with secrets", breaks: "gives way to the unit that joined first", file: units,
+    edits: [["tree.secret ? bornOf(node).tick * 2 ** 16 + id % 2 ** 16 : id", "tree.secret ? bornOf(node).tick * 0 + id % 2 ** 32 : id"]] },
+  { rule: "the fifth draw of a tick is the first one again", breaks: "never draws a number twice", file: secrets,
+    edits: [["key[last] = count / 4", "key[last] = 0"]] },
+  { rule: "a match with secrets has a seed that anybody can guess", breaks: "begins with a new secret each time", file: session,
+    edits: [["(game.compiled.secrets ? fresh() : 1)", "(game.compiled.secrets ? (fresh(), 1) : 1)"]] },
+  { rule: "a room sends a game with secrets to everybody", breaks: "does not open a room that would send all of it", file: authority,
+    edits: [["if (compiled.secrets && !replication) {", "if (compiled.secrets && !replication && !match) {"]] },
   { rule: "the bot that joined first has the controls", breaks: "gives way to one that joined later", file: tree,
-    edits: [[".toSorted((a, b) => a.id - b.id)\n      .flatMap", ".toSorted((a, b) => b.id - a.id)\n      .flatMap"]] },
+    edits: [[".toSorted((a, b) => a.seq - b.seq)\n      .flatMap", ".toSorted((a, b) => b.seq - a.seq)\n      .flatMap"]] },
   { rule: "a bot that has to wait still holds its buttons", breaks: "gives way to one that joined later", file: bots,
     edits: [["      if (Object.hasOwn(has, action)) continue\n      if (value === true) holds.push(action)\n",
       "      if (value === true) holds.push(action)\n      if (Object.hasOwn(has, action)) continue\n"]] },
@@ -847,8 +879,8 @@ const rules: readonly Sabotage[] = [
     edits: [["other.steers ? apart : Math.min(apart, 2 * half + its)", "other.steers ? apart : apart + 0 * its"]] },
   { rule: "nobody makes way for a unit that is stuck", breaks: makesWay, file: avoid, edits: [["const behind = speed > 0 ?", "const behind = speed < 0 ?"]] },
   { rule: "a unit asks others to make way only for itself", breaks: makesWay, file: avoid, edits: [["    rank = its.rank\n", ""]] },
-  { rule: "a unit that arrived goes before one that has not", breaks: makesWay, file: units, edits: [["rank: goal ? id + Later : id,", "rank: goal ? id : id + Later,"]] },
-  { rule: "the one goes first that joined last", breaks: joinedFirst, file: units, edits: [["rank: goal ? id + Later : id,", "rank: goal ? id + Later : Later - id,"]] },
+  { rule: "a unit that arrived goes before one that has not", breaks: makesWay, file: units, edits: [["rank: goal ? rank + Later : rank,", "rank: goal ? rank : rank + Later,"]] },
+  { rule: "the one goes first that joined last", breaks: joinedFirst, file: units, edits: [["rank: goal ? rank + Later : rank,", "rank: goal ? rank + Later : Later - rank,"]] },
   { rule: "a unit has not arrived while it makes way", breaks: makesWay, file: units, edits: [["let arrived = been, lost", "let arrived = false, lost"]] },
   { rule: "a unit that was put somewhere else is still at its goal", breaks: "has to be reached again", file: units, edits: [["const goal = jump ? null : before.goal", "const goal = before.goal"]] },
   { rule: "a goal is never taken", breaks: "is taken by the first one", file: units, edits: [["<= radius / 1000 || blocked(end)", "<= radius / 1000 || blocked(end) && radius < 0"]] },
@@ -862,7 +894,7 @@ const rules: readonly Sabotage[] = [
     edits: [["found?.root === root && found.tick === tree.tick", "found && found.tick === tree.tick"]] },
   { rule: "who asked last stays the same while nothing changes", breaks: "come after ticks in which nothing changed", file: units,
     edits: [["found?.root === root && found.tick === tree.tick", "found?.root === root"]] },
-  { rule: "a unit that is made again is the last one", breaks: "come when a unit is made again", file: units, edits: [[".sort((a, b) => a.id - b.id)", ""]] },
+  { rule: "a unit that is made again is the last one", breaks: "come when a unit is made again", file: units, edits: [[".sort((a, b) => a.seq - b.seq)", ""]] },
   { rule: "a unit that ends is gone at once", breaks: "is a unit that ended, from the next tick on", file: units, edits: [["if (!other || rides", "if (!other || other.freed || rides"]] },
   { rule: "others seem to stand", breaks: "of which one never asks and comes leave all of it", file: units, edits: [["const jump = far > 2 * radius", "const jump = far >= 0"]] },
   { rule: "a unit that is carried seems to stand", breaks: "is how fast they go, also of one that is carried", file: units, edits: [["    if (!node.last) return\n", "    if (!node.last || node.parent?.place) return\n"]] },
@@ -900,7 +932,7 @@ sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

@@ -5,6 +5,10 @@
  * and connects handlers. After that only handlers run. The tree owns every cell of state, so a commit is a plain tree of
  * values, and going back to one is putting those values back.
  *
+ * A node has an `id`, which says who it is, and a `seq`, which says when it joined. In most games both are one number
+ * that counts up. In a game with secrets the gaps between such ids would tell a player that something they cannot see
+ * joined, so there the id is a number that only the match can work out.
+ *
  * A node that has to be made again runs `make` as it first did: at the same tick, with the same ids and the same random
  * numbers. What was saved is put over it afterwards. So `make` never learns that it is being repeated. What it could
  * learn from the rest of the game is refused, because the rest of the game has moved on.
@@ -22,7 +26,8 @@ import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
-import { byText, draw } from "../kernel/records.js"
+import { byText, draw, hash } from "../kernel/records.js"
+import { type Secret, Use } from "../secret.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
@@ -80,6 +85,8 @@ const about = (whose: Owner | Sitter): Context.Context<never> => {
 /** One node of a commit. Nodes that did not change are the same object in the next one. */
 export interface Saved {
   readonly id: number
+  /** Which of all nodes it was to join, when its id does not say so. */
+  readonly seq?: number | undefined
   readonly type: string
   readonly name: string
   readonly props: unknown
@@ -150,12 +157,15 @@ export interface Listener {
 /** One time a node of a game emitted a signal, for a page that listens. A tick that runs again says it again. */
 export interface Echo {
   readonly tick: number
-  /** The node that declared the signal, when what holds it was born, and which of its signals it is. */
+  /** The `seq` of the node that declared the signal, when what holds it was born, and which of its signals it is. */
   readonly node: number
   readonly born: Born
   readonly at: number
   readonly value: unknown
 }
+
+/** Which of all nodes it was to join. */
+export const seqOf = ({ id, seq = id }: Pick<Saved, "id" | "seq">) => seq
 
 export const bornOf = (node: Live): Born => node.born ?? bornOf(node.parent!)
 
@@ -187,7 +197,7 @@ export class Channel<out A = any> {
     // A handler may free or spawn a listener, so this event goes to those who listened when it happened. The order in
     // which they connected says nothing: a node that was made again connected late.
     const heard = this.listeners.toSorted((a, b) =>
-      a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq)
+      a.node.seq - b.node.seq || a.owner.seq - b.owner.seq || a.seq - b.seq)
     return Effect.forEach(heard, ({ node, owner, hear, aside }) =>
       owner.freed && !aside || may && !may(node) ? Effect.void
         : node.freed && aside ? Effect.provide(hear(value), contextOf(node)) as Run
@@ -321,7 +331,9 @@ export class Live {
   context: Context.Context<never> | undefined
   constructor(
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
-    readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
+    readonly parent: Live | undefined, readonly id: number,
+    /** Which of all nodes it was to join. */
+    public seq: number, readonly born: Born | undefined,
     /** What was around it when it was added: the services of the program, and what a node above provides. */
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
@@ -565,6 +577,8 @@ type Tags = Names & { readonly keys: () => Iterable<string> }
 /** What a tree starts from. */
 export interface Start extends Born {
   readonly dt: number
+  /** Where a game with secrets has its random numbers and the ids of its nodes from. `random` is nothing then. */
+  readonly secret?: Secret | undefined
   /** Buttons that no node may hold back. */
   readonly globals?: ReadonlySet<string> | undefined
   /** The ids of the actions the game lists, for a part that can say early that one is missing. */
@@ -675,7 +689,16 @@ export class Tree {
   readonly plays: Tags
   readonly solo: boolean
   /** What the random numbers of the game began with. */
-  readonly seed: number
+  private readonly seed: number
+  readonly secret: Secret | undefined
+  /** What each node draws in this tick, by its id, in a game with secrets. So no draw says how many there were before it. */
+  private readonly drawing = new Map<number, () => number>()
+  /** How many nodes each node added to each group in this tick, for the same reason. */
+  private readonly adding = new Map<Live, Map<number, number>>()
+  /** The id of the nearest node that is being made and that can be made again alone. */
+  private maker: number | undefined
+  /** The id of the member that is about to be made again. */
+  private known: number | undefined
   readonly dice: typeof Random.Random.Service
   /** Whether something of this tree runs. */
   busy = false
@@ -729,6 +752,7 @@ export class Tree {
     this.plays = options.plays ?? new Set<string>()
     this.solo = options.solo ?? false
     this.seed = options.random
+    this.secret = options.secret
     this.dice = this.chance()
     this.services = Context.mergeAll(
       given,
@@ -744,6 +768,7 @@ export class Tree {
   private chance(): typeof Random.Random.Service {
     const next = () => {
       if (this.reading) throw new TypeError("A view that draws from the match's random numbers would change the match")
+      if (this.secret) return this.drawn(this.secret)()
       const [value, state] = draw(this.random)
       this.random = state
       return value
@@ -752,6 +777,48 @@ export class Tree {
       nextDoubleUnsafe: next,
       nextIntUnsafe: () => Math.floor(next() * (2 * Number.MAX_SAFE_INTEGER + 1)) + Number.MIN_SAFE_INTEGER
     }
+  }
+
+  /** What runs now, by its id. While a node is made, it is that node, whoever asked for it, so it can be made again. */
+  private get actor() {
+    return this.maker ?? this.running?.id ?? 0
+  }
+
+  private drawn(secret: Secret): () => number {
+    const { actor } = this, found = this.drawing.get(actor) ?? secret.draws(Use.tick, [actor, this.tick])
+    this.drawing.set(actor, found)
+    return found
+  }
+
+  /** Draws of their own for a key of a node, which begin anew in each tick. */
+  stream(node: Live, key: string): () => number {
+    if (this.secret) return this.secret.draws(Use.world, [node.id, this.tick], key)
+    let state = hash(`${this.seed}/${node.id}/${this.tick}/${key}`)
+    return () => {
+      const [value, next] = draw(state)
+      state = next
+      return value
+    }
+  }
+
+  /** The id of a node that is about to be made. */
+  private identify(parent: Live | undefined): number {
+    const { secret, known, actor } = this
+    if (!secret) return this.next
+    // Everybody knows the root.
+    if (!parent) return 1
+    if (!parent.join) return this.unused(turn => secret.number(Use.child, parent.id, parent.children.length, turn))
+    this.known = undefined
+    if (known !== undefined) return known
+    const counts = this.adding.get(parent) ?? new Map<number, number>(), before = counts.get(actor) ?? 0
+    this.adding.set(parent, counts.set(actor, before + 1))
+    return this.unused(turn => secret.number(Use.member, parent.id, this.tick, actor, before, turn))
+  }
+  /** Two nodes have the same number about once in 2 ** 53 times. */
+  private unused(number: (turn: number) => number): number {
+    let turn = 0, id = number(turn)
+    while (this.byId.has(id)) id = number(++turn)
+    return id
   }
 
   /** Time as the match counts it. The clock of the machine would differ between two peers. */
@@ -803,8 +870,9 @@ export class Tree {
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
+      const id = this.identify(parent), { maker } = this
       const node = new Live(
-        this, kind, name, this.page || !saved ? props : freeze(props), parent, this.next++,
+        this, kind, name, this.page || !saved ? props : freeze(props), parent, id, this.next++,
         saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services,
         // Only a game is saved, so only there has the commit to say whose it is.
         whose && !("seat" in whose) ? whose : undefined
@@ -816,6 +884,7 @@ export class Tree {
       this.byId.set(node.id, node)
       this.order = undefined
       this.making++
+      if (saved) this.maker = id
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
         Context.make(Into, node), Context.make(Wiring, { owner: node })
@@ -825,6 +894,7 @@ export class Tree {
       const made = kind.mode ? this.connecting(node, make) : make
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
+        this.maker = maker
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
         if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
@@ -891,7 +961,7 @@ export class Tree {
 
   /** Keep what a signal of a game said, until the commit of this tick takes it. Only a tick is heard outside. */
   echo({ node, at }: NonNullable<Channel["of"]>, value: unknown) {
-    if (this.beat && !this.page) this.echoes.push({ tick: this.tick, node: node.id, born: bornOf(node), at, value })
+    if (this.beat && !this.page) this.echoes.push({ tick: this.tick, node: node.seq, born: bornOf(node), at, value })
   }
 
   /** Forget a node. One that its parent always adds stays there, freed, because the parent still holds what it offers. */
@@ -986,7 +1056,7 @@ export class Tree {
   /** The bots, in the order in which they joined. */
   private bots() {
     if (this.order && this.driving) return this.driving
-    return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.id - b.id)
+    return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.seq - b.seq)
       .flatMap(node => node.drives.map(one => ({ ...one, node })))
   }
 
@@ -1046,6 +1116,8 @@ export class Tree {
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
+    this.drawing.clear()
+    this.adding.clear()
     this.echoes = []
     this.ended.clear()
     const { players, timer } = beat, before = this.players
@@ -1183,7 +1255,7 @@ export class Tree {
       if (!node.touched && node.last) return node.last
       node.touched = false
       return node.last = Object.freeze({
-        id: node.id, type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
+        ...numbersOf(node), type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
         children: Object.freeze(kept(node).map(image)), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
       })
     }
@@ -1203,6 +1275,9 @@ export class Tree {
     this.doomed = []
     this.waiting.length = 0
     this.making = 0
+    this.maker = this.known = undefined
+    this.drawing.clear()
+    this.adding.clear()
     this.wiring = undefined
     this.running = undefined
     this.depth = 0
@@ -1259,7 +1334,8 @@ export class Tree {
   /** Make a node a second time, exactly as the first time, then give it what was saved. */
   private again(parent: Live | undefined, old: Live | undefined, saved: Saved, decode: boolean): Run<Live> {
     if (old) this.end(old, true)
-    this.next = saved.id
+    this.next = seqOf(saved)
+    this.known = parent && saved.id
     this.tick = saved.born!.tick
     this.random = saved.born!.random
     const kind = old?.kind ?? parent!.kind.of
@@ -1279,6 +1355,8 @@ export class Tree {
     if (node.kind.key !== saved.type) throw new TypeError(`Expected ${node.kind.key} at ${pathOf(node)}, found ${saved.type}`)
     if (node.cells.length !== saved.cells.length) throw new TypeError(`${pathOf(node)} keeps other state than was saved`)
     if (node.id !== saved.id) throw new TypeError(`${pathOf(node)} is made in another way than it was`)
+    // In a game with secrets the same node can join earlier or later in another history.
+    node.seq = seqOf(saved)
     node.cells = saved.cells.map((value, i) => {
       if (!decode) return value
       const codec = node.codecs[i]
@@ -1325,7 +1403,7 @@ export class Tree {
       }
     }
     const image = (node: Live): unknown => ({
-      id: node.id, type: node.kind.key, name: node.name,
+      ...numbersOf(node), type: node.kind.key, name: node.name,
       props: node.parent && !node.parent.join ? null
         : write(pathOf(node), node.kind.props && jsonOf(node.kind.props), node.props),
       cells: node.cells.map((value, i) => write(pathOf(node), node.codecs[i], value)),
@@ -1342,7 +1420,8 @@ export class Tree {
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
     const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
-      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, ...view.image.root.born!
+      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, secret: this.secret,
+      ...view.image.root.born!
     })
     if (other.at !== view) {
       other.at = undefined
@@ -1369,6 +1448,8 @@ export class Tree {
     }
   }
 }
+
+const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
@@ -1416,7 +1497,7 @@ export class View<out Shape> {
 const counter = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))
 const saved: Schema.Codec<Saved> = Schema.Struct({
-  id: counter, type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
+  id: counter, seq: Schema.optionalKey(counter), type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
   born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })),
   owner: Schema.optionalKey(Schema.Struct({ id: Schema.String, slot: counter })), freed: Schema.optionalKey(Schema.Literal(true))
@@ -1431,21 +1512,23 @@ const image = Schema.Struct({
 const read = Schema.decodeUnknownSync(image, { onExcessProperty: "error" })
 
 /**
- * Read a commit that was written as JSON. A node gets its id when it is made, so siblings are in the order of their ids,
- * nobody shares one, and the next one is still free.
+ * Read a commit that was written as JSON. A node gets its numbers when it is made, so siblings are in the order in which
+ * they joined, nobody shares a number, and the next one is still free.
  */
 export function parse(json: unknown): Image {
-  const image = read(json), ids = new Set<number>()
-  const visit = ({ id, name, born, owner, children }: Saved) => {
-    if (ids.has(id) || id >= image.next) throw new TypeError(`${name} has the id ${id}, which is not its own`)
+  const image = read(json), ids = new Set<number>(), seqs = new Set<number>()
+  const visit = (node: Saved) => {
+    const { id, name, born, owner, children } = node, seq = seqOf(node)
+    if (ids.has(id) || seqs.has(seq) || seq >= image.next) throw new TypeError(`${name} has the id ${id}, which is not its own`)
     if (born && born.tick > image.tick) throw new TypeError(`${name} was made at tick ${born.tick}, after this one`)
     if (owner && !image.players.some(player => player.id === owner.id && player.slot === owner.slot)) {
       throw new TypeError(`${name} belongs to ${owner.id}, who is not in the match`)
     }
-    if (children.some((child, i) => child.id <= (children[i - 1]?.id ?? id))) {
+    if (children.some((child, i) => seqOf(child) <= seqOf(children[i - 1] ?? node))) {
       throw new TypeError(`${name} has children in another order than they were made`)
     }
     ids.add(id)
+    seqs.add(seq)
     children.forEach(visit)
   }
   visit(image.root)

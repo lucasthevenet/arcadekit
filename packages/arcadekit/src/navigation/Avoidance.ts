@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect"
 import { cellOf } from "../internal/node/cell.js"
 import { poseOf, stood } from "../internal/node/place.js"
 import { deltaOf, timeOf } from "../internal/node/time.js"
-import { actor, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
+import { actor, bornOf, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Node2D from "../Node2D.js"
@@ -118,7 +118,7 @@ function crowdOf(tree: Tree): Crowd {
   // Those that end in this tick are still here, and those that joined in it were not saved yet. A rollback makes some again,
   // which changes their order in the map.
   let way = 0, fastest = 0
-  const members = [...tree.byId.values()].filter(node => node.last && partOf(node)).sort((a, b) => a.id - b.id).map((node, i): Member => {
+  const members = [...tree.byId.values()].filter(node => node.last && partOf(node)).sort((a, b) => a.seq - b.seq).map((node, i): Member => {
     const { radius, groups, at: cell } = partOf(node)!, kept = node.last!.cells[cell] as Kept, { pace } = timeOf(node)
     const { x, y, height } = then(node)
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError(`${pathOf(node)} is at ${x}, ${y}, which is no place`)
@@ -232,7 +232,10 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   const { tree, id } = node, { radius, groups } = checked(options)
   if (tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and Avoidance.unit is for a game`)
   if (node.parts.has(Key)) throw new TypeError(`${pathOf(node)} is a unit already`)
-  const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank: id }, goal: null })
+  // Who joined first goes first. In a game with secrets the id does not say who that is, so the tick does, and those of
+  // one tick are in any order. This is saved, so it must not say how many others there are.
+  const rank = tree.secret ? bornOf(node).tick * 2 ** 16 + id % 2 ** 16 : id
+  const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank }, goal: null })
   node.parts.set(Key, { at: cell.at, radius, groups } satisfies Part)
   const kept = () => node.cells[cell.at] as Kept
   const keep = (value: Kept) => {
@@ -275,7 +278,7 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
     const others = around(node, at, radius, groups, speed, dt).map(other => paced(other, pace))
     const { wanted, left, goal, lost } = plan(at, dt, goal => taken(me, others, goal, speed))
     if (lost || speed === 0) return still
-    const { velocity, turn } = solve(me, others, { wanted, speed, dt, rows, rank: goal ? id + Later : id, ...(left !== undefined && { left }) })
+    const { velocity, turn } = solve(me, others, { wanted, speed, dt, rows, rank: goal ? rank + Later : rank, ...(left !== undefined && { left }) })
     keep({ ...before, steered: tree.tick, turn: Object.freeze({ ...turn, x: turn.x * pace + 0, y: turn.y * pace + 0 }), goal: goal ? Vec2.make(goal.x + 0, goal.y + 0) : null })
     told = { tick: tree.tick, far: magnitude(velocity.x, velocity.y) * dt }
     return Vec2.make(velocity.x, velocity.y)

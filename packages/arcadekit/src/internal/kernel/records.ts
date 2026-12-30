@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
 import type { Refusal } from "../errors.js"
 import type { View } from "../node/tree.js"
+import type { Seed } from "../secret.js"
 import type { Member, Placed } from "./players.js"
 
 export type { Frame }
@@ -34,7 +35,7 @@ export interface Input {
 /** One commit of a game. */
 export interface State<out Root = unknown, out Model = unknown> {
   readonly tick: number
-  readonly seed: number
+  readonly seed: Seed
   /** Everybody in the match, in slot order. */
   readonly players: readonly Placed[]
   /** Their ids. */

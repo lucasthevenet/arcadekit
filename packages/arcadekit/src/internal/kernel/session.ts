@@ -17,6 +17,7 @@ import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
+import { fresh } from "../secret.js"
 import { join, probeOf, type Watchers } from "../watchers.js"
 import { crowd, encodeProps, type Game, listed, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
@@ -36,7 +37,8 @@ export interface Plan {
   readonly stations?: readonly number[]
   /** Local only: the players there are at least. Nobody is at the controls of those without a station. */
   readonly fill: number
-  readonly seed: number
+  /** What the match begins with. Without one it is 1, or a new secret for a game with secrets. */
+  readonly seed: number | undefined
   /** Online only: the room this session joins. */
   readonly room: string | undefined
   /** What the person at this machine shows the room, as JSON. */
@@ -191,7 +193,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const anchor = options.checkpoint ?? plan.resume
   const opened = seating(plan.stations ?? numbered(plan.seats), plan.fill)
   if (plan.mode === "local") crowd(child.game, opened.players.length)
-  const start = anchor === undefined ? game.start(opened.players, plan.seed) : load(game, anchor)
+  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.secrets ? fresh() : 1)) : load(game, anchor)
   /** Everybody in a local session, and who of them is at which seat. */
   let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
@@ -438,7 +440,7 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   return Object.freeze({
     game,
     session: freeze({
-      mode, seats, fill, seed: options.seed ?? 1, room: options.room, pass: options.pass, lead: options.lead,
+      mode, seats, fill, seed: options.seed, room: options.room, pass: options.pass, lead: options.lead,
       resume: options.resume, props: options.props ?? {}
     })
   })

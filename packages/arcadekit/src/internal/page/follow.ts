@@ -10,7 +10,7 @@ import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import {
-  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
+  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, seqOf, type Space, type View
 } from "../node/tree.js"
 import type { Driven, Matches, Playing } from "./match.js"
 import { posesOf } from "./poses.js"
@@ -30,11 +30,11 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
     && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
 }
 /**
- * Whether two commits have the same game node here. Its number is no part of that: when a correction adds a node before
- * this one, all later ones get another number. Within what was made together the numbers always have the same distance.
+ * Whether two commits have the same game node here. Its numbers are no part of that: when a correction adds a node before
+ * this one, all later ones join later. What was made together always joined at the same distance.
  */
 const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) =>
-  a.saved.type === b.saved.type && a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)
+  a.saved.type === b.saved.type && seqOf(a.saved) - seqOf(a.origin.saved) === seqOf(b.saved) - seqOf(b.origin.saved) && same(a.origin, b.origin)
 
 interface Found {
   readonly saved: Saved
@@ -301,7 +301,7 @@ export class Ears {
 
   listen(followed: Followed, name: string, of: Channel["of"]): Shown<never> {
     if (!of) throw new TypeError(`${name} of ${followed.saved.type} is not a signal that a node of the game declared`)
-    const key = { node: of.node.id, at: of.at, born: bornOf(of.node) }
+    const key = { node: of.node.seq, at: of.at, born: bornOf(of.node) }
     let ear = followed.ears.find(it => it.key.node === key.node && it.key.at === key.at)
     if (!ear) {
       ear = { followed, key, said: new Channel(), sure: new Channel(), open: this.past.filter(echo => from(key, echo)) }
@@ -455,11 +455,9 @@ export class Followers {
       if (sat) found = found.filter(one => sitter(one) !== undefined)
       const there = new Set<Followed>(), next = new Map<number, Followed>()
       const keep = (known: Followed, one: Found) => {
-        const by = one.saved.id - known.saved.id
-        if (by !== 0) {
-          known.was = { at: last, id: known.saved.id }
-          known.heard.move(known, by)
-        }
+        if (one.saved.id !== known.saved.id) known.was = { at: last, id: known.saved.id }
+        const by = seqOf(one.saved) - seqOf(known.saved)
+        if (by !== 0) known.heard.move(known, by)
         next.set(one.saved.id, known)
         known.saved = one.saved
         known.origin = one.origin
@@ -500,7 +498,7 @@ export class Followers {
         ), { discard: true }),
         Effect.sync(() => {
           // One that is drawn later is in front, so what came late because of a correction takes the place it always had.
-          const at = (node: Live) => followedOf(node)!.saved.id
+          const at = (node: Live) => seqOf(followedOf(node)!.saved)
           if (holder.children.some((node, i) => i > 0 && at(holder.children[i - 1]!) > at(node))) {
             holder.tree.arrange(holder, (a, b) => at(a) - at(b))
           }

@@ -18,6 +18,7 @@ import { program, type Program } from "../internal/kernel/program.js"
 import { type Fact, type Input, Notes, type State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
+import { SeedCodec } from "../internal/secret.js"
 import { freeze } from "../internal/data.js"
 import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
@@ -64,7 +65,7 @@ const format = Schema.Struct({
   format: Schema.Literal(replayFormat),
   /** The name of the game that can run it. */
   game: text,
-  seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
+  seed: SeedCodec,
   /** The root's props, encoded with their schema. */
   props: Schema.Json,
   /** The tick the first recorded frame advances from. */

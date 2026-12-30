@@ -152,7 +152,7 @@ describe("a session over the wire", () => {
   it.effect("hands a joining peer the checkpoint and the seed", () => Effect.gen(function*() {
     const host = yield* authority
     const payload = {
-      seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(), mine: [{ seat: 0, player: "1" }]
+      seed: host.confirmed.seed as number, props: { laps: 1 }, checkpoint: host.checkpoint(), mine: [{ seat: 0, player: "1" }]
     }
     const read = wire.receiveStart(match, wire.start(match, payload))
     expect(read).toMatchObject({ ...payload, game: "Race" })
