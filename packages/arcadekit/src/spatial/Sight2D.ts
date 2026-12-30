@@ -85,7 +85,8 @@ function eyesOf(tree: Tree): Eyes {
   if (known) return known
   const eyes = tree.nodes().filter(it => it.parts.has(name)).map((from): Looking => {
     const { range, who } = from.parts.get(name) as Eye, { at } = tree
-    const ask = Effect.map(within(from, () => who as Known.Who), those => those ?? [])
+    // It is copied, because a game can fill the same set again for the next eye.
+    const ask = Effect.map(within(from, () => who as Known.Who), those => those === "everybody" ? those : [...those ?? []])
     const looking: Looking = {
       range, at: poseOf(from, space), known: at && quickOf(who)?.(from) as Known.Players | undefined,
       players: at ? Effect.suspend(() => looking.known ? Effect.succeed(looking.known) : Effect.map(ask, those => looking.known = those)) : ask

@@ -1,9 +1,10 @@
 /** What a room tells a page of a game with secrets, from the commits of the server to those of the page. */
 import { Context, Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Known, Mode, Node, type Node2D, Player } from "arcadekit"
+import { Known, Mode, Node, Node2D, Player } from "arcadekit"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
+import { Sight2D } from "arcadekit/spatial"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Transport } from "arcadekit/transport"
 import type { State } from "../dist/internal/kernel/records.js"
@@ -229,6 +230,57 @@ describe("a page that is told of a game with secrets", () => {
     })
     expect(packets[0]!.deck).not.toEqual(packets[1]!.deck)
     expect(packets[0]!.all).toEqual(packets[1]!.all)
+  }))
+
+  it.effect("knows its own part when the game fills one set again for each answer", () => Effect.gen(function*() {
+    const those = new Set<Player.Id>()
+    const only = (slot: number) => Effect.map(Player.all, all => {
+      those.clear()
+      for (const player of all) if (player.slot === slot) those.add(player.id)
+      return those
+    })
+    class Card extends Node.Service<Card>()("Card", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Known.only(only(of))
+        return { of, n: (yield* Node.state(of, { known: only(of) })).get }
+      })
+    }) {}
+    class Lamp extends Node.Service<Lamp>()("Lamp", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Sight2D.eye({ range: 5, for: only(of) })
+        yield* Node2D.place({ x: of * 100, y: 0 })
+      })
+    }) {}
+    class Moth extends Node.Service<Moth>()("Moth", {
+      make: Effect.fnUntraced(function*({ of }: { readonly of: number }) {
+        yield* Known.only(Sight2D.near)
+        yield* Node2D.place({ x: of * 100 + 1, y: 0 })
+        return { of }
+      })
+    }) {}
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: Effect.gen(function*() {
+        const cards = yield* Node.group("Cards", Card), lamps = yield* Node.group("Lamps", Lamp), moths = yield* Node.group("Moths", Moth)
+        for (const of of [0, 1]) {
+          yield* cards.spawn({ of })
+          yield* lamps.spawn({ of })
+        }
+        // Each lamp is asked again after the other one.
+        for (const of of [0, 1, 0, 1]) yield* moths.spawn({ of })
+        const slots = (all: Effect.Effect<readonly { readonly of: number }[]>) => Effect.map(all, all => all.map(({ of }) => of))
+        return { cards: slots(cards.known), moths: slots(moths.known) }
+      })
+    }) {}
+    const match = hosted(Node.simulation(Desk, { secrets: true }), Context.empty(), ["0", "1"], {}, () => ({}))
+    const pages = [match.page(["0"]), match.page(["1"])]
+    for (let tick = 1; tick <= 3; tick++) {
+      match.tick()
+      for (const [slot, page] of pages.entries()) {
+        page.take()
+        const { sure } = page.showing.eye(page.ids)!
+        expect(sure.read((desk: any) => Effect.all({ cards: desk.cards, moths: desk.moths })), `page ${slot}`).toEqual({ cards: [slot], moths: [slot, slot] })
+      }
+    }
   }))
 
   it.effect("fails by a packet that was damaged on its way, and by nothing worse", () => Effect.sync(() => {

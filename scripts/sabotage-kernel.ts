@@ -60,6 +60,7 @@ const onePlayer = "gives a machine one player, and a second one only when"
 const standsStill = "stands still while a page pauses it"
 const slowLink = "tells a link that was slow the newest tick and all that was said"
 const slowTurn = "tells a link that was slow in its turn as soon as that takes something"
+const refilled = "knows its own part when the game fills one set again for each answer"
 const seldom = "tells each page as often as it says, some in each beat"
 const runsOnce = "runs each tick once, holds nobody up for one of them"
 const jumps = "is the same for a target that jumps, whatever a step is"
@@ -1139,6 +1140,10 @@ const rules: readonly Sabotage[] = [
     edits: [["([player]) => whole.get(player) ?? \"everybody\"", "([player]) => whole.size < 0 ? whole.get(player)! : \"everybody\""]] },
   { rule: "a room tells how somebody steers what is out of sight below their branch", breaks: "does not tell how somebody steers what is out of sight", file: part,
     edits: [["for (const node of by) narrow(player, node)", "for (const node of by) if (node < 0) narrow(player, node)"]] },
+  { rule: "a node is known to those who may know the next one", breaks: refilled, file: part,
+    edits: [["players === \"everybody\" ? players : new Set(players as Iterable<string>)", "players === \"everybody\" || players instanceof Set ? players as Knowers : new Set(players as Iterable<string>)"]] },
+  { rule: "an eye is for those whom the next one is for", breaks: refilled, file: sight,
+    edits: [["those === \"everybody\" ? those : [...those ?? []]", "those ?? []"]] },
   { rule: "a room holds up everybody for one late frame", breaks: runsOnce, file: authority,
     edits: [["confirmationDelay: rest.confirmationDelay ?? 1,", "confirmationDelay: rest.confirmationDelay ?? 6,"]] },
   { rule: "a room runs what nobody is shown", breaks: runsOnce, file: "internal/kernel/timeline.ts",

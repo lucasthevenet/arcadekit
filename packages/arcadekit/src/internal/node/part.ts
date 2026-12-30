@@ -99,8 +99,8 @@ interface Audience {
   steering?: { readonly held: NonNullable<State["held"]>; readonly sorted: Sorted<readonly [player: string, now: readonly number[]]> }
 }
 
-const knowers = (players: unknown): Knowers =>
-  players === "everybody" || players instanceof Set ? players as Knowers : new Set(players as Iterable<string>)
+/** The players in an answer of the game. It is copied, because a game can fill the same set again for the next node. */
+const knowers = (players: unknown): Knowers => players === "everybody" ? players : new Set(players as Iterable<string>)
 /** Whom `who` of a node names right now. */
 export const named = (node: Live, who: Hidden["who"]): Run<Knowers> =>
   Effect.map(node.tree.asking(within(node, () => who as Run<unknown>)), knowers)
@@ -131,7 +131,11 @@ function audienceOf(view: View<unknown>): Audience {
         continue
       }
       const quick = quickOf(who)
-      if (quick) put(knowers(quick(node)))
+      if (quick) {
+        // What the library answers by itself is a new one each time.
+        const players = quick(node)
+        put(players instanceof Set ? players : knowers(players))
+      }
       else asks.push(Effect.map(named(node, who), put))
     }
     if (node.freed) freed.push(node.id)
