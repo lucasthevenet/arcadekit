@@ -287,6 +287,8 @@ class Eye {
         to.spot(group.at)
         // Which of the nodes it is that the `make` around the group adds. The other end has made those already.
         to.whole((group.live.made?.indexOf(top.id) ?? -1) + 1)
+        // All members of a group are of one class, and what holds a mode has one for each of them.
+        if (!group.live.kind.of) to.text(top.type)
         to.value(top.owner && [top.owner.id, top.owner.slot])
       }
       to.value(propsOf(live, top))

@@ -189,10 +189,11 @@ export class Eye {
         top = this.tree.root
         this.end = this.tree.next
       } else {
-        const group = at(from.spot()), made = from.whole(), owner = readOwner(from.value()), json = from.value()
+        const group = at(from.spot()), made = from.whole(), type = group.kind.of?.key ?? from.text(), owner = readOwner(from.value()), json = from.value()
         if (!group.join) throw damaged("a node joins one that is no group")
         const whose = owner && Object.freeze({ id: owner[0], slot: owner[1] })
-        top = this.adopt(group, made, json, whose) ?? this.enter(group, decoded({ kind: group.kind.of! } as Live, json), whose)
+        const props = group.kind.of?.props ? jsonOf(group.kind.of.props).decode(json) : freeze(json)
+        top = this.adopt(group, made, type, json, whose) ?? this.enter(group, type, props, whose)
         groups.add(group)
       }
       const unit = unitOf(top)
@@ -223,16 +224,16 @@ export class Eye {
   }
 
   /** A member that the `make` around its group has added here already, when it is the one that the room means. */
-  private adopt(group: Live, made: number, json: unknown, owner: Owner | undefined): Live | undefined {
+  private adopt(group: Live, made: number, type: string, json: unknown, owner: Owner | undefined): Live | undefined {
     const tree = this.tree!, id = group.made?.[made - 1], node = id === undefined ? undefined : tree.byId.get(id)
     if (!node) return undefined
-    if (node.owner?.id === owner?.id && equal(encoded(node), json)) return node
+    if (node.kind.key === type && node.owner?.id === owner?.id && equal(encoded(node), json)) return node
     tree.leave(node)
     return undefined
   }
 
-  private enter(group: Live, props: unknown, owner: Owner | undefined): Live {
-    const node = this.tree!.enter(group, props, owner, this.end)
+  private enter(group: Live, type: string, props: unknown, owner: Owner | undefined): Live {
+    const node = this.tree!.enter(group, type, props, owner, this.end)
     this.end = this.tree!.next
     return node
   }

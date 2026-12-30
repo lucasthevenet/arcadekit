@@ -341,8 +341,11 @@ export class Live {
   readonly undo: (() => void)[] = []
   /** The ids of the members that the `make` of the node it is in added to a group. It adds as many whenever it runs. */
   made: number[] | undefined
-  /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
-  join: ((props: unknown, whose?: Owner | Sitter) => Run<Live>) | undefined
+  /**
+   * Set on a group: makes one member, which belongs to somebody if it is a branch. What holds a mode has a class for each
+   * of them, and makes the one that is on unless it is told another `type`.
+   */
+  join: ((props: unknown, whose?: Owner | Sitter, type?: string) => Run<Live>) | undefined
   /** Set on a group of branches: ends those of who has left, and makes the ones that are missing. */
   tend: ((players: readonly Placed[]) => Run) | undefined
   context: Context.Context<never> | undefined
@@ -1484,11 +1487,11 @@ export class Tree {
   }
 
   /** Make a node that joins a group, with all that its `make` adds. `seq` says which of all nodes it was to join. */
-  enter(group: Live, props: unknown, owner: Owner | undefined, seq: number): Live {
+  enter(group: Live, type: string, props: unknown, owner: Owner | undefined, seq: number): Live {
     this.next = seq
     this.restoring = true
     try {
-      return this.now(group.join!(props, owner))
+      return this.now(group.join!(props, owner, type))
     } finally {
       this.restoring = false
     }

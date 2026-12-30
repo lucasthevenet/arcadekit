@@ -1,7 +1,7 @@
 /** What a room tells a page of a game with secrets, from the commits of the server to those of the page. */
 import { Context, Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Known, Node, type Node2D, Player } from "arcadekit"
+import { Known, Mode, Node, type Node2D, Player } from "arcadekit"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
@@ -66,6 +66,16 @@ class Crate extends Node.Service<Crate>()("Crate", {
     yield* Node.every("70 millis", beat.update(n => n + 1))
     yield* Lid.add("Lid")
     const coins = yield* Node.group("Coins", Coin), boxes = yield* Node.group("Boxes", Box)
+    // Each mode has something else in it.
+    const mood = yield* Mode.make<{ Calm: void; Wild: { readonly by: number }; Tired: void }>()("Mood", "Calm", () => ({
+      Calm: Effect.asVoid(Lid.add("Lid")),
+      Wild: ({ by }) => Effect.gen(function*() {
+        const wild = yield* Node.group("Wild", Coin)
+        yield* wild.spawn({ n: by, next: null })
+        yield* Node.state(by)
+      }),
+      Tired: Effect.void
+    }))
     // What `make` adds to a group is there at once.
     for (let n = 0; n < size; n++) yield* Effect.flatMap(coins.spawn({ n, next: null }), coin => lid.set(coin.self))
     yield* Node.process(Known.wait(Effect.gen(function*() {
@@ -76,6 +86,9 @@ class Crate extends Node.Service<Crate>()("Crate", {
       yield* maybe(0.08, hush.start())
       yield* maybe(0.15, Effect.flatMap(lid.get, next => Effect.flatMap(coins.spawn({ n: size + 0.25, next }), coin => lid.set(coin.self))))
       yield* maybe(0.06, boxes.spawn({ size }))
+      yield* maybe(0.05, mood.go("Wild", { by: size }))
+      yield* maybe(0.045, mood.go("Calm"))
+      yield* maybe(0.055, mood.go("Tired"))
       yield* maybe(0.02, Node.free)
     })))
     return { fuse: fuse.left, beat: beat.get, lid: lid.get }
