@@ -44,6 +44,7 @@ import { type Hidden, noted, unseen } from "./known.js"
 import { worldKey } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
+import type { Area } from "./missing.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
@@ -807,6 +808,8 @@ export class Tree {
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
   focus: Focus | undefined
+  /** Where a page lacks something that the room has. */
+  missing: readonly Area[] = []
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */

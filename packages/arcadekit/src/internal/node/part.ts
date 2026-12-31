@@ -169,7 +169,7 @@ export const isRef = (value: object): value is { readonly node: number } =>
 
 const none: readonly number[] = []
 /** Whether a value has nothing but numbers and texts, such as where something is. That is seen faster than looked up. */
-function isFlat(value: object) {
+export function isFlat(value: object) {
   for (const key in value) {
     const one: unknown = value[key as never]
     if (typeof one === "object" && one !== null || key === "node") return false
@@ -179,7 +179,7 @@ function isFlat(value: object) {
 
 const refs = new WeakMap<object, readonly number[]>()
 /** The nodes that a value refers to. A value never changes, so it is searched once. */
-function refsIn(value: unknown): readonly number[] {
+export function refsIn(value: unknown): readonly number[] {
   if (typeof value !== "object" || value === null || !Array.isArray(value) && isFlat(value)) return none
   const known = refs.get(value)
   if (known) return known
@@ -294,6 +294,8 @@ export interface Known {
   readonly root: () => Saved
   /** Whether a node is in it, by its id. */
   readonly has: (id: number) => boolean
+  /** Whether they may know what a cell of such a node holds. */
+  readonly sees: (id: number, cell: number) => boolean
   /** The ids of the nodes that are not. */
   readonly gone: () => readonly number[]
 }
@@ -325,7 +327,7 @@ export class Sight {
     // Who only asks whether they know a node, as for each signal, does not need the rest.
     let root: Saved | undefined
     const made: Known = {
-      for: those, has, root: () => root ??= this.cut(view.image.root, those, audience, has),
+      for: those, has, sees: (id, cell) => among(those, audience.cells.get(id)?.get(cell)), root: () => root ??= this.cut(view.image.root, those, audience, has),
       gone: () => [...freed, ...[...there.keys()].filter(id => !has(id))]
     }
     this.known.set(view, made)

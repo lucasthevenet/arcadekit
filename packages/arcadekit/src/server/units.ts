@@ -13,9 +13,13 @@ import { renumbered } from "../internal/node/part.js"
 import type { Countdown, Live } from "../internal/node/tree.js"
 
 /** What a packet has besides its tick. */
-export const Has = { first: 1, eyes: 2 } as const
+export const Has = {
+  first: 1, eyes: 2,
+  /** From here on the other end has no geometry but that of the values it was told last. */
+  forget: 4
+} as const
 /** What it tells one eye. */
-export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, steers: 32 } as const
+export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, steers: 32, areas: 64 } as const
 
 /** The nodes of a unit, each before those below it. */
 export function nodesOf<N extends { readonly children: readonly N[]; readonly born?: unknown }>(top: N): readonly N[] {

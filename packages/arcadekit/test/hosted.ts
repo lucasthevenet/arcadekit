@@ -37,14 +37,18 @@ export function hosted(game: Game<any, any>, services: Context.Context<never>, p
     },
     page(ids: readonly string[]) {
       const telling = new Telling(run.compiled.emits, dt, 12), showing = new Showing(program(game, { services }), dt), part = new Part(() => ids)
-      const sizes: number[] = []
+      /** How many bytes each packet had, and how many of geometry went out ahead of it. */
+      const sizes: number[] = [], ahead: number[] = []
       return {
-        ids, telling, showing, part, sizes,
+        ids, telling, showing, part, sizes, parts: ahead,
         take() {
           telling.hear(news, ids, state)
+          const parts = telling.parts(state)
+          for (const part of parts) telling.got(showing.take(part))
+          ahead.push(parts.reduce((sum, { length }) => sum + length, 0))
           const packet = telling.packet(state)
+          sizes.push(packet?.length ?? 0)
           if (!packet) return undefined
-          sizes.push(packet.length)
           showing.read(packet)
           return packet
         },

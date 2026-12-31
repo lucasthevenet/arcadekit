@@ -189,6 +189,8 @@ function once({ actions, groups }: Frame): Frame | undefined {
   return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
 }
 
+/** For how many seconds a machine keeps the tiles of a land that it made ahead of the room. */
+const keep = 1
 /** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
 /** For how many seconds a machine may take nothing of what it lacks. */
@@ -401,13 +403,14 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       }
       const got = wire.receiveGot(match, packet)
       // The last answers come after the start has gone out.
-      if (got !== undefined) return peer.parts?.hear(got)
-      const { tick, frames } = wire.receiveInput(match, packet, peer.guest.players)
+      if (got !== undefined) return peer.telling ? peer.telling.got(got) : peer.parts?.hear(got)
+      const { tick, frames, made = [] } = wire.receiveInput(match, packet, peer.guest.players)
       const { confirmed } = session
       if (tick > confirmed.tick + window || tick <= confirmed.tick - lateness) return
       const speaking = peer.voices.filter(({ player, since }) => tick > since && Object.hasOwn(frames, player))
       if (speaking.length > 0) peer.heard = Math.max(peer.heard, tick)
       const { telling } = peer
+      telling?.holds(made, tick + Math.round(keep * rate))
       for (const voice of speaking) {
         const frame = frames[voice.player]!
         hear(peer, voice, tick, telling ? naming(frame, number => telling.meant(number)) : frame)
@@ -485,11 +488,13 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           return yield* Effect.fail(closed())
         }
         const { key, players, playing, wait } = guest
+        const telling = tells ? new Telling(compiled.emits, dt, window, apart, () => beats * dt) : undefined
+        telling?.holds(guest.holds ?? [])
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
           parts: tells ? undefined : new Sending(new Set(guest.holds)),
-          telling: tells ? new Telling(compiled.emits, dt, window, apart) : undefined, phase: ++served * golden % 1, owed: true, stuck: 0,
+          telling, phase: ++served * golden % 1, owed: true, stuck: 0,
           burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
           ask: { order: 0, frozen: false, seats: playing }
         }
@@ -645,22 +650,21 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
               yield* drop(peer)
               continue
             }
-            let packet: Packet | undefined
+            let packets: readonly (Packet | undefined)[] = []
             try {
               const { telling, voices } = peer, { confirmed } = session
               telling!.hear(now, voices.map(({ player }) => player), confirmed)
               // A link that has not taken its last packet yet needs the newest tick next, not every one between.
               peer.owed ||= telling!.turned || due(peer)
-              if (!waits && peer.owed) packet = telling!.packet(confirmed, peer.heard)
+              if (!waits && peer.owed) packets = [...telling!.parts(confirmed), telling!.packet(confirmed, peer.heard)]
             } catch (cause) {
               // What cannot be told ends this link, and never the match.
               yield* Effect.logError(`${match} could not tell a player what they may know`, cause)
               yield* drop(peer)
               continue
             }
-            if (packet === undefined) continue
-            peer.owed = false
-            yield* post(peer, packet)
+            if (packets.at(-1) !== undefined) peer.owed = false
+            for (const packet of packets) if (packet !== undefined) yield* post(peer, packet)
           }
           yield* Effect.yieldNow
           return

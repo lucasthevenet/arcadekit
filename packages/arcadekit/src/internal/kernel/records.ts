@@ -91,8 +91,8 @@ export type Link = Linked & (
    * have come and how many there are, which can become more while the match goes on.
    */
   | { readonly status: "connecting"; readonly loading?: { readonly got: number; readonly of: number } }
-  /** The match runs. */
-  | { readonly status: "live" }
+  /** The match runs. `loading` is there while this machine still gets geometry in a game with secrets. */
+  | { readonly status: "live"; readonly loading?: { readonly got: number; readonly of: number } }
   /**
    * The room said no, or the versions differ. At home it is a checkpoint that does not belong to this game. `detail` says
    * more, for a developer.

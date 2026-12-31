@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { Frame } from "../input/frame.js"
+import type { Geometry } from "../internal/geometry.js"
 import { compiledOf, type Game, stepOf } from "../internal/kernel/game.js"
 import { program } from "../internal/kernel/program.js"
 import type { Paused } from "../internal/kernel/records.js"
@@ -19,6 +20,7 @@ import { type Packet, say } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { following } from "./lead.js"
 import { pacing } from "./pacing.js"
+import { isParts } from "./parts.js"
 import { wishes } from "./pause.js"
 import { type Beat, Showing } from "./showing.js"
 import { naming } from "./units.js"
@@ -36,22 +38,44 @@ export interface Attending {
   /** What there is to show now, and what was said since the last call. */
   readonly beat: () => Beat
   readonly progress: () => Progress
+  /** How many bytes have come of the geometry that is on its way. */
+  readonly loading: Showing["loading"]
+  /** The geometry that this machine has of the match. */
+  readonly holds: Iterable<Geometry>
+}
+
+export interface AttendOptions {
+  readonly match: string
+  readonly dt?: number
+  /** The geometry that this machine said it has. */
+  readonly geometry?: readonly Geometry[]
+  /** Hears of the geometry that comes before there is something to show, and what this machine has by then. */
+  readonly loading?: (loading: Showing["loading"], holds: Iterable<Geometry>) => void
 }
 
 /** Attend a match on a link that has greeted its room. It answers once there is something to show. */
 export function attend(
-  game: Game, connection: Transport.Connection, services: Context.Context<never>, options: { readonly match: string; readonly dt?: number }
+  game: Game, connection: Transport.Connection, services: Context.Context<never>, options: AttendOptions
 ): Effect.Effect<Attending, unknown, Scope.Scope> {
   return Effect.gen(function*() {
     const { match } = options, dt = stepOf(game, options.dt), rate = Math.max(1, Math.round(1 / dt))
     const wire = sessionProtocol({ game: game.name, rules: compiledOf(game).version, dt })
-    const wish = wishes(rate), showing = new Showing(program(game, { services, dt }), dt)
+    const wish = wishes(rate), showing = new Showing(program(game, { services, dt }), dt, options.geometry)
 
     let pace: ReturnType<typeof pacing> | undefined
     /** The tick that the room is at. It can send fewer packets than it has ticks. */
     const room = following(rate), current = () => room.at(showing.apart)
+    /** How many bytes of geometry have come, once the room has to hear that. */
+    let got: number | undefined
+    const answer = Effect.suspend(() => {
+      if (got === undefined) return Effect.void
+      const packet = wire.got(match, got)
+      got = undefined
+      return say(connection, packet)
+    })
     const take = (packet: Packet) => {
       if (typeof packet !== "string") {
+        if (isParts(packet)) return void (got = showing.take(packet))
         showing.read(packet)
         room.hear(showing.tick, showing.apart)
         return pace?.measure.heard(showing.tick, showing.heard)
@@ -64,7 +88,12 @@ export function attend(
     }
     const taking = (work: () => void) => Effect.try({ try: work, catch: cause => cause })
 
-    while (!showing.any) yield* Effect.flatMap(connection.receive, packet => taking(() => take(packet)))
+    while (!showing.any) {
+      const packet = yield* connection.receive
+      yield* taking(() => take(packet))
+      if (got !== undefined) options.loading?.(showing.loading, showing.holds)
+      yield* answer
+    }
     showing.correct()
     const { measure, take: paced, fitted } = pace = pacing(wish, rate, showing.window)
 
@@ -83,6 +112,7 @@ export function attend(
     )
     const beat = (frames: readonly Frame[]) => Effect.gen(function*() {
       yield* settle
+      yield* answer
       const ask = wish.beat()
       if (ask !== undefined) yield* say(connection, wire.ask(match, ask))
       // Somebody who only watches does nothing that could show at once.
@@ -122,6 +152,8 @@ export function attend(
         return beat(frames)
       })),
       progress: () => showing.progress(),
+      get loading() { return showing.loading },
+      get holds() { return showing.holds },
       beat: () => showing.beat()
     }
   })

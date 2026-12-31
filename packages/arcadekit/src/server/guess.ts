@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal"
 import { equal } from "../internal/kernel/bytes.js"
 import { unseen } from "../internal/node/known.js"
 import { worldKey } from "../internal/node/look.js"
+import type { Area } from "../internal/node/missing.js"
 import type { Image, Owner, Saved, Tree, View } from "../internal/node/tree.js"
 
 /** How others steer whom the room tells of, by their slot: where each of the shared actions stands. */
@@ -13,6 +14,8 @@ export interface Guess {
   readonly view: View<unknown>
   /** What it took the others to do in it. */
   readonly steers: Steers
+  /** Where something was missing. */
+  readonly missing: readonly Area[]
 }
 
 const isPlain = (value: object) => {

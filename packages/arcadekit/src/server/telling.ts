@@ -8,9 +8,12 @@
  *   back it is another one.
  * - Nothing that says how the match draws its random numbers, how many nodes there are, or since when one of them is. What
  *   a rule itself puts into a state is told as it is.
+ *
+ * A value that names geometry is told once all of that has gone out on this link. Until then the other end has the value
+ * that it was told before, or no such node, and the area where something is missing.
  */
 import { NodeFailed } from "../internal/errors.js"
-import { Sent } from "../internal/geometry.js"
+import { anyMesh, eachIn, type Geometry, geometryIn, isTile, type Named, namedIn } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Writer } from "../internal/kernel/bytes.js"
 import type { Compiled } from "../internal/kernel/game.js"
@@ -18,9 +21,16 @@ import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
 import { worldKey } from "../internal/node/look.js"
-import { Sight } from "../internal/node/part.js"
+import { type Area, numbersOf } from "../internal/node/missing.js"
+import { isFlat, isRef, type Known, refsIn, Sight } from "../internal/node/part.js"
+import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
-import { type Codec, type Countdown, type Echo, least, type Live, type Saved, seqOf, type View } from "../internal/node/tree.js"
+import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
+import { part as land } from "../land/ground.js"
+import type { Vec3 } from "../math/Vec3.js"
+import { space } from "../Node3D.js"
+import { awayFrom, eyesOf, reachOf } from "./dues.js"
+import { Sending } from "./parts.js"
 import { type Count, countdown, Has, nodesOf, paceOf, Tells, together } from "./units.js"
 
 /** One confirmed tick, and the one before it. */
@@ -122,6 +132,63 @@ const jsonAt = (live: Live, { cells }: Saved, cell: number): unknown => {
 }
 const propsOf = ({ kind }: Live, { props }: Saved) => jsonIn(kind.props && jsonOf(kind.props), props)
 
+/** A value of a node that names meshes: in a cell, or in the props that the other end is told. */
+interface Naming {
+  readonly node: number
+  readonly cell: number | undefined
+  readonly value: Named<string | readonly string[]>
+}
+const none: readonly Naming[] = [], namings = new WeakMap<Saved, readonly Naming[]>(), named = new WeakMap<object, readonly Naming["value"][]>()
+/** What names meshes in a node and all below it. A node that did not change is looked through once. */
+function namingsIn(saved: Saved, tree: Tree): readonly Naming[] {
+  const known = namings.get(saved)
+  if (known) return known
+  const live = tree.byId.get(saved.id)!, within = (value: unknown, cell?: number) => {
+    if (typeof value !== "object" || value === null || value === unseen || isFlat(value)) return none
+    const all = named.get(value) ?? [...namedIn(value)]
+    named.set(value, all)
+    return all.map((value): Naming => ({ node: saved.id, cell, value }))
+  }
+  const own = [
+    ...live.parent && !live.born ? none : within(saved.props),
+    // A world is JSON for whoever does not run its systems. The names of land are its own matter.
+    ...saved.type === worldKey ? within(jsonAt(live, saved, 0), 0) : live.parts.has(land) ? none : saved.cells.flatMap(within)
+  ]
+  const all = saved.children.reduce((all, child) => {
+    const below = namingsIn(child, tree)
+    return below.length === 0 ? all : all.length === 0 ? below : [...all, ...below]
+  }, own.length === 0 ? none : own)
+  namings.set(saved, all)
+  return all
+}
+
+/** Geometry that somebody may know of and that the other end lacks. */
+interface Need {
+  readonly geometry: Geometry
+  readonly node: number
+  /** The cell that names it. Without one it is in the props. */
+  readonly cell: number | undefined
+  /** How far it is from those who look. */
+  readonly away: number
+  /** Where the other end must not take it that there is nothing. */
+  readonly area: Area | undefined
+}
+type Held = (name: string) => boolean
+
+/** The unit of a node: the node that joined a group, or the root. */
+function topOf(node: Live) {
+  let top = node
+  while (top.parent && !top.born) top = top.parent
+  return top
+}
+/** Where a node is, as far as they may know that. */
+function placeOf(node: Live, known: Known): Vec3 | undefined {
+  for (let at: Live | undefined = node; at; at = at.parent) {
+    if (at.place?.cell !== undefined && !known.sees(at.id, at.place.cell)) return undefined
+  }
+  return stood(node, space)
+}
+
 /** What became of a unit in so many ticks. */
 function differenceOf({ live: top, nodes: after, since }: Became, before: readonly Saved[], paces: readonly number[], ticks: number): Difference {
   const then = before[0]!, now = after[0]!
@@ -195,7 +262,13 @@ class Eye {
   private readonly sight: Sight
   private readonly units = new Map<number, Unit>()
   /** Where each node is that the other end knows, by its id here. */
-  private readonly places = new Map<number, Place>()
+  private readonly places = new Map<number, { readonly at: Place; readonly unit: Unit }>()
+  /** The nodes that they may know, and that wait for the geometry of their unit. */
+  private untold: ReadonlySet<number> = new Set()
+  /** What was missing when the other end was told last, and where. */
+  private lacks: readonly Need[] = []
+  private areas: ReadonlyMap<string, readonly number[]> = new Map()
+  private looked: { readonly game: View<unknown>; readonly needs: readonly Need[] } | undefined
   /** Names that were given back. */
   private readonly free: number[] = []
   private unused = 0
@@ -211,12 +284,87 @@ class Eye {
   /** What they heard since the last packet. */
   said: { readonly tick: number; readonly echo?: Echo; readonly fact?: { readonly tag: string; readonly json: unknown } }[] = []
 
-  constructor(readonly ids: readonly string[], private readonly emits: Compiled["emits"], private readonly count: Count) {
+  /** `kept` says which geometry the other end has for good. */
+  constructor(readonly ids: readonly string[], private readonly emits: Compiled["emits"], private readonly count: Count, private readonly kept: Held) {
     this.sight = new Sight(() => ids)
   }
 
   /** The node that has this number on this link, for as long as the other end knows it. */
   meant(number: number) { return this.numbers.get(number) }
+
+  /** The geometry that they may know of, and that the other end does not have for good. */
+  needs(state: State): readonly Need[] {
+    const { game } = state, known = this.sight.at(game), tree = game.tree.lease(game)
+    if (this.looked?.game === game) return this.looked.needs
+    const needs: Need[] = []
+    let eyes: readonly Vec3[] | undefined
+    if (anyMesh()) for (const { node, cell, value } of namingsIn(game.image.root, tree)) {
+      for (const [name, geometry] of eachIn(value)) {
+        if (!geometry || this.kept(name)) continue
+        const live = tree.byId.get(node)!
+        let there = live
+        // What has ended belongs to whoever still holds it.
+        while (there.freed && there.parent) there = there.parent
+        if (!known.has(there.id) || cell !== undefined && !known.sees(node, cell)) continue
+        const at = placeOf(live, known), reach = reachOf(value)
+        needs.push({
+          geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes ??= eyesOf(state, this.ids), at) - reach) : Infinity,
+          area: at && !live.freed && live.parts.has("Physics3D") ? {
+            min: { x: at.x - reach, y: at.y - reach, z: at.z - reach }, max: { x: at.x + reach, y: at.y + reach, z: at.z + reach }
+          } : undefined
+        })
+      }
+    }
+    this.looked = { game, needs }
+    return needs
+  }
+  /** Whether the other end cannot begin to look yet, because the game itself names what it lacks. */
+  waits(state: State, has: Held) {
+    const { byId } = state.game.tree.lease(state.game)
+    return !this.root && this.needs(state).some(({ node, geometry }) => !has(geometry.name) && !topOf(byId.get(node)!).parent)
+  }
+  /** Whether something has gone out by now that was missing when the other end was told last. */
+  eager(has: Held) { return this.lacks.some(({ geometry }) => has(geometry.name)) }
+  /** Whether the other end was told of a node. */
+  knows(id: number) { return this.places.has(id) }
+
+  /** The names of all geometry in what the other end was told. */
+  names(tree: Tree): readonly string[] {
+    return [...this.units.values()].flatMap(({ nodes, worlds }) => nodes.flatMap((saved, node) => {
+      const live = tree.byId.get(saved.id)!, world = worlds.find(one => one.node === node)
+      return geometryIn([node === 0 ? saved.props : null, world ? world.json : saved.cells.map((_, cell) => jsonAt(live, saved, cell))])
+    })).map(({ name }) => name)
+  }
+
+  /**
+   * What they may know, as far as the other end has the geometry of it. A new unit that lacks some is left out, and a node
+   * that they know keeps the value that they were told last.
+   */
+  private able(root: Saved, tree: Tree): Saved {
+    const { lacks } = this, untold = new Set<number>(), on = new Set<number>(), keeps = new Map<number, Need[]>()
+    this.untold = untold
+    if (lacks.length === 0) return root
+    for (const lack of lacks) {
+      const node = tree.byId.get(lack.node)!, top = topOf(node)
+      if (this.units.has(top.id)) keeps.set(node.id, [...keeps.get(node.id) ?? [], lack])
+      else for (const { id } of held(top)) untold.add(id)
+      for (let at: Live | undefined = node; at; at = at.parent) on.add(at.id)
+    }
+    const able = (saved: Saved): Saved => {
+      if (!on.has(saved.id)) return saved
+      const cells = [...saved.cells], spot = this.places.get(saved.id), was = spot?.unit.nodes[spot.at[1]]
+      let { props } = saved
+      for (const { cell } of was ? keeps.get(saved.id) ?? [] : []) {
+        if (cell === undefined) props = was!.props
+        else cells[cell] = was!.cells[cell]
+      }
+      return Object.freeze({
+        ...saved, props, cells: Object.freeze(cells),
+        children: Object.freeze(saved.children.filter(({ id }) => !untold.has(id)).map(able))
+      })
+    }
+    return able(root)
+  }
 
   hear({ before, now, facts }: Confirmed) {
     for (const { tag, message, from } of facts) {
@@ -228,8 +376,13 @@ class Eye {
     }
   }
 
-  tell(to: Writer, { tick, players, game, held }: State) {
-    const known = this.sight.at(game), { has } = known, root = known.root(), tree = game.tree.lease(game), before = this.root
+  /** Say what they know now. `there` is what the other end has by the time that it reads this. */
+  tell(to: Writer, state: State, there: Held) {
+    const { tick, players, game, held } = state, known = this.sight.at(game), tree = game.tree.lease(game), before = this.root
+    const waited = this.untold
+    this.lacks = this.needs(state).filter(({ geometry }) => !there(geometry.name))
+    this.looked = undefined
+    const root = this.able(known.root(), tree), { untold } = this, has = (id: number) => known.has(id) && !untold.has(id)
     const until: Differences = differences.get(game) ?? new Map()
     differences.set(game, until)
     const fresh: Fresh[] = [], gone: Unit[] = [], changes: { readonly unit: Unit; readonly made: Difference }[] = []
@@ -291,10 +444,24 @@ class Eye {
     }
     else come(root, tree.root, undefined)
 
-    fresh.sort((a, b) => seqOf(a.unit.nodes[0]!) - seqOf(b.unit.nodes[0]!))
-    const isNew = new Set(fresh.map(({ unit }) => unit))
+    const isNew = new Set(fresh.map(({ unit }) => unit)), came = new Set([...waited].filter(id => !untold.has(id)))
+    // What refers to a node was told as if that were nowhere, so it is told again when the node is there.
+    if (came.size > 0) for (const unit of this.units.values()) {
+      if (isNew.has(unit)) continue
+      const nodes = new Map<number, { readonly freed: boolean; readonly cells: readonly Cell[] }>(), names = (value: unknown) => refsIn(value).some(id => came.has(id))
+      unit.nodes.forEach((saved, node) => {
+        if (saved.type === worldKey) return
+        const cells = saved.cells.flatMap((value, cell) => names(value) ? [{ cell, was: undefined, now: jsonAt(tree.byId.get(saved.id)!, saved, cell) }] : [])
+        if (cells.length > 0) nodes.set(node, { freed: saved.freed === true, cells })
+      })
+      const top = unit.nodes[0]!, live = tree.byId.get(top.id)!
+      const props = live.parent && names(top.props) ? { now: propsOf(live, top) } : undefined
+      if (props || nodes.size > 0) changes.push({ unit, made: { props, nodes, groups: [], paces: unit.paces } })
+    }
 
-    to.place = id => this.places.get(id)
+    fresh.sort((a, b) => seqOf(a.unit.nodes[0]!) - seqOf(b.unit.nodes[0]!))
+
+    to.place = id => this.places.get(id)?.at
     const news = !equal(this.players, players)
     const steers = this.sight.steers(game, held), slotOf = slots(players), slotWas = slots(this.players ?? players)
     const stays = (id: string) => slotOf.get(id) === slotWas.get(id)
@@ -302,9 +469,22 @@ class Eye {
     const quiet = [...this.steers.keys()].filter(id => !steers.has(id) || !stays(id))
     // A node that came and went between two packets was never told of, and so nor is what it said.
     const freshly = new Set(fresh.flatMap(({ unit }) => unit.nodes.map(({ id }) => id)))
-    const said = this.said.filter(({ echo }) => !echo || this.places.has(echo.by) || freshly.has(echo.by))
+    const said = this.said.filter(({ echo }) => {
+      if (!echo) return true
+      const { by, value } = echo
+      if (!this.places.has(by) && !freshly.has(by)) return false
+      // Nobody feels what touches a node that is not there yet, and a signal brings no geometry along.
+      return typeof value !== "object" || value === null || !(isRef(value) && untold.has(value.node)) &&
+        !(anyMesh() && geometryIn(value).some(({ name }) => !there(name)))
+    })
+    const areas = new Map(this.lacks.flatMap(({ area }) => {
+      const numbers = area && numbersOf(area)
+      return numbers ? [[numbers.join(), numbers] as const] : []
+    }))
+    const over = [...this.areas.keys()].flatMap((area, i) => areas.has(area) ? [] : [i]), more = [...areas].filter(([area]) => !this.areas.has(area))
     to.byte((news ? Tells.players : 0) | (gone.length > 0 ? Tells.gone : 0) | (fresh.length > 0 ? Tells.fresh : 0) |
-      (changes.length > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0) | (others.length + quiet.length > 0 ? Tells.steers : 0))
+      (changes.length > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0) | (others.length + quiet.length > 0 ? Tells.steers : 0) |
+      (over.length + more.length > 0 ? Tells.areas : 0))
     if (news) to.value(players)
     if (others.length + quiet.length > 0) {
       // A slot can be given to somebody else, so what is over comes first.
@@ -329,7 +509,7 @@ class Eye {
       to.list(said, ({ tick: then, echo, fact }) => {
         to.whole((tick - then) * 2 + Number(echo !== undefined))
         if (echo) {
-          to.spot(this.places.get(echo.by)!)
+          to.spot(this.places.get(echo.by)!.at)
           to.whole(echo.at)
           try {
             to.value(echo.value)
@@ -341,6 +521,13 @@ class Eye {
           to.value(fact!.json)
         }
       })
+    }
+
+    if (over.length + more.length > 0) {
+      to.list(over, i => to.whole(i))
+      to.list(more, ([, area]) => to.value(area))
+      // As the other end has them: those that stay in their order, and then the new ones.
+      this.areas = new Map([...[...this.areas].filter(([area]) => areas.has(area)), ...more])
     }
 
     // The names that were given back were good until here, because what was said could still be about one of them.
@@ -402,7 +589,7 @@ class Eye {
       to.value(propsOf(live, top))
       unit.number = this.count.nodes
       nodes.forEach(({ id }, node) => {
-        this.places.set(id, [alias, node])
+        this.places.set(id, { at: [alias, node], unit })
         this.numbers.set(this.count.nodes++, id)
       })
     })
@@ -432,17 +619,52 @@ interface Row {
   readonly before: Place | undefined
 }
 
+/** How many bytes of geometry one link gets before both ends forget what is not in use. */
+const most = 2 ** 26
+
 /** Everything that one link is told. */
 export class Telling {
   private readonly names = new Map<string, number>()
-  private readonly sent = new Sent<true>()
+  private readonly sending: Sending
+  /** What the other end says it has made, each with the last tick for which it keeps that. */
+  private readonly made = new Map<string, number>()
   private eyes: readonly Eye[] = []
+  /** Those who shall look, once the other end has the geometry of the game itself. */
+  private coming: readonly Eye[] = []
+  private playing: readonly string[] = []
   private tick = -1
   private readonly count: Count = { nodes: 0 }
   /** Whether the other end has yet to be told whose eyes these are. */
   turned = false
-  /** A link gets a packet every `apart` ticks at least, when it takes them. */
-  constructor(private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number, private readonly apart = 1) {}
+  /** A link gets a packet every `apart` ticks at least, when it takes them. `clock` gives the seconds of the room, also while the match stands still. */
+  constructor(
+    private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number, private readonly apart = 1,
+    clock: () => number = () => this.tick * dt
+  ) {
+    this.sending = new Sending([], clock)
+  }
+
+  /** The other end has the geometry with these names, wherever it got that. What it made itself it keeps until a tick. */
+  holds(names: Iterable<string>, until = Infinity) {
+    if (until === Infinity) this.sending.add(names)
+    // Only the tiles of a land are made in the ticks that it runs ahead.
+    else for (const name of names) if (isTile(name)) this.made.set(name, Math.max(until, this.made.get(name) ?? 0))
+  }
+  /** The other end says how many bytes of geometry have come. */
+  got(bytes: number) { this.sending.hear(bytes) }
+  private readonly kept: Held = name => this.sending.has(name)
+
+  /** The geometry that goes out before the next packet. */
+  parts(state: State): readonly Uint8Array[] {
+    const due = new Map<string, Need>()
+    for (const eye of new Set([...this.eyes, ...this.coming])) for (const need of eye.needs(state)) {
+      const { geometry: { name }, away } = need
+      if (!this.has(name, state.tick) && !(due.get(name)?.away! <= away)) due.set(name, need)
+    }
+    this.sending.want(Array.from(due.values(), ({ geometry: { name, bytes }, away }) => ({ name, bytes, away })))
+    return this.sending.packets()
+  }
+  private has(name: string, tick: number) { return this.sending.has(name) || (this.made.get(name) ?? -1) >= tick }
 
   /** The tick of the last packet. */
   get last() { return this.tick }
@@ -458,6 +680,7 @@ export class Telling {
 
   /** What was said, for a machine that plays these. `state` is the newest commit. */
   hear(confirmed: readonly Confirmed[], playing: readonly string[], state: State) {
+    this.playing = playing
     const first = this.tick < 0
     // Whoever takes a seat hears from that tick on. What was said before a link has its first packet is not for it.
     if (!first) this.turn(playing, state)
@@ -474,8 +697,10 @@ export class Telling {
     if (!playing.every(id => state.roster.includes(id))) return
     if (this.tick >= 0 && (this.turned || this.eyes.some(eye => eye.said.length > 0))) return
     const wanted = playing.length < 2 ? [playing] : [...playing.map(id => [id]), playing]
-    const eyes = wanted.map(ids =>
-      this.eyes.find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i])) ?? new Eye(ids, this.emits, this.count))
+    const eyes = wanted.map(ids => [...this.eyes, ...this.coming].find(eye => eye.ids.length === ids.length && eye.ids.every((id, i) => id === ids[i])) ??
+      new Eye(ids, this.emits, this.count, this.kept))
+    this.coming = eyes.some(eye => eye.waits(state, name => this.has(name, state.tick))) ? eyes : []
+    if (this.coming.length > 0) return
     if (eyes.length === this.eyes.length && eyes.every((eye, i) => eye === this.eyes[i])) return
     this.eyes = eyes
     this.turned = true
@@ -486,11 +711,13 @@ export class Telling {
    * players. `heard` is the newest tick that a frame of that machine came for, by which it knows how far to run ahead.
    */
   packet(state: State, heard = 0): Uint8Array | undefined {
-    const { eyes, turned } = this
-    if (eyes.length === 0 || !turned && state.tick <= this.tick) return undefined
-    const to = new Writer(this.names, this.sent), first = this.tick < 0
+    // What they waited for can have gone out in this beat.
+    if (this.coming.length > 0) this.turn(this.playing, state)
+    const { eyes, turned, sending } = this, there: Held = name => this.has(name, state.tick)
+    if (eyes.length === 0 || !turned && state.tick <= this.tick && !eyes.some(eye => eye.eager(there))) return undefined
+    const to = new Writer(this.names), first = this.tick < 0, forget = sending.size > most && !sending.amid
+    to.byte((first ? Has.first : 0) | (turned ? Has.eyes : 0) | (forget ? Has.forget : 0))
     to.whole(state.tick)
-    to.byte((first ? Has.first : 0) | (turned ? Has.eyes : 0))
     if (first) {
       to.double(this.dt)
       to.whole(this.window)
@@ -498,7 +725,14 @@ export class Telling {
     }
     to.whole(Math.max(0, state.tick + this.window - heard))
     if (turned) to.list(eyes, ({ ids }) => to.list(ids, id => to.text(id)))
-    for (const eye of eyes) eye.tell(to, state)
+    for (const eye of eyes) {
+      const guessed = eye.needs(state).filter(({ geometry: { name } }) => there(name) && !sending.has(name))
+      eye.tell(to, state, there)
+      // What a value names that was told stays there like all else.
+      for (const { geometry: { name, bytes }, node } of guessed) if (eye.knows(node)) sending.add([name], bytes.length)
+    }
+    if (forget) sending.keep(eyes.flatMap(eye => eye.names(state.game.tree.lease(state.game))))
+    for (const [name, until] of this.made) if (until < state.tick) this.made.delete(name)
     this.turned = false
     this.tick = state.tick
     return to.done()
