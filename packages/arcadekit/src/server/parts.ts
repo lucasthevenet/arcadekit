@@ -34,20 +34,25 @@ const lastBytes = 65_536
 
 /**
  * How much may be on its way on a link that has the ticks of a match too. They all wait in one line, so it is no more than
- * the link delivers in its shortest round trip and a twentieth of a second. After a pause not all of that goes at once,
- * because it would stand in the line together. All times are in seconds.
+ * the link delivers in its shortest round trip and a twentieth of a second. While nothing stands in the line, the link may
+ * be faster than it has shown, so it gets a third of a trip more. After a pause not all of that goes at once, because it
+ * would stand in the line together. All times are in seconds.
  */
 class Pace {
   private rate = 0
+  /** The shortest round trip, and the last one. */
   private trip = Infinity
+  private lately = Infinity
   /** When there was nothing to send. */
   private idle = 0
   /** When so many bytes had been sent, and when so many had come. */
   private readonly sent: { readonly at: number; readonly bytes: number }[] = []
   private readonly came: { readonly at: number; readonly bytes: number }[] = []
   window(at: number) {
-    const { rate, trip } = this
-    return Math.min(windowBytes, Math.max(firstBytes, trip === Infinity ? 0 : rate * (Math.min(trip, at - this.idle) + 0.05)))
+    const { rate, trip, lately } = this
+    if (trip === Infinity) return firstBytes
+    const more = lately - trip < 0.02 ? trip / 3 : 0
+    return Math.min(windowBytes, Math.max(firstBytes, rate * (Math.min(trip, at - this.idle) + 0.05 + more)))
   }
   pause(at: number) { this.idle = at }
   /** So many bytes had been sent before this packet, of which so many had come, and with it there are this many. */
@@ -61,7 +66,8 @@ class Pace {
     came.push({ at, bytes })
     while (came.length > 2 && came[1]!.at < at - 0.5) came.shift()
     this.rate = (bytes - came[0]!.bytes) / Math.max(1 / 60, at - came[0]!.at)
-    while (sent.length > 0 && sent[0]!.bytes <= bytes) this.trip = Math.min(this.trip, at - sent.shift()!.at)
+    while (sent.length > 0 && sent[0]!.bytes <= bytes) this.lately = at - sent.shift()!.at
+    this.trip = Math.min(this.trip, this.lately)
   }
 }
 

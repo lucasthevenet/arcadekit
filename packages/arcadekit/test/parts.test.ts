@@ -115,7 +115,7 @@ describe("parts", () => {
     }
   })
 
-  it.each([[1, 100], [2, 60], [10, 50], [50, 150]])("shares a link of %s Mbit/s and %s ms with the ticks of a match, and holds none up for long", (mbit, trip) => {
+  it.each([[1, 100], [2, 60], [10, 50], [50, 150], [10, 250]])("shares a link of %s Mbit/s and %s ms with the ticks of a match, and holds none up for long", (mbit, trip) => {
     let now = 0
     const sending = new Sending([], () => now), taking = new Taking(), rate = mbit * 125_000
     const down: { readonly at: number; readonly packet: Uint8Array }[] = [], up: { readonly at: number; readonly got: number }[] = []
@@ -140,8 +140,8 @@ describe("parts", () => {
       }
     }
     expect(waited).toBeLessThan(0.1)
-    // It finds out how fast the link is within a few seconds, and then takes most of what the ticks leave of it.
-    ends.forEach((end, i) => expect(end - begins[i]!).toBeLessThan(3 + 1.2 * 900 * kb / (rate - 400 * 60)))
+    // It finds out how fast the link is within a second and 16 trips, and then takes most of what the ticks leave of it.
+    ends.forEach((end, i) => expect(end - begins[i]!).toBeLessThan(1 + 16 * trip / 1000 + 1.2 * 900 * kb / (rate - 400 * 60)))
   })
 
   it("sends again what both ends forgot, and a part that had gone out in half from its beginning", () => {
