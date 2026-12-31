@@ -77,6 +77,10 @@ function boxOf({ heights }: Tile, other: Tile): Corners {
   return { x, z, right, low }
 }
 
+/** The first corner of a tile of a piece. */
+const cornerOf = ({ x, z, wide }: Lying, at: number) => ({ x: x + at % tilesOf(wide) * size, z: z + Math.floor(at / tilesOf(wide)) * size })
+const whole = ({ x, z, wide, deep }: Lying): Corners => ({ x, z, right: x + wide, low: z + deep })
+const samePlace = (a: Lying, b: Lying) => a.x === b.x && a.z === b.z && a.wide === b.wide && a.deep === b.deep
 /** Every ground of a match is one of these. */
 const piecesOf = (ground: Physics.Ground | undefined): readonly Lying[] => (ground as Ground | undefined)?.pieces ?? []
 
@@ -96,15 +100,14 @@ export class Ground implements Physics.Ground {
    */
   private differs(from: Physics.Ground | undefined, nodes: boolean): readonly Corners[] {
     if (from === this) return []
-    const had = piecesOf(from), as = (one: Lying) => (other: Lying) => one.x === other.x && one.z === other.z &&
-      one.wide === other.wide && one.deep === other.deep && (!nodes || one.entity.index === other.entity.index)
-    const whole = ({ x, z, wide, deep }: Lying): Corners => ({ x, z, right: x + wide, low: z + deep })
+    const had = piecesOf(from), as = (one: Lying) => (other: Lying) =>
+      samePlace(one, other) && (!nodes || one.entity.index === other.entity.index)
     return [...had.filter(one => !this.pieces.some(as(one))).map(whole), ...this.pieces.flatMap(piece => {
       const was = had.find(as(piece))
       if (!was) return whole(piece)
-      const { tiles } = partsOf(piece.land), before = partsOf(was.land).tiles, across = tilesOf(piece.wide)
+      const { tiles } = partsOf(piece.land), before = partsOf(was.land).tiles
       return differing(piece.land, was.land).map(at => {
-        const box = boxOf(tiles[at]!, before[at]!), x = piece.x + at % across * size, z = piece.z + Math.floor(at / across) * size
+        const box = boxOf(tiles[at]!, before[at]!), { x, z } = cornerOf(piece, at)
         return { x: x + box.x, z: z + box.z, right: x + box.right, low: z + box.low }
       })
     })]
@@ -170,8 +173,11 @@ export class Ground implements Physics.Ground {
   }
 }
 
-/** Refuse land that does not make one ground. The nodes are those of the pieces. */
-function check({ cell, pieces }: Ground, nodes: readonly Live[]) {
+/**
+ * Refuse land that does not make one ground. The nodes are those of the pieces. `from` is a ground that was fine, so two
+ * lands that were in it already are compared only in the tiles that are others now.
+ */
+function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | undefined) {
   const path = (one: Lying) => pathOf(nodes[pieces.indexOf(one)]!), [first] = pieces as [Lying]
   for (const node of nodes) for (let at: Live | undefined = node; at; at = at.parent) {
     if (at.hidden.some(it => it.cell === undefined)) {
@@ -199,6 +205,14 @@ function check({ cell, pieces }: Ground, nodes: readonly Live[]) {
       throw new RangeError(`The land of this match goes from ${axis} ${low} to ${axis} ${high}. At most ${span} cells can be there at once`)
     }
   }
+  /** Where each piece can have other heights than in `from`: its tiles that differ, or all of one that was not there. */
+  const others = new Map(pieces.map(piece => {
+    const was = from?.pieces.find(one => samePlace(one, piece))
+    return [piece, was ? differing(piece.land, was.land).map(at => {
+      const { x, z } = cornerOf(piece, at)
+      return { x, z, right: x + size - 1, low: z + size - 1 }
+    }) : [whole(piece)]] as const
+  }))
   pieces.forEach((a, index) => {
     for (const b of pieces.slice(index + 1)) {
       const left = Math.max(a.x, b.x), right = Math.min(a.x + a.wide, b.x + b.wide), near = Math.max(a.z, b.z), far = Math.min(a.z + a.deep, b.z + b.deep)
@@ -208,7 +222,11 @@ function check({ cell, pieces }: Ground, nodes: readonly Live[]) {
         const from = at(left, near), to = at(right, far)
         throw new TypeError(`${path(a)} and ${path(b)} both have land at x ${from.x} to ${to.x}, z ${from.z} to ${to.z}`)
       }
-      for (let j = near; j <= far; j++) for (let i = left; i <= right; i++) {
+      // In order, so that the first corner that does not meet is named, whichever of the two has changed there.
+      const parts = [...others.get(a)!, ...others.get(b)!].map(one => (
+        { x: Math.max(left, one.x), z: Math.max(near, one.z), right: Math.min(right, one.right), low: Math.min(far, one.low) }
+      )).sort((one, two) => one.z - two.z || one.x - two.x)
+      for (const part of parts) for (let j = part.z; j <= part.low; j++) for (let i = part.x; i <= part.right; i++) {
         const one = heightAt(a.land, i - a.x, j - a.z), two = heightAt(b.land, i - b.x, j - b.z)
         if (one === two) continue
         const says = (height: number) => height === hole ? "has a hole" : `is ${height / fine * cell} high`, place = at(i, j)
@@ -238,7 +256,7 @@ const kept = 64
 
 /** The nodes with land, for as long as the tree has the same nodes. */
 const known = new WeakMap<readonly Live[], readonly Live[]>()
-function landsOf(tree: Tree): readonly Live[] {
+export function landsOf(tree: Tree): readonly Live[] {
   const all = tree.nodes(), found = known.get(all)
   if (found) return found
   const lands = all.filter(node => node.parts.has(part)).sort((a, b) => a.seq - b.seq)
@@ -257,9 +275,10 @@ export function groundOf(tree: Tree): Ground | undefined {
   })
   const before = last.get(tree)
   if (before && samePieces(before.pieces, pieces)) return before
-  const { land } = pieces[0]!, others = made.get(land) ?? []
-  const ground = others.find(one => samePieces(one.pieces, pieces)) ?? new Ground(pieces)
-  check(ground, nodes)
+  // Only what `check` let through is in these two.
+  const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
+  const ground = found ?? new Ground(pieces)
+  check(ground, nodes, found ?? before)
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)
   return ground

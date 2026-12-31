@@ -83,12 +83,16 @@ export function partsOf(land: Land) {
   return { grid: Value.grid(land), tiles: Value.tiles(land) }
 }
 
-/** The numbers of the tiles that have other heights in another land on the same grid, ascending. */
+/** What `differing` found, because everybody who follows a crater asks for the same two lands. */
+const asked = new WeakMap<Land, WeakMap<Land, readonly number[]>>()
+/** The numbers of the tiles that differ between two lands on one grid, ascending. Neither has to be the one of `make`. */
 export function differing(land: Land, other: Land): readonly number[] {
-  const found: number[] = []
-  if (land === other) return found
-  const { tiles } = partsOf(land), others = partsOf(other).tiles
+  if (land === other) return []
+  const known = asked.get(land) ?? new WeakMap<Land, readonly number[]>(), before = known.get(other)
+  if (before) return before
+  const { tiles } = partsOf(land), others = partsOf(other).tiles, found: number[] = []
   for (let i = 0; i < tiles.length; i++) if (!sameTile(tiles[i]!, others[i]!)) found.push(i)
+  asked.set(land, known.set(other, found))
   return found
 }
 
@@ -282,8 +286,10 @@ function edited(land: Land, { x, z, radius }: Circle, height: Height, call: stri
   return changed
 }
 function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
-  const { grid, tiles } = partsOf(land)
-  return changed.size === 0 ? land : new Value(grid, tiles.map((tile, i) => changed.has(i) ? new Tile(changed.get(i)!) : tile))
+  if (changed.size === 0) return land
+  const { grid, tiles } = partsOf(land), all = tiles.slice()
+  for (const [i, heights] of changed) all[i] = new Tile(heights)
+  return new Value(grid, all)
 }
 
 /**
@@ -304,4 +310,23 @@ function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
  */
 export function edit(land: Land, circle: Circle, height: Height): Land {
   return withTiles(land, edited(land, circle, height, "Land.edit"))
+}
+
+/** What a match made of a land. These do not keep a land alive, or a match would never forget one. */
+const results = new WeakMap<Land, readonly WeakRef<Land>[]>()
+/** How many of them, for a tick that ran with other guesses in between. */
+const few = 8
+/**
+ * The same for a match. A tick that runs again gets the land that it made the first time, so whoever made something of that
+ * land finds it again.
+ */
+export function change(land: Land, circle: Circle, height: Height): Land {
+  const changed = edited(land, circle, height, "Land.change"), known = results.get(land) ?? [], now = withTiles(land, changed)
+  if (now === land) return land
+  for (const one of known) {
+    const before = one.deref()
+    if (before && differing(before, now).length === 0) return before
+  }
+  results.set(land, [...known, new WeakRef(now)].slice(-few))
+  return now
 }

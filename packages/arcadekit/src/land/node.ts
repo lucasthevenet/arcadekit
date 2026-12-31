@@ -2,15 +2,15 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { cellOf, type Ref, refOf } from "../internal/node/cell.js"
-import { adopt, Current, type Kind, Making, pathOf, rest } from "../internal/node/tree.js"
+import { adopt, Current, type Kind, type Live, Making, pathOf, rest, type Tree } from "../internal/node/tree.js"
 import type { InMatch, InTick } from "../Node.js"
 import * as Body3D from "../physics/3d/Body3D.js"
 import type * as Physics3D from "../physics/3d/Physics3D.js"
 import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
-import { groundOf, type Part, part } from "./ground.js"
+import { groundOf, landsOf, type Part, part } from "./ground.js"
 import { read, write } from "./text.js"
-import { type Ground, type Hole, type Land, type Outside, partsOf } from "./value.js"
+import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf } from "./value.js"
 
 /** How bodies meet a land. */
 export interface Options {
@@ -77,6 +77,12 @@ const kind: Kind = {
 export const add = (name: string, land: Land, options: Options = {}): Effect.Effect<Placed, never, Current | Making | Physics3D.Engine> =>
   adopt<Placed>(kind, name, { land, options })
 
+/** The match of a node, once that is made. */
+function running(node: Live, what: string, instead: string): Tree {
+  if (node.tree.making > 0 && !node.tree.page) throw new TypeError(`${what} the match, and ${pathOf(node)} is still being made. ${instead}`)
+  return rest(node)
+}
+
 /**
  * What is at a place of the land of this match: ground with its height, a hole, or nothing because no land is there.
  *
@@ -92,10 +98,36 @@ export const add = (name: string, land: Land, options: Options = {}): Effect.Eff
  *
  * @since 1.0.0-alpha.3
  */
-export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node => {
-  if (node.tree.making > 0 && !node.tree.page) {
-    throw new TypeError(`Land.at asks the match, and ${pathOf(node)} is still being made. Ask the land itself with \`Land.placeAt\``)
-  }
-  return groundOf(rest(node))?.place(x, z) ?? outside
-})
+export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node =>
+  groundOf(running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`"))?.place(x, z) ?? outside)
 const outside: Outside = Object.freeze({ _tag: "Outside" })
+
+/**
+ * Change the land of this match while it runs, such as for a crater. It asks for the height of each corner in a circle as
+ * `Land.edit` does, in every land that the circle touches. A circle beside all land changes nothing.
+ *
+ * `Land.at` answers with the new ground at once. Bodies, rays and `slide` meet it from the next tick on, and what sleeps on
+ * it wakes up. A rollback brings back the ground of then. Every machine of a match works out the change by itself, so use
+ * `arcadekit/math` in `height`.
+ *
+ * @example
+ * ```ts
+ * import { Land } from "arcadekit/land"
+ *
+ * // For a handler that hears where a shell hit the ground.
+ * export const crater = (at: Land.Flat) => Land.change({ x: at.x, z: at.z, radius: 6 }, (now, { distance }) =>
+ *   now === undefined ? now : now - 2 * (1 - distance / 6))
+ * ```
+ *
+ * @since 1.0.0-alpha.3
+ */
+export const change = (circle: Circle, height: Height): Effect.Effect<void, never, Current | InMatch | InTick> => Effect.flatMap(Current, node => {
+  const tree = running(node, "Land.change changes", "Use `Land.edit` before `Land.add`")
+  if (tree.secret) throw new TypeError("Land.change cannot change the land of a game with `secrets: true` yet")
+  // All of them are worked out before the first one is written.
+  const lands = landsOf(tree).map(at => {
+    const { cell } = at.parts.get(part) as Part
+    return { cell, now: changed(at.cells[cell.at] as Land, circle, height) }
+  })
+  return Effect.forEach(lands, ({ cell, now }) => cell.set(now), { discard: true })
+})

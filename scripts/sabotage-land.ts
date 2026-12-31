@@ -6,7 +6,11 @@ const lands = "./packages/jolt/src/internal/lands.ts", engine = "./packages/jolt
 const world = "./packages/jolt/src/internal/world.ts", asking = "./packages/jolt/src/internal/queries.ts"
 const drawn = "./packages/three/src/land.ts", nodes = "./packages/three/src/Draw3D.ts"
 
+const value = "land/value.ts", geometry = "internal/geometry.ts"
+
 const refuses = "refuses land that does not make one ground"
+const wakes = "wakes what lies on the ground that changes", atOnce = "gives `Land.at` the new ground at once", rolls = "rolls back a crater that was only guessed"
+const saves = "goes on the same way from every save, which has the tiles that changed", damaged = "is refused when it has"
 const everySave = "goes on the same way from every save"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
@@ -31,6 +35,25 @@ const rules: readonly Sabotage[] = [
   { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["lands.same(stood, now) ? data :", "lands.same(stood, now) || now ? data : stood ? data :"]] },
   { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && (!lands || lands.same(ground, groundOf(before)))) return Effect.void", ") return Effect.void"]] },
   { rule: "a loaded frame stands on nothing", breaks: everySave, file: frames, edits: [["links: freeze(links), contacts, ground }", "links: freeze(links), contacts, ground: ground && undefined }"]] },
+
+  // A change
+  { rule: "only one of two lands gets a crater", breaks: atOnce, file: node, edits: [["return Effect.forEach(lands, ", "return Effect.forEach(lands.slice(0, 1), "]] },
+  { rule: "a land is changed while a node is made", breaks: "says what is wrong", file: node, edits: [["const tree = running(node, \"Land.change changes\", \"Use `Land.edit` before `Land.add`\")", "const tree = rest(node)"]] },
+  { rule: "a game with secrets changes its land", breaks: "says what is wrong", file: node, edits: [["if (tree.secret) throw", "if (tree.secret && tree.tick < 0) throw"]] },
+  { rule: "a tick that runs again makes another land", breaks: rolls, file: value, edits: [["if (before && differing(before, now).length === 0) return before", "if (before === now) return before"]] },
+  { rule: "a crater wakes all of its tile", breaks: wakes, file: ground, edits: [["return { x: x + box.x, z: z + box.z, right: x + box.right, low: z + box.low }", "return { x: x + 0 * box.x, z, right: x + size, low: z + size }"]] },
+  { rule: "bodies sleep on over a crater", breaks: wakes, file: ground, edits: [["return differing(piece.land, was.land).map(at => {\n        const box", "return differing(piece.land, was.land).slice(99).map(at => {\n        const box"]] },
+  { rule: "the tile before a crater keeps its border", breaks: atOnce, file: ground, edits: [["const first = (at: number) => Math.ceil((at - size - 1) / size)", "const first = (at: number) => Math.floor(at / size)"]] },
+  { rule: "a save says that a land has not changed", breaks: saves, file: text, edits: [["return at.length === 0 ? first.name", "return at.length < 99 ? first.name"]] },
+  { rule: "a crater that was filled again stays a change", breaks: "writes the land that `make` gave again", file: "land/tile.ts", edits: [["=> a === b || a.digest.every((word, i) => word === b.digest[i])", "=> a === b"]] },
+  { rule: "a save says that bodies stood on the land of now", breaks: saves, file: ground, edits: [["return alike(piece, found) ? node :", "return found.land !== land || alike(piece, found) ? node :"]] },
+  { rule: "a tile that is missing is that of the first land", breaks: "is refused when it names a tile that did not come along", file: geometry, edits: [["  if (!geometry?.tile) throw lacking(name, node)\n  return geometry.tile\n", "  if (!geometry && !node) throw lacking(name, node)\n  return geometry?.tile as Tile\n"], ["    if (first) throw lacking(...first)", "    if (first && this.all.size < 0) throw lacking(...first)"]], also: { file: text, edits: [["    const i = at[n]!, right", "    if (!tile) return [-1, tile]\n    const i = at[n]!, right"]] } },
+  { rule: "a save has a tile twice", breaks: `${damaged} the same number twice`, file: text, edits: [["i <= (at[n - 1] ?? -1)", "i < (at[n - 1] ?? 0)"]] },
+  { rule: "a tile reaches over the border of its land", breaks: `${damaged} a tile where the land ends`, file: text, edits: [["if (tile.heights.some(", "if (tile.heights.length < 9 && tile.heights.some("]] },
+  { rule: "only the first of two lands is asked for a new border", breaks: "is refused in the tile of the second one", file: ground, edits: [["...others.get(b)!]", "...others.get(b)!.slice(99)]"]] },
+  { rule: "only the second of two lands is asked for a new border", breaks: "is refused in the tile of the first one", file: ground, edits: [["[...others.get(a)!, ", "[...others.get(a)!.slice(99), "]] },
+  { rule: "land that was refused is fine in the next tick", breaks: "is refused at the corner of four lands", file: ground, edits: [["  check(ground, nodes, found ?? before)\n", "  last.set(tree, ground)\n  check(ground, nodes, found ?? before)\n"]] },
+  { rule: "a crater asks for the name of all the land", breaks: "looks at the tiles of a crater and at no other", file: value, edits: [["    sealed(this)\n", "    sealed(this)\n    void this.name\n"]] },
 
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
@@ -59,6 +82,6 @@ const rules: readonly Sabotage[] = [
 
 sabotage({
   name: "land", builds: ["@arcadekit/jolt...", "@arcadekit/three"], rules,
-  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts"],
+  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts"],
   pages: ["packages/three/test/browser/land.test.ts"]
 })

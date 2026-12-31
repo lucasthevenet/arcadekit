@@ -16,4 +16,5 @@ export class Tile {
     return this.#digest ??= sha256(this.heights).subarray(0, 4)
   }
 }
-export const sameTile = (a: Tile, b: Tile) => a === b || a.heights.every((height, i) => height === b.heights[i])
+/** Whether two tiles have the same heights. It takes no more of them than their digests. */
+export const sameTile = (a: Tile, b: Tile) => a === b || a.digest.every((word, i) => word === b.digest[i])
