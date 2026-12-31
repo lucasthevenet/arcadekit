@@ -89,7 +89,7 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
 
   // Detect damaged binary data or entity mappings before deserialization.
   // This is a local save format. The checksum does not authenticate a sender.
-  function checksum({ bytes, links, contacts }: Omit<Snapshot, "solver">) {
+  function checksum({ bytes, links, contacts }: Omit<Snapshot, "solver" | "ground">) {
     let hash = 0x811c9dc5
     for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193)
     const text = JSON.stringify(encodeMetadata({ links, contacts }))
@@ -107,23 +107,25 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
   ])
   const parse = Schema.decodeUnknownSync(wire, { onExcessProperty: "error" })
 
-  function decode(data: typeof wire.Type, services: Context.Context<never>): Frame {
+  function decode(data: typeof wire.Type, services: Context.Context<never>, ground?: Physics.Ground): Frame {
     if (!("solver" in data)) return start()
     if (!data.bytes.length || checksum(data) !== data.checksum) throw new TypeError("Corrupt physics data")
     const { solver: version, bytes, links, contacts } = data
     const solver = solverIn(services)
-    const snapshot: Snapshot = { solver: version, bytes, links: freeze(links), contacts }
+    const snapshot: Snapshot = { solver: version, bytes, links: freeze(links), contacts, ground }
     check(solver, snapshot)
     return wrap(solver, snapshot, solver.restore(settings, snapshot))
   }
-  const load: Load = (data, services) => decode(parse(data), services)
+  const load = (data: unknown, services: Context.Context<never>, ground?: Physics.Ground) => decode(parse(data), services, ground)
 
   const schema = wire.pipe(Schema.decodeTo(Schema.declare<Frame>((u): u is Frame => frames.has(u as Frame)), {
     // A world reads its frame with `load`, which has the services. The schema alone can read only an empty frame.
     decode: SchemaGetter.transform((data: typeof wire.Type) => decode(data, Context.empty())),
     encode: SchemaGetter.transform((frame: Frame): typeof wire.Type => {
       const snapshot = steppedOf(frame)?.snapshot
-      return { settings: written.literal, ...(snapshot && { ...snapshot, checksum: checksum(snapshot) }) }
+      if (!snapshot) return { settings: written.literal }
+      const { ground: _, ...data } = snapshot
+      return { settings: written.literal, ...data, checksum: checksum(data) }
     })
   }))
 
@@ -140,7 +142,11 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
   }
 
   return {
-    frame: Object.freeze({ name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load }),
+    frame: Object.freeze({ name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load as Load }),
+    /** Read a saved frame whose bodies stood on this ground. */
+    load,
+    /** What the bodies stood on in this frame. */
+    groundOf: (frame: Frame) => steppedOf(frame)?.snapshot.ground,
     /** The same frame for whoever may not know of these entities, so that nothing meets them. */
     without(frame: Frame, entities: readonly Entity.Ref[]): Frame {
       const gone = new Set(entities.map(({ index }) => index))
@@ -156,11 +162,11 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
       } satisfies Frame)
     },
     /** Step the frame a system received. `system` is what its run function was given. */
-    step(system: object, previous: Frame, rows: Rows, dt: number): Frame {
+    step(system: object, previous: Frame, rows: Rows, dt: number, ground?: Physics.Ground): Frame {
       const solver = solverIn((system as { readonly [PhysicsServices]: Context.Context<never> })[PhysicsServices])
       const snapshot = steppedOf(previous)?.snapshot
       if (snapshot) check(solver, snapshot)
-      return wrap(solver, solver.step(settings, snapshot, rows, dt))
+      return wrap(solver, solver.step(settings, snapshot, rows, dt, ground))
     }
   }
 }

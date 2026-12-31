@@ -277,8 +277,11 @@ export interface Nodes<I, S extends Drawer<any, any>> {
   readonly paint: <H extends object>(tools: (renderer: S) => H) => <R = never>(
     view: (h: H & Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
   ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
-  /** The `make` of a node that is one shape. Its props may be bound. */
-  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>) =>
+  /**
+   * The `make` of a node that is one shape. Its props may be bound. One that `stays` is drawn from the origin of the
+   * picture, whatever carries its node.
+   */
+  readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>, stays?: boolean) =>
     (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
   /**
    * The `make` of a node that emits particles. `make` gives the emitter for its props, `whole` completes a place that a
@@ -343,9 +346,9 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
   return {
     draw,
     paint: painting(service),
-    shape: make => props => {
+    shape: (make, stays) => props => {
       const read = reading(props)
-      return draw((renderer, key) => {
+      return drawing(service, stays)<ShapeOf<S>>((renderer, key) => {
         const now = read()
         return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<never>, props => make(renderer, key, props)) : make(renderer, key, now)
       })

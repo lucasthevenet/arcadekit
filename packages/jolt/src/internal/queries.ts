@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array"
 import * as Option from "effect/Option"
-import type { Entity } from "arcadekit/ecs"
 import { Scalar, Vec3 } from "arcadekit/math"
 import type { Physics } from "arcadekit/physics"
 import { freeze } from "arcadekit/Utils"
@@ -44,17 +43,23 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
   const toward = (v: Vector, distance: number) => xyz(unit(space.place(v), distance))
   /** Every pose has the coordinates of a point. */
   const posed = (pose: T["pose"]) => [...place(pose), ...xyzw(space.rotation(pose))]
-  /** The entity's body, if it is the same entity still. */
-  const find = (world: World<T>, entity: Entity.Ref) => {
-    const link = world.links.get(entity.index)
-    return link && compare(link.entity, entity) === 0 ? link : undefined
-  }
   function filter(world: World<T>, { exclude = [], sensors = "include", groups }: Physics.Filter = {}) {
     groupsOf(groups, "Invalid collision groups")
-    const left = Arr.ensure(exclude).flatMap(ref => find(world, ref)?.body ?? [])
+    const left = Arr.ensure(exclude).flatMap(ref => world.find(ref)?.body ?? [])
     words.u(...left)
     native.send()
     native.filter(sensing[sensors], groups === undefined ? 0 : 1, groups ?? 0, left.length)
+  }
+  /** Ask with these numbers, and again once there is all the land that the answer needs. */
+  function answer(world: World<T>, options: Physics.Filter | undefined, numbers: readonly number[], ask: () => number): number {
+    world.stand(world.ground)
+    for (;;) {
+      filter(world, options)
+      words.f(...numbers)
+      native.send()
+      const found = ask()
+      if (!world.met()) return found
+    }
   }
   function withShape<A>(shape: T["solid"], use: (id: number) => A): A {
     const id = build(native, space, space.checkSolid(shape))
@@ -78,38 +83,22 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
   return {
     raycast(origin, direction, distance, options) {
       const from = place(origin), way = toward(direction, distance), world = read()
-      filter(world, options)
-      words.f(...from, ...way, distance)
-      native.send()
-      return hit(world, native.castRay(world.pointer))
+      return hit(world, answer(world, options, [...from, ...way, distance], () => native.castRay(world.pointer)))
     },
     castShape(shape, pose, direction, distance, options) {
       const at = [...posed(pose), ...toward(direction, distance), distance], world = read()
-      return withShape(shape, id => {
-        filter(world, options)
-        words.f(...at)
-        native.send()
-        return hit(world, native.castShape(world.pointer, id))
-      })
+      return withShape(shape, id => hit(world, answer(world, options, at, () => native.castShape(world.pointer, id))))
     },
     overlap(shape, pose, options) {
       const at = posed(pose), world = read()
-      return withShape(shape, id => {
-        filter(world, options)
-        words.f(...at)
-        native.send()
-        return list(world, native.overlap(world.pointer, id))
-      })
+      return withShape(shape, id => list(world, answer(world, options, at, () => native.overlap(world.pointer, id))))
     },
     point(point, options) {
       const at = place(point), world = read()
-      filter(world, options)
-      words.f(...at)
-      native.send()
-      return list(world, native.pointIn(world.pointer))
+      return list(world, answer(world, options, at, () => native.pointIn(world.pointer)))
     },
     manifolds(a, b) {
-      const world = read(), left = find(world, a), right = find(world, b)
+      const world = read(), left = world.find(a), right = world.find(b)
       if (!left || !right || left === right || left.config.sensor || right.config.sensor) return Object.freeze([])
       const count = native.manifolds(world.pointer, left.body, right.body)
       const result: Physics.Manifold<Vector>[] = []
@@ -125,7 +114,7 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
       return freeze(result)
     },
     moveCharacter(entity, desired, options = {}): Option.Option<Physics.CharacterMotion<Vector>> {
-      const world = read(), body = find(world, entity)
+      const world = read(), body = world.find(entity)
       if (!body) return Option.none()
       if (body.config.kind !== "kinematic") throw new TypeError("Character motion requires a kinematic body")
       if (space.hollow(body.config.shape)) {
@@ -141,10 +130,8 @@ export function queries<T extends Types>(native: Native, space: Space<T>, read: 
         snap === undefined ? 0 : positive(snap), step ? positive(step.height) : 0, step ? positive(step.width) : 0,
         Scalar.cos(slope(maxSlope)), Scalar.cos(slope(minSlide)), world.settings.substeps
       ]
-      filter(world, { exclude: [entity, ...Arr.ensure(exclude)], sensors: "exclude", ...groups !== undefined && { groups } })
-      words.f(...numbers)
-      native.send()
-      const count = native.move(world.pointer, body.body, (slide ? 1 : 0) | (step?.includeDynamic ? 2 : 0))
+      const around: Physics.Filter = { exclude: [entity, ...Arr.ensure(exclude)], sensors: "exclude", ...groups !== undefined && { groups } }
+      const count = answer(world, around, numbers, () => native.move(world.pointer, body.body, (slide ? 1 : 0) | (step?.includeDynamic ? 2 : 0)))
       const out = native.floats(4 + count * 7), ids = native.integers(4 + count * 7)
       const at = (from: number) => vector(out[from]!, out[from + 1]!, out[from + 2]!)
       return Option.some(freeze({

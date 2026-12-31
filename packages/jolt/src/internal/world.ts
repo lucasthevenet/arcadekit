@@ -1,7 +1,10 @@
 import * as Equal from "effect/Equal"
 import { Quat, Vec3 } from "arcadekit/math"
+import type { Physics } from "arcadekit/physics"
 import { Groups } from "arcadekit/physics/3d"
+import type { Entity } from "arcadekit/ecs"
 import { type Joint as Handle, type Native, type World as Pointer, xyz, xyzw } from "./native.js"
+import { type Lands, linkOf, type Made as Land } from "./lands.js"
 import type { Shapes } from "./shapes.js"
 import type { Joined, Link, Snapshot, Space, Start, Types } from "./space.js"
 
@@ -37,9 +40,14 @@ export class World<T extends Types> {
   private joined: readonly Made<T>[] = []
   /** Whether Jolt may have the joints in another order than `joined`. */
   private shuffled = false
+  /** What the bodies stand on, and what that is in Jolt. */
+  ground: Physics.Ground | undefined
+  private land: Land | undefined
+  private readonly pieces = new Map<number, Link<T>>()
 
   constructor(
     private readonly native: Native, private readonly space: Space<T>, private readonly shapes: Shapes<T>,
+    private readonly lands: Lands,
     readonly settings: T["settings"], readonly room: Room
   ) {
     const { gravity, lengthUnit } = space.world(settings)
@@ -75,7 +83,34 @@ export class World<T extends Types> {
 
   /** The link of the body that Jolt calls by this id. */
   named(id: number): Link<T> {
-    return this.slots.get(slotOf(id))!
+    return (this.pieces.get(id) ?? this.slots.get(slotOf(id)))!
+  }
+
+  /** The body or the piece of the ground that an entity is, if it is the same entity still. */
+  find({ index, generation }: Entity.Ref): Link<T> | undefined {
+    const link = this.links.get(index) ?? [...this.pieces.values()].find(({ entity }) => entity.index === index)
+    return link?.entity.generation === generation ? link : undefined
+  }
+
+  /** Put the bodies on another ground, or on none. */
+  stand(ground: Physics.Ground | undefined) {
+    const land = ground && this.lands.of(ground, this.ground)
+    if (land !== this.land && !this.native.stand(this.pointer, land?.id ?? 0)) throw new Error("Jolt has no room for the land")
+    this.land = land
+    if (ground === this.ground) return
+    this.ground = ground
+    this.pieces.clear()
+    for (const piece of ground?.pieces ?? []) {
+      const link = linkOf<T>(piece)
+      this.pieces.set(link.body, link)
+    }
+  }
+  /**
+   * Make the land that a step or a question came near for the first time. If there was any, what came of the step or the
+   * question is wrong, and it has to be done again.
+   */
+  met(): boolean {
+    return this.ground !== undefined && this.lands.fill(this.ground, this.land!)
   }
 
   /** What was joined to it wakes up. */
@@ -140,7 +175,8 @@ export class World<T extends Types> {
   }
 
   /** Take on the state of a snapshot. Bodies that this world has already stay, and get their state from the bytes. */
-  load({ links, bytes }: Snapshot<T>) {
+  load({ links, bytes, ground }: Snapshot<T>) {
+    this.stand(ground)
     const next = new Map(links.map(l => [l.entity.index, l]))
     for (const [index, link] of this.links) {
       const other = next.get(index)

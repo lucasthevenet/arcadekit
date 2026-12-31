@@ -19,7 +19,7 @@ if [ ! -d "$source" ]; then
   # a body that moves itself is hit off its place, so it spins and loses energy,
   # a cone has no size, and a small hull loses its small faces. A joint goes past its limit before the limit holds, a hinge turns bodies around their centers,
   # and one that is bent past 90 degrees pushes with the impulse of another axis. For the plane, it solves the two points of a contact together, as
-  # tall towers need, and lets `flat.h` see what the continuous collision hits.
+  # tall towers need, and lets `flat.h` see what the continuous collision hits. For land, it does not make one contact of two on different pieces.
   patch -d "$source.part" -p1 < "$here/jolt.patch"
   mv "$source.part" "$source"
 fi

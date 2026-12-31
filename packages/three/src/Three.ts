@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as T from "three"
 import { type Node as Nodes, Node3D } from "arcadekit"
+import type { Land } from "arcadekit/land"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type { Particles3D } from "arcadekit/particles"
 import type * as RenderGraph from "./RenderGraph.js"
@@ -11,6 +12,7 @@ import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
 import type { Joints } from "./joints.js"
 import { instancedMesh, type Write } from "./instances.js"
+import { landOf, type LandLook } from "./land.js"
 import { type AmbientLight, type DirectionalLight, lightOf, type Lit, type PointLight, type SpotLight, throws } from "./lights.js"
 import type { Material, Shape } from "./materials.js"
 import { modelCopy, type ModelProps } from "./models.js"
@@ -20,6 +22,7 @@ export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
 export { type Joint, type Joints, joints, mixJoints } from "./joints.js"
+export type { LandLook } from "./land.js"
 export type { AmbientLight, DirectionalLight, PointLight, Shadow, SpotLight, SunShadow } from "./lights.js"
 export type { Shape } from "./materials.js"
 export type { ModelProps } from "./models.js"
@@ -105,6 +108,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
+  | { readonly _tag: "Land"; readonly props: LandLook; readonly land: Land.Land; readonly material: T.Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
   | { readonly _tag: "Billboards"; readonly props: Transform & BillboardProps; readonly count: number; readonly write: Face }
@@ -134,6 +138,8 @@ export interface Draw {
   readonly sphere: (key: string, props?: Shape) => Node
   readonly plane: (key: string, props?: Shape) => Node
   readonly mesh: (key: string, geometry: T.BufferGeometry, material: Material, props?: Transform) => Node
+  /** A land where it lies in the world, near the camera. */
+  readonly land: (key: string, land: Land.Land, material: T.Material, props?: LandLook) => Node
   readonly model: {
     (key: string, model: Model, props?: ModelProps): Node
     /** A model with its joints where `joints` put them. */
@@ -162,6 +168,7 @@ const draw: Draw = {
   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
   plane: (key, props = {}) => ({ _tag: "Plane", key, props }),
   mesh: (key, geometry, material, props = {}) => ({ _tag: "Mesh", key, props, geometry, material }),
+  land: (key, land, material, props = {}) => ({ _tag: "Land", key, land, material, props }),
   model: (key: string, it: Model | Joints, props: ModelProps = {}) => "at" in it
     ? { _tag: "Model", key, props, model: it.model, joints: it }
     : { _tag: "Model", key, props, model: it },
@@ -297,6 +304,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       object = throws(new T.Mesh(node.geometry, node.material))
       compatible = next => next._tag === "Mesh" && next.geometry === node.geometry && next.material === node.material
       break
+    case "Land": {
+      const land = landOf()
+      object = land.object
+      compatible = next => next._tag === "Land"
+      update = next => { if (next._tag === "Land") land.update(next.land, next.material, next.props) }
+      release = land.dispose
+      break
+    }
     case "Instances": {
       const capacity = Math.max(1, node.count)
       const crowd = instancedMesh(node.geometry, node.material, capacity)
@@ -543,8 +558,8 @@ export const layer = defaults.layer
 
 const drawn = Renderer.nodes(Renderer3D)
 
-/** What a node paints with. A camera, fog and a layer are said by nodes: `Draw3D.Camera`, `Draw3D.Fog` and `Draw3D.layer`. */
-export interface Painting extends Omit<Draw, "camera" | "fog" | "layer">, Renderer.Seen {}
+/** What a node paints with. A camera, fog, land and a layer are said by nodes: `Draw3D.Camera`, `Draw3D.Fog`, `Draw3D.Land` and `Draw3D.layer`. */
+export interface Painting extends Omit<Draw, "camera" | "fog" | "land" | "layer">, Renderer.Seen {}
 
 /**
  * Draw something for this node by hand, where the node is. It runs before each displayed frame, so one node can draw

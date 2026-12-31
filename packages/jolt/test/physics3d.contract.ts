@@ -2,6 +2,7 @@ import { Effect, type Layer } from "effect"
 import { Node } from "arcadekit"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec2, Vec3 } from "arcadekit/math"
+import { Land } from "arcadekit/land"
 import type { Physics2D } from "arcadekit/physics/2d"
 import { Body, Body3D, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
@@ -109,3 +110,23 @@ export interface Named extends Body.Options { readonly name: string }
 frame.overlap(hero.shape, Body.pose(Vec3.zero))
 Body3D.area({ shape: crate.shape })
 Body.kinematic({ shape: rock, sensor: ref.index > 0 })
+
+// Land in a match
+const field = Land.make({ width: 32, depth: 32, height: () => 0 })
+class Meadow extends Node.Service<Meadow>()("Meadow", {
+  make: () => Effect.map(Land.add("Land", field, { friction: 1 }), ({ now, node }) => ({ now, node }))
+}) {}
+// Bodies can stand on it, so whoever runs it needs a solver.
+void (Story.simulate(Node.simulation(Meadow)) satisfies Effect.Effect<unknown, never, Physics3D.Engine>)
+// @ts-expect-error a match with land needs a solver
+void (Story.simulate(Node.simulation(Meadow)) satisfies Effect.Effect<unknown>)
+// @ts-expect-error land has no density
+Land.add("Land", field, { density: 1 })
+// @ts-expect-error a land is made first
+Land.add("Land", { width: 32, depth: 32, height: () => 0 })
+class Asker extends Node.Service<Asker>()("Asker", {
+  make: () => Node.process(Effect.asVoid(Effect.map(Land.at(0, 0), place => place._tag === "Ground" ? place.height : 0)))
+}) {}
+void (Story.simulate(Node.simulation(Asker)) satisfies Effect.Effect<unknown>)
+// @ts-expect-error only a match has land to ask for
+void (Effect.runSync(Land.at(0, 0)))

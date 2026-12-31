@@ -4,16 +4,21 @@ import { freeze } from "../../internal/data.js"
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 const nonnegative = scalar.check(Schema.isGreaterThanOrEqualTo(0))
 
+/** How a surface meets another one. */
+export const surface = {
+  groups: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))),
+  friction: Schema.optionalKey(nonnegative),
+  restitution: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })))
+}
+
 export function bodySchema<S extends Schema.Top, J extends Schema.Top>(shape: S, joint: J) {
   return Schema.Struct({
     kind: Schema.Literals(["dynamic", "fixed", "kinematic"]),
     shape,
     joints: Schema.optionalKey(Schema.Array(joint)),
     sensor: Schema.optionalKey(Schema.Boolean),
-    groups: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))),
+    ...surface,
     density: Schema.optionalKey(scalar.check(Schema.isGreaterThan(0))),
-    friction: Schema.optionalKey(nonnegative),
-    restitution: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     gravityScale: Schema.optionalKey(scalar),
     linearDamping: Schema.optionalKey(nonnegative),
     angularDamping: Schema.optionalKey(nonnegative),

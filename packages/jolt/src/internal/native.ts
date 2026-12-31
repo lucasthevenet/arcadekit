@@ -33,6 +33,12 @@ interface Exports {
   readonly manifolds: (world: World, a: number, b: number) => number
   readonly move: (world: World, body: number, flags: number) => number
   readonly lines: (world: World) => number
+  readonly land: (from: number, cell: number, x: number, z: number, firstX: number, firstZ: number, pieces: number) => number
+  readonly landTiles: (land: number, count: number) => void
+  readonly landWanted: (land: number) => number
+  readonly landField: (land: number, column: number, row: number) => number
+  readonly stand: (world: World, land: number) => number
+  readonly stir: (world: World, left: number, near: number, right: number, far: number) => void
 }
 
 /** JSON has no -0, and the bytes of the solver do. A peer that joins would differ. */

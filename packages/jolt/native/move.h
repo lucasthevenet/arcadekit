@@ -13,6 +13,7 @@ static Near under(World *w, const Shape *shape, Mat44Arg middle, Vec3Arg up, flo
 		Vec3 up;
 		float flat = 1e-3f;
 		void AddHit(const CollideShapeResult &hit) override {
+			if (!ask.takes(hit.mBodyID2, hit.mSubShapeID2)) return;
 			CollideShapeResult r = hit;
 			if (w->flat) flatten(r, Leaf(shape, r.mSubShapeID1, Vec3::sZero(), middle.GetQuaternion()), Leaf(w->body(r.mBodyID2.GetIndexAndSequenceNumber()), r.mSubShapeID2, middle.GetTranslation()));
 			Vec3 normal = -r.mPenetrationAxis.NormalizedOr(up);
@@ -174,6 +175,6 @@ API int move(World *w, uint32 id, uint32 flags) {
 	output.clear();
 	put(m.gone);
 	put(uint32(stands));
-	for (const Sweep &hit : m.met) { put(nameOf(hit.body)); put(hit.normal); put(hit.point); }
+	for (const Sweep &hit : m.met) { put(w->nameOf(hit.body, hit.part)); put(hit.normal); put(hit.point); }
 	return int(m.met.size());
 }
