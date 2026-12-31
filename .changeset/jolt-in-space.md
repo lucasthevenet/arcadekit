@@ -26,7 +26,7 @@ What gets better:
 - `slide` stops at a wall of any size, and climbs a step only up to the height it was given.
 - A body slides and rolls over the seams of a floor made of boxes or of a compound.
 - A joint with a motor stops at its limit.
-- A tick saves a mesh once, with its body, and not again in the bytes of the solver.
+- The bytes that the solver saves with each tick have no mesh in them.
 
 What to know:
 

@@ -16,6 +16,7 @@ import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
+import { type Geometry, refuse } from "../geometry.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { fresh } from "../secret.js"
@@ -97,6 +98,8 @@ export interface OpenOptions<E = never, R = never> {
   readonly onConfirmed?: (state: State, facts: readonly Fact[]) => void
   /** Start from this checkpoint instead of from `init`, which is how a peer joins a match in progress. */
   readonly checkpoint?: string
+  /** Geometry that came along with that checkpoint and is not in it. */
+  readonly geometry?: readonly Geometry[]
 }
 
 export interface Running<E = never, R = never, out S extends Shape = Shape> {
@@ -193,7 +196,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const anchor = options.checkpoint ?? plan.resume
   const opened = seating(plan.stations ?? numbered(plan.seats), plan.fill)
   if (plan.mode === "local") crowd(child.game, opened.players.length)
-  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.secrets ? fresh() : 1)) : load(game, anchor)
+  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.secrets ? fresh() : 1)) : load(game, anchor, options.geometry)
   /** Everybody in a local session, and who of them is at which seat. */
   let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
@@ -255,6 +258,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     const declared = game.compiled.accepts.get(message._tag)
     if (!declared) throw new TypeError(`${game.name} does not list ${message._tag} in accepts`)
     const note: Note = freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })
+    refuse(note.tag, note.body)
     return { note, size: maxTold === Infinity ? 0 : JSON.stringify(note).length + 1 }
   }
   /** What goes into the next tick: as much as fits, and one message in any case. */

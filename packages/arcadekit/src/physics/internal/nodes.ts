@@ -9,6 +9,7 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import type * as Schema from "effect/Schema"
 import type * as Entity from "../../ecs/Entity.js"
+import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
 import { placeOf, poseOf } from "../../internal/node/place.js"
@@ -128,7 +129,7 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
-export function bodies<Settings, B extends { readonly kind: string }, V extends object, P extends object, S, M extends object, F, Id>(
+export function bodies<Settings, B extends { readonly kind: string; readonly shape: object }, V extends object, P extends object, S, M extends object, F, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
   const { dimension, engine, schema, space, still, flat, pose: posed, lands } = options
@@ -278,9 +279,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     }
   }
 
-  const only = (node: Live) => {
+  /** Get ready for the one body of a node. Its first definition comes from `make`, and so does the geometry in that. */
+  const only = (node: Live, { shape }: B) => {
     if (partOf(node)) throw new TypeError(`${pathOf(node)} has a body already. Add a node for the second one`)
     serverOf(node.tree)
+    const geometry = geometryOf(shape)
+    if (geometry) node.gives.push({ geometry, again: !node.tree.strayed })
   }
 
   /** Say how the physics of the whole game works. */
@@ -296,7 +300,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
 
   const rigid = (definition: B, at: P, motion: M): Effect.Effect<Rigid<B, V, P, M>, never, Making | Id> =>
     Effect.map(Making, node => {
-      only(node)
+      only(node, definition)
       const pose = placeOf(node, space, at, true)
       const velocity = cellOf<M>(node, { ...still, ...motion }), impulse = cellOf<M>(node, still)
       const kind = cellOf(node, definition, definitions)
@@ -330,7 +334,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     })
 
   const area = (definition: B, at: P): Effect.Effect<Area<P>, never, Making | Id> => Effect.map(Making, node => {
-    only(node)
+    only(node, definition)
     const pose = placeOf(node, space, at, false)
     const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
     node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited, time: timeIn(node) } satisfies BodyPart)

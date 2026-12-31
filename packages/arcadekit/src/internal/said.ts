@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import type { Act } from "../input/frame.js"
 import type { Any, FromPlayer, Sent } from "../Message.js"
 import { freeze } from "./data.js"
+import { refuse } from "./geometry.js"
 import { jsonOf } from "./json.js"
 import { declaration, type Declaration, type Fields } from "./protocol.js"
 
@@ -25,7 +26,11 @@ export function speaking<Tag extends string, F extends Fields>(tag: Tag, fields:
   const codec = Schema.toCodecJson(Schema.Struct(fields)) as unknown as Schema.Codec<object, Schema.Json>
   const encode = Schema.encodeUnknownSync(codec)
   Object.defineProperty(made.prototype, said, {
-    get(this: object): Said { return Object.freeze({ id: tag, data: freeze(encode(this)) }) }
+    get(this: object): Said {
+      const data = encode(this)
+      refuse(tag, data)
+      return Object.freeze({ id: tag, data: freeze(data) })
+    }
   })
   return Object.assign(made, {
     // The class that a game declares extends this one, so what it hears is an instance of that class.

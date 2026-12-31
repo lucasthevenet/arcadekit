@@ -10,7 +10,7 @@ const cave = Body.fixed({ shape: Shape.mesh({ vertices: position.array, triangle
 
 A mesh has no inside, so only fixed and kinematic bodies take one. The types refuse a mesh for a dynamic body, a sensor, an area, a part of a compound and a query. `Shape.read` gives its numbers back.
 
-Every checkpoint holds the whole mesh. A triangle takes about 49 bytes, and the guide has the numbers.
+A checkpoint holds the name of a mesh and none of the triangles that `make` gives again. The guide has the numbers.
 
 - `Shape.Shape` of `arcadekit/physics/3d` has a new kind, `"mesh"`. A `switch` over every kind, such as in a solver or a view of your own, needs a case for it.
 - `Shape.Solid` is every shape but a mesh. Write it where your code takes a shape for a dynamic body, an area or a query.

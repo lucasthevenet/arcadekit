@@ -51,7 +51,7 @@ describe("sessions", () => {
     // The countdown is over, and the boats may sail.
     expect(game.read(race => race.phase)).toBe("Racing")
     const tape = game.recording()!
-    expect(tape.format).toBe(13)
+    expect(tape.format).toBe(14)
     expect(tape.ticks).toHaveLength(200)
     expect(tape.players).toEqual([{ at: 1, players: present(["0", "1"]) }])
   }))

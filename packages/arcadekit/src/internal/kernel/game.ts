@@ -4,6 +4,7 @@ import type * as Schema from "effect/Schema"
 import type { Group } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
 import type { OnServer } from "../../Node.js"
+import { refuse } from "../geometry.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
 import { type Part, partsOf } from "../parts.js"
@@ -147,8 +148,10 @@ export function compiledOf(game: Game<Shape, unknown>): Compiled {
 }
 
 /** Refuse a message that the game does not take from a player, for a host that has one in hand. */
-export function listed({ name, "~arcadekit/Game": { plays } }: Game<Shape, unknown>, { _tag: tag }: { readonly _tag: string }) {
+export function listed({ name, "~arcadekit/Game": { plays } }: Game<Shape, unknown>, message: { readonly _tag: string }) {
+  const { _tag: tag } = message
   if (!plays.has(tag)) throw new TypeError(`${name} does not list ${tag} in accepts as a message of a player`)
+  refuse(tag, message)
 }
 
 /** Refuse more players than the game has places for. */

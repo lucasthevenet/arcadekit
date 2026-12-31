@@ -183,7 +183,7 @@ const rules: readonly Sabotage[] = [
     ]] },
   { rule: "an anchor holds a state of the wrong tick", breaks: "replays a recorded race",
     file: "replay/recording.ts",
-    edits: [["hash: fingerprint(program, state), checkpoint: save(program, state)",
+    edits: [["hash: fingerprint(program, state), checkpoint: mark(state)",
       "hash: fingerprint(program, state), checkpoint: anchor"]] },
 
   { rule: "a recording may seat one member twice", breaks: "is refused in a recording", file: "internal/kernel/players.ts",

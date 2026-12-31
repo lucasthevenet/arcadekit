@@ -1,4 +1,4 @@
-import { sha256 } from "../internal/secret.js"
+import { nameOf } from "../internal/secret.js"
 import { atan2 } from "../math/angles.js"
 import * as Vec3 from "../math/Vec3.js"
 import { fine, hole, size, Tile } from "./tile.js"
@@ -35,7 +35,7 @@ export interface Grid {
 /** Tiles along x, or along z. The last one begins with the corners on the far border. */
 export const tilesOf = (cells: number) => Math.floor(cells / size) + 1
 
-/** The bits of numbers, as `sha256` takes them. */
+/** The bits of numbers, as `nameOf` takes them. */
 function words(...values: number[]) {
   const view = new DataView(new ArrayBuffer(values.length * 8))
   values.forEach((value, i) => view.setFloat64(i * 8, value))
@@ -60,21 +60,19 @@ export class Value implements Land {
     this.max = Object.freeze({ x: (x0 + wide) * cell, z: (z0 + deep) * cell })
     this.cell = cell
     // A property of its own, so whatever compares two lands field by field sees that their heights differ.
-    Object.defineProperty(this, "name", { enumerable: true, get: () => this.#name ??= nameOf(grid, tiles) })
+    Object.defineProperty(this, "name", { enumerable: true, get: () => this.#name ??= named(grid, tiles) })
     Object.freeze(this)
   }
   static grid(land: Value) { return land.#grid }
   static tiles(land: Value) { return land.#tiles }
 }
 
-/** 128 bits in 22 characters. A tile is worked out once, however many lands share it. */
-function nameOf({ cell, x0, z0, wide, deep }: Grid, tiles: readonly Tile[]) {
+/** The name of a land. A tile is worked out once, however many lands share it. */
+function named({ cell, x0, z0, wide, deep }: Grid, tiles: readonly Tile[]) {
   const place = words(cell, x0, z0, wide, deep), all = new Int32Array(place.length + tiles.length * 4)
   all.set(place)
   tiles.forEach((tile, i) => all.set(tile.digest, place.length + i * 4))
-  const bytes = sha256(all).slice(0, 4).reduce((text, word) =>
-    text + String.fromCharCode(word >>> 24, word >>> 16 & 255, word >>> 8 & 255, word & 255), "")
-  return btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
+  return nameOf(all)
 }
 
 /** What is in a land. */

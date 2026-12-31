@@ -64,7 +64,7 @@ A match without a page has the same two ends. Open it with `const session = yiel
 - A checkpoint belongs to one `version` of the game, and another one refuses it. Raise it when the rules change, so that no match goes on by other rules than it began with.
 - A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
-This is checkpoint format 8. Earlier saves need the version of ArcadeKit that made them.
+This is checkpoint format 9. Earlier saves need the version of ArcadeKit that made them.
 
 ## Store progress across releases
 

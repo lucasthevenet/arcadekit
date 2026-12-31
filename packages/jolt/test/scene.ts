@@ -6,6 +6,14 @@ import { Jolt3D } from "@arcadekit/jolt/3d"
 type Row = { -readonly [K in "entity" | "body" | "pose" | "velocity" | "impulse"]: Physics3D.Row[K] } & { pace?: number }
 export type Numbers = { -readonly [K in keyof Body.Motion]: Body.Motion[K] }
 
+/** The same in other objects, as after a checkpoint. What hangs on a symbol, such as the triangles of a mesh, is in both. */
+export function copyOf<A>(value: A): A {
+  if (typeof value !== "object" || value === null) return value
+  const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>
+  for (const name of Object.keys(copy)) copy[name] = copyOf(copy[name])
+  return copy as A
+}
+
 interface AnyRow { readonly entity: Physics3D.Row["entity"] }
 /** The rows of a world, without a world. */
 export class Stage<Row extends AnyRow> {
@@ -25,7 +33,7 @@ export class Stage<Row extends AnyRow> {
   }
   /** The same rows in other objects, as after a checkpoint. */
   copy(): Row[] {
-    return structuredClone(this.rows)
+    return copyOf(this.rows)
   }
 }
 export class Scene extends Stage<Row> {

@@ -100,7 +100,7 @@ A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long.
 
 ### Use the triangles of a level
 
-`Shape.mesh` is a surface of triangles, such as a cave or a race track. Bodies slide over its edges without a bump, and it stops them from both sides. For large hills use [land](/guides/land/), because a checkpoint has only its name.
+`Shape.mesh` is a surface of triangles, such as a cave or a race track. Bodies slide over its edges without a bump, and it stops them from both sides. For large hills use [land](/guides/land/), which tells how high it is and is drawn around the camera.
 
 ```ts
 const valley = Body.fixed({ shape: Shape.mesh({
@@ -115,17 +115,22 @@ These are the arrays of a glTF file and of a Three.js geometry, so pass `geometr
 
 A mesh has no inside, so only a fixed or a kinematic body takes one. The types refuse it for a dynamic body, a sensor, an area, a part of a compound and a query. `slide` walks over a mesh, but it does not move a body that is one. A question such as `overlap` finds a mesh only where its surface is.
 
-Every checkpoint holds the whole mesh, so its triangles cost time and bytes. This is a game with 50 crates on a server CPU:
+A mesh is its name and the box around it. The name follows from the numbers, so equal ones have the same name on every machine. State and checkpoints have the name and none of the triangles, which `make` gives again when a save is loaded or a player joins. So give a body its mesh in `make` where you can.
 
-| Triangles | A tick on a fixed mesh | On a kinematic one | A checkpoint |
+No `make` gives a body the mesh that a handler made, or one that is only in a `Node.state` or in an ECS world. The triangles of those come along with every checkpoint, once each, as long as something in the match has the mesh. So do those of a mesh in the props of a group member, because its `make` reads the props. This is a game with 50 crates on a server CPU, on a fixed or a kinematic mesh:
+
+| Triangles | A tick | A checkpoint, with a mesh from `make` | With a mesh from a handler |
 | --- | --- | --- | --- |
-| None | 0.3 ms | | 0.04 MB |
-| 2,048 | 0.5 ms | 0.6 ms | 0.17 MB |
-| 10,082 | 0.7 ms | 0.8 ms | 0.57 MB |
-| 49,928 | 0.8 ms | 0.8 ms | 2.5 MB |
+| None | 0.4 ms | 0.07 MB | |
+| 2,048 | 0.7 ms | 0.08 MB | 0.13 MB |
+| 10,082 | 0.7 ms | 0.09 MB | 0.33 MB |
+| 49,928 | 0.7 ms | 0.09 MB | 1.29 MB |
 
-- Make a simpler mesh for the body than the one you draw.
-- A player who joins gets a checkpoint in one packet, and the limit is 1 MiB by default. A triangle takes about 49 bytes, so a mesh of about 20,000 reaches it. Over WebRTC the limit is 256 KiB, which a mesh of about 5,000 triangles fills alone.
+- Make a simpler mesh for the body than the one you draw. `Shape.mesh` takes 14 ms for 50,000 triangles, so call it once and keep what it returns.
+- Give a body the mesh itself or a copy such as `{ ...mesh }`. Its fields alone, such as from `JSON.parse`, are refused, because they have no triangles.
+- A player who joins gets the match in one packet, and the limit is 1 MiB by default. A triangle that comes along takes about 24 bytes, so about 40,000 of them reach it. Over WebRTC the limit is 256 KiB, which about 10,000 triangles fill.
+- A game with [secrets](/guides/secrets/) tells a page each mesh that its player may know, once and also when `make` gives it. There a triangle takes about 18 bytes.
+- A message cannot hold a mesh. Send its name or a number instead, and look the mesh up.
 
 A mesh has no thickness, so a very thin body can fall through it. Of 413 coins of 2 cm that were dropped on hills, 4 fell through. No coin of 5 cm did, and nothing about half a metre high of any other shape. On the ground of a large box, none of them falls. Two meshes that touch do not report a contact.
 

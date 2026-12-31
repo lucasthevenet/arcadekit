@@ -13,12 +13,13 @@ import * as Schema from "effect/Schema"
 import type { Unknown } from "../Known.js"
 import { Frame as FrameCodec } from "../input/frame.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
-import { load, save } from "../internal/kernel/checkpoint.js"
+import { load, named, save, written } from "../internal/kernel/checkpoint.js"
 import { alike, type Member, Members, members } from "../internal/kernel/players.js"
 import { program, type Program } from "../internal/kernel/program.js"
 import { type Fact, type Input, Notes, type State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
+import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../internal/geometry.js"
 import { SeedCodec } from "../internal/secret.js"
 import { freeze } from "../internal/data.js"
 import * as Snapshot from "./Snapshot.js"
@@ -71,8 +72,10 @@ const format = Schema.Struct({
   props: Schema.Json,
   /** The tick the first recorded frame advances from. */
   start: counter,
-  /** The checkpoint of `start`. */
+  /** The checkpoint of `start`. Like all others here it only names its geometry. */
   checkpoint: Schema.String,
+  /** The geometry that has to come along with the props and the checkpoints, each once. */
+  geometry: Schema.optionalKey(Table),
   /** Who came, went, dropped and returned, in tick order. The first one is of the first recorded tick. */
   players: Schema.NonEmptyArray(change),
   ticks: Schema.Array(entry)
@@ -87,7 +90,7 @@ export type Recording = typeof format.Type
  * @since 1.0.0-alpha.3
  */
 export const fingerprint = (program: Program, state: State): string =>
-  Values.hash(JSON.parse(save(program, state)) as Values.Json)
+  Values.hash(JSON.parse(named(program, state)) as Values.Json)
 
 export interface RecorderOptions {
   /** The root's props as JSON. Asked for with each snapshot, so props that have no JSON form stop no session. */
@@ -113,7 +116,15 @@ export function recorder(program: Program, start: State, options: RecorderOption
   if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 0) {
     throw new RangeError("Expected a nonnegative checkpoint interval")
   }
-  const anchor = save(program, start)
+  const brought = new Map<string, Geometry>()
+  const keep = (all: readonly Geometry[]) => { for (const one of all) brought.set(one.name, one) }
+  /** A checkpoint, whose geometry goes with that of all others. */
+  const mark = (state: State) => {
+    const { text, geometry } = written(program, state)
+    keep(geometry)
+    return text
+  }
+  const anchor = mark(start)
   const changes: (typeof change.Type)[] = []
   const ticks: (typeof entry.Type)[] = []
   let last: readonly Member[] | undefined
@@ -126,14 +137,15 @@ export function recorder(program: Program, start: State, options: RecorderOption
       ticks.push({
         frames: input.frames,
         ...(input.told && { told: input.told }),
-        ...(marked && { hash: fingerprint(program, state), checkpoint: save(program, state) })
+        ...(marked && { hash: fingerprint(program, state), checkpoint: mark(state) })
       })
     },
     snapshot(): Recording {
-      const [first = { at: start.tick + 1, players: members(start.players) }, ...rest] = changes
+      const [first = { at: start.tick + 1, players: members(start.players) }, ...rest] = changes, given = props()
+      keep(geometryIn(given))
       return freeze({
-        format: replayFormat, game: program.name, seed: start.seed, props: props(),
-        start: start.tick, checkpoint: anchor,
+        format: replayFormat, game: program.name, seed: start.seed, props: given,
+        start: start.tick, checkpoint: anchor, ...table(brought.values()),
         players: [first, ...rest],
         ticks: ticks.slice()
       })
@@ -248,7 +260,7 @@ export function over(
     }
     let state: State
     try {
-      state = load(program, anchor)
+      state = load(program, anchor, readTable(recording.geometry))
     } catch (cause) {
       return Effect.fail(new InvalidReplay({ tick: from, cause }))
     }
@@ -288,7 +300,10 @@ export function run<S extends Shape, R>(
     if (other !== undefined) return Effect.fail(other)
     let props: unknown
     try {
-      props = decodeProps(compiledOf(game), recording.props)
+      // The recording is frozen, so geometry hangs on a copy of its props.
+      const copy = JSON.parse(JSON.stringify(recording.props)) as Schema.Json
+      new Shelf(readTable(recording.geometry)).equip(copy, game.name)
+      props = decodeProps(compiledOf(game), copy)
     } catch (cause) {
       return Effect.fail(new InvalidReplay({ cause }))
     }

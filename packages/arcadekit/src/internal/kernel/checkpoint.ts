@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema"
 import { InvalidCheckpoint, MissingEngine } from "../errors.js"
 import { checkpoint as checkpointFormat } from "../formats.js"
+import { type Geometry, key, readTable, Shelf, Table, table } from "../geometry.js"
 import { textOf } from "../json.js"
 import { Players } from "./players.js"
 import type { Program } from "./program.js"
@@ -17,11 +18,28 @@ const envelope = Schema.Struct({
   seed: SeedCodec,
   /** Whoever is in the match, in slot order. */
   players: Players,
-  tree: Schema.Json
+  tree: Schema.Json,
+  /** What the tree names and no `make` gives. */
+  geometry: Schema.optionalKey(Table)
 })
 export type Envelope = typeof envelope.Type
 
 const parse = Schema.decodeUnknownSync(envelope, { onExcessProperty: "error" })
+
+const commitOf = (program: Program, state: State) => ({
+  format: checkpointFormat, game: program.name, version: program.compiled.version, tick: state.tick, seed: state.seed,
+  players: state.players, tree: program.encode(state)
+})
+
+/** A commit as text that only names its geometry. That is all that a fingerprint is about. */
+export const named = (program: Program, state: State): string => JSON.stringify(commitOf(program, state))
+
+/** The same text, and the geometry that has to come along with it. */
+export function written(program: Program, state: State) {
+  const commit = commitOf(program, state), text = JSON.stringify(commit)
+  // Most games have none, and to look for the key in the text costs next to nothing.
+  return { commit, text, geometry: text.includes(key) ? program.geometry(state, commit.tree) : [] }
+}
 
 /**
  * Write one commit down.
@@ -29,24 +47,25 @@ const parse = Schema.decodeUnknownSync(envelope, { onExcessProperty: "error" })
  * @category Checkpoints
  * @since 1.0.0-alpha.3
  */
-export const save = (program: Program, state: State): string => JSON.stringify({
-  format: checkpointFormat, game: program.name, version: program.compiled.version, tick: state.tick, seed: state.seed,
-  players: state.players, tree: program.encode(state)
-})
+export function save(program: Program, state: State): string {
+  const { commit, text, geometry } = written(program, state)
+  return geometry.length === 0 ? text : JSON.stringify({ ...commit, ...table(geometry) })
+}
 
 /**
- * Read a commit back. Throws `InvalidCheckpoint` for one that no tick of this game could have left behind.
+ * Read a commit back. `beside` is geometry that came along in another way than in the checkpoint. Throws `InvalidCheckpoint`
+ * for one that no tick of this game could have left behind.
  *
  * @category Checkpoints
  * @since 1.0.0-alpha.3
  */
-export function load(program: Program, checkpoint: string): State {
+export function load(program: Program, checkpoint: string, beside: readonly Geometry[] = []): State {
   try {
-    const { game, version, tick, seed, players, tree } = parse(JSON.parse(checkpoint))
+    const { game, version, tick, seed, players, tree, geometry } = parse(JSON.parse(checkpoint))
     if (game !== program.name) throw new TypeError(`expected ${program.name}, found ${game}`)
     const { version: own } = program.compiled
     if (version !== own) throw new TypeError(`expected version ${own} of ${game}, found version ${version}`)
-    const state = program.decode(tree, players, seed)
+    const state = program.decode(tree, players, seed, checkpoint.includes(key) ? new Shelf([...beside, ...readTable(geometry)]) : undefined)
     if (state.tick !== tick) throw new TypeError(`the tree is of tick ${state.tick}, not ${tick}`)
     // Everyone who is there at the start joins the tree on the first tick.
     const joined = tick === 0 ? [] : players

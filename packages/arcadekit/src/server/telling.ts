@@ -10,6 +10,7 @@
  *   a rule itself puts into a state is told as it is.
  */
 import { NodeFailed } from "../internal/errors.js"
+import { Sent } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Writer } from "../internal/kernel/bytes.js"
 import type { Compiled } from "../internal/kernel/game.js"
@@ -434,6 +435,7 @@ interface Row {
 /** Everything that one link is told. */
 export class Telling {
   private readonly names = new Map<string, number>()
+  private readonly sent = new Sent<true>()
   private eyes: readonly Eye[] = []
   private tick = -1
   private readonly count: Count = { nodes: 0 }
@@ -486,7 +488,7 @@ export class Telling {
   packet(state: State, heard = 0): Uint8Array | undefined {
     const { eyes, turned } = this
     if (eyes.length === 0 || !turned && state.tick <= this.tick) return undefined
-    const to = new Writer(this.names), first = this.tick < 0
+    const to = new Writer(this.names, this.sent), first = this.tick < 0
     to.whole(state.tick)
     to.byte((first ? Has.first : 0) | (turned ? Has.eyes : 0))
     if (first) {

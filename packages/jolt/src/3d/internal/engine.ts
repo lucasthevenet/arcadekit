@@ -58,6 +58,7 @@ const space: Space<Types> = {
   checkSolid: Schema.decodeUnknownSync(Shape.solid, { onExcessProperty: "error" }),
   write,
   hollow: shape => shape.kind === "mesh",
+  nameOf: shape => shape.kind === "mesh" ? shape["~arcadekit/Geometry"] : undefined,
   joint: (joint: Joint.Definition) => joint,
   place: vector => vector,
   vector: place => place,

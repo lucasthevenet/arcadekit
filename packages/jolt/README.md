@@ -80,4 +80,5 @@ See the guides to [2D physics](https://arcadekit.dev/guides/physics2d/) and [3D 
 `native/build.sh` compiles `native/jolt.cpp`, `native/flat.h` for the plane and Jolt 5.6.0, with the fixes in `native/jolt.patch`, to `wasm/jolt.js`. It downloads Jolt once and needs Emscripten 7.0.5. [`wasm/LICENSE`](wasm/LICENSE) is the licence of Jolt.
 
 - `node packages/jolt/bench/limits.ts <falls|steps|walls|tilted|seams|cost>` measures the solver in 3D with the scenes that were hard for others. `limits2d.ts <piles|cost>` does it in 2D.
+- `node packages/jolt/bench/meshes.ts` measures what the triangles of a mesh cost a game, for the table in the guide.
 - `node packages/jolt/test/fixtures/playground/play-playground.mjs` builds `dist/playground.html`, a yard to try it by hand.
