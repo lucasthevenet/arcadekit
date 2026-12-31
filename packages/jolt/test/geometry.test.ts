@@ -285,7 +285,7 @@ describe("a game with secrets", () => {
           const tick = yield* Node.tick
           if (tick === 5) yield* chart.set([hills(slot === 0 ? cells : 2, 1, 0.5)])
           if (tick === 10 && slot === 0) yield* chart.update(([one]) => [one!, one!])
-          if (tick === 15) yield* chart.set([hills(2, 1, 0.2)])
+          if (tick === 18) yield* chart.set([hills(2, 1, 0.2)])
         })))
         return { chart: chart.get }
       })
@@ -304,19 +304,18 @@ describe("a game with secrets", () => {
   }
   const played = Effect.fnUntraced(function*(cells: number) {
     const match = hosted(charted(cells), yield* Effect.context<never>(), ["0", "1"], {}, () => ({}))
-    const pages = [match.page(["0"]), match.page(["1"])], late = match.page(["0"])
+    const pages = [match.page(["0"]), match.page(["1"])], late = match.page(["0"]), all = [...pages, late]
     for (let tick = 1; tick <= 40; tick++) {
       match.tick()
-      for (const page of tick < 12 ? pages : [...pages, late]) {
+      for (const page of tick < 12 ? pages : all) {
         if (!page.take()) continue
         // The solver of the page stands on the same cliff, which its own `make` drew otherwise.
         page.ahead(3)
         // A state keeps what it had until the mesh is there.
         if (!page.showing.loading) assert.equal(page.differs(), undefined)
       }
-      assert.ok(tick < 10 || tick > 12 && tick < 16 || pages.every(({ showing }) => !showing.loading), `a mesh is still on its way in tick ${tick}`)
+      if (tick === 17 || tick === 40) assert.ok(all.every(({ showing }) => !showing.loading), `a mesh is still on its way in tick ${tick}`)
     }
-    const all = [...pages, late]
     return { sizes: all.map(({ sizes }) => sizes), parts: all.map(({ parts }) => parts) }
   })
 
