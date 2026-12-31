@@ -48,8 +48,8 @@ export class Group {
   }
 }
 
-/** An order to draw, as `drawIndexedIndirect` reads it, and behind it how far its mesh goes. */
-const order = 6
+/** An order to draw, as `drawIndexedIndirect` reads it, and behind it how far its mesh goes and where its rows begin in `seen`. */
+const order = 7, begins = 6
 const none = 0xffffffff
 
 /** The copies of a thing, for all eyes that see it: which mesh each row has. */
@@ -131,7 +131,7 @@ export class Copies {
     }
     let start = 0
     for (const [at, count] of counts.entries()) {
-      this.orders[at * order + 4] = start
+      this.orders[at * order + begins] = start
       start += count
     }
     this.of.fit(this.words.byteLength)
@@ -147,7 +147,7 @@ export class Copies {
 
 /** Lists for each mesh which rows with it an eye sees, and counts them. */
 const cullCode = `struct Task { planes: array<vec4f, 6>, count: u32, wide: u32, at: u32, size: u32, sizes: u32, apart: u32, moves: f32, there: u32 }
-struct Order { indices: u32, copies: atomic<u32>, index: u32, corner: u32, start: u32, reach: f32 }
+struct Order { indices: u32, copies: atomic<u32>, index: u32, corner: u32, first: u32, reach: f32, start: u32 }
 @group(0) @binding(0) var<uniform> task: Task;
 @group(0) @binding(1) var<storage, read> rows: array<f32>;
 @group(0) @binding(2) var<storage, read> meshes: array<u32>;
@@ -299,7 +299,11 @@ export class Counted implements Painting {
       pass.setVertexBuffer(0, block.vertex)
       pass.setIndexBuffer(block.index, "uint32")
       const apart = thing.shape.from === "row", first = apart ? meshes.blocks.indexOf(block) * seats : 0
-      for (let i = 0; i < (apart ? seats : length / order); i++) pass.drawIndexedIndirect(orders, (first + i) * order * 4)
+      for (let i = 0; i < (apart ? seats : length / order); i++) {
+        const at = (first + i) * order
+        if (apart) pass.setVertexBuffer(1, orders, (at + begins) * 4, 4)
+        pass.drawIndexedIndirect(orders, at * 4)
+      }
       return recent.add({ bundle: pass.finish(), group, orders }).bundle
     })
   }

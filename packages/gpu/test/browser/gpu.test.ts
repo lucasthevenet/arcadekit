@@ -7,7 +7,7 @@ import { Mat4, Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
 import {
-  above, apart, bitmap, census, devices, green, hex, painted, play,
+  above, apart, bitmap, blue, census, devices, green, hex, painted, play, red,
   room, screen, Shot, usage, white, yard, fieldPicture, crowd, calm
 } from "./gpu-pictures.ts"
 import { guard } from "../../../arcadekit/test/browser/guard.ts"
@@ -304,6 +304,44 @@ it.live("Gpu packs the meshes of rows together, and takes back the room of those
   expect(all.bytes - empty).toBeLessThan(40_000)
   expect(full - empty).toBeGreaterThan(200_000)
   expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu draws rows with meshes of their own on a card without `indirect-first-instance`", () => Effect.gen(function*() {
+  vi.spyOn(GPUAdapter.prototype, "features", "get").mockReturnValue(new Set() as never)
+  const opened = devices(), solid = { position: "vec3f" } as const
+  const land = Gpu.given({
+    camera: Gpu.eye({ edges: "hard" }), sun: Gpu.eye({ size: [1024, 1024] }),
+    tiles: Gpu.list({ at: "vec3f", color: "color", form: Gpu.mesh(solid) }), panes: Gpu.list({ at: "vec3f" })
+  })
+  const fields = { each: land.tiles, shape: "form" } as const
+  const tile = Gpu.thing({ ...fields, color: ({ each }) => Gpu.wgsl`${each.color}` })
+  const light = Gpu.thing({ ...fields, blend: "add", color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, 1.)` })
+  // It covers nothing, but what stands beside it has to be sorted.
+  const pane = Gpu.thing({ each: land.panes, shape: Gpu.box(), blend: "over", color: () => Gpu.wgsl`vec4f(0.)` })
+  // White where the sun shines, and black below a tile.
+  const ground = Gpu.thing({
+    shape: Gpu.box([40, 0.1, 40]), corner: ({ place, mesh }) => Gpu.wgsl`${place}(${mesh.position}) - vec3f(0., 5., 0.)`, moves: 5,
+    color: ({ at, normal }) => Gpu.wgsl`vec3f(${land.sun.lit}(${at}, ${normal}))`
+  })
+  /** A square, or only its left or right half. */
+  const form = (from: number, to: number): Gpu.MeshData<typeof solid> => ({
+    position: Float32Array.of(from, 0, -0.5, from, 0, 0.5, to, 0, 0.5, to, 0, -0.5), indices: Uint32Array.of(0, 1, 2, 0, 2, 3)
+  })
+  const colors = [red, green, blue], forms = [form(-0.5, 0), form(0, 0.5), form(-0.5, 0.5)]
+  const tiles = colors.map((color, i) => ({ id: i, at: [i * 2 - 2, 0, 0] as const, color, form: forms[i]! }))
+  const sun = { sun: [0, 1, 0], around: [0, 0, 0], reach: 12 } as const
+  for (const [sees, seen] of [
+    [[tile], colors.map(hex)], [[light], colors.map(hex)], [[light, pane], colors.map(hex)], [[ground], ["000000", "000000", "000000"]]
+  ] as const) {
+    const game = yield* play(Gpu.picture({ given: land, sees: { camera: [...sees], sun: [tile] }, show: land.camera }))
+    const shot = yield* game.ready({ camera: above(8), sun, tiles, panes: [{ at: [0, 1, 0] }] })
+    // In the middle of the half that each one has, and of the other half.
+    const at = (x: number) => shot.hex(0.5 + x / 12, 0.5), empty = sees[0] === ground ? "ffffff" : "000000"
+    expect([at(-2.25), at(0.25), at(1.75), at(2.25)]).toEqual([seen[0], seen[1], seen[2], seen[2]])
+    expect([at(-1.75), at(-0.25)]).toEqual([empty, empty])
+    expect(game.errors).toEqual([])
+  }
+  for (const { features } of opened) expect(features.has("indirect-first-instance")).toBe(false)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("Gpu takes little for many small meshes, and the same numbers in another object are the same mesh or image", () => Effect.gen(function*() {
