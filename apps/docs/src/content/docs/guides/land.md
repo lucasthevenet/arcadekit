@@ -140,7 +140,7 @@ A match can have several lands, for example one for each section of a large worl
 
 `Land.at(x, z)` asks for the ground of the match in a handler or a process. It answers as `Land.placeAt` does, for all its lands.
 
-A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `secrets: true`, a land cannot be in a node with `Known.only`, because all players stand on the same ground. What a match digs in it [can be hidden](#dig-in-a-game-with-secrets).
+A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `secrets: true`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
 
 The land itself takes no time that shows. On a server CPU, a tick with 200 crates took 1.1 ms on 2 by 2 km of level land, and 1.0 ms on one large box. Crates that keep sliding down a slope took 3 to 5 ms, and 1.3 ms on gentle hills where most of them came to rest. Jolt makes 32 by 32 cells when a body comes near them for the first time, which takes about 0.2 ms.
 
@@ -236,7 +236,7 @@ export const Game = Node.simulation(Range, { accepts: [Fire] })
 - Raise the ground under a body by less than half of its height, or less than the radius of a ball or a capsule. Otherwise the middle of the body is below the ground, and it falls through. For a wall, raise `pose` of the body by as much in the same handler.
 - Every machine of a match digs by itself. Use `arcadekit/math` in `height`, so that all of them get the same ground.
 - A circle changes every land that it touches, so lands that meet still meet. A circle beside all land does nothing.
-- In a game with `secrets: true` you say [who may know of a crater](#dig-in-a-game-with-secrets).
+- In a game with `secrets: true`, a page can [wait for a part of the land](#dig-in-a-game-with-secrets) that changed.
 
 A crater is a part of the match, as any state is. A rollback brings back the ground of then. A save has the squares of 32 by 32 cells that differ from the land of `make`, and so does what a player gets who joins later. They come [ahead of the match](/guides/multiplayer/#show-how-much-has-loaded), the nearest first, and a page that comes back gets only those that changed since.
 
@@ -246,63 +246,24 @@ On a server CPU, a crater of 6 metres took 0.35 ms on 2 by 2 km of land with not
 
 ### Dig in a game with secrets
 
-In a game with [secrets](/guides/secrets/), every player learns of every crater at once, also of one far away. `known` of `Land.add` says who may know. `Land.near(150)` names the players who are at most 150 metres from the ground that changed:
+`Land.change` works in a game with [secrets](/guides/secrets/) as in any other. The land is no secret: everybody in the match learns of every crater, also of one far away. A body that hides from a player can stand in it, and that player sees only the crater.
 
-```ts
-import { Effect } from "effect"
-import { Input, Node, Node3D, Player } from "arcadekit"
-import { Land } from "arcadekit/land"
-import { Noise } from "arcadekit/math"
+The room has the true ground. It sends a page the squares of 32 by 32 cells that changed, as fast as the link carries them beside the match and the nearest first. A page that digs the same crater ahead of the room gets only its name. So a player can join after hundreds of craters and play at once, while the land far away is still on its way.
 
-const hills = Land.make({ width: 1024, depth: 1024, height: (x, z) => 9 * Noise.simplex(7, { size: 80 }, x, z) })
-const Dig = Input.actions("Dig", { Go: Input.axis(), Blast: Input.button() })
-
-class Digger extends Node.Service<Digger>()("Digger", {
-  make: Effect.gen(function*() {
-    const { slot } = yield* Player.Me, at = yield* Node3D.place({ x: 200 * slot - 400, y: 0, z: 0 })
-    yield* Node.process(Effect.gen(function*() {
-      const { Go } = yield* Input.read(Dig), { x, z } = yield* at.get, dt = yield* Node.delta
-      const ground = yield* Land.at(x + 5 * Go * dt, z)
-      if (ground._tag === "Ground") yield* at.set({ x: x + 5 * Go * dt, y: ground.height, z })
-    }))
-    yield* Node.connect(Input.pressed(Dig.Blast), Effect.fn(function*() {
-      const { x, z } = yield* at.get
-      yield* Land.change({ x: x + 10, z, radius: 6 }, (now, { distance }) => now === undefined ? now : now - 2 * (1 - distance / 6))
-    }))
-    return { at: at.get }
-  })
-}) {}
-
-class Front extends Node.Service<Front>()("Front", {
-  make: Effect.gen(function*() {
-    const land = yield* Land.add("Hills", hills, { known: Land.near(150) })
-    yield* Player.each("Diggers", Digger)
-    return { land: land.now }
-  })
-}) {}
-export const Game = Node.simulation(Front, { input: [Dig], secrets: true })
-```
-
-`known` is asked for each changed square of 32 by 32 cells and gives players, as any [`known`](/guides/secrets/#name-the-players) does. So `known: ({ min, max }) => Known.those(...)` can name a team, for example. The land that `make` gave it is no secret, because every page brings it along.
-
-The room has the true ground. A player has the ground that they saw last, and nothing tells them that there is more. Know these things about your game before you hide craters in it:
-
-- **What a player saw last can be old.** Somebody who leaves keeps the ground as it was, and gets the new one within 0.1 seconds of coming near again. A player who loads the page again forgets it.
-- **A square is told whole.** So a player sees a crater up to one square further away than the range says.
-- **A crater of their own can go away.** A shell that a player fires 500 metres far digs on their page at once. When they may not know of that ground, the crater goes away as soon as the room has answered. Make the range at least as long as what they can shoot and see.
-- **What stands in a hidden crater can give it away.** A body that everybody may know lies lower there, and so does the place of a player. Hide them with [`Known.only`](/guides/secrets/#hide-a-node) at the same range or a shorter one.
-- **Only `Land.change` is hidden.** A state that a handler sets beside it, such as a count of craters, is told as any state is.
-
-#### While a part is on its way
-
-The room sends what a page lacks beside the match, the nearest first, so a match goes on while much of it comes. A page knows for which part of the land it waits, and takes none of it for flat or empty. Until the part is there:
+A page knows which part of the land it waits for, and takes none of it for flat or empty. Until the part is there:
 
 - Views and `now` of the land show the ground that the page had there.
 - A body that touches such a place, or would within the tick, stands still on that page.
 - A rule that asks for the ground there with `Land.at`, `Land.change`, `slide`, a ray or a cast [does nothing on the page](/guides/secrets/#what-a-page-does-ahead-of-the-room), and its result comes from the room. A hit in front of the place counts.
 - `Land.here(x, z)` is `false`, and `loading` of `match.link` says [how much is still to come](/guides/multiplayer/#show-how-much-has-loaded).
 
-A page that digs the same crater ahead of the room gets no heights for it, only their name.
+```ts
+import { Effect } from "effect"
+import { Land } from "arcadekit/land"
+
+/** What a view writes beside a cursor on the ground. */
+export const label = (x: number, z: number) => Effect.map(Land.here(x, z), here => here ? "Dig here" : "Loading")
+```
 
 ### Lead the way around it
 

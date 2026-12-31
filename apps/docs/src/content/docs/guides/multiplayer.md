@@ -103,7 +103,7 @@ const progressOf = (link: Session.Link) =>
 
 The match goes on without this player, who has a place in it from the first moment and joins once everything is there. `of` can grow while the match makes more. The geometry around the players of the page comes first. A page that comes back into the same match gets only what is new since. A match whose geometry comes from `make`, and whose land nobody has changed, has no `loading`. See [meshes](/guides/physics3d/#use-the-triangles-of-a-level).
 
-A game with [secrets](/guides/secrets/) waits only for the meshes of the nodes that are always there, and the link is `"live"` from then on. All else comes during the match: the craters around a player, and the mesh of a node that joins a group. `loading` of the live link says how much of that is still on its way, so show it there only if you want to. [What a page does meanwhile](/guides/secrets/#while-geometry-is-on-its-way) differs from one rule to the next.
+A game with [secrets](/guides/secrets/) waits only for the meshes of the nodes that are always there, and the link is `"live"` from then on. All else comes during the match: the craters in its land, and the mesh of a node that joins a group. `loading` of the live link says how much of that is still on its way, so show it there only if you want to. See [what a page does meanwhile](/guides/secrets/#while-geometry-is-on-its-way).
 
 ## Play with several people at one machine
 
