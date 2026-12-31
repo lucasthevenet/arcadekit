@@ -6,6 +6,7 @@ import * as Arr from "effect/Array"
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import type * as Schema from "effect/Schema"
 import type * as Entity from "../../ecs/Entity.js"
 import { jsonOf } from "../../internal/json.js"
@@ -16,7 +17,7 @@ import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
 import {
   Channel, type Codec, Current, type Image, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
 } from "../../internal/node/tree.js"
-import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
+import { PhysicsDebug, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
 import { frames } from "./frames.js"
 
@@ -103,6 +104,14 @@ interface Part<B, M> {
   readonly time: Time
 }
 
+/** What the land of a match is to its bodies. */
+export interface Lands<G extends Physics.Ground = any> {
+  readonly of: (tree: Tree) => G | undefined
+  /** A ground that is not the one of now, as JSON. */
+  readonly save: (ground: Physics.Ground, now: G | undefined) => unknown
+  readonly load: (written: any, now: G | undefined) => Physics.Ground
+}
+
 export interface Options<Settings, B, V, P, S, M, F, Id> {
   readonly dimension: 2 | 3
   readonly engine: Context.Key<Id, Physics.Solver<Settings, B, any, V, F, S>>
@@ -114,13 +123,15 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
   /** The solver's own form of a pose: numbers it reads and writes in place. */
   readonly flat: (pose: P) => Record<string, number>
   readonly pose: (flat: Readonly<Record<string, number>>) => P
+  /** Only for bodies in space. */
+  readonly lands?: Lands
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
 export function bodies<Settings, B extends { readonly kind: string }, V extends object, P extends object, S, M extends object, F, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
-  const { dimension, engine, schema, space, still, flat, pose: posed } = options
+  const { dimension, engine, schema, space, still, flat, pose: posed, lands } = options
   const key = `Physics${dimension}D`
   const definitions = jsonOf(schema)
   type BodyPart = Part<B, M>
@@ -168,23 +179,35 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     ({ count: rows.length, forEach: (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) } })
 
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
-    const { frame, step, without } = definitionOf(settings)
+    const { frame, step, without, load, groundOf } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
       settings,
       value: frame.initial(),
-      idle: () => !configured && !tree.nodes().some(partOf),
+      idle: () => !configured && !tree.nodes().some(partOf) && !lands?.of(tree),
       initial: frame.initial,
-      codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
+      codec: {
+        // The land is in its own nodes. But a handler can have changed that after the step, and the bodies stood on what was
+        // there before. Without that, a match that is loaded would not go on as the one that was saved.
+        encode: value => {
+          const data = written.encode(value), stood = groundOf(value as Frame), now = lands?.of(tree)
+          return stood === now ? data : { frame: data, stood: stood ? lands!.save(stood, now) : null }
+        },
+        decode: (json, services) => {
+          const now = lands?.of(tree)
+          if (!Predicate.hasProperty(json, "stood")) return load(json, services, now)
+          return load((json as unknown as { frame: unknown }).frame, services, json.stood === null ? undefined : lands!.load(json.stood, now))
+        }
+      } satisfies Codec,
       without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
       proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
       step: Effect.suspend(() => {
         const { nodes, rows } = bodiesOf(tree)
-        const before = server.value as Frame
-        if (rows.length === 0 && before.contacts.length === 0) return Effect.void
-        const now = step(system, before, each(rows), tree.dt)
+        const before = server.value as Frame, ground = lands?.of(tree)
+        if (rows.length === 0 && before.contacts.length === 0 && ground === groundOf(before)) return Effect.void
+        const now = step(system, before, each(rows), tree.dt, ground)
         server.value = now
         const put = (node: Live, at: number, value: object) => {
           if (same(value, node.cells[at] as object)) return
@@ -207,7 +230,8 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         }).sort((a, b) => a.substep - b.substep || a.one.seq - b.one.seq || a.two.seq - b.two.seq)
         return Effect.forEach(met, ({ phase, one, two }) => {
           if (one.freed || two.freed) return Effect.void
-          const tell = (to: Live, other: Live) => partOf(to)![phase === "begin" ? "entered" : "exited"].tell(refOf(other))
+          // Land hears nothing.
+          const tell = (to: Live, other: Live) => !partOf(to) ? Effect.void : partOf(to)![phase === "begin" ? "entered" : "exited"].tell(refOf(other))
           return Effect.andThen(tell(one, two), Effect.suspend(() => one.freed || two.freed ? Effect.void : tell(two, one)))
         }, { discard: true })
       })
@@ -228,7 +252,9 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
    */
   function standing(tree: Tree, settings: Settings): Frame {
     const { frame, step } = definitionOf(settings), rows = bodiesOf(tree).rows.map(row => ({ ...row, velocity: { ...still }, impulse: { ...still } }))
-    return rows.length === 0 ? frame.initial() : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant)
+    const ground = lands?.of(tree)
+    return rows.length === 0 && !ground ? frame.initial()
+      : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant, ground)
   }
   /** The bodies of the commits that a room told of, for those that somebody asked. */
   const told = new WeakMap<Image, Frame>()
@@ -321,5 +347,5 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     overlap: (shape, pose, filter = {}) => asked(frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef)),
     point: (point, filter = {}) => asked(frame => frame.point(point, forSolver(filter)).map(nodeRef))
   }
-  return { configure, rigid, area, queries }
+  return { configure, rigid, area, queries, used: ({ tree }: Live): void => { serverOf(tree) } }
 }

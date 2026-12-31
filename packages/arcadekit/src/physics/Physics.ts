@@ -94,6 +94,42 @@ export interface Link<B> {
   readonly collider: number
 }
 
+/** A part of the ground that contacts and hits name as if it were a body, such as the land of one section of a world. */
+export interface Piece {
+  readonly entity: Entity.Ref
+  /** Its first corner, in cells from the origin of the ground. */
+  readonly x: number
+  readonly z: number
+  /** How many cells it has along x and along z. No two pieces share one. */
+  readonly wide: number
+  readonly deep: number
+  /** As those of a body. */
+  readonly friction: number
+  readonly restitution: number
+  readonly groups: number
+}
+
+/**
+ * The land that the bodies of a world in space stand on. It never changes: other land is another ground.
+ *
+ * It is a grid of corners with a height each. The cell from (x, z) to (x + 1, z + 1) is two triangles that share the edge
+ * between those two corners. It comes in tiles of 32 by 32 cells, and tile `i, j` begins at the corner `32 * i, 32 * j`.
+ */
+export interface Ground {
+  /** The side of a cell. */
+  readonly cell: number
+  /** Where corner 0, 0 is. */
+  readonly origin: { readonly x: number; readonly z: number }
+  /** No two of them are 16,384 cells apart. */
+  readonly pieces: readonly Piece[]
+  /** The tiles that are not the same as in another ground on the same corners. Without one it is all of them. */
+  readonly changed: (from?: Ground) => readonly (readonly [i: number, j: number])[]
+  /** All of a tile lies between these heights. Nothing for a tile without ground. */
+  readonly range: (i: number, j: number) => readonly [low: number, high: number] | undefined
+  /** The heights of 35 by 35 corners, along x first: those of the tile, with one before it and two after. A hole is `Infinity`. */
+  readonly heights: (i: number, j: number) => Float32Array
+}
+
 /** A solver's state after one tick, as plain data. It holds everything the next tick depends on. */
 export interface Snapshot<B> {
   /** The `version` of the solver that wrote the bytes, and the only one that reads them. */
@@ -102,6 +138,8 @@ export interface Snapshot<B> {
   /** One entry per body, in entity order. */
   readonly links: readonly Link<B>[]
   readonly contacts: readonly Contact[]
+  /** What the bodies stood on in that tick. Whoever saves a snapshot saves this in a way of its own. */
+  readonly ground?: Ground | undefined
 }
 
 /** The queries of one snapshot, with the outline of its colliders for the inspector. */
@@ -128,8 +166,10 @@ export interface Solver<Settings, B, Rows, V, P, S> {
    * restored. The pages of a match compare them.
    *
    * Throw a `TypeError` for a shape that the solver does not have.
+   *
+   * The snapshot keeps the `ground` it was given. Only a world in space has one.
    */
-  readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number) => Snapshot<B>
+  readonly step: (settings: Settings, previous: Snapshot<B> | undefined, rows: Rows, dt: number, ground?: Ground) => Snapshot<B>
   /** Check that the bytes and the links fit together, and answer queries about them. Throws when they do not. */
   readonly restore: (settings: Settings, snapshot: Snapshot<B>) => Restored<V, P, S>
 }

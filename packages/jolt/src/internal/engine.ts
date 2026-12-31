@@ -2,6 +2,7 @@ import * as Equal from "effect/Equal"
 import { Entity } from "arcadekit/ecs"
 import { Physics } from "arcadekit/physics"
 import { compare, publish, touching } from "./contacts.js"
+import { Lands, linkOf, samePiece } from "./lands.js"
 import { native as load, type Native } from "./native.js"
 import { queries } from "./queries.js"
 import { Shapes } from "./shapes.js"
@@ -30,13 +31,14 @@ function roomFor<T extends Types>(links: readonly Link<T>[], contacts = 0): Room
 
 /**
  * Where new bodies go. The index of an entity can be any whole number, and in a long match it only goes up, so it counts
- * around. A slot of the last tick is not given away in this one, because Jolt still has the contacts that were there.
+ * around. A slot of the last tick is not given away in this one, because Jolt still has the contacts that were there. In
+ * space the first slot is that of the land, also while there is none.
  *
  * Which of two bodies comes first in Jolt changes a little what happens when they meet. So a body never gets a slot by an
  * index that is only a name, because a server and a page can have other names for it.
  */
-function slots<T extends Types>(previous: readonly Link<T>[], bodies: number) {
-  const taken = new Set(previous.map(({ body }) => slotOf(body))), size = rounded(Math.max(1024, 2 * (previous.length + bodies)))
+function slots<T extends Types>(previous: readonly Link<T>[], bodies: number, flat: boolean) {
+  const taken = new Set([...flat ? [] : [0], ...previous.map(({ body }) => slotOf(body))]), size = rounded(Math.max(1024, 2 * (previous.length + bodies)))
   return (first: number) => {
     let slot = first % size
     while (taken.has(slot)) slot = (slot + 1) % size
@@ -46,7 +48,7 @@ function slots<T extends Types>(previous: readonly Link<T>[], bodies: number) {
 }
 
 /** The links of a tick, and those of the tick before that it has no more. */
-function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>, check: (body: T["body"]) => void) {
+function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>, flat: boolean, check: (body: T["body"]) => void) {
   const retired = new Map(previous.map(link => [link.entity.index, link]))
   const next: { readonly entity: Entity.Ref; readonly config: T["body"]; readonly old: Link<T> | undefined; readonly inTurn: boolean }[] = []
   rows.forEach(({ entity, body: config, inTurn = false }) => {
@@ -62,7 +64,7 @@ function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>,
       return old
     }
     const body = old ? idOf(slotOf(old.body), sequenceOf(old.body) + 1)
-      : idOf((free ??= slots(previous, next.length))(inTurn ? last + 1 : entity.index), entity.generation)
+      : idOf((free ??= slots(previous, next.length, flat))(inTurn ? last + 1 : entity.index), entity.generation)
     last = slotOf(body)
     return { entity, config, body, collider: body }
   })
@@ -70,7 +72,7 @@ function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>,
 }
 
 function serve<T extends Types>(native: Native, space: Space<T>): { readonly solver: Solver<T>; readonly close: () => void } {
-  const { version } = space, shapes = new Shapes(native, space)
+  const { version } = space, shapes = new Shapes(native, space), lands = new Lands(native)
   // A native world is only a cache of the snapshot it was read from or stepped to, least recently used first.
   const cache = new Map<Snapshot<T>, World<T>>()
   let closed = false
@@ -113,7 +115,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
       if (fits && snapshot) world = spare
       else spare.free()
     }
-    return attempt(world ?? new World(native, space, shapes, settings, room), world => {
+    return attempt(world ?? new World(native, space, shapes, lands, settings, room), world => {
       if (snapshot) world.load(snapshot)
       return world
     })
@@ -128,23 +130,27 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
   return {
     solver: {
       version,
-      step(settings, previous, rows, dt) {
+      step(settings, previous, rows, dt, ground) {
         alive()
-        const { links, retired } = reconcile<T>(previous?.links ?? [], rows, check)
+        const { links, retired } = reconcile<T>(previous?.links ?? [], rows, space.flat, check)
+        const under = previous?.ground?.pieces ?? [], over = ground?.pieces ?? []
+        const came = over.filter(piece => !under.some(one => samePiece(one, piece))), went = under.filter(piece => !over.some(one => samePiece(one, piece)))
+        const gone = new Set([...retired.keys(), ...went.map(({ entity }) => entity.index)])
         const before = touching(previous?.contacts ?? []), changes: Physics.Contact[] = [], woken: number[] = []
         for (const [id, { a, b, sensor }] of before) {
-          const first = retired.has(a.index), second = retired.has(b.index)
+          const first = gone.has(a.index), second = gone.has(b.index)
           if (!first && !second) continue
           before.delete(id)
           changes.push(new Physics.Contact({ phase: "end", a, b, sensor, substep: 0 }))
           if (!first || !second) woken.push(first ? b.index : a.index)
         }
-        const byIndex = new Map(links.map(l => [l.entity.index, l]))
+        const byIndex = new Map([...links, ...over.map(piece => linkOf<T>(piece))].map(l => [l.entity.index, l]))
 
         const run = (contacts: number): Snapshot<T> => {
           const world = take(settings, previous, roomFor([...links, ...retired.values()], contacts))
           const count = attempt(world, () => {
             const { words } = native, { pointer } = world
+            world.stand(ground)
             for (const index of woken) native.wake(pointer, byIndex.get(index)!.body)
             for (const link of retired.values()) world.remove(link)
             let i = 0
@@ -153,6 +159,10 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
               if (!world.links.has(link.entity.index)) world.add(link, space.start(row))
             })
             world.connect(links)
+            for (const [grounds, pieces] of [[previous?.ground, went], [ground, came]] as const) for (const { x, z, wide, deep } of pieces) {
+              const { cell, origin } = grounds!, from = (n: number) => (n - 1) * cell, to = (n: number) => (n + 1) * cell
+              native.stir(pointer, origin.x + from(x), origin.z + from(z), origin.x + to(x + wide), origin.z + to(z + deep))
+            }
             i = 0
             rows.forEach(row => {
               if (row.body.kind !== "dynamic" && space.pushed(row)) throw new TypeError("Only dynamic bodies can receive impulses")
@@ -162,16 +172,22 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
             for (const { a, b } of before.values()) words.u(byIndex.get(a.index)!.body, byIndex.get(b.index)!.body)
             native.send()
             const count = native.step(pointer, links.length, before.size, dt, settings.substeps)
+            const again = world.met()
             if (count === -2) throw new RangeError("Expected a finite coordinate")
-            return count
+            return again ? undefined : count
           })
+          if (count === undefined) {
+            // The world has gone too far already, so another one takes the state of before.
+            world.free()
+            return run(contacts)
+          }
           if (count < 0) {
             const { contacts } = world.room
             world.free()
             return run(contacts * 2)
           }
           const last = finish(world, count)
-          const snapshot: Snapshot<T> = { solver: version, bytes: world.save(), links, contacts: last }
+          const snapshot: Snapshot<T> = { solver: version, bytes: world.save(), links, contacts: last, ground }
           cache.set(snapshot, world)
           return snapshot
         }

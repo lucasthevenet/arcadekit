@@ -14,10 +14,12 @@
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -161,18 +163,22 @@ static ShapeRefC build(Reader &r) {
 	}
 	return nullptr;
 }
-/// 0 when Jolt cannot make it.
-API uint32 shape() {
-	Reader r;
-	ShapeRefC s = build(r);
-	if (!s) return 0;
+static uint32 keep(const Shape *s) {
 	if (vacant.empty()) { shapes.push_back(s); return uint32(shapes.size() - 1); }
 	uint32 id = vacant.back();
 	vacant.pop_back();
 	shapes[id] = s;
 	return id;
 }
+/// 0 when Jolt cannot make it.
+API uint32 shape() {
+	Reader r;
+	ShapeRefC s = build(r);
+	return s ? keep(s) : 0;
+}
 API void unshape(uint32 id) { shapes[id] = nullptr; vacant.push_back(id); }
+
+#include "land.h"
 
 // --- Worlds ---
 
@@ -195,8 +201,12 @@ struct Joint {
 	bool contacts;
 };
 struct Found { Vec3 normal; float impulse = 0, gap = FLT_MAX; std::vector<Vec3> points; };
+/// All land is one body for Jolt, with the first index. A caller knows each piece of it by an id of its own, which has the bit
+/// that no id of a body has. It follows from the place of the piece.
+static constexpr uint32 cGround = 0, cPiece = 0x80000000;
 struct World {
 	PhysicsSystem system;
+	const Land *land = nullptr;
 	Ref<Meet> meet = new Meet;
 	std::vector<Own> own;
 	std::vector<Joint *> joints;
@@ -207,8 +217,30 @@ struct World {
 	/// Bodies move in x and y and turn around z.
 	bool flat = false;
 	BodyInterface &bodies() { return system.GetBodyInterfaceNoLock(); }
-	Body &body(uint32 id) { return *system.GetBodyLockInterfaceNoLock().TryGetBody(BodyID(id)); }
+	/// The body with this id, or the land when it is that of a piece.
+	Body &body(uint32 id) { return *system.GetBodyLockInterfaceNoLock().TryGetBody(BodyID(id & cPiece ? cGround : id)); }
 	Own &of(const BodyID &id) { return own[id.GetIndex()]; }
+	/// How a caller knows what a contact or a hit is with.
+	uint32 nameOf(const BodyID &id, const SubShapeID &part) const {
+		if (!land || id.GetIndex() != cGround) return id.GetIndexAndSequenceNumber();
+		const Land::Piece *piece = land->pieceOf(part);
+		return piece ? piece->id : ~0u;
+	}
+};
+static const Land::Piece *pieceOf(const Body &body, const SubShapeID &part) {
+	return body.GetShape()->GetSubType() == EShapeSubType::User1 ? static_cast<const Land *>(body.GetShape())->pieceOf(part) : nullptr;
+}
+static float frictionOf(const Body &body, const SubShapeID &part) { const Land::Piece *piece = pieceOf(body, part); return piece ? piece->friction : body.GetFriction(); }
+static float restitutionOf(const Body &body, const SubShapeID &part) { const Land::Piece *piece = pieceOf(body, part); return piece ? piece->restitution : body.GetRestitution(); }
+/// It hears nothing. But without a listener, Jolt does not write down what a fast body met on its way. The groups of two bodies
+/// have met already, and each piece of the land has its own.
+struct Listener final : ContactListener {
+	ValidateResult OnContactValidate(const Body &a, const Body &b, RVec3Arg, const CollideShapeResult &r) override {
+		if (a.GetShape()->GetSubType() != EShapeSubType::User1 && b.GetShape()->GetSubType() != EShapeSubType::User1) return ValidateResult::AcceptAllContactsForThisBodyPair;
+		const Land::Piece *one = pieceOf(a, r.mSubShapeID1), *two = pieceOf(b, r.mSubShapeID2);
+		bool meets = one ? meet(one->groups, b.GetCollisionGroup().GetGroupID()) : two && meet(two->groups, a.GetCollisionGroup().GetGroupID());
+		return meets ? ValidateResult::AcceptContact : ValidateResult::RejectContact;
+	}
 };
 
 static TempAllocator *temp;
@@ -268,6 +300,7 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 		RegisterDefaultAllocator();
 		Factory::sInstance = new Factory();
 		RegisterTypes();
+		Land::enlist();
 		temp = new TempAllocatorImplWithMallocFallback(8 << 20);
 		jobs = new JobSystemSingleThreaded(cMaxPhysicsJobs);
 		broad = new BroadPhaseLayerInterfaceTable(2, 2);
@@ -296,10 +329,9 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 	s.mMinVelocityForRestitution *= unit;
 	s.mPointVelocitySleepThreshold *= unit;
 	w->system.SetPhysicsSettings(s);
-	w->system.SetCombineFriction([](const Body &a, const SubShapeID &, const Body &b, const SubShapeID &) { return 0.5f * (a.GetFriction() + b.GetFriction()); });
-	w->system.SetCombineRestitution([](const Body &a, const SubShapeID &, const Body &b, const SubShapeID &) { return 0.5f * (a.GetRestitution() + b.GetRestitution()); });
-	// It hears nothing. But without a listener, Jolt does not write down what a fast body met on its way.
-	static ContactListener listener;
+	w->system.SetCombineFriction([](const Body &a, const SubShapeID &pa, const Body &b, const SubShapeID &pb) { return 0.5f * (frictionOf(a, pa) + frictionOf(b, pb)); });
+	w->system.SetCombineRestitution([](const Body &a, const SubShapeID &pa, const Body &b, const SubShapeID &pb) { return 0.5f * (restitutionOf(a, pa) + restitutionOf(b, pb)); });
+	static Listener listener;
 	w->system.SetContactListener(&listener);
 	// A mesh stops bodies from both sides.
 	w->system.SetSimCollideBodyVsBody([](const Body &a, const Body &b, Mat44Arg ta, Mat44Arg tb, CollideShapeSettings &settings, CollideShapeCollector &collector, const ShapeFilter &filter) {
@@ -335,6 +367,40 @@ API void destroy(World *w) {
 }
 API void wake(World *w, uint32 id) {
 	if (!w->body(id).IsStatic()) w->bodies().ActivateBody(BodyID(id));
+}
+/// Let the bodies stand on another land, or on none. Its body has the same bounds as before, so nothing else has to know.
+API int stand(World *w, uint32 land) {
+	Body *body = w->system.GetBodyLockInterfaceNoLock().TryGetBody(BodyID(cGround));
+	w->land = land ? landOf(land) : nullptr;
+	if (!land) {
+		if (body) removeBody(w, cGround);
+		return 1;
+	}
+	if (body) { body->mShape = w->land; return 1; }
+	BodyCreationSettings c(w->land, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, 0);
+	c.mEnhancedInternalEdgeRemoval = true;
+	c.mCollisionGroup = CollisionGroup(w->meet, 0xffffffff, cGround);
+	Own &own = w->own[cGround];
+	own = Own();
+	own.surface = true;
+	if (!w->bodies().CreateBodyWithID(BodyID(cGround), c)) return 0;
+	w->bodies().AddBody(BodyID(cGround), EActivation::DontActivate);
+	w->fresh++;
+	return 1;
+}
+/// The land came, went or changed between these places. Bodies there forget how they touched it, and wake.
+API void stir(World *w, float left, float near, float right, float far) {
+	BodyIDVector ids;
+	w->system.GetBodies(ids);
+	std::sort(ids.begin(), ids.end());
+	for (const BodyID &id : ids) {
+		Body &body = w->body(id.GetIndexAndSequenceNumber());
+		const AABox &box = body.GetWorldSpaceBounds();
+		if (body.IsStatic() || box.mMax.GetX() < left || box.mMin.GetX() > right || box.mMax.GetZ() < near || box.mMin.GetZ() > far) continue;
+		w->bodies().InvalidateContactCache(id);
+		w->bodies().ActivateBody(id);
+		body.ResetSleepTimer();
+	}
 }
 
 enum Flag : uint32 { Sensor = 4, CanSleep = 8, LockRotation = 16, Surface = 32 };
@@ -527,15 +593,21 @@ static Found read(World *w, const Contacts::MKeyValue *kv) {
 /// Jolt looks 2 cm ahead for contacts. Bodies touch when they push each other, or are this near.
 static bool touching(World *w, const Found &found) { return found.impulse > 0 || found.gap <= 0.002f * w->unit; }
 
+/// Whom two bodies are for a caller where they touch.
+static uint64 namesOf(World *w, const SubShapeIDPair &key) {
+	return pairOf(w->nameOf(key.GetBody1ID(), key.GetSubShapeID1()), w->nameOf(key.GetBody2ID(), key.GetSubShapeID2()));
+}
 /// The manifolds of two bodies that touch.
 static std::vector<Found> between(World *w, uint32 a, uint32 b) {
 	const Contacts::ManifoldCache &cache = cacheOf(w);
-	BodyPair key(BodyID(min(a, b)), BodyID(max(a, b)));
+	uint32 one = w->body(a).GetID().GetIndexAndSequenceNumber(), two = w->body(b).GetID().GetIndexAndSequenceNumber();
+	BodyPair key(BodyID(min(one, two)), BodyID(max(one, two)));
 	std::vector<Found> found;
 	if (const Contacts::BPKeyValue *pair = cache.Find(key, key.GetHash())) {
 		Array<const Contacts::MKeyValue *> all;
 		cache.GetAllManifoldsSorted(pair->GetValue(), all);
 		for (const Contacts::MKeyValue *kv : all) {
+			if (namesOf(w, kv->GetKey()) != pairOf(a, b)) continue;
 			Found f = read(w, kv);
 			if (touching(w, f)) found.push_back(std::move(f));
 		}
@@ -548,14 +620,20 @@ static std::set<uint64> touches(World *w) {
 	Array<const Contacts::BPKeyValue *> all;
 	cache.mCachedBodyPairs.GetAllKeyValues(all);
 	for (const Contacts::BPKeyValue *pair : all) {
-		uint32 a = pair->GetKey().mBodyA.GetIndexAndSequenceNumber(), b = pair->GetKey().mBodyB.GetIndexAndSequenceNumber();
-		bool sensor = w->body(a).IsSensor() || w->body(b).IsSensor();
-		for (uint32 at = pair->GetValue().mFirstCachedManifold; at != Contacts::ManifoldMap::cInvalidHandle; at = cache.FromHandle(at)->GetValue().mNextWithSameBodyPair)
-			if (sensor || touching(w, read(w, cache.FromHandle(at)))) { pairs.insert(pairOf(a, b)); break; }
+		const BodyID &a = pair->GetKey().mBodyA, &b = pair->GetKey().mBodyB;
+		bool sensor = w->body(a.GetIndexAndSequenceNumber()).IsSensor() || w->body(b.GetIndexAndSequenceNumber()).IsSensor();
+		// A body can touch several pieces of the land.
+		bool one = !w->land || a.GetIndex() != cGround;
+		for (uint32 at = pair->GetValue().mFirstCachedManifold; at != Contacts::ManifoldMap::cInvalidHandle; at = cache.FromHandle(at)->GetValue().mNextWithSameBodyPair) {
+			const Contacts::MKeyValue *kv = cache.FromHandle(at);
+			if (!sensor && !touching(w, read(w, kv))) continue;
+			pairs.insert(namesOf(w, kv->GetKey()));
+			if (one) break;
+		}
 	}
 	Array<const Contacts::MKeyValue *> fast;
 	cache.GetAllCCDManifoldsSorted(fast);
-	for (const Contacts::MKeyValue *kv : fast) pairs.insert(pairOf(kv->GetKey().GetBody1ID().GetIndexAndSequenceNumber(), kv->GetKey().GetBody2ID().GetIndexAndSequenceNumber()));
+	for (const Contacts::MKeyValue *kv : fast) pairs.insert(namesOf(w, kv->GetKey()));
 	return pairs;
 }
 
@@ -577,7 +655,8 @@ static void wakeOther(World *w, const std::set<uint64> &touch, const std::unorde
 
 /// 21 words for each body (id, pose, velocity, impulse, pace) and then the pairs that touch. Writes 13 words for each body
 /// (pose, velocity) and then the pairs that began or ended: both ids, 1 or 0, and the substep.
-/// Returns -1 when there was no room for all contacts, and -2 for a number that is not finite.
+/// Returns -1 when there was no room for all contacts, and -2 for a number that is not finite. When tiles of the land were
+/// wanted, nothing of it is right.
 API int step(World *w, int n, int pairs, float dt, int substeps) {
 	Reader r;
 	BodyInterface &bodies = w->bodies();
@@ -736,8 +815,14 @@ struct Ask final : BodyFilter {
 	std::vector<uint32> exclude;
 	bool ShouldCollide(const BodyID &id) const override { return std::find(exclude.begin(), exclude.end(), id.GetIndexAndSequenceNumber()) == exclude.end(); }
 	bool ShouldCollideLocked(const Body &body) const override {
-		return (sensors == 0 || body.IsSensor() == (sensors == 2)) && (!grouped || meet(groups, body.GetCollisionGroup().GetGroupID())) &&
+		return (sensors == 0 || body.IsSensor() == (sensors == 2)) && (!grouped || (world->land && body.GetID().GetIndex() == cGround) || meet(groups, body.GetCollisionGroup().GetGroupID())) &&
 			(surfaces || !world->of(body.GetID()).surface) && (dynamic || world->of(body.GetID()).kind != Dynamic);
+	}
+	/// The land is one body, so whether a piece of it is meant shows only once it is hit.
+	bool takes(const BodyID &id, const SubShapeID &part) const {
+		if (!world->land || id.GetIndex() != cGround) return true;
+		const Land::Piece *piece = world->land->pieceOf(part);
+		return piece && (!grouped || meet(groups, piece->groups)) && std::find(exclude.begin(), exclude.end(), piece->id) == exclude.end();
 	}
 };
 static Ask ask;
@@ -751,7 +836,7 @@ API void filter(uint32 sensors, uint32 grouped, uint32 groups, int n) {
 	for (int i = 0; i < n; i++) ask.exclude.push_back(r.u());
 }
 
-struct Sweep { bool hit = false; float along = 0, depth = 0, room = 0; Vec3 normal = Vec3::sZero(), point = Vec3::sZero(); BodyID body; };
+struct Sweep { bool hit = false; float along = 0, depth = 0, room = 0; Vec3 normal = Vec3::sZero(), point = Vec3::sZero(); BodyID body; SubShapeID part; };
 /// A cast that keeps a gap sees this many gaps further, so that it sees what it nears at a small angle.
 static constexpr float cAhead = 20;
 /// The first hit, or with a gap the one that leaves the least room. Bodies come in the order of a tree that a restored world
@@ -772,6 +857,7 @@ struct Nearest final : CastShapeCollector {
 		return face.Dot(normal) > 0.9995f ? face : normal;
 	}
 	void AddHit(const ShapeCastResult &hit) override {
+		if (!ask.takes(hit.mBodyID2, hit.mSubShapeID2)) return;
 		ShapeCastResult r = hit;
 		if (w->flat && r.mFraction == 0) flatten(r, Leaf(cast->mShape, r.mSubShapeID1, Vec3::sZero(), cast->mCenterOfMassStart.GetQuaternion()), Leaf(w->body(r.mBodyID2.GetIndexAndSequenceNumber()), r.mSubShapeID2, base));
 		Vec3 normal = exact(r);
@@ -779,7 +865,7 @@ struct Nearest final : CastShapeCollector {
 		if (leaving && toward <= 1e-5f) return;
 		float along = r.mFraction * length, depth = r.mFraction > 0 ? 0 : r.mPenetrationDepth, room = along - gap / max(toward, 1 / cAhead);
 		if (best.hit && (room > best.room || (room == best.room && (depth < best.depth || (depth == best.depth && !(r.mBodyID2 < best.body)))))) return;
-		best = { true, along, depth, room, normal, r.mContactPointOn2, r.mBodyID2 };
+		best = { true, along, depth, room, normal, r.mContactPointOn2, r.mBodyID2, r.mSubShapeID2 };
 		UpdateEarlyOutFraction(min(GetEarlyOutFraction(), max((room + gap * cAhead) / length * (1 + 2 * FLT_EPSILON), FLT_MIN)));
 	}
 };
@@ -815,6 +901,7 @@ struct Ray final : CastRayCollector {
 	RayCastResult best;
 	bool hit = false;
 	void AddHit(const RayCastResult &r) override {
+		if (!ask.takes(r.mBodyID, r.mSubShapeID2)) return;
 		if (hit && (r.mFraction > best.mFraction || (r.mFraction == best.mFraction && !(r.mBodyID < best.mBodyID)))) return;
 		best = r;
 		hit = true;
@@ -840,7 +927,7 @@ API int castRay(World *w) {
 		if (normal.Dot(way) > 0) normal = -normal;
 	}
 	output.clear();
-	put(nameOf(ray.best.mBodyID)); put(along); put(point); put(normal);
+	put(w->nameOf(ray.best.mBodyID, ray.best.mSubShapeID2)); put(along); put(point); put(normal);
 	return 1;
 }
 static Mat44 middleOf(const Shape *shape, Vec3Arg at, QuatArg turn) { return Mat44::sRotationTranslation(turn, at + turn * shape->GetCenterOfMass()); }
@@ -855,12 +942,12 @@ API int castShape(World *w, uint32 id) {
 	Sweep hit = sweep(w, shapes[id], middleOf(shapes[id], at, turn), way, length, false);
 	if (!hit.hit) return 0;
 	output.clear();
-	put(nameOf(hit.body)); put(hit.along); put(hit.point); put(hit.normal);
+	put(w->nameOf(hit.body, hit.part)); put(hit.along); put(hit.point); put(hit.normal);
 	return 1;
 }
 template <class Base> struct All final : Base {
 	std::set<uint32> ids;
-	void AddHit(const typename Base::ResultType &r) override { ids.insert(nameOf(r.mBodyID2)); }
+	void AddHit(const typename Base::ResultType &r) override { if (ask.takes(r.mBodyID2, r.mSubShapeID2)) ids.insert(ask.world->nameOf(r.mBodyID2, r.mSubShapeID2)); }
 };
 template <> struct All<CollidePointCollector> final : CollidePointCollector {
 	std::set<uint32> ids;
@@ -898,9 +985,10 @@ API int pointIn(World *w) {
 API int manifolds(World *w, uint32 a, uint32 b) {
 	auto resting = w->resting.find(pairOf(a, b));
 	std::vector<Found> all = resting == w->resting.end() ? between(w, a, b) : resting->second;
+	const bool first = w->body(a).GetID() < w->body(b).GetID();
 	output.clear();
 	for (const Found &f : all) {
-		put(a < b ? f.normal : -f.normal); put(f.impulse); put(uint32(f.points.size()));
+		put(first ? f.normal : -f.normal); put(f.impulse); put(uint32(f.points.size()));
 		for (Vec3 p : f.points) put(p);
 	}
 	return int(all.size());
