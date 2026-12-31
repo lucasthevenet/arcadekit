@@ -23,7 +23,7 @@ export interface LandCorners {
  * Take a land apart, for a renderer of your own. A cell is two triangles. Both have its corners `i, j` and `i + 1, j + 1`,
  * and there is none where a corner has no height.
  */
-export function landCorners(land: Land): LandCorners {
+export function cornersOf(land: Land): LandCorners {
   const { grid: { cell, wide, deep }, tiles } = partsOf(land), across = tilesOf(wide), along = tilesOf(deep)
   return {
     cell, wide, deep, x: land.min.x, z: land.min.z,

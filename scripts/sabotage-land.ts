@@ -22,7 +22,7 @@ const rules: readonly Sabotage[] = [
   { rule: "some players stand on land that others do not know", breaks: "refuses a wrong surface, and a land that some players", file: ground, edits: [["if (at.hidden.some(", "if (at.hidden.length > 99 && at.hidden.some("]] },
   { rule: "the field of a tile misses the corners after it", breaks: "answers a ray as", file: ground, edits: [["const corners = size + 3", "const corners = size + 3, last1 = size"], ["Math.min(corners - 1, one.x + one.wide - x)", "Math.min(last1, one.x + one.wide - x)"]] },
   { rule: "a hole is ground", breaks: "lets a body fall through a hole", file: ground, edits: [["if (height !== hole) all[b * corners + a] = height / fine * this.cell", "all[b * corners + a] = height === hole ? 0 : height / fine * this.cell"]] },
-  { rule: "a hole of one land hides the ground of the next", breaks: "has the ground of either land on their border", file: ground, edits: [["if (here._tag === \"Ground\") return here", "if (here._tag === \"Ground\" || here._tag === \"Hole\") return here"]] },
+  { rule: "a hole of one land hides the ground of the next", breaks: "has the ground of either land on their border", file: ground, edits: [["if (here._tag === \"Ground\") return here", "if (here._tag !== \"Outside\") return here"], ["if (!found || here._tag === \"Hole\") found = here", "found ??= here"]] },
 
   // The match
   { rule: "a match is asked for its land before it has any", breaks: "asks the match only when it runs", file: node, edits: [["if (node.tree.making > 0 && !node.tree.page)", "if (node.tree.making > 99 && !node.tree.page)"]] },

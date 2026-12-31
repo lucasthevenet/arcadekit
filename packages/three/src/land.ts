@@ -1,7 +1,7 @@
 /** A land as a mesh for each 32 by 32 of its cells, as far from the camera as it is drawn. */
 import * as T from "three"
 import type { Land } from "arcadekit/land"
-import { type LandCorners, landCorners } from "arcadekit/Utils"
+import { cornersOf, type LandCorners } from "arcadekit/Utils"
 import { throws } from "./lights.js"
 
 export interface LandLook {
@@ -113,7 +113,7 @@ export function landOf() {
       if (reach !== undefined && !(reach > 0 && reach < Infinity)) throw new RangeError(`Invalid reach ${reach}`)
       const before = shown
       if (before?.land !== land) {
-        const corners = landCorners(land), last = before?.corners
+        const corners = cornersOf(land), last = before?.corners
         shown = { land, corners, material, look }
         const same = last && (["cell", "x", "z", "wide", "deep"] as const).every(name => last[name] === corners[name])
         for (const [key, part] of parts) {

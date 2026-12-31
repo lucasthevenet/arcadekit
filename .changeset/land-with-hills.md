@@ -26,6 +26,6 @@ yield* Draw3D.Land.add("Hills", { land: valley.land, material: grass })
 - `Land.edit` gives another land, with a crater, a level place for a village or a hole in it.
 - `Land.encode` and `Land.decode` store a land as bytes. Rolling hills of 512 by 512 cells take about 400 KB.
 - A land has a `name` that follows from its heights and its place. A save and a room have that name and none of the heights.
-- For a renderer of your own, `landCorners` of `arcadekit/Utils` gives the corners of a land.
+- For a renderer of your own, `cornersOf` of `arcadekit/Utils` gives the corners of a land.
 
 A match cannot change its land yet. See [the guide](https://arcadekit.dev/guides/land/).
