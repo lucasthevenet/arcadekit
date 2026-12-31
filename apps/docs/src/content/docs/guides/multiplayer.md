@@ -86,8 +86,22 @@ The status is `"refused"` when the room does not want this machine, or this buil
 | `closed` | The match is over, this is not the room you asked for, or the same person has joined from somewhere else |
 | `game`, `version` | The room runs another game, or another version or rate of it. Reload the page to get the new build. |
 | `checkpoint` | `resume` of `Session.here` does not belong to this game |
+| `geometry` | This machine did not get all the geometry of the match. `detail` says what is missing, or how much of it arrived before ten seconds passed without anything. |
 
-A [room](/guides/server/#let-a-machine-in) says all but the last, and your server decides who is `denied`. `connect` can say so too when your server answers before there is a link: fail in it with `new Session.Refused({ reason: "denied" })`.
+A [room](/guides/server/#let-a-machine-in) says all but the last two, and your server decides who is `denied`. `connect` can say so too when your server answers before there is a link: fail in it with `new Session.Refused({ reason: "denied" })`.
+
+### Show how much has loaded
+
+A mesh that a handler made is not in the game that a player has, so the room sends it before the match starts there. The link stays `"connecting"` for that long, and `loading` says how many bytes have come:
+
+```ts
+const progressOf = (link: Session.Link) =>
+  link.status === "connecting" && link.loading
+    ? `Loading ${Math.floor(100 * link.loading.got / link.loading.of)}%`
+    : link.status
+```
+
+The match goes on without this player, who has a place in it from the first moment and joins once everything is there. `of` can grow while the match makes more. The geometry around the players of the page comes first. A page that comes back into the same match gets only what is new since. A match whose geometry comes from `make` has no `loading`. See [meshes](/guides/physics3d/#use-the-triangles-of-a-level).
 
 ## Play with several people at one machine
 
@@ -663,11 +677,11 @@ Use a direct link for matches between friends. Run the host on [your own server]
 - **The guest leaves.** The match goes on. The guest's player stands still for the `grace` and then leaves.
 - **The host hides the page.** Browsers slow the timers of a hidden page. In Chromium a match at 60 ticks a second falls to about 5, for both players. Ask the hosting player to keep the page in front.
 
-A packet can take 256 KiB. The first one holds the whole state of the match, so a very large world cannot start over a direct link.
+A packet can take 256 KiB. The start of a match is one packet with the whole state, so a world with a very large state cannot start over a direct link. Meshes do not count, because they come in [packets of their own](#show-how-much-has-loaded).
 
 ## Membership changes
 
-A player joins at the next tick after `room.admit`, and leaves when their link ends and the `grace` is over. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
+A player joins at the next tick after `room.admit`, or once their machine has [the meshes it lacks](#show-how-much-has-loaded), and leaves when their link ends and the `grace` is over. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
 
 State that belongs to a player lives in that player's branch and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back within the `grace` finds their car as it was. Whoever takes over a player of [`fill`](/guides/server/#fill-the-match) plays on with that car.
 
