@@ -178,6 +178,10 @@ interface Need {
 }
 type Held = (name: string) => boolean
 
+/** What was told last in place of a node, to those who lack something of it. Links that lack the same share how it is written. */
+const instead = new WeakMap<Saved, readonly Saved[]>(), keptInstead = 16
+const same = (some: readonly unknown[], others: readonly unknown[]) => some.length === others.length && some.every((one, i) => one === others[i])
+
 /** The unit of a node: the node that joined a group, or the root. */
 function topOf(node: Live) {
   let top = node
@@ -360,9 +364,12 @@ class Eye {
     this.untold = untold
     if (lacks.length === 0) return root
     for (const lack of lacks) {
-      const node = tree.byId.get(lack.node)!, top = topOf(node)
-      if (this.units.has(top.id) || lack.tile !== undefined) keeps.set(node.id, [...keeps.get(node.id) ?? [], lack])
-      else for (const { id } of held(top)) untold.add(id)
+      const node = tree.byId.get(lack.node)!, top = topOf(node), own = keeps.get(node.id) ?? []
+      if (this.units.has(top.id) || lack.tile !== undefined) {
+        // A joiner can lack thousands of tiles of one land.
+        own.push(lack)
+        keeps.set(node.id, own)
+      } else for (const { id } of held(top)) untold.add(id)
       for (let at: Live | undefined = node; at; at = at.parent) on.add(at.id)
     }
     const able = (saved: Saved): Saved => {
@@ -376,10 +383,12 @@ class Eye {
         if (cell === undefined) props = was.props
         else cells[cell] = was.cells[cell]
       }
-      return Object.freeze({
-        ...saved, props, cells: Object.freeze(cells),
-        children: Object.freeze(saved.children.filter(({ id }) => !untold.has(id)).map(able))
-      })
+      const children = saved.children.filter(({ id }) => !untold.has(id)).map(able), made = instead.get(saved) ?? []
+      const found = made.find(one => one.props === props && same(one.cells, cells) && same(one.children, children))
+      if (found) return found
+      const one = Object.freeze({ ...saved, props, cells: Object.freeze(cells), children: Object.freeze(children) })
+      instead.set(saved, [...made, one].slice(-keptInstead))
+      return one
     }
     return able(root)
   }

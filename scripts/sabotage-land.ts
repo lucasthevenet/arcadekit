@@ -67,6 +67,7 @@ const rules: readonly Sabotage[] = [
   // A game with secrets
   { rule: "a page compares the borders of two lands", breaks: "comes for one land ahead of the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
   { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: areaOfTile(now, tile) })", "area: tile < 0 ? areaOfTile(now, tile) : undefined })"]] },
+  { rule: "each link gets a land of its own while it waits", breaks: "is worked out and written once for all who lack the same part", file: "land/value.ts", edits: [["  if (found) return found\n  const mix", "  if (found && made.length < 0) return found\n  const mix"]] },
   { rule: "land comes from far away first", breaks: "comes with the nearest first after 500 craters", file: telling, edits: [["away: awayFromBox(eyes(), boxOfTile(now, tile))", "away: -awayFromBox(eyes(), boxOfTile(now, tile))"]] },
   { rule: "a mesh goes to whoever may not know its node", breaks: "shows in nothing to a player who may not know its node", file: telling, edits: [["if (!mayKnow(live) ||", "if (!mayKnow(live) && cell === -1 ||"]] },
   { rule: "a page names no tile that it made", breaks: guessed, file: "server/attend.ts", edits: [["named, showing.guessed())", "named, showing.guessed().slice(99))"]], also: { file: showing, edits: [["return names\n  }\n  /** Geometry", "return names.slice(99)\n  }\n  /** Geometry"]] } },

@@ -99,6 +99,24 @@ describe("what a page knows of the ground", () => {
     expect(both).toBe(one)
   })))
 
+  it.effect("is worked out and written once for all who lack the same part of it", () => run(Effect.gen(function*() {
+    const services = yield* Effect.context<never>(), line = { rate: 20_000, trip: 0.1 }
+    const craters = Array.from({ length: 12 }, (_, i) => ({ x: 80 + i * 32, z: 5, radius: 7 }))
+    const match = hosted(battle({ 30: craters }), services, ["0", "1"], {}, () => ({})), pages = ["0", "1"].map(id => match.page([id], line))
+    const told = () => pages.map(({ telling }) => (telling as any).eyes[0]?.root)
+    let waits = 0
+    for (let tick = 0; tick < 90; tick++) {
+      match.tick()
+      for (const page of pages) page.take()
+      const [one, other] = told()
+      expect(one).toBeDefined()
+      expect(one === other, `in tick ${tick}`).toBe(true)
+      if (pages[0]!.showing.any && pages[0]!.showing.eye(["0"])!.sure.tree.missing.length > 0) waits++
+    }
+    expect(waits).toBeGreaterThan(10)
+    for (const page of pages) expect(page.differs()).toBeUndefined()
+  })))
+
   it.effect("comes for one land ahead of the next, where a crater goes over their border", () => run(Effect.gen(function*() {
     const [west, east] = [0, 128].map(x => Land.make({ width: 128, depth: 64, at: { x, z: 0 }, height: () => 0 })) as [Land.Land, Land.Land]
     class Walker extends Node.Service<Walker>()("Walker", { make: () => Effect.asVoid(Node3D.place({ x: -50, y: 0, z: 0 })) }) {}
