@@ -26,6 +26,8 @@ const cut = "./packages/jolt/src/2d/internal/outline.ts"
 const outline = "physics/internal/outline.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
+const geometry = "internal/geometry.ts"
+const recording = "replay/recording.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -814,13 +816,32 @@ const rules: readonly Sabotage[] = [
   { rule: "a hull is checked in 64 bits", breaks: "refuses a hull that is flat in 32 bits", file: hull, edits: [["points.map(p => ({ x: Math.fround(p.x), y: Math.fround(p.y), z: Math.fround(p.z) }))", "points"]] },
   { rule: "a hull is measured from its first point", breaks: "is thick enough or not", file: hull, edits: [["from(longest(near)[0], near)", "near"]] },
   { rule: "a hull may be too thin", breaks: "is thick enough or not", file: hull, edits: [["* 100 >", "* 250 >"]] },
-  { rule: "a mesh may name a vertex it lacks", breaks: "breaks one game only when a mesh written by hand", file: mesh, edits: [["index >= count)", "index >= count + 1e9)"]] },
+  { rule: "a mesh may name a vertex it lacks", breaks: "refuses a mesh that names a vertex it lacks", file: mesh, edits: [["index >= count)", "index >= count + 1e9)"]] },
   { rule: "a mesh may have a vertex that is not finite", breaks: "refuses a mesh that is too large", file: mesh, edits: [["!Number.isFinite(n)", "Number.isNaN(n)"]] },
   { rule: "an index of a mesh is rounded", breaks: "refuses a mesh that names half a vertex", file: mesh, edits: [["index !== triangles[i]", "index !== Math.floor(triangles[i]!)"]] },
-  { rule: "a text of a mesh may end within a triple", breaks: "refuses a literal whose vertices are no such text", file: mesh, edits: [["&& found.byteLength % 12 === 0", "&& found.byteLength % 1 === 0"]] },
-  { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["text(Float32Array.from(vertices))", "text(vertices instanceof Float32Array ? new Float32Array(vertices.buffer) : Float32Array.from(vertices))"]] },
+  { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["numbers.vertices.set(vertices)", "numbers.vertices.set(vertices instanceof Float32Array ? new Float32Array(vertices.buffer, 0, vertices.length) : vertices)"]] },
   { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
+  // Meshes by name
+  { rule: "a match keeps the numbers of its meshes for itself", breaks: "goes on the same way from every save, which has", file: checkpoint, edits: [["text.includes(key) ? program.geometry(state, commit.tree) : []", "[]"]] },
+  { rule: "a save brings the mesh along that a `make` gives", breaks: "is as large as with a box", file: bodies, edits: [["if (found) node.gives.push(found)", "if (found?.name === \"\") node.gives.push(found)"]] },
+  { rule: "a save has no mesh of props that a `make` gives too", breaks: "goes on the same way from every save, which has", file: tree, edits: [["return [...early.values(), ", "return [...[...early.values()].filter(({ name }) => !given.has(name)), "]] },
+  { rule: "a save loads without a mesh that nobody has", breaks: "fails when it lacks a mesh of a state", file: tree, edits: [["        shelf.whole()\n", ""]] },
+  { rule: "a mesh in a save is not held to its name", breaks: "fails when it has another number", file: geometry, edits: [["|| nameOf(words) !== name) throw", "|| nameOf(words) === \"\") throw"]] },
+  { rule: "a mesh in a save may name a vertex it lacks", breaks: "is refused when a mesh names a vertex it lacks", file: geometry, edits: [["  const fault = faultOf(words)\n  if (fault !== undefined) throw", "  const fault = faultOf(words)\n  if (fault === \"\") throw"]] },
+  { rule: "a mesh in a save may have half a triangle", breaks: "is refused when a mesh has half a triangle", file: mesh, edits: [["rest <= 0 || rest % 3)", "rest <= 0)"]] },
+  { rule: "a copy of the fields of a mesh is saved", breaks: "does not save a mesh that is only a copy", file: tree, edits: [["else bare.set(one[key], node)", "else if (node === \"\") bare.set(one[key], node)"]] },
+  { rule: "a mesh of another number has the same name", breaks: "has a name that only its numbers have", file: secrets, edits: [["const bytes = sha256(words).slice(0, 4)", "const bytes = sha256(Array.from(words, word => word >>> 12)).slice(0, 4)"]] },
+  { rule: "an error of a sphere speaks of meshes", breaks: "goes into JSON as its name and its box", file: "physics/3d/Shape.ts", edits: [["Make it with Shape.mesh\", \"~sentinels\": [{ key: \"kind\", literal: \"mesh\" }]", "Make it with Shape.mesh\""]] },
+  { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recording, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
+  { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recording, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
+  { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
+  { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: "server/client.ts", edits: [["geometry: start.geometry, ", ""]] },
+  { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },
+  { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: bytes, edits: [["if (this.sent.get(name)) return this.whole(0)", "if (this.sent.get(\"\")) return this.whole(0)"]] },
+  { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || geometryOf(now)) return this.value(now)", ") return this.value(now)"]] },
+  { rule: "a message holds a mesh", breaks: "refuses a mesh in a message", file: geometry, edits: [["if (namedIn(message).next().done) return", "if (namedIn([message].slice(1)).next().done) return"]] },
+  { rule: "equal meshes are several shapes for the solver", breaks: "is one shape for the solver", file: "./packages/jolt/src/internal/shapes.ts", edits: [["this.space.nameOf?.(shape) ?? shape", "this.space.nameOf ? shape : shape"]] },
   // Jolt
   { rule: "a body in space that is written by hand is not checked", breaks: "breaks one game only when a mesh written by hand", file: jolt, edits: [["else check(config)\n", "else if (config.density === -1) check(config)\n"]] },
   { rule: "a mesh slides", breaks: "does not move a mesh", file: "./packages/jolt/src/internal/queries.ts", edits: [["if (space.hollow(body.config.shape)) {", "if (space.hollow(body.config.shape) && body.config.groups === 7) {"]] },
@@ -1246,6 +1267,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })
