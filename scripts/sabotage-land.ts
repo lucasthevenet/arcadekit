@@ -79,6 +79,7 @@ const rules: readonly Sabotage[] = [
   { rule: "every mesh is made again for an edit", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(", "if (same || !same || fromOf("]] },
   { rule: "an edit is not drawn", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(part.a, part.b).some((tile, i) => tile !== part.from[i])) drop(key, part)", "if (!same) drop(key, part)"]] },
   { rule: "a mesh beside an edit keeps its old light", breaks: again, file: drawn, page: true, edits: [["some((tile, i) => tile !== part.from[i])", "some((tile, i) => i === 4 && tile !== part.from[i])"]] },
+  { rule: "a tick that runs again draws its crater again", breaks: "shows a crater at once, and makes no mesh again", file: value, page: true, edits: [["if (before && differing(before, now).length === 0) return before", "if (before === now) return before"]] },
   { rule: "a mesh that is gone stays on the card", breaks: again, file: drawn, page: true, edits: [["    mesh?.geometry.dispose()\n", ""]] },
   { rule: "land that was left behind is still drawn", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["if (!part.near) drop(key, part)", "if (!part.near && key === \"\") drop(key, part)"]] },
   { rule: "land is drawn further than it reaches", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "(look.reach ?? 512 * cell) * 4"]] },
@@ -90,5 +91,5 @@ const rules: readonly Sabotage[] = [
 sabotage({
   name: "land", builds: ["@arcadekit/jolt...", "@arcadekit/three"], rules,
   suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts", "packages/jolt/test/land-join.test.ts", "packages/arcadekit/test/geometry.test.ts"],
-  pages: ["packages/three/test/browser/land.test.ts"]
+  pages: ["packages/three/test/browser/land.test.ts", "test/browser/land.test.ts"]
 })
