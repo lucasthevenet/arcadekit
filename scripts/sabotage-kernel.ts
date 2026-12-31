@@ -41,6 +41,7 @@ const world = "ecs/internal/node.ts", sections = "level/world.ts"
 const secrets = "internal/secret.ts"
 const session = "internal/kernel/session.ts"
 const authority = "server/authority.ts", lead = "server/lead.ts"
+const sending = "server/parts.ts", dues = "server/dues.ts", client = "server/client.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
@@ -57,6 +58,8 @@ const whatever = "knows what its player may know, whatever comes, goes, hides an
 const tanksInFog = "knows of tanks in fog what its player may know"
 const noPlace = "holds no place of a tank that is not seen, no number of a node, and not the secret"
 const byDamage = "fails by a packet that was damaged on its way"
+const small = "gets what does not fit in one packet in small ones"
+const nearest = "gets what is nearest to its players first"
 const neverSeen = "does not know whether there are nodes of a class that it has never seen"
 const eachHand = "shows each page the hand of its own player"
 const onePlayer = "gives a machine one player, and a second one only when"
@@ -838,7 +841,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recording, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
   { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recording, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
   { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
-  { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: "server/client.ts", edits: [["geometry: start.geometry, ", ""]] },
+  { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: client, edits: [["checkpoint: start.checkpoint, geometry, ", "checkpoint: start.checkpoint, "]] },
   { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },
   { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: bytes, edits: [["if (this.sent.get(name)) return this.whole(0)", "if (this.sent.get(\"\")) return this.whole(0)"]] },
   { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || geometryOf(now)) return this.value(now)", ") return this.value(now)"]] },
@@ -1260,7 +1263,53 @@ const rules: readonly Sabotage[] = [
     edits: [["{ schema: Asked, ...secret }", "{ schema: Asked, ...(secret && { known: Known.everybody }) }"]] },
   { rule: "a page says that a section it was not told of is not there", breaks: ownMaps, file: sections,
     edits: [["of: (id: string) => some(tree, type.key, Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered)))",
-      "of: (id: string) => some.length < 0 ? Effect.void : Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))"]] }
+      "of: (id: string) => some.length < 0 ? Effect.void : Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))"]] },
+
+  // What a machine that joins lacks, in packets of its own
+  { rule: "parts go by their names alone", breaks: nearest, file: sending,
+    edits: [["a.away === b.away ? byText(a.name, b.name) : a.away - b.away", "byText(a.name, b.name)"]] },
+  { rule: "a mesh is as far away as the middle of its node", breaks: nearest, file: dues,
+    edits: [["away.set(one[key], Math.max(0, Math.min(near,", "away.set(one[key], Math.max(0, Math.min(near + reachOf(one),"]] },
+  { rule: "a mesh that two nodes hold is where the last of them is", breaks: nearest, file: dues,
+    edits: [["away.get(one[key]) ?? Infinity)))", "Infinity)))"]] },
+  { rule: "all parts are sent at once", breaks: "sends no more ahead of the answers than a window", file: sending,
+    edits: [["windowBytes = 262_144", "windowBytes = 2 ** 40"]] },
+  { rule: "an answer that comes late takes back a newer one", breaks: "has no more on its way than the window", file: sending,
+    edits: [["if (got <= this.got) return", "if (got === this.got) return"]] },
+  { rule: "a part is one packet, however large it is", breaks: small, file: sending,
+    edits: [["packetBytes = 16_384", "packetBytes = 163_840"]] },
+  { rule: "a machine gets again what it says it has", breaks: "gets only what it does not have from before", file: sending,
+    edits: [["!this.holds.has(name)", "!this.holds.has(\"\")"]] },
+  { rule: "a machine puts pieces together that do not belong together", breaks: "takes no piece that does not go on", file: sending,
+    edits: [["part.at !== at || ", ""]] },
+  { rule: "the start goes ahead of what it names", breaks: small, file: authority,
+    edits: [["if (!start || !parts.near || !peer.live) return", "if (!start || !peer.live) return"]] },
+  { rule: "somebody on their way has no place yet", breaks: small, file: authority,
+    edits: [["(there.size < places ?", "([...there.values()].filter(({ as }) => as !== \"coming\").length < places ?"]] },
+  { rule: "somebody on their way is in the match", breaks: small, file: authority,
+    edits: [["as === \"coming\" ? [] : [{ id,", "as === \"coming\" && id === \"\" ? [] : [{ id,"]] },
+  { rule: "somebody on their way is at the controls", breaks: "is that of a bot who stays as it is", file: authority,
+    edits: [["peer.live && !peer.parts && peer.voices.some", "peer.live && peer.voices.some"]] },
+  { rule: "a bot leaves with somebody who never came", breaks: "is that of a bot who stays as it is", file: authority,
+    edits: [["if (there.get(player)?.as !== \"bot\") there.delete(player)", "there.delete(player)"]] },
+  { rule: "a machine on its way is told of the ticks", breaks: small, file: authority,
+    edits: [["for (const peer of started()) yield* post(peer, packet)", "for (const peer of attached) yield* post(peer, packet)"]] },
+  { rule: "a link that takes nothing keeps its place for ever", breaks: "is free when nothing arrives there for twenty seconds", file: authority,
+    edits: [["parts.waited() > patience * rate", "parts.waited() > patience * Infinity"]] },
+  { rule: "a room tells nobody of the pause that came while they were on their way", breaks: "is told of the pause that holds when they come", file: authority,
+    edits: [["        ...(holding.now && { pause: holding.now })\n", ""]] },
+  { rule: "a machine takes a mesh for what its name says", breaks: "hears why when a byte of it is damaged", file: geometry,
+    edits: [["|| nameOf(words) !== name) throw", "|| nameOf(words) === \"\") throw"]] },
+  { rule: "a machine waits for ever for a room that sends nothing", breaks: "waits for a link that still moves", file: client,
+    edits: [["const patience = \"10 seconds\"", "const patience = \"10 hours\""]] },
+  { rule: "a machine that lacks what the start names has lost its link", breaks: "hears why when the page said that it had it", file: client,
+    edits: [["if (!lacking) throw cause", "if (!lacking?.message.startsWith(\"?\")) throw cause"]] },
+  { rule: "a page forgets the meshes of a match that ends", breaks: "gets only what it does not have from before", file: matches,
+    edits: [["if (geometry) matches.kept = {", "if (geometry?.length === -1) matches.kept = {"]] },
+  { rule: "a page forgets what came before its link broke", breaks: "goes on with the rest when it broke off halfway", file: matches,
+    edits: [["had = [...had ?? [], ...came]", "had = [...had ?? [], ...came.slice(0, 0)]"]] },
+  { rule: "a page keeps the meshes of another room", breaks: "gets only what it does not have from before", file: matches,
+    edits: [["  const { kept } = matches\n  matches.kept = undefined\n", "  const { kept } = matches\n"]] }
 ]
 
 sabotage({
@@ -1269,6 +1318,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/arcadekit/test/parts.test.ts", "packages/arcadekit/test/loading.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

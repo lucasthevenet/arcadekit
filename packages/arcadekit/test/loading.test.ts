@@ -47,20 +47,26 @@ class Hill extends Node.Service<Hill>()("Hill", {
 }) {}
 class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
-    const { id } = yield* Player.Me, place = yield* Node3D.place({ x: 0, y: 0, z: 0 })
+    const { id } = yield* Player.Me, place = yield* Node3D.place({ x: 0, y: 0, z: 0 }), here = yield* Node.state(false)
     yield* Node.connect(Node.told(Put), ({ player, x }) => player === id ? place.update(at => ({ ...at, x })) : Effect.void)
+    yield* Node.process(Effect.flatMap(Player.here, here.set))
+    return { id, here: here.get }
   })
 }) {}
 class Valley extends Node.Service<Valley>()("Valley", {
   make: Effect.gen(function*() {
-    yield* Player.each("Walkers", Walker)
+    const walkers = yield* Player.each("Walkers", Walker)
     const hills = yield* Node.group("Hills", Hill), age = yield* Node.state(0), log = yield* Node.state<readonly string[]>([])
     yield* Node.connect(Node.told(Raise), ({ cells, seed, x }) => Effect.asVoid(hills.spawn({ shape: ground(cells, seed), x })))
     yield* Node.connect(Node.told(Level), ({ x }) => hills.free(hill => hill.x === x))
     yield* Node.connect(Player.joined, ({ id }) => log.update(all => [...all, `+${id}`]))
     yield* Node.connect(Player.left, ({ id }) => log.update(all => [...all, `-${id}`]))
     yield* Node.process(age.update(n => n + 1))
-    return { age: age.get, log: log.get, hills: Effect.map(hills.all, all => all.map(({ name }) => name)) }
+    return {
+      age: age.get, log: log.get, hills: Effect.map(hills.all, all => all.map(({ name }) => name)),
+      /** Those with somebody at the controls. */
+      here: Effect.flatMap(walkers.all, all => Effect.map(Effect.filter(all, ({ here }) => here), some => some.map(({ id }) => id)))
+    }
   })
 }) {}
 const ValleyGame = Node.simulation(Valley, { input: [Pad], accepts: [Raise, Level, Put], players: 2 })
@@ -81,7 +87,7 @@ interface Coming {
   readonly playing?: readonly number[]
   readonly admission?: Room.Admission
   readonly network?: TestNetwork.Options
-  /** What becomes of a packet of the room on its way. None is lost. */
+  /** What becomes of a packet of the room on its way. It is lost when this gives nothing. */
   readonly spoil?: (packet: Transport.Packet) => Transport.Packet | undefined
   /** What the page says of itself in place of the truth. */
   readonly greets?: (greeting: Readonly<Record<string, unknown>>) => unknown
@@ -222,7 +228,7 @@ const valley = (options: Partial<Room.Options> = {}) => Effect.gen(function*() {
   })
   /** Each player as `id:key`, with a `?` for one who is away. */
   const list = Effect.map(room.members, all => all.map(({ id, key, here }) => `${id}:${key ?? ""}${here ? "" : "?"}`))
-  return { room, visit, beat, until, arrived, halfway, raise, same, list, hills: room.read(game => game.hills), log: room.read(game => game.log), age: room.read(game => game.age) }
+  return { room, visit, beat, until, arrived, halfway, raise, same, list, hills: room.read(game => game.hills), log: room.read(game => game.log), here: room.read(game => game.here), age: room.read(game => game.age) }
 })
 /** What the link of a page says while it loads. */
 const loadingOf = (page: Page) => Effect.map(page.link, link => link.status === "connecting" ? link.loading : undefined)
@@ -442,11 +448,11 @@ describe("a place of somebody who is still on their way", () => {
   const large = [[159, 1], [159, 2]] as const
 
   it.effect("is that of a bot who stays as it is, until its new player comes with the start", () => Effect.gen(function*() {
-    const { visit, beat, halfway, arrived, raise, same, list, log } = yield* valley({ fill: 2 })
+    const { visit, beat, halfway, arrived, raise, same, list, log, here } = yield* valley({ fill: 2 })
     yield* raise(...large)
     const bo = yield* visit({ name: "bo" })
     yield* halfway(bo)
-    expect(yield* list).toEqual(["0:bo?", "1:?"])
+    expect([yield* list, yield* here]).toEqual([["0:bo?", "1:?"], []])
     // He changes his mind, and the match has not seen any of it.
     yield* bo.close
     yield* beat(3)
@@ -455,7 +461,7 @@ describe("a place of somebody who is still on their way", () => {
     yield* arrived(ada)
     yield* arrived(cy)
     yield* beat(10)
-    expect([yield* list, yield* log]).toEqual([["0:ada", "1:cy"], ["+0", "+1"]])
+    expect([yield* list, yield* log, yield* here]).toEqual([["0:ada", "1:cy"], ["+0", "+1"], ["0", "1"]])
     yield* same(ada)
   }))
 
