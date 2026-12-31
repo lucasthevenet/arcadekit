@@ -843,7 +843,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
   { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: client, edits: [["checkpoint: start.checkpoint, geometry, ", "checkpoint: start.checkpoint, "]] },
   { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },
-  { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: telling, edits: [["if (!geometry || this.kept(name)) continue", "if (!geometry) continue"], ["if (!this.has(name, state.tick) && !(", "if (!("]],
+  { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: telling, edits: [["if (!geometry || this.kept(name)) continue", "if (!geometry || name === \"\") continue"], ["if (!this.has(name, state.tick) && !(", "if (!("]],
     also: { file: sending, edits: [["parts.filter(({ name }) => !this.holds.has(name))", "parts.slice()"]] } },
   { rule: "a mesh in a state goes to whoever may not know that", breaks: "tells each link of a mesh once", file: telling, edits: [["cell !== undefined && !known.sees(node, cell)", "cell === -1 && !known.sees(node, cell)"]] },
   { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || isWhole(now)) return this.value(now)", ") return this.value(now)"]] },
@@ -1317,7 +1317,8 @@ const rules: readonly Sabotage[] = [
 
   // Geometry beside the ticks of a match with secrets
   { rule: "the ticks of a match wait behind a mesh", breaks: "shares a link of", file: sending,
-    edits: [["window = pace?.window ?? windowBytes", "window = Math.max(pace?.window ?? 0, windowBytes)"]] },
+    edits: [["window = pace?.window(now) ?? windowBytes", "window = Math.max(pace?.window(now) ?? 0, windowBytes)"]] },
+  { rule: "a mesh after a pause goes out at once", breaks: "shares a link of", file: sending, edits: [["Math.min(trip, at - this.idle)", "(at < this.idle ? 0 : trip)"]] },
   { rule: "one packet of a mesh takes all that a slow link carries", breaks: "shares a link of", file: sending,
     edits: [["Math.floor(window / 4)", "Math.floor(window)"]] },
   { rule: "a room goes on with a part that a page forgot in half", breaks: "sends again what both ends forgot", file: sending,

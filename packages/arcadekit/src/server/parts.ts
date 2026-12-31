@@ -34,18 +34,22 @@ const lastBytes = 65_536
 
 /**
  * How much may be on its way on a link that has the ticks of a match too. They all wait in one line, so it is no more than
- * the link delivers in its shortest round trip and a twentieth of a second. All times are in seconds.
+ * the link delivers in its shortest round trip and a twentieth of a second. After a pause not all of that goes at once,
+ * because it would stand in the line together. All times are in seconds.
  */
 class Pace {
   private rate = 0
   private trip = Infinity
+  /** When there was nothing to send. */
+  private idle = 0
   /** When so many bytes had been sent, and when so many had come. */
   private readonly sent: { readonly at: number; readonly bytes: number }[] = []
   private readonly came: { readonly at: number; readonly bytes: number }[] = []
-  get window() {
+  window(at: number) {
     const { rate, trip } = this
-    return Math.min(windowBytes, Math.max(firstBytes, trip === Infinity ? 0 : rate * (trip + 0.05)))
+    return Math.min(windowBytes, Math.max(firstBytes, trip === Infinity ? 0 : rate * (Math.min(trip, at - this.idle) + 0.05)))
   }
+  pause(at: number) { this.idle = at }
   /** So many bytes had been sent before this packet, of which so many had come, and with it there are this many. */
   send(at: number, bytes: number, before: number, got: number) {
     // Nothing was on its way, so the time until now says nothing about the link.
@@ -113,7 +117,9 @@ export class Sending {
 
   /** The packets that may go now. */
   packets(): readonly Uint8Array[] {
-    const packets: Uint8Array[] = [], { pace } = this, window = pace?.window ?? windowBytes
+    const packets: Uint8Array[] = [], { pace } = this, now = this.clock?.() ?? 0
+    if (this.due.length === 0) pace?.pause(now)
+    const window = pace?.window(now) ?? windowBytes
     while (this.due.length > 0) {
       // On a shared link one packet as large as the window would leave nothing to do until its answer comes.
       const full = pace ? Math.min(packetBytes, Math.max(leastBytes, Math.floor(window / 4))) : packetBytes
@@ -122,7 +128,7 @@ export class Sending {
       if (room < (pace ? Math.min(leastBytes, most) : most)) break
       const { out, got } = this
       packets.push(this.packet(room))
-      pace?.send(this.clock!(), this.out, out, got)
+      pace?.send(now, this.out, out, got)
     }
     // Nothing comes behind the last one any more, when the match has no use for the rest.
     if (this.due.length === 0 && this.said > 0) packets.push(this.packet(0))

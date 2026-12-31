@@ -119,12 +119,14 @@ describe("parts", () => {
     let now = 0
     const sending = new Sending([], () => now), taking = new Taking(), rate = mbit * 125_000
     const down: { readonly at: number; readonly packet: Uint8Array }[] = [], up: { readonly at: number; readonly got: number }[] = []
-    let free = 0, waited = 0, end = 0
+    // A second mesh comes some seconds after the first one is there.
+    const begins = [0, 30], ends: number[] = []
+    let free = 0, waited = 0
     const put = (size: number) => free = Math.max(free, now) + size / rate
-    sending.want([part("mountain", 900 * kb)])
-    for (let tick = 0; end === 0; tick++) {
-      expect(tick).toBeLessThan(60 * 30)
+    for (let tick = 0; ends.length < 2; tick++) {
+      expect(tick).toBeLessThan(60 * 60)
       now = tick / 60
+      if (now === begins[ends.length]) sending.want([part(`mountain ${ends.length}`, 900 * kb)])
       while (up[0] && up[0].at <= now) sending.hear(up.shift()!.got)
       for (const packet of sending.packets()) down.push({ at: put(packet.length) + trip / 2000, packet })
       // A tick goes out behind all of that.
@@ -132,14 +134,14 @@ describe("parts", () => {
       put(400)
       // The page answers in its next beat.
       while (down[0] && down[0].at <= now) {
-        const { got, of } = taking.take(down.shift()!.packet)
+        const { got, whole } = taking.take(down.shift()!.packet)
         up.push({ at: now + trip / 2000, got })
-        if (got === of) end = now
+        ends.push(...whole.map(() => now))
       }
     }
     expect(waited).toBeLessThan(0.1)
     // It finds out how fast the link is within a few seconds, and then takes most of what the ticks leave of it.
-    expect(end).toBeLessThan(3 + 1.2 * 900 * kb / (rate - 400 * 60))
+    ends.forEach((end, i) => expect(end - begins[i]!).toBeLessThan(3 + 1.2 * 900 * kb / (rate - 400 * 60)))
   })
 
   it("sends again what both ends forgot, and a part that had gone out in half from its beginning", () => {
