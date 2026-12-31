@@ -8,7 +8,7 @@ import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
 import type { Game } from "../dist/internal/kernel/game.js"
-import { Taking } from "../dist/server/parts.js"
+import { isParts, Taking } from "../dist/server/parts.js"
 
 export const kb = 1024
 type Controls = Parameters<typeof Input.layerSeats>[0]
@@ -44,7 +44,9 @@ const none = Layer.succeed(Physics3D.Engine)({ version: "none", step: without, r
 
 /** Let what waits for a packet run. */
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
-export const kindOf = (packet: Transport.Packet) => typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : "Parts"
+/** A game with secrets says all that it tells of a match as bytes too, and here that is a `Tick`. */
+export const kindOf = (packet: Transport.Packet) =>
+  typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : isParts(packet) ? "Parts" : "Tick"
 
 const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, any>, controls: Controls, solver: Layer.Layer<Physics3D.Engine, unknown>, { name, playing = [0], admission, network = {}, spoil = packet => packet, greets = said => said }: Coming) =>
   Effect.gen(function*() {
@@ -63,7 +65,7 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
           })),
           send: packet => Effect.suspend(() => {
             trip.told.push(kindOf(packet))
-            if (typeof packet !== "string") {
+            if (typeof packet !== "string" && isParts(packet)) {
               const { got: now, whole } = taking.take(packet)
               trip.packets.push({ size: packet.length, bytes: now - sent })
               trip.names.push(...whole.map(({ name }) => name))
@@ -90,7 +92,8 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
         const match = yield* Session.add("Match", game, {
           at: Session.room(room), playing: Effect.succeed(playing.map(seat => Seat.Id.make(seat))), frozen: Effect.sync(frozen)
         })
-        return { link: match.link, tick: match.tick, mine: match.mine, save: match.checkpoint }
+        const read = (what: (root: any) => Effect.Effect<unknown>) => match.read(what as never)
+        return { link: match.link, tick: match.tick, mine: match.mine, save: match.checkpoint, read }
       })
     }) {}
     class Screen extends Node.Service<Screen>()("Screen", {
@@ -109,6 +112,9 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
       status: Effect.map(link, ({ status }) => status),
       tick: story.read(screen => Effect.flatMap(screen.now, visit => visit.tick)),
       mine: Effect.map(story.read(screen => Effect.flatMap(screen.now, visit => visit.mine)), all => all.map(({ player }) => player.id)),
+      /** Something in the match, as this page has it. */
+      read: (what: (root: any) => Effect.Effect<unknown>) =>
+        Effect.map(story.read(screen => Effect.flatMap(screen.now, visit => visit.read(what))) as Effect.Effect<Option.Option<any>>, Option.getOrUndefined),
       save: Effect.map(story.read(screen => Effect.flatMap(screen.now, visit => visit.save)), Option.getOrUndefined),
       /** The link breaks, as when a phone changes its network. */
       cut: Effect.suspend(() => trips.at(-1)!.link.client.close),

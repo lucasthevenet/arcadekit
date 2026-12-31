@@ -9,6 +9,7 @@ import { Input, Message, Node, Node3D, Player } from "arcadekit"
 import { Shape } from "arcadekit/physics/3d"
 import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
+import { isParts } from "../dist/server/parts.js"
 import { type Coming, kb, kindOf, type Page, total, type Trip, visits } from "./visits.ts"
 
 const key = "~arcadekit/Geometry"
@@ -67,11 +68,12 @@ class Valley extends Node.Service<Valley>()("Valley", {
     }
   })
 }) {}
-const ValleyGame = Node.simulation(Valley, { input: [Pad], accepts: [Raise, Level, Put], players: 2 })
+const rules = { input: [Pad], accepts: [Raise, Level, Put], players: 2 } as const
+const ValleyGame = Node.simulation(Valley, rules), SecretValley = Node.simulation(Valley, { ...rules, secrets: true })
 
 /** A room in a valley, and the pages that come and go. */
-const valley = (options: Partial<Room.Options> = {}) => Effect.gen(function*() {
-  const room = yield* Room.open(ValleyGame, { name: "valley", seed: 7, ...options }), all = visits(ValleyGame, room, [own, own])
+const valley = (options: Partial<Room.Options> = {}, game = ValleyGame) => Effect.gen(function*() {
+  const room = yield* Room.open(game, { name: "valley", seed: 7, ...options }), all = visits(game, room, [own, own])
   const raise = (...all: readonly (readonly [cells: number, seed: number, x?: number])[]) => Effect.gen(function*() {
     for (const [cells, seed, x = seed * 100] of all) yield* room.tell(new Raise({ cells, seed, x }))
     yield* beat(10)
@@ -484,3 +486,49 @@ it.effect("gets what is nearest to its players first, and goes by the names wher
   yield* arrived(page)
   expect(page.trips[0]!.names).toEqual([all[0], all[4], all[3], wide, all[5], all[1], all[2]])
 }))
+
+describe("a page of a game with secrets", () => {
+  const secret = valley({ seed: "ab".repeat(16) as never }, SecretValley)
+  /** The names of the hills on a page. It cannot say so before it had one. */
+  const hillsOf = (page: Page) => page.read(root => Effect.catchCause(root.hills as Effect.Effect<readonly string[]>, () => Effect.succeed([])))
+  const liveLoading = (page: Page) => Effect.map(page.link, link => link.status === "live" ? link.loading : undefined)
+
+  it.effect("gets a mesh while it plays, says how far that is, and gets no more than it lacks when it comes back", () => Effect.gen(function*() {
+    const { visit, beat, until, arrived, raise } = yield* secret, bo = yield* visit({ name: "bo" }), names = [1, 2, 3].map(seed => nameOf(70, seed))
+    yield* arrived(bo)
+    expect(yield* bo.link).toEqual({ status: "live", room: "valley", member: "0" })
+    const [first] = bo.trips as [Trip], from = yield* bo.tick
+    yield* raise([70, 1], [70, 2], [70, 3])
+    expect((yield* liveLoading(bo))!.of).toBe(3 * bytesOf(70))
+    yield* until(Effect.map(hillsOf(bo), hills => hills.length > 0))
+    // The match went on meanwhile, with what was there.
+    expect((yield* liveLoading(bo))!.got).toBeGreaterThanOrEqual(bytesOf(70))
+    expect(yield* bo.tick).toBeGreaterThan(from + 10)
+    const had = first.names.slice()
+    yield* bo.cut
+    yield* beat(2)
+    yield* bo.leave
+    yield* bo.come()
+    yield* arrived(bo)
+    yield* until(Effect.map(hillsOf(bo), hills => hills.length === 3))
+    expect(yield* hillsOf(bo)).toEqual(names)
+    const [, second] = bo.trips as [Trip, Trip]
+    expect(second.names.length).toBeLessThan(3)
+    expect(new Set([...had, ...second.names])).toEqual(new Set(names))
+    expect(total(second)).toBe(second.names.length * bytesOf(70))
+    expect(yield* liveLoading(bo)).toBeUndefined()
+  }))
+
+  it.effect("hears why when a part is damaged, and nobody else does", () => Effect.gen(function*() {
+    let count = 0
+    const spoil = (packet: Transport.Packet) => typeof packet !== "string" && isParts(packet) && ++count === 2 ? packet.with(500, packet[500]! ^ 1) : packet
+    const { visit, beat, arrived, raise, until, list } = yield* secret, ada = yield* visit({ name: "ada" }), bo = yield* visit({ name: "bo", spoil })
+    yield* arrived(ada)
+    yield* arrived(bo)
+    yield* raise([70, 1])
+    yield* until(Effect.map(hillsOf(ada), hills => hills.length === 1))
+    yield* beat(10)
+    expect(yield* bo.link).toMatchObject({ status: "refused", reason: "geometry", detail: `The geometry ${nameOf(70, 1)} is damaged` })
+    expect([yield* ada.status, yield* list]).toEqual(["live", ["0:ada"]])
+  }))
+})

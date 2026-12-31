@@ -7,6 +7,7 @@ import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
 import { differing, partsOf, squareOf } from "../../arcadekit/dist/land/value.js"
+import { Story } from "arcadekit/testing"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 
 const Move = Input.actions("Move", { X: Input.axis({ steps: 10 }), Dig: Input.button() })
@@ -85,6 +86,17 @@ describe("a crater that a player cannot see", () => {
     // There and back, and then once more after it was dug deeper out of sight.
     expect(depths).toEqual([2, 2, 3])
   })))
+
+  it.effect("makes no difference to them, and one to everybody without `known`", () => run(Effect.gen(function*() {
+    const [me, them] = [Player.Id.make("0"), Player.Id.make("1")]
+    const leak = (range: number | undefined) => Story.twins(battle({}, range), {
+      roster: [me, them], blind: me, ticks: 40, one: () => {}, other: (hands, tick) => { if (tick === 5 || tick === 20) hands.raise(them, Move.Dig) }
+    })
+    expect(yield* leak(60)).toBeUndefined()
+    expect(yield* leak(undefined)).toMatchObject({ tick: 5, what: "now of a Land" })
+    // Whoever is near the crater sees that it is there.
+    expect(yield* leak(400)).toMatchObject({ tick: 5, what: "now of a Land" })
+  })))
 })
 
 describe("what a page knows of the ground", () => {
@@ -133,6 +145,39 @@ describe("what a page knows of the ground", () => {
     expect(one).toBeGreaterThan(300)
     expect(other).toBeGreaterThan(one!)
     expect(both).toBe(other)
+  })))
+
+  it.effect("can differ from one land to the next, where a crater goes over their border", () => run(Effect.gen(function*() {
+    const [west, east] = [0, 128].map(x => Land.make({ width: 128, depth: 64, at: { x, z: 0 }, height: () => 0 })) as [Land.Land, Land.Land]
+    class Walker extends Node.Service<Walker>()("Walker", {
+      make: () => Effect.gen(function*() {
+        const { slot } = yield* Player.Me
+        yield* Node3D.place({ x: slot * 256 - 50, y: 0, z: 0 })
+      })
+    }) {}
+    class Field extends Node.Service<Field>()("Field", {
+      make: () => Effect.gen(function*() {
+        const lands = [yield* Land.add("West", west, { known: Land.near(120) }), yield* Land.add("East", east, { known: Land.near(120) })]
+        yield* Player.each("Walkers", Walker)
+        yield* Node.process(Effect.gen(function*() {
+          yield* Random.next
+          if ((yield* Node.tick) === 20) yield* Land.change({ x: 64, z: 0, radius: 7 }, bowl(2))
+        }))
+        return { lands: Effect.all(lands.map(({ now }) => now)) }
+      })
+    }) {}
+    const match = hosted(Node.simulation(Field, { secrets: true }), yield* Effect.context<never>(), ["0", "1"], {}, () => ({})), pages = [["0"], ["1"]].map(ids => match.page(ids))
+    for (let tick = 0; tick < 60; tick++) {
+      match.tick()
+      for (const page of pages) {
+        page.take()
+        page.ahead(4)
+        expect(page.differs()).toBeUndefined()
+      }
+    }
+    // The second player is 110 m from the ground beyond the border and 142 m from the border, so they see a cliff there.
+    const seen = pages.map(page => (page.showing.eye(page.ids)!.sure as any).read((root: any) => root.lands) as readonly Land.Land[])
+    expect(seen.map(([one, other]) => [one!.name !== west.name, other!.name !== east.name])).toEqual([[true, true], [false, true]])
   })))
 
   it.effect("takes no bytes for a crater that it saw coming, and is not corrected", () => run(Effect.gen(function*() {
