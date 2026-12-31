@@ -11,7 +11,7 @@ A match holds a mesh by its name. The triangles are no longer in the state, the 
 | Time to save it | 16.9 ms | 1.5 ms |
 | Time of its fingerprint | 40 ms | 2.9 ms |
 
-- `make` gives a mesh again when a save is loaded or a player joins, so nothing of it is saved or sent. A mesh that a handler made comes along once, with a checkpoint, a recording or the start of a player who joins.
+- `make` gives a mesh again when a save is loaded or a player joins, so nothing of it is saved or sent. A mesh that a handler made comes along once, with a checkpoint or a recording, and to a player who joins.
 - A game with `secrets: true` tells each page a mesh once, and only when its player may know it.
 - Two meshes with the same numbers have the same name, and the solver keeps one shape for both, also after a load.
 
@@ -20,4 +20,4 @@ A match holds a mesh by its name. The triangles are no longer in the state, the 
 - `Shape.Mesh` has `kind`, its name, `min` and `max` in place of `vertices` and `triangles`. `Shape.read` returns the numbers as before.
 - A mesh that did not come from `Shape.mesh`, such as one from `JSON.parse`, is refused. Store the numbers of `Shape.read` and call `Shape.mesh` with them.
 - A message that holds a mesh is refused where it is sent. Send a name or a number, and look the mesh up.
-- Checkpoints use format 9, recordings format 14 and peers speak wire version 19. Earlier saves, recordings and clients are refused.
+- Checkpoints use format 9, recordings format 14 and peers speak wire version 20. Earlier saves, recordings and clients are refused.

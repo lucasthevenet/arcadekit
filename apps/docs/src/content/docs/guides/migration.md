@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 In this release a game is a tree of **nodes**. Nodes replace scenes, and every game needs edits.
 
-Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 9, recordings use format 14 and peers speak wire version 19.
+Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 9, recordings use format 14 and peers speak wire version 20.
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 

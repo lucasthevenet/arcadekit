@@ -14,7 +14,7 @@ import * as Hash from "effect/Hash"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { faultOf } from "../physics/internal/mesh.js"
-import { NodeFailed } from "./errors.js"
+import { InvalidCheckpoint, NodeFailed } from "./errors.js"
 import { nameOf } from "./secret.js"
 
 export const key = "~arcadekit/Geometry"
@@ -177,6 +177,11 @@ export class Shelf {
   }
 }
 
+/** Something names geometry that this machine does not have. */
+class Lacking extends TypeError {}
 const lacking = (name: string, node: string) => new NodeFailed({
-  node, cause: new TypeError(`The geometry ${name} is missing. It did not come along, and no \`make\` gives it`)
+  node, cause: new Lacking(`The geometry ${name} is missing. It did not come along, and no \`make\` gives it`)
 })
+/** Which geometry is missing, when that is why something could not be read. */
+export const lackingIn = (cause: unknown): Lacking | undefined => cause instanceof Lacking ? cause
+  : cause instanceof NodeFailed || cause instanceof InvalidCheckpoint ? lackingIn(cause.cause) : undefined

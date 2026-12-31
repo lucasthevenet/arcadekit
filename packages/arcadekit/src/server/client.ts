@@ -10,7 +10,8 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { type Frame, neutral } from "../input/frame.js"
-import type { Refused, TickFailed } from "../internal/errors.js"
+import { Refused, type TickFailed } from "../internal/errors.js"
+import { type Geometry, lackingIn, read } from "../internal/geometry.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import type { Paused } from "../internal/kernel/records.js"
 import { declare, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
@@ -18,6 +19,7 @@ import { type Mine, receiveRefusal, sessionProtocol, type Wire } from "../intern
 import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
 import { pacing } from "./pacing.js"
+import { Taking } from "./parts.js"
 import { wishes } from "./pause.js"
 
 export interface Client<E = never, R = never, out S extends Shape = Shape> {
@@ -53,43 +55,77 @@ export interface Client<E = never, R = never, out S extends Shape = Shape> {
 
 export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxPrediction" | "maxTold"> {
   readonly match: string
+  /** Hears how many bytes of what this machine lacks have come, and which geometry is whole with them. */
+  readonly loading?: (now: { readonly got: number; readonly of: number }, came: readonly Geometry[]) => void
 }
 
-/** One packet of the room, or a failure that has its reason when the room says that this machine is out. */
+/** A packet of text from the room, or a failure that has its reason when the room says that this machine is out. */
+const heed = (packet: string): Effect.Effect<string, Refused> => Effect.suspend(() => {
+  const no = receiveRefusal(packet)
+  return no === undefined ? Effect.succeed(packet) : Effect.fail(no)
+})
 const hear = (connection: Transport.Connection): Effect.Effect<string, Transport.Failure | Refused> =>
-  Effect.flatMap(listen(connection), packet => Effect.suspend(() => {
-    const no = receiveRefusal(packet)
-    return no === undefined ? Effect.succeed(packet) : Effect.fail(no)
-  }))
+  Effect.flatMap(listen(connection), heed)
+
+/** How long a room may send nothing of what it said would come. */
+const patience = "10 seconds"
+const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1)
+const without = (detail: string) => new Refused({ reason: "geometry", detail })
+
+/** Do something with the start of a match. It cannot be done when the start names geometry that this machine does not have. */
+const equipped = <A>(work: () => A): Effect.Effect<A, Refused> => Effect.suspend(() => {
+  try {
+    return Effect.succeed(work())
+  } catch (cause) {
+    const lacking = lackingIn(cause)
+    if (!lacking) throw cause
+    return Effect.fail(without(lacking.message))
+  }
+})
 
 /**
- * Join a match on a link that has greeted its room. The first packet is the start, with the checkpoint to go on from. The
- * nodes of the game get `services`.
+ * Join a match on a link that has greeted its room. The start has the checkpoint to go on from, and what this machine lacks
+ * for that comes ahead of it. `geometry` is what it has, as its greeting said. The nodes of the game get `services`.
  */
 export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
   game: Game<S, R2>, connection: Transport.Connection, services: Context.Context<ServicesOf<Game<S, R2>>>, options: JoinOptions<E, R>
 ): Effect.Effect<Client<E, R, S>, Transport.Failure | Refused, Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, ...rest } = options
-    const first = yield* hear(connection)
+    const { match, loading, geometry: had = [], ...rest } = options
     const compiled = compiledOf(game), dt = stepOf(game, options.dt)
     const wire = sessionProtocol({
       game: game.name, rules: compiled.version, dt,
       ...(compiled.players !== undefined && { maxPlayers: compiled.players })
     })
-    const start = wire.receiveStart(match, first), window = start.maxPrediction
+    const taking = new Taking(), geometry = [...had]
+    let packet = yield* connection.receive
+    while (typeof packet !== "string") {
+      const { got, of, whole } = taking.take(packet)
+      const came = yield* Effect.forEach(whole, ({ name, bytes }) => Effect.try({
+        try: () => read(name, bytes), catch: () => without(`The geometry ${name} arrived damaged`)
+      }))
+      geometry.push(...came)
+      yield* say(connection, wire.got(match, got))
+      loading?.({ got, of }, came)
+      // The start is one packet, however large, and nobody can see how much of that has come.
+      packet = yield* got === of ? connection.receive : Effect.timeoutOrElse(connection.receive, {
+        duration: patience, orElse: () => Effect.fail(without(`${megabytes(got)} of ${megabytes(of)} MB arrived`))
+      })
+    }
+    const first = yield* heed(packet)
+    const start = yield* equipped(() => wire.receiveStart(match, first, geometry)), window = start.maxPrediction
     // It could predict past a pause that holds before the next packet arrives, so the start names that one too.
     const wish = wishes(Math.max(1, Math.round(1 / dt)))
     wish.hear({ asked: 0, mine: start.mine, pause: start.pause })
-    const session = open<E, R, S>(
+    const session = yield* equipped(() => open<E, R, S>(
       declare(game, "online", {
         room: match, props: decodeProps(compiled, start.props)
       }),
       services as Context.Context<never>,
       {
-        ...rest, role: "client", checkpoint: start.checkpoint, geometry: start.geometry, maxPrediction: window
+        ...rest, role: "client", checkpoint: start.checkpoint, geometry, maxPrediction: window
       }
-    )
+    ))
     const rate = Math.max(1, Math.round(1 / dt))
     const pace = pacing(wish, rate, window), { measure } = pace
     let at = session.confirmed.tick

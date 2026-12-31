@@ -24,6 +24,6 @@ make: Effect.fn(function*({ id, map }) {
 
 - The page has the rules of a game with secrets now. Keep a rule that is a secret itself in a service of the server, and ask for it in `Known.server`.
 - A link has to be ordered and reliable. Views of a replica could get lost on their way, and what a room tells cannot. A transport of your own has to carry a `Uint8Array` as well as text.
-- Peers speak wire version 19, so update pages and servers together.
+- Peers speak wire version 20, so update pages and servers together.
 
 [The upgrade guide](https://arcadekit.dev/guides/migration/#from-replicas-to-secrets) lists each old name beside its replacement.

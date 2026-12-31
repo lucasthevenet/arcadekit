@@ -115,6 +115,11 @@ export class Writer {
     this.bytes.set(bytes, this.at)
     this.at += bytes.length
   }
+  /** Bytes as they are, with how many there are in front. */
+  raw(bytes: Uint8Array) {
+    this.whole(bytes.length)
+    this.copy(bytes)
+  }
   /** How many there are, and each of them. */
   list<A>(all: readonly A[], write: (one: A, i: number) => void) {
     this.whole(all.length)
@@ -186,8 +191,7 @@ export class Writer {
     if (!this.sent) return
     if (this.sent.get(name)) return this.whole(0)
     this.sent.add(name, bytes.length, true)
-    this.whole(bytes.length)
-    this.copy(bytes)
+    this.raw(bytes)
   }
   spot([unit, node]: Place) {
     this.whole(unit)
@@ -293,6 +297,10 @@ export class Reader {
     for (let i = 0; i + 1 < size; i += 2) text += String.fromCharCode(bytes[i]! + bytes[i + 1]! * 256)
     return text
   }
+  raw() {
+    const size = this.whole(), from = this.take(size)
+    return this.bytes.subarray(from, from + size)
+  }
   private name() {
     const known = this.whole()
     if (known > 0) {
@@ -355,13 +363,10 @@ export class Reader {
     }
   }
   private geometry() {
-    const value = Object.fromEntries(this.many(() => [this.name(), this.value()] as const)), size = this.whole()
+    const value = Object.fromEntries(this.many(() => [this.name(), this.value()] as const)), bytes = this.raw()
     if (!isNamed(value)) throw damaged()
     const name = value[key]
-    if (size > 0) {
-      const at = this.take(size)
-      this.sent.add(name, size, read(name, this.bytes.subarray(at, at + size)))
-    }
+    if (bytes.length > 0) this.sent.add(name, bytes.length, read(name, bytes))
     const found = this.sent.get(name)
     if (!found) throw damaged()
     return hang(value, found)

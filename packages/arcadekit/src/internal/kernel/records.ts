@@ -86,8 +86,11 @@ interface Linked {
 
 /** How this machine stands with the room of a match. A match at home is `live` at once. */
 export type Link = Linked & (
-  /** The room has not answered yet. */
-  | { readonly status: "connecting" }
+  /**
+   * The room has not answered yet, or this machine still gets geometry that it lacks. `loading` says how many bytes of that
+   * have come and how many there are, which can become more while the match goes on.
+   */
+  | { readonly status: "connecting"; readonly loading?: { readonly got: number; readonly of: number } }
   /** The match runs. */
   | { readonly status: "live" }
   /**

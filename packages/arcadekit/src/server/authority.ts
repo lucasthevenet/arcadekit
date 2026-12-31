@@ -10,6 +10,9 @@
  * One link can speak for several players, one for each seat of its machine that plays. The machine says which seats those
  * are and may change its mind during the match. A key gets a machine that comes back the players it had.
  *
+ * A machine that lacks geometry of the match gets that first, over as many beats as it takes, and the start of the match
+ * behind it. Its players have their places meanwhile, and are in the match from the start on.
+ *
  * A game with secrets is never sent as input, because that and the seed would tell all of it. Each link is told what its
  * players may know, as `telling.ts` has it. A tick of such a match runs once it is confirmed, because nobody is shown what
  * the room predicts, and by default it waits one tick for a frame and no longer. `packets` lets a room tell its links less
@@ -28,7 +31,7 @@ import type * as Scope from "effect/Scope"
 import { type Entry, type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
-import { geometryIn, table } from "../internal/geometry.js"
+import { geometryIn } from "../internal/geometry.js"
 import { delayed, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
 import { written } from "../internal/kernel/checkpoint.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
@@ -39,6 +42,8 @@ import { type Ask, maxTold, type Mine, refusal, sessionProtocol } from "../inter
 import * as Tick from "../Tick.js"
 import { closed, listen, type Packet, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
+import { duesOf } from "./dues.js"
+import { Sending } from "./parts.js"
 import { pauses } from "./pause.js"
 import { type Confirmed, Telling } from "./telling.js"
 import { naming } from "./units.js"
@@ -88,6 +93,8 @@ export interface Guest {
   readonly playing: readonly number[]
   /** Whether to watch until there is a place. Somebody who wants to play and gets none is refused otherwise. */
   readonly wait: boolean
+  /** The geometry that the machine says it has, by name. */
+  readonly holds?: readonly string[] | undefined
 }
 
 /** The match behind a room. */
@@ -125,7 +132,7 @@ interface Voice {
   readonly seat: number
   readonly player: string
   /** The newest tick that was settled for this player when the link got it. It speaks for no tick up to there. */
-  readonly since: number
+  since: number
   /**
    * The first tick that the link had a frame for. The host takes the ticks before it as empty and waits for none of them.
    */
@@ -151,6 +158,8 @@ interface Attached {
   readonly gone: Deferred.Deferred<void>
   /** Packets that arrived since the last tick. */
   burst: number
+  /** What this peer gets ahead of the start of the match. Nothing any more once that has gone out. */
+  parts: Sending | undefined
   /** What this peer has been told of a game with secrets. */
   readonly telling: Telling | undefined
   /** Which part of the time between two of its packets this link is ahead of others, so that not all are told in one beat. */
@@ -170,6 +179,9 @@ interface Attached {
   live: boolean
 }
 
+/** How somebody with a place stands. Who is `coming` is not in the match yet. A `bot` is, and nobody has played it. */
+type Standing = "coming" | "bot" | "player"
+
 /** What a frame does once: its presses, their groups and its messages, without anything it holds. */
 function once({ actions, groups }: Frame): Frame | undefined {
   const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
@@ -179,6 +191,8 @@ function once({ actions, groups }: Frame): Frame | undefined {
 
 /** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
+/** For how many seconds a machine may take nothing of what it lacks. */
+const patience = 20
 /** Packets that may wait for one peer before the host gives its link up. */
 const sendCapacity = 64
 /** Packets one peer may send between two ticks. An honest one cannot predict past the window, so it never comes near. */
@@ -235,16 +249,16 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     let links = 0, served = 0
     let broadcast = session.confirmed.tick
     /**
-     * Everybody in the match, in the order they came, each with the newest tick that had run by then. A player is in no
+     * Everybody with a place, in the order they came, each with the newest tick that had run by then. A player is in no
      * tick up to there.
      */
-    const there = new Map<string, number>()
+    const there = new Map<string, { readonly as: Standing; readonly since: number }>()
     /** The next number to name somebody by. It only goes up, so nobody is ever taken for a player who left. */
     let unused = saved.next
-    const claim = (player: string) => void there.set(player, session.progress().predicted)
-    const born = () => {
-      const player = String(unused++)
-      claim(player)
+    const stand = (player: string, as: Standing) => {
+      // Who comes into the match does so behind those who are in it.
+      if (there.get(player)?.as === "coming") there.delete(player)
+      there.set(player, { as, since: session.progress().predicted })
       return player
     }
     /** Players whom a link speaks for, or who wait for one to come back. */
@@ -262,15 +276,16 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
 
     /** The first player whom nobody has, or a new one while there is a place. */
     const free = () => {
-      const found = [...there.keys()].find(player => !held.has(player)) ?? (there.size < places ? born() : undefined)
+      const found = [...there.keys()].find(player => !held.has(player)) ??
+        (there.size < places ? stand(String(unused++), "coming") : undefined)
       if (found !== undefined) held.add(found)
       return found
     }
 
-    /** Let go of a player, who leaves the match with the next tick. */
+    /** Let go of a player, who leaves the match with the next tick. One that nobody has played yet stays as it is. */
     const release = (player: string) => {
       held.delete(player)
-      there.delete(player)
+      if (there.get(player)?.as !== "bot") there.delete(player)
     }
 
     /** The players of this key have waited long enough. */
@@ -281,7 +296,17 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
 
     /** Add players until there are as many as the room keeps. Whoever comes next takes the first of them. */
     const refill = () => {
-      while (there.size < fill) born()
+      const coming = [...there].flatMap(([player, { as }]) => as === "coming" ? [player] : [])
+      // Somebody who is on their way has a place already, so theirs is the first to be filled.
+      for (let short = fill - there.size + coming.length; short > 0; short--) stand(coming.shift() ?? String(unused++), "bot")
+    }
+
+    /** A link speaks for this player from here on. */
+    const begin = (voice: Voice) => {
+      const { player } = voice
+      if (there.get(player)?.as !== "player") stand(player, "player")
+      // Somebody who comes back is still in the ticks that are open, so what they send for those counts.
+      voice.since = Math.max(session.confirmed.tick, there.get(player)?.since ?? 0)
     }
 
     const { roster } = session.confirmed
@@ -293,7 +318,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     }
     // Nobody comes back for the others, so no more of them stay than the room keeps.
     const spare = roster.filter(player => !held.has(player)).slice(0, Math.max(0, fill - held.size))
-    for (const player of roster) if (held.has(player) || spare.includes(player)) claim(player)
+    for (const player of roster) if (held.has(player) || spare.includes(player)) stand(player, held.has(player) ? "player" : "bot")
     refill()
 
     /** Forget what a link sent ahead for a member, unless another link already speaks for it. */
@@ -319,14 +344,13 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const back = same.find(one => one.seat === seat) ?? others.shift()
         const player = back?.player ?? free()
         if (player === undefined) continue
-        // Somebody who comes back is still in the ticks that are open, so what they send for those counts.
-        const since = back === undefined ? session.progress().predicted : Math.max(session.confirmed.tick, there.get(player) ?? 0)
-        came.push({ seat, player, since, from: undefined, ticks: new Set(), late: [] })
+        came.push({ seat, player, since: Infinity, from: undefined, ticks: new Set(), late: [] })
       }
       for (const { player } of others) release(player)
       if (gone.length + came.length === 0) return
       peer.voices = [...kept, ...came].sort((a, b) => a.seat - b.seat)
       peer.news = true
+      if (!peer.parts) came.forEach(begin)
       for (const { player } of gone) hush(player)
     }
 
@@ -375,6 +399,9 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         peer.news = true
         return
       }
+      const got = wire.receiveGot(match, packet)
+      // The last answers come after the start has gone out.
+      if (got !== undefined) return peer.parts?.hear(got)
       const { tick, frames } = wire.receiveInput(match, packet, peer.guest.players)
       const { confirmed } = session
       if (tick > confirmed.tick + window || tick <= confirmed.tick - lateness) return
@@ -409,8 +436,10 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       if (turned !== undefined) session.line.add(session.progress().predicted + 1, from, turned)
     }
 
+    /** The links that have got the start of the match. */
+    const started = () => attached.filter(({ parts }) => !parts)
     /** Whether a link speaks for this member. */
-    const linked = (player: string) => attached.some(peer => peer.live && peer.voices.some(voice => voice.player === player))
+    const linked = (player: string) => attached.some(peer => peer.live && !peer.parts && peer.voices.some(voice => voice.player === player))
 
     /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
     const post = (peer: Attached, packet: Packet) => {
@@ -420,7 +449,35 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       return Effect.void
     }
 
-    /** Attach one link: the start packet, then every confirmed tick until the scope closes. */
+    /** What a machine starts from, and all the geometry that it names. */
+    const startNow = () => {
+      const props = encodeProps(session.program.compiled, child.session.props)
+      const { text, geometry } = written(session.program, session.confirmed)
+      return { props, text, geometry: [...geometry, ...geometryIn(props)] }
+    }
+    /**
+     * Send a link what it lacks of the match, and with the last of that the start. The commit is only written when it can be
+     * the one to start from. When the match has made more by then, that goes ahead too.
+     */
+    const load = (peer: Attached, parts: Sending) => Effect.gen(function*() {
+      if (parts.waited() > patience * rate) return yield* drop(peer)
+      const start = parts.near ? startNow() : undefined
+      if (start) parts.want(duesOf(session.confirmed, peer.voices.map(({ player }) => player), start.geometry))
+      for (const packet of parts.packets()) yield* post(peer, packet)
+      if (!start || !parts.near || !peer.live) return
+      peer.parts = undefined
+      peer.voices.forEach(begin)
+      peer.news = false
+      yield* post(peer, wire.start(match, {
+        // Only a game with secrets has another one.
+        seed: session.confirmed.seed as number,
+        props: start.props, checkpoint: start.text,
+        mine: mineOf(peer),
+        ...(holding.now && { pause: holding.now })
+      }))
+    })
+
+    /** Attach one link: what it lacks, the start packet, then every confirmed tick until the scope closes. */
     const attach = (connection: Transport.Connection, guest: Guest) =>
       Effect.gen(function*() {
         if (ended !== undefined) {
@@ -431,6 +488,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
+          parts: tells ? undefined : new Sending(new Set(guest.holds)),
           telling: tells ? new Telling(compiled.emits, dt, window, apart) : undefined, phase: ++served * golden % 1, owed: true, stuck: 0,
           burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
           ask: { order: 0, frozen: false, seats: playing }
@@ -453,22 +511,13 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           yield* drop(peer, full)
           return yield* Effect.fail(full)
         }
-        const told = wire.link(match, { asked: 0, mine: mineOf(peer), pause: holding.now })
-        peer.news = false
         // A peer that does not run the game is told nothing of the simulation itself: what it may know comes with the next
         // beat. Only one that runs the game is given the checkpoint and the seed.
-        if (!tells) {
-          const props = encodeProps(session.program.compiled, child.session.props)
-          const { text: checkpoint, geometry } = written(session.program, session.confirmed)
-          yield* connection.send(wire.start(match, {
-            // Only a game with secrets has another one.
-            seed: session.confirmed.seed as number,
-            props, checkpoint, ...table([...geometry, ...geometryIn(props)]),
-            mine: mineOf(peer),
-            ...(holding.now && { pause: holding.now })
-          }))
-          peer.sent++
-        } else yield* post(peer, told)
+        if (peer.parts) yield* load(peer, peer.parts)
+        else {
+          yield* post(peer, wire.link(match, { asked: 0, mine: mineOf(peer), pause: holding.now }))
+          peer.news = false
+        }
         // A link that breaks and a packet that makes no sense end this peer alone, never the match.
         const guard = (work: Effect.Effect<never, Transport.Failure>) =>
           Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
@@ -507,8 +556,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       owners() {
         const all = new Map<string, { readonly key: string | undefined; readonly here: boolean }>()
         for (const [key, { players }] of waiting) for (const { player } of players) all.set(player, { key, here: false })
-        for (const { live, voices, guest: { key } } of attached) {
-          if (live) for (const { player } of voices) all.set(player, { key, here: true })
+        for (const { live, parts, voices, guest: { key } } of attached) {
+          if (live) for (const { player } of voices) all.set(player, { key, here: !parts })
         }
         return all
       },
@@ -531,13 +580,19 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const busy = new Set(attached.filter(({ outbox }) => Queue.sizeUnsafe(outbox) > 0))
         for (const [key, { until }] of [...waiting]) if (beats > until) forsake(key)
         // Whoever left makes a place for somebody who waits for one, so every link is asked in every beat.
-        for (const peer of attached) seat(peer)
+        for (const peer of attached) {
+          seat(peer)
+          if (!peer.live || !peer.parts) continue
+          // What cannot be sent ends this link, and never the match.
+          yield* Effect.catchDefect(load(peer, peer.parts), cause => Effect.andThen(
+            Effect.logError(`${match} could not send a machine what it lacks`, cause), drop(peer)))
+        }
         // A pause is announced before the commits of this beat, which would let a peer predict past the tick it names.
         // So are new players, whose frames their machine can send as soon as it knows them.
-        const asking = attached.flatMap(({ live, voices, name, ask }) =>
+        const asking = started().flatMap(({ live, voices, name, ask }) =>
           live && voices.length > 0 && ask.frozen ? [{ players: voices.map(({ player }) => player), machine: name }] : [])
         const changed = holding.beat(asking, session.confirmed.tick)
-        for (const peer of attached) {
+        for (const peer of started()) {
           if (!changed && !peer.news) continue
           peer.news = false
           yield* post(peer, wire.link(match, { asked: peer.ask.order, mine: mineOf(peer), pause: holding.now }))
@@ -564,7 +619,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           }
           refill()
           // Whoever came or left since the last tick is in the match or out of it from this tick on.
-          const players = Array.from(there.keys(), id => ({ id, here: linked(id) }))
+          const players = [...there].flatMap(([id, { as }]) => as === "coming" ? [] : [{ id, here: linked(id) }])
           if (!alike(players, enrolled)) session.line.enroll(next, enrolled = players)
           // A player with no live link is neutral, not predicted: a peer that left holds nothing down. Nor is there
           // anything to wait for from a player whose machine does not know them yet.
@@ -573,7 +628,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           for (const { id } of players) if (!speaking.has(id)) session.line.submit(next, id, neutral)
           yield* session.tick({}, home)
         }
-        const heard = Object.fromEntries(attached.flatMap(({ voices, heard }) =>
+        const heard = Object.fromEntries(started().flatMap(({ voices, heard }) =>
           voices.map(({ player }) => [player, heard] as const)))
         if (tells) {
           const now = news
@@ -622,7 +677,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             ...(digest !== undefined && { hash: digest })
           })
           announced = input.players
-          for (const peer of attached) yield* post(peer, packet)
+          for (const peer of started()) yield* post(peer, packet)
         }
         // Let every writer hand over what its link can take, so a tick is on its way when this returns.
         yield* Effect.yieldNow
