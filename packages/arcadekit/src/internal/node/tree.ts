@@ -820,6 +820,8 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
+  /** Those that have ended and that their parent still holds. */
+  private stays: ReadonlyMap<number, Live> | undefined
   private wound: readonly Live[] | undefined
   private revealing: readonly Live[] | undefined
   /** The node of which something runs that goes with the time around it. */
@@ -1128,6 +1130,17 @@ export class Tree {
     return node && this.has(node) ? node : undefined
   }
 
+  /** The node with this number in a commit of this tree. One that `make` adds is still there when it has ended. */
+  holding(id: number): Live | undefined {
+    const node = this.byId.get(id)
+    if (node) return node
+    if (!this.order || !this.stays) {
+      this.nodes()
+      this.stays = new Map(Array.from(held(this.root)).filter(it => it.freed).map(it => [it.id, it]))
+    }
+    return this.stays.get(id)
+  }
+
   /** Put the members of a group in another order. */
   arrange(group: Live, by: (a: Live, b: Live) => number) {
     group.children.sort(by)
@@ -1137,7 +1150,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = this.wound = this.revealing = undefined
+    this.held = this.tended = this.driving = this.wound = this.revealing = this.stays = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return

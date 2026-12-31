@@ -144,7 +144,7 @@ const none: readonly Naming[] = [], namings = new WeakMap<Saved, readonly Naming
 function namingsIn(saved: Saved, tree: Tree): readonly Naming[] {
   const known = namings.get(saved)
   if (known) return known
-  const live = tree.byId.get(saved.id)!, within = (value: unknown, cell?: number) => {
+  const live = tree.holding(saved.id)!, within = (value: unknown, cell?: number) => {
     if (typeof value !== "object" || value === null || value === unseen || isFlat(value)) return none
     const all = named.get(value) ?? [...namedIn(value)]
     named.set(value, all)
@@ -318,7 +318,7 @@ class Eye {
     if (anyMesh()) for (const { node, cell, value } of namingsIn(game.image.root, tree)) {
       for (const [name, geometry] of eachIn(value)) {
         if (!geometry || this.kept(name)) continue
-        const live = tree.byId.get(node)!
+        const live = tree.holding(node)!
         if (!mayKnow(live) || cell !== undefined && !known.sees(node, cell)) continue
         const at = stood(live, space), reach = reachOf(value)
         needs.push({
@@ -334,8 +334,8 @@ class Eye {
   }
   /** Whether the other end cannot begin to look yet, because the game itself names what it lacks. */
   waits(state: State, has: Held) {
-    const { byId } = state.game.tree.lease(state.game)
-    return !this.root && this.needs(state).some(({ node, geometry, tile }) => tile === undefined && !has(geometry.name) && !topOf(byId.get(node)!).parent)
+    const tree = state.game.tree.lease(state.game)
+    return !this.root && this.needs(state).some(({ node, geometry, tile }) => tile === undefined && !has(geometry.name) && !topOf(tree.holding(node)!).parent)
   }
   /** Whether something has gone out by now that was missing when the other end was told last. */
   eager(has: Held) { return this.lacks.some(({ geometry }) => has(geometry.name)) }
@@ -350,7 +350,7 @@ class Eye {
   /** The names of all geometry in what the other end was told. */
   names(tree: Tree): readonly string[] {
     return [...this.units.values()].flatMap(({ nodes, worlds }) => nodes.flatMap((saved, node) => {
-      const live = tree.byId.get(saved.id)!, world = worlds.find(one => one.node === node)
+      const live = tree.holding(saved.id)!, world = worlds.find(one => one.node === node)
       return geometryIn([node === 0 ? saved.props : null, world ? world.json : saved.cells.map((_, cell) => jsonAt(live, saved, cell))])
     })).map(({ name }) => name)
   }
@@ -364,7 +364,7 @@ class Eye {
     this.untold = untold
     if (lacks.length === 0) return root
     for (const lack of lacks) {
-      const node = tree.byId.get(lack.node)!, top = topOf(node), own = keeps.get(node.id) ?? []
+      const node = tree.holding(lack.node)!, top = topOf(node), own = keeps.get(node.id) ?? []
       if (this.units.has(top.id) || lack.tile !== undefined) {
         // A joiner can lack thousands of tiles of one land.
         own.push(lack)
@@ -478,7 +478,7 @@ class Eye {
       const nodes = new Map<number, { readonly freed: boolean; readonly cells: readonly Cell[] }>(), names = (value: unknown) => refsIn(value).some(id => came.has(id))
       unit.nodes.forEach((saved, node) => {
         if (saved.type === worldKey) return
-        const cells = saved.cells.flatMap((value, cell) => names(value) ? [{ cell, was: undefined, now: jsonAt(tree.byId.get(saved.id)!, saved, cell) }] : [])
+        const cells = saved.cells.flatMap((value, cell) => names(value) ? [{ cell, was: undefined, now: jsonAt(tree.holding(saved.id)!, saved, cell) }] : [])
         if (cells.length > 0) nodes.set(node, { freed: saved.freed === true, cells })
       })
       const top = unit.nodes[0]!, live = tree.byId.get(top.id)!
