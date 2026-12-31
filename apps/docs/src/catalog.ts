@@ -16,7 +16,7 @@ export const sections = {
     "first-node", "nodes", "messages", "input", "game", "page", "time", "time-scale", "modes"
   ],
   "Simulation": [
-    "ecs", "math", "physics2d", "physics3d", "constraints", "navigation", "ai", "level"
+    "ecs", "math", "physics2d", "physics3d", "constraints", "navigation", "ai", "level", "land"
   ],
   "Rendering and sound": [
     "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "controls", "ui", "accessibility", "quality"

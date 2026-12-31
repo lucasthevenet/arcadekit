@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
 import { crowd } from "../packages/arcadekit/test/avoidance.browser.ts"
+import { expected as land } from "../packages/arcadekit/test/land.browser.ts"
 import { expected as noise } from "../packages/arcadekit/test/noise.browser.ts"
 import { tabletop } from "./production.browser.ts"
 import { matrix } from "./production/matrix.mjs"
@@ -42,10 +43,11 @@ matrix({
     const board = await page.evaluate(() => checks.tabletop())
     assert.deepEqual(board, expected)
     assert.deepEqual(await page.evaluate(() => checks.noise()), noise)
+    assert.deepEqual(await page.evaluate(() => checks.land()), land)
     assert.equal(walked.arrived, 24)
     assert.deepEqual(await page.evaluate(() => checks.crowd()), walked)
     return {
-      summary: `${board.fallen} dominoes · 300 ticks · the bits of noise and of a crowd · replay and IndexedDB recovery`,
+      summary: `${board.fallen} dominoes · 300 ticks · the bits of noise, of land and of a crowd · replay and IndexedDB recovery`,
       stack, conflict, tabletop: board, recording: { tick: end.state.tick, hash: Snapshot.hash(end.checkpoint) }
     }
   }

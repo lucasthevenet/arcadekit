@@ -51,6 +51,10 @@
       "types": "./dist/level/index.d.ts",
       "import": "./dist/level/index.js"
     },
+    "./land": {
+      "types": "./dist/land/index.d.ts",
+      "import": "./dist/land/index.js"
+    },
     "./inventory": {
       "types": "./dist/inventory/index.d.ts",
       "import": "./dist/inventory/index.js"
