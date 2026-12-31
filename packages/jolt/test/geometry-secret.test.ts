@@ -151,6 +151,52 @@ describe("a mesh that a rule makes while the match runs", () => {
   })))
 })
 
+it.effect("comes for a node that has ended too, because its parent still holds it", () => run(Effect.gen(function*() {
+  const charts = [hills(40, 0.1, 0.5), hills(41, 0.1, 0.5), hills(42, 0.1, 0.5)], shape = hills(43, 0.1, 0.5)
+  class Sign extends Node.Service<Sign>()("Sign", {
+    make: () => Effect.gen(function*() {
+      const chart = yield* Node.state<Shape.Mesh | null>(null), rock = yield* Node.state<Node.Ref | null>(null)
+      yield* Node.process(Effect.gen(function*() {
+        yield* Random.next
+        const tick = yield* Node.tick
+        if (tick % 200 === 30) yield* chart.set(charts[(tick - 30) / 200] ?? null)
+        if (tick === 431) yield* Node.free
+      }))
+      return { chart: chart.get, rock }
+    })
+  }) {}
+  class Road extends Node.Service<Road>()("Road", {
+    make: () => Effect.gen(function*() {
+      const sign = yield* Sign.add("Sign"), rocks = yield* Node.group("Rocks", Rock)
+      // The sign names the rock before the page has either, and has ended when they come.
+      yield* Node.process(Effect.gen(function*() {
+        yield* Random.next
+        if ((yield* Node.tick) === 430) yield* sign.rock.set((yield* rocks.spawn({ shape })).self)
+      }))
+      return { chart: Effect.map(sign.chart, mesh => mesh?.[key]), rock: Effect.map(orUnknown(sign.rock.get), rock => rock !== null && rock !== "?" && rock.node > 0) }
+    })
+  }) {}
+  const match = hosted(Node.simulation(Road, { secrets: true }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+  // The first page is there from the start, and forgets what it no longer needs. The other one joins when the sign is gone.
+  const pages = [match.page(["0"], { rate: 60_000, trip: 0.1 }, [], 50_000)], seen: string[][] = [[], []]
+  for (let tick = 1; tick <= 800; tick++) {
+    match.tick()
+    if (tick === 500) pages.push(match.page(["0"], { rate: 60_000, trip: 0.1 }))
+    pages.forEach((page, i) => {
+      page.take()
+      if (!page.showing.any) return
+      page.ahead(6)
+      const at = String(charts.findIndex(mesh => mesh[key] === all(page.showing.eye(["0"])!.sure).chart))
+      if (seen[i]!.at(-1) !== at) seen[i]!.push(at)
+    })
+  }
+  expect(seen).toEqual([["-1", "0", "1", "2"], ["2"]])
+  for (const page of pages) {
+    expect(all(page.showing.eye(["0"])!.sure).rock).toBe(true)
+    expect(page.differs()).toBeUndefined()
+  }
+})))
+
 it.effect("forgets geometry when it has much of it, and gets it again when it comes back", () => run(Effect.gen(function*() {
   const flat = Land.make({ width: 128, depth: 64, height: () => 0 }), draft = (seed: number): Land.Height => (_, { x, z }) => Noise.simplex(seed, { size: 4, octaves: 2 }, x, z)
   // The ground at one place has a new form every ten ticks. Some of them it had before.

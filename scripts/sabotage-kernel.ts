@@ -846,6 +846,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: telling, edits: [["if (!geometry || this.kept(name)) continue", "if (!geometry || name === \"\") continue"], ["if (!this.has(name, state.tick) && !(", "if (!("]],
     also: { file: sending, edits: [["parts.filter(({ name }) => !this.holds.has(name))", "parts.slice()"]] } },
   { rule: "a mesh in a state goes to whoever may not know that", breaks: "tells each link of a mesh once", file: telling, edits: [["cell !== undefined && !known.sees(node, cell)", "cell === -1 && !known.sees(node, cell)"]] },
+  { rule: "nobody finds a node that has ended and that its parent still holds", breaks: "knows what its player may know", file: tree, edits: [["return this.stays.get(id)", "return undefined"]] },
   { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || isWhole(now)) return this.value(now)", ") return this.value(now)"]] },
   { rule: "a message holds a mesh", breaks: "refuses a mesh in a message", file: geometry, edits: [["if (namedIn(message).next().done) return", "if (namedIn([message].slice(1)).next().done) return"]] },
   { rule: "equal meshes are several shapes for the solver", breaks: "is one shape for the solver", file: "./packages/jolt/src/internal/shapes.ts", edits: [["this.space.nameOf?.(shape) ?? shape", "this.space.nameOf ? shape : shape"]] },

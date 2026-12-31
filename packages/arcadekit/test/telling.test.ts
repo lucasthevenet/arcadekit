@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Known, Mode, Node, Node2D, Player } from "arcadekit"
 import { Component, Field, Prefab, World } from "arcadekit/ecs"
 import { Body2D } from "arcadekit/physics/2d"
+import { Shape } from "arcadekit/physics/3d"
 import { Sight2D } from "arcadekit/spatial"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Transport } from "arcadekit/transport"
@@ -47,12 +48,14 @@ class Coin extends Node.Service<Coin>()("Coin", {
     return { self: yield* Node.self, worth: worth.get, said }
   })
 }) {}
+const slope = (height: number) => Shape.mesh({ vertices: [0, 0, 0, 0, 0, 1, 1, height, 0], triangles: [0, 1, 2] })
 class Lid extends Node.Service<Lid>()("Lid", {
   make: Effect.gen(function*() {
-    const open = yield* Node.state(false)
+    const open = yield* Node.state(false), sign = yield* Node.state(slope(1))
     yield* Node.after("300 millis", Node.free)
-    // It can also end while nothing else of it changes.
+    // It can also end while nothing else of it changes. What it names stays, because its parent still holds it.
     yield* Node.process(Known.wait(maybe(0.05, Node.free)))
+    yield* Node.process(Known.wait(maybe(0.1, Effect.flatMap(pick(2, 50), height => sign.set(slope(height))))))
     return { open: open.get }
   })
 }) {}
@@ -367,6 +370,28 @@ describe("a page that is told of a game with secrets", () => {
     fair = true
     expect(most).toBeGreaterThan(30)
     expect(total).toBeGreaterThan(5)
+  }))
+
+  it.effect("compares its guess of a world that has ended", () => Effect.sync(() => {
+    class Kiln extends Node.Service<Kiln>()("Kiln", {
+      make: Effect.gen(function*() {
+        const embers = yield* World.add("Embers", Embers)
+        yield* Node.process(Effect.gen(function*() {
+          yield* embers.change(world => { world.spawn(Hot, { heat: { heat: 1 } }) })
+          if ((yield* Node.tick) === 20) yield* Node.free
+        }))
+      })
+    }) {}
+    class Shed extends Node.Service<Shed>()("Shed", { make: Effect.asVoid(Kiln.add("Kiln")) }) {}
+    const match = hosted(Node.simulation(Shed, { secrets: true }), Context.empty(), ["0"], {}, () => ({}))
+    const page = match.page(["0"])
+    for (let tick = 1; tick <= 40; tick++) {
+      match.tick()
+      page.take()
+      page.ahead(4)
+      expect(page.differs()).toBeUndefined()
+    }
+    expect(page.showing.progress().mispredicted).toBe(0)
   }))
 
   it.effect("goes on with the room while its page stands still", () => Effect.gen(function*() {

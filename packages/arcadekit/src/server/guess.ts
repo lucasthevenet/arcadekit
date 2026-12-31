@@ -54,7 +54,7 @@ function sameNode(tree: Tree, told: Saved, guessed: Saved): boolean {
       const other = guessed.cells[at]
       if (told.type !== worldKey || cell === other) return alike(cell, other)
       // A world has an order of its own, so what counts is how it is written.
-      const { encode } = tree.byId.get(told.id)!.codecs[at]!
+      const { encode } = tree.holding(told.id)!.codecs[at]!
       return equal(encode(cell), encode(other))
     }) && told.children.every((child, at) => sameNode(tree, child, guessed.children[at]!))
   if (same) proven.set(told, guessed)
