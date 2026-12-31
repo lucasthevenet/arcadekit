@@ -42,7 +42,7 @@ const rules: readonly Sabotage[] = [
 
   // Drawing
   { rule: "land goes along with its node", breaks: triangles, file: nodes, page: true, edits: [["draw.land(key, land, material, props) : null, true)", "draw.land(key, land, material, props) : null)"]] },
-  { rule: "a cell is cut from the other corners", breaks: triangles, file: drawn, page: true, edits: [["if (there[below]) index.push(first, below, last)", "if (there[below]) index.push(first, below, first + 1)"], ["if (there[first + 1]) index.push(first, last, first + 1)", "if (there[first + 1]) index.push(below, last, first + 1)"]] },
+  { rule: "a cell is cut from the other corners", breaks: triangles, file: drawn, page: true, edits: [["there(below)) index.push(first, below, last)", "there(below)) index.push(first, below, first + 1)"], ["there(first + 1)) index.push(first, last, first + 1)", "there(first + 1)) index.push(below, last, first + 1)"]] },
   { rule: "a hole is drawn", breaks: triangles, file: drawn, page: true, edits: [["corner => !Number.isNaN(all[at(corner)]!)", "corner => corner >= 0 || !Number.isNaN(all[at(corner)]!)"]] },
   { rule: "light breaks where two meshes meet", breaks: "has the same light on both sides", file: drawn, page: true, edits: [["    if (p === 0 || q === 0 || p > across || q > low + 1) continue\n", "    if (p === 0 || q === 0 || p > across || q > low + 1) { all[q * row + p] = NaN; continue }\n"]] },
   { rule: "every mesh is made again for an edit", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(", "if (same || !same || fromOf("]] },
