@@ -56,6 +56,13 @@ function finish(from: Int32Array, before: number, words: ArrayLike<number>): Int
 /** SHA-256 of 32-bit words, each with its highest byte first. */
 export const sha256 = (words: ArrayLike<number>): Int32Array => finish(start, 0, words)
 
+/** A name that only these 32-bit words have: 128 bits of their hash in 22 characters. */
+export function nameOf(words: ArrayLike<number>): string {
+  const bytes = sha256(words).slice(0, 4).reduce((text, word) =>
+    text + String.fromCharCode(word >>> 24, word >>> 16 & 255, word >>> 8 & 255, word & 255), "")
+  return btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
+}
+
 /** HMAC-SHA256 with a key of up to 16 words. What only depends on the key is worked out once. */
 export function hmac(key: ArrayLike<number>): (words: ArrayLike<number>) => Int32Array {
   const [inner, outer] = [0x3636_3636, 0x5c5c_5c5c].map(pad => {
