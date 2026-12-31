@@ -265,6 +265,8 @@ import { Land } from "arcadekit/land"
 export const label = (x: number, z: number) => Effect.map(Land.here(x, z), here => here ? "Dig here" : "Loading")
 ```
 
+A crater of 6 metres took about 3.5 KB to each page, and 70 bytes to one that dug it ahead of the room. On a server CPU with 32 players and 4,000 changed squares, telling all of them of a crater took about 5 ms. A player who joins there took up to 12 ms of each tick, which got less while the 6 MB came. So let few join at the same time when a match digs up that much.
+
 ### Lead the way around it
 
 A map of [paths](/guides/navigation/) knows nothing of the land. The handler that digs tells it, for the cells in the circle:
