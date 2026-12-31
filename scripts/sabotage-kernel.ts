@@ -824,7 +824,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
   // Meshes by name
   { rule: "a match keeps the numbers of its meshes for itself", breaks: "goes on the same way from every save, which has", file: checkpoint, edits: [["text.includes(key) ? program.geometry(state, commit.tree) : []", "[]"]] },
-  { rule: "a save brings the mesh along that a `make` gives", breaks: "is as large as with a box", file: bodies, edits: [["if (found) node.gives.push(found)", "if (found?.name === \"\") node.gives.push(found)"]] },
+  { rule: "a save brings the mesh along that a `make` gives", breaks: "is as large as with a box", file: bodies, edits: [["again: !node.tree.strayed", "again: false"]] },
+  { rule: "a save takes it that a `make` gives the same mesh again, whatever it read", breaks: "brings along a mesh whose `make` read a state", file: bodies, edits: [["again: !node.tree.strayed", "again: true"]] },
+  { rule: "a `make` that read its own state counts as one that read another node", breaks: "brings along a mesh whose `make` read a state", file: tree, edits: [["tree.making > 0 && unitOf(node).id !== tree.maker", "tree.making > 0"]] },
   { rule: "a save has no mesh of props that a `make` gives too", breaks: "goes on the same way from every save, which has", file: tree, edits: [["return [...early.values(), ", "return [...[...early.values()].filter(({ name }) => !given.has(name)), "]] },
   { rule: "a save loads without a mesh that nobody has", breaks: "fails when it lacks a mesh of a state", file: tree, edits: [["        shelf.whole()\n", ""]] },
   { rule: "a mesh in a save is not held to its name", breaks: "fails when it has another number", file: geometry, edits: [["|| nameOf(words) !== name) throw", "|| nameOf(words) === \"\") throw"]] },

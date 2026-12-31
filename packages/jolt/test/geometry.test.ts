@@ -103,6 +103,41 @@ it.each([true, false])("goes on from a save of a world of entities with meshes, 
   expect(again.checkpoint() === live.checkpoint()).toBe(true)
 })))
 
+it("brings along a mesh whose `make` read a state that can change, and no other", () => run(Effect.gen(function*() {
+  class Storm extends Node.Service<Storm>()("Storm", {
+    make: () => Effect.gen(function*() { return { height: yield* Node.state(0.3) } })
+  }) {}
+  class Dune extends Node.Service<Dune>()("Dune", {
+    make: ({ looks }: { readonly looks: boolean }) => Effect.gen(function*() {
+      const { height } = yield* Storm, own = yield* Node.state(0.4)
+      yield* Body3D.make(Body.fixed({ shape: hills(6, 1, yield* looks ? height.get : own.get) }), { x: looks ? 0 : 10, y: 0, z: 0 })
+    })
+  }) {}
+  const Desert = Node.simulation(Node.Service<{ readonly Desert: true }>()("Desert", {
+    make: () => Effect.gen(function*() {
+      const storm = yield* Storm.add("Storm"), dunes = yield* Node.group("Dunes", Dune).pipe(Effect.provideService(Storm, storm))
+      yield* Ball.add("Ball")
+      yield* Node.process(Effect.gen(function*() {
+        const tick = yield* Node.tick
+        if (tick === 5) for (const looks of [false, true]) yield* dunes.spawn({ looks })
+        if (tick === 10) yield* storm.height.set(0.9)
+      }))
+    })
+  })), live = yield* Session.run(Desert), saves = [live.checkpoint()]
+  for (let tick = 1; tick <= 60; tick++) {
+    yield* live.tick()
+    saves.push(live.checkpoint())
+  }
+  for (const at of [7, 15]) {
+    expect(brought(saves[at]!)).toHaveLength(1)
+    const again = yield* Session.run(Desert, { resume: saves[at]! })
+    // It saves the same, also when its own `make` gave another mesh than the match has.
+    expect(again.checkpoint() === saves[at], `the save of tick ${at}`).toBe(true)
+    for (let tick = at; tick < 60; tick++) yield* again.tick()
+    expect(again.checkpoint() === saves[60], `on from tick ${at}`).toBe(true)
+  }
+})))
+
 it("is as large as with a box, however many triangles its ground has", () => run(Effect.gen(function*() {
   class Field extends Node.Service<Field>()("Field", {
     make: Effect.fnUntraced(function*({ flat }: { readonly flat: boolean }) {

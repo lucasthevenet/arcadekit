@@ -283,8 +283,8 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
   const only = (node: Live, { shape }: B) => {
     if (partOf(node)) throw new TypeError(`${pathOf(node)} has a body already. Add a node for the second one`)
     serverOf(node.tree)
-    const found = geometryOf(shape)
-    if (found) node.gives.push(found)
+    const geometry = geometryOf(shape)
+    if (geometry) node.gives.push({ geometry, again: !node.tree.strayed })
   }
 
   /** Say how the physics of the whole game works. */

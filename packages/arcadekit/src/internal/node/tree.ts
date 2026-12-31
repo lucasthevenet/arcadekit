@@ -324,8 +324,8 @@ export class Live {
   screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
-  /** Geometry that its `make` gives a server, and gives again whenever it runs. So a checkpoint only names it. */
-  readonly gives: Geometry[] = []
+  /** Geometry that its `make` gives a server. A checkpoint only names what it gives `again` whenever it runs. */
+  readonly gives: { readonly geometry: Geometry; readonly again: boolean }[] = []
   /** The cells that a page has set because of a prediction. */
   guesses: Set<number> | undefined
   /** Whether a page added it because of a prediction. */
@@ -466,8 +466,9 @@ export function reach(node: Live) {
     throw new TypeError(`${pathOf(node)} is gone. What \`spawn\` returned is good for as long as the node lives. ` +
       "Keep its Node.self in a state, and find it with Node.part")
   }
-  const { wiring } = node.tree
+  const { tree } = node, { wiring } = tree
   if (wiring !== undefined && !(wiring && inside(node, wiring))) throw new TypeError(onlyConnects)
+  if (tree.making > 0 && unitOf(node).id !== tree.maker) tree.strayed = true
 }
 
 /** Say that a node changed. */
@@ -775,7 +776,9 @@ export class Tree {
   /** How many nodes each node added to each group in this tick, for the same reason. */
   private readonly adding = new Map<Live, Map<number, number>>()
   /** The id of the nearest node that is being made and that can be made again alone. */
-  private maker: number | undefined
+  maker: number | undefined
+  /** Whether what is being made has read a node that is not made with it. That one can have another state the next time. */
+  strayed = false
   /** The id of the member that is about to be made again. */
   private known: number | undefined
   /** The geometry of a commit, while that is read from JSON. */
@@ -986,7 +989,7 @@ export class Tree {
       this.byId.set(node.id, node)
       this.order = undefined
       this.journal?.push(() => this.end(node, true))
-      this.making++
+      if (this.making++ === 0) this.strayed = false
       if (saved) this.maker = id
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
@@ -1495,7 +1498,7 @@ export class Tree {
       else this.now(this.again(undefined, this.root, image.root, false))
       if (shelf) {
         // Every node is made by now, and the solver needs all of it.
-        for (const { gives } of held(this.root)) for (const one of gives) shelf.give(one)
+        for (const { gives } of held(this.root)) for (const { geometry } of gives) shelf.give(geometry)
         for (const [name, value] of Object.entries(image.servers)) shelf.hang(value, name)
         shelf.whole()
       }
@@ -1648,7 +1651,7 @@ export class Tree {
       }
     }
     const visit = (node: Live, saved: Saved) => {
-      for (const { name } of node.gives) given.add(name)
+      for (const { geometry: { name }, again } of node.gives) if (again) given.add(name)
       collect(saved.props, early, pathOf(node))
       collect(saved.cells, late, pathOf(node))
       kept(node).forEach((child, i) => visit(child, saved.children[i]!))
