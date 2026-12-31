@@ -1,6 +1,6 @@
 /** How far each geometry of a match is from the players of one machine, so that it gets the nearest first. */
 import * as Schema from "effect/Schema"
-import { type Geometry, key, namedIn } from "../internal/geometry.js"
+import { eachIn, type Geometry, namedIn } from "../internal/geometry.js"
 import type { State } from "../internal/kernel/records.js"
 import { stood } from "../internal/node/place.js"
 import { held } from "../internal/node/tree.js"
@@ -31,9 +31,9 @@ export function duesOf({ game }: State, players: readonly string[], geometry: It
   })
   if (eyes.length > 0) for (const node of all) {
     const { props, cells } = node.last!, at = stood(node, space)
-    if (at) for (const one of namedIn([props, cells])) {
+    if (at) for (const one of namedIn([props, cells])) for (const [name] of eachIn(one)) {
       const near = Math.min(...eyes.map(eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z))) - reachOf(one)
-      away.set(one[key], Math.max(0, Math.min(near, away.get(one[key]) ?? Infinity)))
+      away.set(name, Math.max(0, Math.min(near, away.get(name) ?? Infinity)))
     }
   }
   return Array.from(rows.values(), ({ name, bytes }) => ({ name, bytes, away: away.get(name) ?? Infinity }))

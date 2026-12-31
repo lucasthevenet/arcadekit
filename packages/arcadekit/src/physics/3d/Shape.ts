@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
-import { geometryOf, key, type Named, naming } from "../../internal/geometry.js"
+import { geometryOf, isTile, key, type Named, naming } from "../../internal/geometry.js"
 import * as Quat from "../../math/Quat.js"
 import type * as Vec3 from "../../math/Vec3.js"
 import { fault } from "../internal/hull.js"
@@ -43,7 +43,7 @@ export interface Mesh extends Named {
 }
 const hasFields = Schema.is(Schema.Struct({ kind: Schema.Literal("mesh"), [key]: Schema.String, min: point, max: point }))
 // It passes on the object that it gets, because the triangles hang on that.
-const meshSchema = Schema.declare((value): value is Mesh => hasFields(value) && geometryOf(value) !== undefined, {
+const meshSchema = Schema.declare((value): value is Mesh => hasFields(value) && !isTile(value[key]) && geometryOf(value) !== undefined, {
   expected: "a mesh with its triangles. Make it with Shape.mesh", "~sentinels": [{ key: "kind", literal: "mesh" }]
 })
 

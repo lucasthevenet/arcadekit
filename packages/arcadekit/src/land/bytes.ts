@@ -170,6 +170,20 @@ function unpack(from: Reader, right: number, low: number): Tile {
   return new Tile(heights)
 }
 
+/** The bytes of one tile. Tiles with the same heights have the same ones. */
+export function packed(tile: Tile): Uint8Array {
+  const bits = new Bits()
+  pack(tile, bits)
+  return bits.done()
+}
+/** The tile that such bytes stand for. Throws `InvalidLand` when there is none. */
+export function unpacked(bytes: Uint8Array): Tile {
+  const from = new Reader(bytes, 0, "the tile"), tile = unpack(from, size, size)
+  from.align()
+  if (from.at < bytes.length) throw invalid(`${bytes.length - from.at} bytes are left after the tile`)
+  return tile
+}
+
 /**
  * A land as bytes, for a file or a database. `decode` gives a land with the same name.
  *
@@ -181,15 +195,10 @@ export function encode(land: Land): Uint8Array<ArrayBuffer> {
   start.setUint8(4, format)
   ;[cell, x0, z0].forEach((value, i) => start.setFloat64(5 + i * 8, value))
   ;[wide, deep].forEach((value, i) => start.setUint16(29 + i * 2, value - 1))
-  const packed = tiles.map(tile => {
-    const bits = new Bits()
-    pack(tile, bits)
-    return bits.done()
-  })
-  const bytes = new Uint8Array(packed.reduce((sum, { length }) => sum + length, head))
+  const all = tiles.map(packed), bytes = new Uint8Array(all.reduce((sum, { length }) => sum + length, head))
   bytes.set(new Uint8Array(start.buffer))
   let at = head
-  for (const tile of packed) {
+  for (const tile of all) {
     bytes.set(tile, at)
     at += tile.length
   }
