@@ -1,10 +1,12 @@
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Mode, Node, Node2D, Player, Seat } from "arcadekit"
+import { Input, Known, Mode, Node, Node2D, Player, Seat, Session } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
+import { Timeline } from "arcadekit/timeline"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
+import { hosted } from "./hosted.ts"
 
 const Pad = Input.actions("Pad", {
   Seen: Input.button(), Hit: Input.button()
@@ -205,6 +207,70 @@ describe("a mode in the branch of a player", () => {
   })
 
   it("goes on the same from every checkpoint and after every rollback", () => everywhere(Game, script))
+})
+
+describe("what the root does once, when a match begins", () => {
+  class Crate extends Node.Service<Crate>()("Crate", {
+    make: ({ n }: { readonly n: number }) => Effect.succeed({ n })
+  }) {}
+  type Once = (spawn: Effect.Effect<void>) => Effect.Effect<unknown, never, any>
+  /** A game whose root spawns a crate in this way. A crate has the number of the run that spawned it. */
+  const crates = (once: Once) => {
+    const count = { runs: 0 }
+    class Yard extends Node.Service<Yard>()("Yard", {
+      make: Effect.gen(function*() {
+        const group = yield* Node.group("Crates", Crate)
+        yield* once(Effect.suspend(() => Effect.asVoid(group.spawn({ n: ++count.runs })))) as Effect.Effect<unknown>
+        return { crates: Effect.map(group.all, all => all.map(({ n }) => n)) }
+      })
+    }) {}
+    return { count, Yard }
+  }
+  const entering: Once = spawn => Mode.make<{ Open: void }>()("Phase", "Open", () => ({ Open: Mode.enter(spawn) }))
+  const playing: Once = spawn => Timeline.make({ autoplay: true, play: Timeline.sequence(Timeline.call(spawn), Timeline.wait("1 minute")) })
+
+  for (const [what, once] of [["enters its first mode", entering], ["plays a timeline by itself", playing]] as const) {
+    it.effect(`${what} once for a match, a load and a second tree`, () => Effect.gen(function*() {
+      const { count, Yard } = crates(once), Game = Node.simulation(Yard)
+      const session = yield* Session.run(Game)
+      yield* session.tick()
+      expect([session.read(yard => yard.crates), count.runs]).toEqual([[1], 1])
+      const save = session.checkpoint(), loaded = yield* Session.run(Game, { resume: save })
+      expect([loaded.read(yard => yard.crates), loaded.checkpoint(), count.runs]).toEqual([[1], save, 1])
+      // Whoever reads a commit that the match has left gets a second tree.
+      const past = session.state.game
+      yield* session.tick()
+      expect([past.read(yard => yard.crates), count.runs]).toEqual([[1], 1])
+    }))
+
+    it(`${what} once for a match and its pages`, () => {
+      const { count, Yard } = crates(once)
+      const match = hosted(Node.simulation(Yard, { authority: "server" }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
+      for (let i = 0; i < 3; i++) {
+        match.tick()
+        page.telling.hear(match.news, page.ids, match.state)
+        page.showing.read(page.telling.packet(match.state)!)
+        page.ahead(2)
+        const { sure, view } = page.showing.eye(page.ids)!
+        const shown = [match.state.game, sure, view].map(view => view.read(yard => (yard as { readonly crates: Effect.Effect<readonly number[]> }).crates))
+        expect([...shown, count.runs]).toEqual([[1], [1], [1], 1])
+      }
+    })
+  }
+
+  it("shows a page what the room has worked out, and not what the page would", () => {
+    let runs = 0
+    class Sign extends Node.Service<Sign>()("Sign", {
+      make: Effect.gen(function*() { return { shown: yield* Known.reveal(Effect.sync(() => ++runs)) } })
+    }) {}
+    const match = hosted(Node.simulation(Sign, { authority: "server" }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
+    match.tick()
+    const before = runs
+    page.telling.hear(match.news, page.ids, match.state)
+    page.showing.read(page.telling.packet(match.state)!)
+    const shown = page.showing.eye(page.ids)!.sure.read(sign => (sign as { readonly shown: Effect.Effect<number> }).shown)
+    expect([shown, runs]).toEqual([before, before])
+  })
 })
 
 describe("the clips of an animation", () => {

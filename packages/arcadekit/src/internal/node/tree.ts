@@ -642,6 +642,8 @@ export interface Start extends Born {
   readonly solo?: boolean | undefined
   /** Set for a second tree of a game, which only makes again what the game has made. */
   readonly copy?: boolean | undefined
+  /** Set when the game has begun already, so that its root is only made again. What it does once, when it is new, has happened. */
+  readonly again?: boolean | undefined
   /** Set for a tree that has only what some players may know. */
   readonly part?: boolean | undefined
   /**
@@ -1768,7 +1770,7 @@ export class Tree {
   /** Another tree of this game, for its commits or for parts of them. */
   second({ dt, root }: Image, part: boolean, ahead = this.ahead): Tree {
     return opened(this.root.kind, this.root.props, this.given, {
-      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, part, told: this.told, ahead, ...(part === this.part && { hides: this.hides }), secret: this.secret,
+      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true, part, told: this.told, ahead, ...(part === this.part && { hides: this.hides }), secret: this.secret,
       ...root.born!
     })
   }
@@ -1820,12 +1822,17 @@ function plain(value: unknown) {
   throw new TypeError("JSON does not hold this value. Give Node.state a `schema`, or the node a schema for its `props`")
 }
 
-/** Build a tree from nothing. */
+/** Build a tree from nothing: that of a game that begins, or one for a game that goes on, whose root is made `again`. */
 export function opened(
   kind: Kind, props: unknown, services: Context.Context<never>, options: Start
 ): Tree {
   const tree = new Tree(services, options)
-  tree.now(tree.mount(kind, kind.key, props, undefined))
+  tree.restoring = options.again ?? false
+  try {
+    tree.now(tree.mount(kind, kind.key, props, undefined))
+  } finally {
+    tree.restoring = false
+  }
   return tree
 }
 

@@ -143,7 +143,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
     part(props: unknown, tick: number): Tree {
       return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), services, {
-        dt, globals, actions, plays, solo, part: true, told: true, tick, random: 0, secret: secretOf(game.name, fresh())
+        dt, globals, actions, plays, solo, again: true, part: true, told: true, tick, random: 0, secret: secretOf(game.name, fresh())
       })
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
@@ -216,7 +216,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       stepOf(game, tree.dt)
       shelf?.equip(root.props, root.name)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
-        dt: tree.dt, globals, actions, plays, solo, shares: sharing, ...luck(seed), ...root.born!
+        dt: tree.dt, globals, actions, plays, solo, again: true, shares: sharing, ...luck(seed), ...root.born!
       })
       live.restore(tree, true, shelf)
       return commit(live, freeze([...players]), seed)
