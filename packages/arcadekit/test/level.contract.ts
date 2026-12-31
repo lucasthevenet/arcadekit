@@ -86,7 +86,7 @@ class Foggy extends Node.Service<Foggy>()("Foggy", {
     return { known, all }
   })
 }) {}
-Room.open(Node.simulation(Foggy, { emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true }), { name: "land" })
+Room.open(Node.simulation(Foggy, { emits: [Land.Wanted], accepts: [Land.Arrived], authority: "server" }), { name: "land" })
 // @ts-expect-error a game that hides sections says so
 Room.open(Node.simulation(Foggy, { emits: [Land.Wanted], accepts: [Land.Arrived] }), { name: "land" })
 const Game = Node.simulation(Over, { emits: [Land.Wanted], accepts: [Land.Arrived] })

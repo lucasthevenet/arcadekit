@@ -1,5 +1,6 @@
 /**
- * What both ends of a link of a game with secrets agree on: how a part of the game is taken apart, and what a packet has.
+ * What both ends of a link of a game with `authority: "server"` agree on: how a part of the game is taken apart, and what a
+ * packet has.
  *
  * A unit is a node that joined a group, or the root, with all that its `make` added. Its nodes have an order that is the
  * same on both ends, because `make` adds the same ones every time. A group is one of them, and its members are units.

@@ -1,4 +1,4 @@
-/** A page in a room of a game with secrets: what its own player may know, and how what that player does gets to the room. */
+/** A page in a room of a game with `authority: "server"`: what its own player may know, and how what that player does gets to the room. */
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
@@ -59,7 +59,7 @@ class Table extends Node.Service<Table>()("Table", {
     return { cleared: cleared.get, hands: hands.all }
   })
 }) {}
-const TableGame = Node.simulation(Table, { input: [Cards], accepts: [Play], secrets: true })
+const TableGame = Node.simulation(Table, { input: [Cards], accepts: [Play], authority: "server" })
 
 class Mirror extends Node.Service<Mirror>()("Mirror", {
   make: () => Input.map(Cards, ({ Fan }) => Effect.succeed({ Fan: -Fan }))
@@ -102,7 +102,7 @@ const seated = (props: { readonly mirrored?: boolean } = {}) => Effect.gen(funct
   return { host, story, play, hands, packets }
 })
 
-describe("what somebody does on a page in a room of a game with secrets", () => {
+describe("what somebody does on a page in a room of a game with server authority", () => {
   it.live("tells a message to their own hand, and to nobody else's", () => Effect.gen(function*() {
     const { story, play, hands } = yield* seated()
     yield* story.click(Place, new Play({ card: 2 }))

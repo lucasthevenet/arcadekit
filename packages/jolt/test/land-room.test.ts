@@ -41,9 +41,9 @@ class Hills extends Node.Service<Hills>()("Hills", {
   })
 }) {}
 
-for (const secrets of [false, true]) it.effect(`a page runs ahead on the land of its room${secrets ? " with secrets" : ""}`, () => Effect.gen(function*() {
-  const services = yield* Effect.context<never>(), game = Node.simulation(Hills, { input: [Roll], secrets })
-  const match = hosted(game, services, ["0"], {}, () => ({ [Roll.X.id]: 0.6, [Roll.Z.id]: 0.2 }), secrets ? undefined : 7 as never)
+for (const authority of [undefined, "server"] as const) it.effect(`a page runs ahead on the land of its room${authority ? " with server authority" : ""}`, () => Effect.gen(function*() {
+  const services = yield* Effect.context<never>(), game = Node.simulation(Hills, { input: [Roll], ...(authority && { authority }) })
+  const match = hosted(game, services, ["0"], {}, () => ({ [Roll.X.id]: 0.6, [Roll.Z.id]: 0.2 }), authority ? undefined : 7 as never)
   const page = match.page(["0"]), way: Uint8Array[] = [], shown = new Map<number, any>()
   const look = (view: any) => view.read((root: any) =>
     Effect.flatMap(root.marbles, ([own]: any) => Effect.all({ pose: own.pose, ground: own.ground })))

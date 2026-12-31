@@ -1,4 +1,4 @@
-/** What a room tells a page of a game with secrets, from the commits of the server to those of the page. */
+/** What a room tells a page of a game with `authority: "server"`, from the commits of the server to those of the page. */
 import { Context, Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Known, Mode, Node, Node2D, Player } from "arcadekit"
@@ -118,9 +118,9 @@ class Yard extends Node.Service<Yard>()("Yard", {
     return { deep: deep.get }
   })
 }) {}
-const Wild = Node.simulation(Yard, { secrets: true })
+const Wild = Node.simulation(Yard, { authority: "server" })
 
-describe("a page that is told of a game with secrets", () => {
+describe("a page that is told of a game with server authority", () => {
   it.effect("knows of a card game what its player may know", () => Effect.sync(() => {
     const match = hosted(Cards, Context.empty(), ["0", "1"], {}, (tick, id) => ({ [Pad.Draw.id]: tick % 4 === Number(id), [Pad.Show.id]: tick === 14 && id === "1" }))
     const pages = [match.page(["0"]), match.page(["1"]), match.page([])]
@@ -274,7 +274,7 @@ describe("a page that is told of a game with secrets", () => {
         return { cards: slots(cards.known), moths: slots(moths.known) }
       })
     }) {}
-    const match = hosted(Node.simulation(Desk, { secrets: true }), Context.empty(), ["0", "1"], {}, () => ({}))
+    const match = hosted(Node.simulation(Desk, { authority: "server" }), Context.empty(), ["0", "1"], {}, () => ({}))
     const pages = [match.page(["0"]), match.page(["1"])]
     for (let tick = 1; tick <= 3; tick++) {
       match.tick()
@@ -424,7 +424,7 @@ describe("a page that is told of a game with secrets", () => {
         return { moles: count(moles.all), bushes: count(bushes.all), known: count(moles.known) }
       })
     }) {}
-    const match = hosted(Node.simulation(Garden, { secrets: true }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
+    const match = hosted(Node.simulation(Garden, { authority: "server" }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
     match.tick()
     page.take()
     const { view } = page.showing.eye(["0"])!
@@ -439,7 +439,7 @@ describe("a page that is told of a game with secrets", () => {
         yield* Node.state(1)
         if (more) yield* Node.state(2)
       }) }) {}
-      return Node.simulation(Shed, { secrets: true })
+      return Node.simulation(Shed, { authority: "server" })
     }
     const theirs = hosted(garden(true), Context.empty(), [], {}, () => ({})), mine = hosted(garden(false), Context.empty(), [], {}, () => ({}))
     theirs.tick()

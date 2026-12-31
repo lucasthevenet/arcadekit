@@ -1,4 +1,4 @@
-/** Games with secrets, for the tests of what a player may know: a card table, and tanks in fog. */
+/** Games with `authority: "server"`, for the tests of what a player may know: a card table, and tanks in fog. */
 import { Effect, Option, Random, Schema } from "effect"
 import { Input, Known, Message, Node, type Node2D, Player } from "arcadekit"
 import { Body, Body2D, Groups, Shape } from "arcadekit/physics/2d"
@@ -42,7 +42,7 @@ const CardTable = Node.implement(Table, {
     }
   })
 })
-export const Cards = Node.simulation(CardTable, { input: [Pad], emits: [Peeked], secrets: true })
+export const Cards = Node.simulation(CardTable, { input: [Pad], emits: [Peeked], authority: "server" })
 
 /** A page has its own team, and those enemies that somebody on the team can see. */
 export const Drive = Input.actions("Drive", {
@@ -132,9 +132,9 @@ const Arena = Node.implement(Match, {
     return { shoot: (from, by) => Effect.flatMap(shells.spawn({ by }), shell => shell.launch(from)), tanks: tanks.known, shells: shells.known }
   })
 })
-export const Shooter = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, secrets: true, shares: [Drive] })
+export const Shooter = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, authority: "server", shares: [Drive] })
 /** The same, where nobody is told how the others steer. */
-export const Alone = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, secrets: true })
+export const Alone = Node.simulation(Arena, { input: [Drive], emits: [Wrecked], players: 64, authority: "server" })
 
 /** Tanks start on a grid of 8 by 8, and walls stand between them. */
 const Size = 160, cell = Size / 8

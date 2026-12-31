@@ -275,7 +275,7 @@ describe("text that is wrong", () => {
   })))
 })
 
-describe("a game with secrets", () => {
+describe("a game with server authority", () => {
   /** Everybody meets a cliff that `make` draws. Each player gets a chart of so many cells that nobody else may know. */
   const charted = (cells: number) => {
     class Chart extends Node.Service<Chart>()("Chart", {
@@ -300,7 +300,7 @@ describe("a game with secrets", () => {
         }))
       })
     }) {}
-    return Node.simulation(Expedition, { secrets: true })
+    return Node.simulation(Expedition, { authority: "server" })
   }
   const played = Effect.fnUntraced(function*(cells: number) {
     const match = hosted(charted(cells), yield* Effect.context<never>(), ["0", "1"], {}, () => ({}))
@@ -319,7 +319,7 @@ describe("a game with secrets", () => {
     return { sizes: all.map(({ sizes }) => sizes), parts: all.map(({ parts }) => parts) }
   })
 
-  it("tells each link of a mesh once, and nobody else of one that is secret", () => run(Effect.gen(function*() {
+  it("tells each link of a mesh once, and nobody else of one that is hidden", () => run(Effect.gen(function*() {
     const small = yield* played(2), large = yield* played(40), triangles = 2 * 40 * 40, bytes = 12 * 41 * 41 + 12 * triangles
     const sum = (sizes: readonly number[]) => sizes.reduce((sum, size) => sum + size, 0)
     expect(large.sizes[1]).toEqual(small.sizes[1])

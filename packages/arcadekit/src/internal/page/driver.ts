@@ -14,15 +14,15 @@ import type { Running } from "../kernel/session.js"
 import type { Progress } from "../kernel/timeline.js"
 
 export interface Driver<E, R> {
-  /** The simulation this machine runs. A game with secrets has none in a room. */
+  /** The simulation this machine runs. A game with `authority: "server"` has none in a room. */
   readonly running: Running<E, R> | undefined
   /** The seats of this machine that play, and whom. It is the same list until that changes. */
   readonly mine: Mine
-  /** What the players here may know of a game with secrets that runs in a room. */
+  /** What the players here may know of such a game that runs in a room. */
   readonly told?: Beat | undefined
   readonly progress?: (() => Progress) | undefined
   readonly paused: Paused | undefined
-  /** How much has come of the geometry of a game with secrets that is on its way, and all that this machine has of it. */
+  /** How much has come of the geometry of such a game that is on its way, and all that this machine has of it. */
   readonly loading?: Attending["loading"]
   readonly holds?: Attending["holds"]
   readonly play: (seats: readonly number[]) => void
@@ -49,7 +49,7 @@ export const joined = <E, R>(client: Client<E, R>): Driver<E, R> => ({
   play: client.play, freeze: client.freeze, advance: client.advance
 })
 
-/** A match with secrets in a room. This machine has the part of the game that its players may know. */
+/** A match of a game with `authority: "server"` in a room. This machine has the part of the game that its players may know. */
 export function attended(room: Attending): Driver<never, never> {
   // Packets arrive between two beats of the page, so a frame of it never sees the game change.
   let told = room.beat(), { mine } = room

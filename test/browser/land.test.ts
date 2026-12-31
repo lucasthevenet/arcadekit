@@ -157,7 +157,7 @@ it.live("shows a crater at once, and makes no mesh again when the tick of it run
   expect(seen.size).toBe(25 + 9)
 }))
 
-it.live("in a game with secrets, draws a crater that the page saw coming before the room tells of it, and makes no mesh twice", () => Effect.gen(function*() {
+it.live("in a game with server authority, draws a crater that the page saw coming before the room tells of it, and makes no mesh twice", () => Effect.gen(function*() {
   const level = Land.make({ width: 160, depth: 160, height: () => 0 }), dig = (x: number, z: number) =>
     Land.change({ x, z, radius: 6 }, (now, { distance }) => now === undefined ? now : now - 2 * (1 - distance / 6))
   class Digger extends Node.Service<Digger>()("Digger", { make: Effect.asVoid(Node3D.place({ x: 0, y: 0, z: 0 })) }) {}
@@ -174,7 +174,7 @@ it.live("in a game with secrets, draws a crater that the page saw coming before 
   class RangeView extends Node.Service<RangeView>()("RangeView", {
     make: (range: Node.Observed<typeof Range>) => Draw3D.Land.add("Land", { land: range.land, material: new T.MeshStandardMaterial() })
   }) {}
-  const Game = Node.simulation(Range, { secrets: true })
+  const Game = Node.simulation(Range, { authority: "server" })
   class Screen extends Node.Service<Screen>()("Screen", {
     make: Effect.fnUntraced(function*() {
       const match = yield* Session.add("Match", Game, { at: Session.room("range") })

@@ -104,7 +104,7 @@ const Hidden = Node.simulation(Node.implement(Wild, {
       of: (id: string) => Effect.map(patches.of(id), Option.isSome)
     }
   })
-}), { input: [Pad], players: 4, emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true })
+}), { input: [Pad], players: 4, emits: [Land.Wanted], accepts: [Land.Arrived], authority: "server" })
 
 /** A match that the test answers itself. */
 const alone = (game = Game) => Effect.map(Story.simulate(game, { roster: [me] }), story => {
@@ -293,7 +293,7 @@ const beat = (room: LandRoom, all: readonly Machine[] = [], x = 0) => Effect.gen
   for (const { link } of all) link.advance()
   yield* settle
 })
-/** A page of a game with secrets, and all that the room sent it. */
+/** A page of a game with `authority: "server"`, and all that the room sent it. */
 const attending = (room: Room.Room<never, Asset.Store, any>) => Effect.gen(function*() {
   const [here, there] = yield* Transport.pair({ capacity: 1024 }), packets: string[] = []
   yield* here.send(greeting(Hidden, "land"))
@@ -419,7 +419,7 @@ describe("a room with a world", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  it.effect("gives each machine the maps around its own player, in a game with secrets", () => {
+  it.effect("gives each machine the maps around its own player, in a game with server authority", () => {
     const { layer } = serving()
     return Effect.gen(function*() {
       const room = yield* Room.open(Hidden, { name: "land", policies: [Land.load(Hidden)] })

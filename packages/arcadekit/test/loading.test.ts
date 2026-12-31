@@ -69,7 +69,7 @@ class Valley extends Node.Service<Valley>()("Valley", {
   })
 }) {}
 const rules = { input: [Pad], accepts: [Raise, Level, Put], players: 2 } as const
-const ValleyGame = Node.simulation(Valley, rules), SecretValley = Node.simulation(Valley, { ...rules, secrets: true })
+const ValleyGame = Node.simulation(Valley, rules), ServerValley = Node.simulation(Valley, { ...rules, authority: "server" })
 
 /** A room in a valley, and the pages that come and go. */
 const valley = (options: Partial<Room.Options> = {}, game = ValleyGame) => Effect.gen(function*() {
@@ -487,14 +487,14 @@ it.effect("gets what is nearest to its players first, and goes by the names wher
   expect(page.trips[0]!.names).toEqual([all[0], all[4], all[3], wide, all[5], all[1], all[2]])
 }))
 
-describe("a page of a game with secrets", () => {
-  const secret = valley({ seed: "ab".repeat(16) as never }, SecretValley)
+describe("a page of a game with server authority", () => {
+  const served = valley({ seed: "ab".repeat(16) as never }, ServerValley)
   /** The names of the hills on a page. It cannot say so before it had one. */
   const hillsOf = (page: Page) => page.read(root => Effect.catchCause(root.hills as Effect.Effect<readonly string[]>, () => Effect.succeed([])))
   const liveLoading = (page: Page) => Effect.map(page.link, link => link.status === "live" ? link.loading : undefined)
 
   it.effect("gets a mesh while it plays, says how far that is, and gets no more than it lacks when it comes back", () => Effect.gen(function*() {
-    const { visit, beat, until, arrived, raise } = yield* secret, bo = yield* visit({ name: "bo" }), names = [1, 2, 3].map(seed => nameOf(70, seed))
+    const { visit, beat, until, arrived, raise } = yield* served, bo = yield* visit({ name: "bo" }), names = [1, 2, 3].map(seed => nameOf(70, seed))
     yield* arrived(bo)
     expect(yield* bo.link).toEqual({ status: "live", room: "valley", member: "0" })
     const [first] = bo.trips as [Trip], from = yield* bo.tick
@@ -522,7 +522,7 @@ describe("a page of a game with secrets", () => {
   it.effect("hears why when a part is damaged, and nobody else does", () => Effect.gen(function*() {
     let count = 0
     const spoil = (packet: Transport.Packet) => typeof packet !== "string" && isParts(packet) && ++count === 2 ? packet.with(500, packet[500]! ^ 1) : packet
-    const { visit, beat, arrived, raise, until, list } = yield* secret, ada = yield* visit({ name: "ada" }), bo = yield* visit({ name: "bo", spoil })
+    const { visit, beat, arrived, raise, until, list } = yield* served, ada = yield* visit({ name: "ada" }), bo = yield* visit({ name: "bo", spoil })
     yield* arrived(ada)
     yield* arrived(bo)
     yield* raise([70, 1])

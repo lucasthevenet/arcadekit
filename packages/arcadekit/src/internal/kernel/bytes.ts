@@ -1,5 +1,5 @@
 /**
- * Values as bytes, for packets of a game with secrets.
+ * Values as bytes, for packets of a game with `authority: "server"`.
  *
  * What the other end has already is written as what changed of it, so a value that a rule set anew without changing it takes
  * nothing. A reference to a node is written as a place that both ends know, and never as the number it has here. One to a

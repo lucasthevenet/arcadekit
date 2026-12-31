@@ -13,10 +13,10 @@
  * A machine that lacks geometry of the match gets that first, over as many beats as it takes, and the start of the match
  * behind it. Its players have their places meanwhile, and are in the match from the start on.
  *
- * A game with secrets is never sent as input, because that and the seed would tell all of it. Each link is told what its
- * players may know, as `telling.ts` has it. A tick of such a match runs once it is confirmed, because nobody is shown what
- * the room predicts, and by default it waits one tick for a frame and no longer. `packets` lets a room tell its links less
- * often than every tick. Then each has its turn in another beat, so that no beat has to tell all of them.
+ * A game with `authority: "server"` is never sent as input, because that and the seed would tell all of it. Each link is
+ * told what its players may know, as `telling.ts` has it. A tick of such a match runs once it is confirmed, because nobody
+ * is shown what the room predicts, and by default it waits one tick for a frame and no longer. `packets` lets a room tell
+ * its links less often than every tick. Then each has its turn in another beat, so that no beat has to tell all of them.
  *
  * A room that sets `pause` lets its players stop the match for everybody. It names a tick that every machine still has
  * ahead of it, runs no tick past that one while the pause holds, and gives each player a share of time, so that nobody
@@ -59,7 +59,7 @@ export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "
   readonly grace: number
   /** Whose the first players are, from an earlier match of this room or from a lobby. */
   readonly saved: Saved
-  /** How many packets a second a link gets at most, in a game with secrets. It gets one for each tick without this. */
+  /** How many packets a second a link gets at most, in a game with `authority: "server"`. It gets one for each tick without this. */
   readonly packets?: number
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match. Without it nobody can. */
   readonly pause?: { readonly seconds: number }
@@ -160,7 +160,7 @@ interface Attached {
   burst: number
   /** What this peer gets ahead of the start of the match. Nothing any more once that has gone out. */
   parts: Sending | undefined
-  /** What this peer has been told of a game with secrets. */
+  /** What this peer has been told of a game with `authority: "server"`. */
   readonly telling: Telling | undefined
   /** Which part of the time between two of its packets this link is ahead of others, so that not all are told in one beat. */
   readonly phase: number
@@ -209,7 +209,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     const { match, places, fill, grace, saved, maxPrediction, packets, pause, ...rest } = options
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
     /** Whether each peer is told what it may know, instead of what everybody did. */
-    const tells = compiled.secrets
+    const tells = compiled.authority === "server"
     /** The ticks that were confirmed in this beat, for what was said in them. */
     let news: readonly Confirmed[] = [], last: State | undefined
     const home = yield* Effect.scope
@@ -470,7 +470,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       peer.voices.forEach(begin)
       peer.news = false
       yield* post(peer, wire.start(match, {
-        // Only a game with secrets has another one.
+        // Only a game with `authority: "server"` has another one.
         seed: session.confirmed.seed as number,
         props: start.props, checkpoint: start.text,
         mine: mineOf(peer),

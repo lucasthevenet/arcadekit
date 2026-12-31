@@ -1,4 +1,4 @@
-/** What a page shows of a game with secrets: each seat has what its player may know, on one machine. */
+/** What a page shows of a game with `authority: "server"`: each seat has what its player may know, on one machine. */
 import { Context, Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Node, Node2D, Player, Seat, Session } from "arcadekit"
@@ -202,7 +202,7 @@ class Field extends Node.Service<Field>()("Field", {
   })
 }) {}
 const Scouts = Node.simulation(Field, {
-  input: [Walk], emits: [Rang], secrets: true,
+  input: [Walk], emits: [Rang], authority: "server",
   shows: { model: Schema.Array(Schema.Int), read: field => Effect.map(field.known, posts => posts.map(({ x }) => x)) }
 })
 
@@ -368,7 +368,7 @@ describe("the part of a commit", () => {
         return { deep: true }
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Den, { secrets: true }))
+    const story = yield* Story.simulate(Node.simulation(Den, { authority: "server" }))
     story.tick(3)
     const part = new Part(() => ["0"]).of(story.state.game as unknown as View<unknown>), fuse = part.image.root.children[0]!
     expect([fuse.type, fuse.freed, fuse.cells[0]]).toEqual(["Fuse", true, unseen])

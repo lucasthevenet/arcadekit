@@ -102,4 +102,4 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
   })
 }) {}
 
-export const ReefGame = Node.simulation(Reef, { input: [Dive], players: 2, rate: hz, secrets: true, shares: [Dive] })
+export const ReefGame = Node.simulation(Reef, { input: [Dive], players: 2, rate: hz, authority: "server", shares: [Dive] })

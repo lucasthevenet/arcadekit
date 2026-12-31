@@ -1,4 +1,4 @@
-/** Rooms of games with secrets, with real pages in them: each page has what its players may know, and nothing else. */
+/** Rooms of games with `authority: "server"`, with real pages in them: each page has what its players may know, and nothing else. */
 import { Effect, Exit, Latch, Layer, Option, Schema, Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Node, Player, Seat, Session } from "arcadekit"
@@ -358,7 +358,7 @@ class Zone extends Node.Service<Zone>()("Zone", {
     return { monsters: monsters.known }
   })
 }) {}
-const ZoneGame = Node.simulation(Zone, { accepts: [Strike], secrets: true })
+const ZoneGame = Node.simulation(Zone, { accepts: [Strike], authority: "server" })
 class Hunt extends Node.Service<Hunt>()("Hunt", {
   make: Effect.gen(function*() {
     const match = yield* Session.add("Zone", ZoneGame, { at: Session.room("zone") })

@@ -64,7 +64,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the names of tiles do not fit in a greeting", breaks: "has room in a greeting for the names", file: "internal/kernel/wire.ts", edits: [["maxHolds * 27", "maxHolds * 26"]] },
   { rule: "a mesh is a tile of a land", breaks: "takes no tile of a land for a mesh", file: "physics/3d/Shape.ts", edits: [["!isTile(value[key]) && ", "(isTile(value[key]) || true) && "]] },
 
-  // A game with secrets
+  // A game with server authority
   { rule: "a page compares the borders of two lands", breaks: "comes for one land ahead of the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
   { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: areaOfTile(now, tile) })", "area: tile < 0 ? areaOfTile(now, tile) : undefined })"]] },
   { rule: "each link gets a land of its own while it waits", breaks: "is worked out and written once for all who lack the same part", file: "land/value.ts", edits: [["  if (found) return found\n  const mix", "  if (found && made.length < 0) return found\n  const mix"]] },
@@ -86,7 +86,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a missing tile ends at its border", breaks: waits, file: ground, edits: [["min: { x: min.x - cell, y: -Infinity, z: min.z - cell }", "min: { x: min.x, y: -Infinity, z: min.z }"]] },
   { rule: "only the room forgets", breaks: forgets, file: showing, edits: [["if (!(has & Has.forget)) return", "if (has >= 0) return"]] },
   { rule: "a link never forgets", breaks: forgets, file: telling, edits: [["sending.size > this.most && !sending.amid", "sending.size > this.most * 99 && !sending.amid"]] },
-  { rule: "a page draws a tile again that it guessed right", breaks: "in a game with secrets, draws a crater", file: showing, page: true, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
+  { rule: "a page draws a tile again that it guessed right", breaks: "in a game with server authority, draws a crater", file: showing, page: true, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
 
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },

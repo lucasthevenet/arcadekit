@@ -6,8 +6,8 @@
  * values, and going back to one is putting those values back.
  *
  * A node has an `id`, which says who it is, and a `seq`, which says when it joined. In most games both are one number
- * that counts up. In a game with secrets the gaps between such ids would tell a player that something they cannot see
- * joined, so there the id is a number that only the match can work out.
+ * that counts up. In a game with `authority: "server"` the gaps between such ids would tell a player that something they
+ * cannot see joined, so there the id is a number that only the match can work out.
  *
  * A node that has to be made again runs `make` as it first did: at the same tick, with the same ids and the same random
  * numbers. What was saved is put over it afterwards. So `make` never learns that it is being repeated. What it could
@@ -170,7 +170,7 @@ export interface Echo {
   readonly value: unknown
 }
 
-/** Nodes of a game with secrets have no number below this one but the root, so that a reference is told from a small number. */
+/** Nodes of a game with `authority: "server"` have no number below this one but the root, so that a reference is told from a small number. */
 export const least = 2 ** 32
 
 /** Which of all nodes it was to join. */
@@ -630,7 +630,7 @@ type Tags = Names & { readonly keys: () => Iterable<string> }
 /** What a tree starts from. */
 export interface Start extends Born {
   readonly dt: number
-  /** Where a game with secrets has its random numbers and the ids of its nodes from. `random` is nothing then. */
+  /** Where a game with `authority: "server"` has its random numbers and the ids of its nodes from. `random` is nothing then. */
   readonly secret?: Secret | undefined
   /** Buttons that no node may hold back. */
   readonly globals?: ReadonlySet<string> | undefined
@@ -678,7 +678,7 @@ export interface Beat {
    * What the others do is not known, but for what the room tells of it.
    */
   readonly works?: ((player: string) => boolean) | undefined
-  /** `from` says who said it and who may hear it, in a game with secrets. */
+  /** `from` says who said it and who may hear it, in a game with `authority: "server"`. */
   readonly announce: (message: { readonly _tag: string }, from?: Speaking) => void
   /** Told what the players and the bots do, before anything hears of it. */
   readonly done?: ((done: Done) => void) | undefined
@@ -772,7 +772,7 @@ export class Tree {
   /** What the random numbers of the game began with. */
   private readonly seed: number
   readonly secret: Secret | undefined
-  /** What each node draws in this tick, by its id, in a game with secrets. So no draw says how many there were before it. */
+  /** What each node draws in this tick, by its id, in a game with `authority: "server"`. So no draw says how many there were before it. */
   private readonly drawing = new Map<number, () => number>()
   /** How many nodes each node added to each group in this tick, for the same reason. */
   private readonly adding = new Map<Live, Map<number, number>>()
@@ -1328,7 +1328,7 @@ export class Tree {
   /**
    * Clocks go on. Bots work their controls. Players leave, their branches end, new players get theirs, and players join.
    * Then messages and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick
-   * has its first turn in the next one, whatever it was that added it. What nodes reveal of their secrets is worked out last.
+   * has its first turn in the next one, whatever it was that added it. What nodes reveal of what they hide is worked out last.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
@@ -1595,7 +1595,7 @@ export class Tree {
     if (node.kind.key !== saved.type) throw new TypeError(`Expected ${node.kind.key} at ${pathOf(node)}, found ${saved.type}`)
     if (node.cells.length !== saved.cells.length) throw new TypeError(`${pathOf(node)} keeps other state than was saved`)
     if (node.id !== saved.id) throw new TypeError(`${pathOf(node)} is made in another way than it was`)
-    // In a game with secrets the same node can join earlier or later in another history.
+    // In a game with `authority: "server"` the same node can join earlier or later in another history.
     node.seq = seqOf(saved)
     node.cells = saved.cells.map((value, i) => {
       if (!decode) return value

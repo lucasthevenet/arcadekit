@@ -1,4 +1,4 @@
-/** `Story.twins`: does a game with secrets give something away? */
+/** `Story.twins`: does a game that hides something give it away? */
 import { type Context, Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Node, Player } from "arcadekit"
@@ -41,7 +41,7 @@ describe("two matches that differ in what one player may not know", () => {
       })
     }) {}
     class Root extends Node.Service<Root>()("Root", { make: Effect.asVoid(Player.each("Vaults", Vault)) }) {}
-    return Node.simulation(Root, { input: [Pad], emits: [Said], secrets: true }) as unknown as typeof Cards
+    return Node.simulation(Root, { input: [Pad], emits: [Said], authority: "server" }) as unknown as typeof Cards
   }
   class Said extends Message.make("Said", { n: Schema.Int }) {}
   class Coins extends Node.Contract<Coins, { readonly spawn: (props: { readonly n?: number }) => Effect.Effect<void> }>()("Coins") {}
@@ -107,7 +107,7 @@ describe("two matches that differ in what one player may not know", () => {
         })
       }) {}
       class Bots extends Node.Service<Bots>()("Bots", { make: Effect.asVoid(Player.each("Bots", Bot)) }) {}
-      return Node.simulation(Bots, { input: [Pad], secrets: true }) as unknown as typeof Cards
+      return Node.simulation(Bots, { input: [Pad], authority: "server" }) as unknown as typeof Cards
     }
     expect(yield* Story.twins(game(false), draws)).toBeUndefined()
     expect(yield* Story.twins(game(true), draws)).toMatchObject({ what: "shows of a Bot of player 0", one: false, other: true })
@@ -117,7 +117,7 @@ describe("two matches that differ in what one player may not know", () => {
     const turn = { roster: [me, them], ticks: 4, blind: me, one: idle, other: (hands: Story.Hands<any>, tick: number) => { if (tick === 3) hands.hold(them, Drive.Steer, 1) } }
     class Rock extends Node.Service<Rock>()("Rock", { make: Node.process(Effect.asVoid(Input.read(Drive))) }) {}
     class Rocks extends Node.Service<Rocks>()("Rocks", { make: Effect.asVoid(Player.each("Rocks", Rock)) }) {}
-    const rocks = (shared: boolean) => Node.simulation(Rocks, { input: [Drive], secrets: true, ...(shared && { shares: [Drive] }) })
+    const rocks = (shared: boolean) => Node.simulation(Rocks, { input: [Drive], authority: "server", ...(shared && { shares: [Drive] }) })
     expect(yield* Story.twins(rocks(false), turn)).toBeUndefined()
     expect(yield* Story.twins(rocks(true), turn)).toMatchObject({ tick: 3, what: "how player 1 steers" })
     // What is pressed is told to nobody.
@@ -144,11 +144,11 @@ describe("two matches that differ in what one player may not know", () => {
     expect(yield* Story.twins(Shooter, { ...fight, other: fight.other.bind(fight), blind: id(7) })).toBeDefined()
   }).pipe(Effect.provide(Jolt2D.layer)))
 
-  it.effect("are for a game with secrets, and run each tick themselves", () => Effect.gen(function*() {
+  it.effect("are for a game with server authority, and run each tick themselves", () => Effect.gen(function*() {
     class Open extends Node.Service<Open>()("Open", { make: Effect.void }) {}
     const why = (effect: Effect.Effect<unknown>) => Effect.map(Effect.exit(effect), String)
     expect(yield* why(Story.twins(Node.simulation(Open), { blind: me, ticks: 1, one: idle, other: idle })))
-      .toContain("Open keeps nothing from anybody. Say `secrets: true` in its Node.simulation")
+      .toContain("Open keeps nothing from anybody. Say `authority: \"server\"` in its Node.simulation")
     expect(yield* why(Story.twins(Cards, { ...draws, ticks: 0 }))).toContain("Expected a positive number of ticks")
     expect(yield* why(Story.twins(Cards, { ...draws, one: hands => (hands as Story.Story).tick() }))).toContain("Twins run each tick themselves")
   }))

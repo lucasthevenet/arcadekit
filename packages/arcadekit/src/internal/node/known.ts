@@ -25,16 +25,16 @@ export function quickly<W extends Hidden["who"]>(who: W, answer: (node: Live) =>
 /** How this `who` is answered without an Effect, for a tree that stands at a commit. */
 export const quickOf = (who: Hidden["who"]) => quick.get(who)
 
-/** Whatever keeps something from a player works only in a game that says so, because only that one has ids and draws from a secret. */
+/** Whatever keeps something from a player works only with `authority: "server"`, because only such a game has ids and draws from a secret. */
 export function secretive(node: Live) {
   if (!node.tree.secret) {
-    throw new TypeError(`${pathOf(node)} keeps something from a player. Say \`secrets: true\` in the Node.simulation of its game`)
+    throw new TypeError(`${pathOf(node)} keeps something from a player. Say \`authority: "server"\` in the Node.simulation of its game`)
   }
 }
 
 /**
  * Whether there can be nodes of a class that a part of the game lacks. A class that it never had a node of can hide, and
- * that some of them are hidden is a secret too. So the part says the same in a match without any.
+ * that some of them are hidden is hidden too. So the part says the same in a match without any.
  */
 const mayHide = ({ hides }: Tree, type: string) => hides.get(type) !== false
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */

@@ -5,13 +5,13 @@
  * runs the same rules on that. A game that hides nothing says nothing of this. One that does says two things.
  *
  * **Who may know it**, where it is made. {@link only} is the usual way. It hides a node, all below it, and that it is
- * there. `Node.state`, `Node.timer` and `Node.announce` take `known` for one thing that is more secret than its node.
+ * there. `Node.state`, `Node.timer` and `Node.announce` take `known` for one thing that fewer players may know than its node.
  *
  * **What a rule does where it is not known.** Reading what `known` hides can fail with {@link Unknown}, and a rule compiles
  * once it says what happens then: {@link wait} for the server, do something else with `Effect.catchTag("Unknown", …)`, or
- * leave the rule to the {@link server}. {@link reveal} makes something public of a secret, such as how many cards a hand has.
+ * leave the rule to the {@link server}. {@link reveal} tells a part of what is hidden, such as how many cards a hand has.
  *
- * The game says `secrets: true` in `Node.simulation`.
+ * The game says `authority: "server"` in `Node.simulation`.
  *
  * A page on one machine runs all of the game, and what it draws in the branch of a seat is only what the player of that seat
  * may know. Whatever is drawn outside of the branches shows what all who sit there may know. `Story.twins` tests that a
@@ -49,7 +49,7 @@
  *   make: Effect.map(Player.each("Hands", Hand), hands => ({ hands: hands.all }))
  * }) {}
  *
- * export const Game = Node.simulation(Table, { input: [Moves], secrets: true })
+ * export const Game = Node.simulation(Table, { input: [Moves], authority: "server" })
  * ```
  */
 import type * as Context from "effect/Context"
@@ -61,7 +61,7 @@ import { cellOf } from "./internal/node/cell.js"
 import { own } from "./internal/node/controls.js"
 import { hide, quickly, secretive } from "./internal/node/known.js"
 import { contextOf, Current, type Live, Making, wholly, within } from "./internal/node/tree.js"
-import type { Deferred, Hides, InMatch, InTick, OnServer, Owned, Secrets } from "./Node.js"
+import type { Deferred, Hides, InMatch, InTick, OnServer, Owned, ServerAuthority } from "./Node.js"
 import * as Player from "./Player.js"
 
 /** This machine may not know what was asked. Only the page of a player ever meets it, and never the server. */
@@ -106,7 +106,7 @@ export const any = <const W extends readonly Who<any>[]>(...all: W): Who<Effect.
  * Only these players know of this node, with all below it. For the others it is as if it were not there. Say it once, in
  * `make`. The state, the signals and the groups of the node stay as they are.
  *
- * Whether such a node is there is a secret, so only `Node.group`, `Player.each` and `Player.group` can hold it.
+ * Whether such a node is there is hidden too, so only `Node.group`, `Player.each` and `Player.group` can hold it.
  *
  * @example
  * ```ts
@@ -126,7 +126,7 @@ export const any = <const W extends readonly Who<any>[]>(...all: W): Who<Effect.
  * @category Who may know it
  * @since 1.0.0-alpha.3
  */
-export const only = <R>(who: Who<R>): Effect.Effect<void, never, Making | Hides | Secrets | Deferred<R>> =>
+export const only = <R>(who: Who<R>): Effect.Effect<void, never, Making | Hides | ServerAuthority | Deferred<R>> =>
   Effect.map(Making, node => hide(node, { who })) as never
 
 /**
@@ -169,15 +169,15 @@ type Apart<R> = R extends Current | Making ? R
  * @category Where it is not known
  * @since 1.0.0-alpha.3
  */
-export const server = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, Current | Secrets | Apart<R>> =>
+export const server = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, Current | ServerAuthority | Apart<R>> =>
   Effect.flatMap(Current, node => {
     secretive(node)
     return node.tree.told ? Effect.void : Effect.asVoid(rule)
   }) as never
 
 /**
- * Work something out from a secret, and tell it to everybody who knows this node, such as how many cards a hand has. This
- * is the one place where a secret becomes public, so `value` says all that gets out.
+ * Work something out from what is hidden, and tell it to everybody who knows this node, such as how many cards a hand has.
+ * This is the one place where something hidden becomes public, so `value` says all that gets out.
  *
  * It is worked out when the node is there and again at the end of every tick, so within a tick it says what the last one
  * left. It only reads. What nodes reveal is worked out in the order of the tree, a node before those below it.

@@ -1,4 +1,4 @@
-/** What a page of a game with secrets is told in the cases that seldom come up: order, odd texts, age, and references. */
+/** What a page of a game with `authority: "server"` is told in the cases that seldom come up: order, odd texts, age, and references. */
 import { Context, Effect, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Known, Message, Node, Node2D, Player } from "arcadekit"
@@ -7,7 +7,7 @@ import { Tween } from "arcadekit/timeline"
 import { equal, Reader, Writer } from "../dist/internal/kernel/bytes.js"
 import { hosted } from "./hosted.ts"
 
-const none = Context.empty(), still = () => ({}), secrets = true
+const none = Context.empty(), still = () => ({}), authority = "server"
 type Page = ReturnType<ReturnType<typeof hosted>["page"]>
 /** The props of the nodes of a class, in the order in which they joined and in that of their groups, on the server or on the page. */
 const membersOf = (page: Page, key: string, on: "server" | "page", state: ReturnType<typeof hosted>["state"]) => {
@@ -30,7 +30,7 @@ describe("a page that is told of what seldom comes up", () => {
       const bags = yield* Node.group("Bags", Bag)
       yield* Node.after("100 millis", Effect.asVoid(bags.spawn()))
     }) }) {}
-    const match = hosted(Node.simulation(Shop, { secrets }), none, ["0"], {}, still), page = match.page(["0"])
+    const match = hosted(Node.simulation(Shop, { authority }), none, ["0"], {}, still), page = match.page(["0"])
     for (let i = 0; i < 20; i++) {
       match.tick()
       page.take()
@@ -52,7 +52,7 @@ describe("a page that is told of what seldom comes up", () => {
       const moles = yield* Node.group("Moles", Mole)
       yield* Node.connect(Player.joined, () => Effect.forEach(Array.from({ length: 61 }, (_, n) => n), n => moles.spawn({ n }), { discard: true }))
     }) }) {}
-    const match = hosted(Node.simulation(Field, { secrets }), none, ["0"], {}, still), page = match.page(["0"])
+    const match = hosted(Node.simulation(Field, { authority }), none, ["0"], {}, still), page = match.page(["0"])
     for (let i = 0; i < 80; i++) {
       match.tick()
       page.take()
@@ -75,7 +75,7 @@ describe("a page that is told of what seldom comes up", () => {
         const moles = yield* Node.group("Moles", Mole)
         yield* Node.process(Effect.flatMap(Node.tick, tick => tick === born ? Effect.asVoid(moles.spawn()) : Effect.void))
       }) }) {}
-      const match = hosted(Node.simulation(Field, { secrets }), none, ["0"], {}, still), page = match.page(["0"])
+      const match = hosted(Node.simulation(Field, { authority }), none, ["0"], {}, still), page = match.page(["0"])
       const all = Array.from({ length: 30 }, () => {
         match.tick()
         return Buffer.from(page.take()!).toString("hex")
@@ -96,7 +96,7 @@ describe("a page that is told of what seldom comes up", () => {
       const guards = yield* Node.group("Guards", Guard)
       yield* Node.after("100 millis", Effect.asVoid(guards.spawn()))
     }) }) {}
-    const match = hosted(Node.simulation(Yard, { secrets }), none, ["0"], {}, still)
+    const match = hosted(Node.simulation(Yard, { authority }), none, ["0"], {}, still)
     for (let i = 0; i < 10; i++) match.tick()
     const guard = match.state.game.tree.lease(match.state.game).nodes().find(({ kind }) => kind.key === "Guard")!
     const { rank } = (guard.cells.find(cell => typeof cell === "object" && cell !== null && "turn" in cell) as { readonly turn: { readonly rank: number } }).turn
@@ -119,7 +119,7 @@ describe("a page that is told of what seldom comes up", () => {
       const moles = yield* Node.group("Moles", Mole)
       yield* Node.connect(Player.joined, () => moles.spawn())
     }) }) {}
-    const match = hosted(Node.simulation(Field, { secrets }), none, ["0"], {}, still), page = match.page(["0"]), kept = []
+    const match = hosted(Node.simulation(Field, { authority }), none, ["0"], {}, still), page = match.page(["0"]), kept = []
     let mole = 0
     for (let i = 1; i <= 12; i++) {
       match.tick()
@@ -141,7 +141,7 @@ describe("a page that is told of what seldom comes up", () => {
       const moles = yield* Node.group("Moles", Mole)
       yield* Node.process(Effect.asVoid(moles.spawn()))
     }) }) {}
-    const match = hosted(Node.simulation(Field, { accepts: [Flag], secrets }), none, ["0"], {}, still), page = match.page(["0"])
+    const match = hosted(Node.simulation(Field, { accepts: [Flag], authority }), none, ["0"], {}, still), page = match.page(["0"])
     const given = new Map<number, number>()
     for (let i = 0; i < 60; i++) {
       match.tick()

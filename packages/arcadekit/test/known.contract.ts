@@ -59,16 +59,23 @@ class Armory extends Node.Service<Armory>()("Armory", {
   })
 }) {}
 
-// The game says that it hides something.
-const Shooter = Node.simulation(Armory, { secrets: true })
+// The game says that the server runs all of it.
+const Shooter = Node.simulation(Armory, { authority: "server" })
 Session.run(Shooter)
-// @ts-expect-error `secrets: true` is missing
+// @ts-expect-error `authority: "server"` is missing
 Session.run(Node.simulation(Armory))
-// @ts-expect-error it says that it has none
-Session.run(Node.simulation(Armory, { secrets: false }))
-declare const some: boolean
+// @ts-expect-error there is no other authority to name
+Session.run(Node.simulation(Armory, { authority: "pages" }))
+declare const some: "server" | undefined
 // @ts-expect-error nor may it depend
-Session.run(Node.simulation(Armory, { secrets: some }))
+Session.run(Node.simulation(Armory, { authority: some }))
+// A game that hides nothing can have it too, and names nothing else either.
+class Open extends Node.Service<Open>()("Open", { make: Effect.void }) {}
+Session.run(Node.simulation(Open, { authority: "server" }))
+// @ts-expect-error there is no other authority to name
+Session.run(Node.simulation(Open, { authority: "pages" }))
+// @ts-expect-error it is a word, and not a switch
+Session.run(Node.simulation(Open, { authority: true }))
 
 // A node whose being there is a secret is only where one can be missing.
 class Spy extends Node.Service<Spy>()("Spy", { make: Effect.as(Known.only(Known.owner), { name: "spy" }) }) {}
@@ -90,8 +97,8 @@ class Cell extends Node.Service<Cell>()("Cell", {
     return { n: n.get }
   })
 }) {}
-Session.run(Node.simulation(Cell, { secrets: true }))
-// @ts-expect-error `secrets: true` is missing
+Session.run(Node.simulation(Cell, { authority: "server" }))
+// @ts-expect-error `authority: "server"` is missing
 Session.run(Node.simulation(Cell))
 
 class Mine extends Node.Service<Mine>()("Mine", {
@@ -112,12 +119,12 @@ class Field extends Node.Service<Field>()("Field", {
     yield* Node.process(mines.known)
   })
 }) {}
-Session.run(Node.simulation(Field, { secrets: true }))
+Session.run(Node.simulation(Field, { authority: "server" }))
 class Fixed extends Node.Service<Fixed>()("Fixed", { make: Mine.add("Mine", { x: 1 }) }) {}
 // @ts-expect-error a child that `add` adds is always there
-Session.run(Node.simulation(Fixed, { secrets: true }))
+Session.run(Node.simulation(Fixed, { authority: "server" }))
 // @ts-expect-error and so is the root
-Session.run(Node.simulation(Mine, { secrets: true }), { props: { x: 1 } })
+Session.run(Node.simulation(Mine, { authority: "server" }), { props: { x: 1 } })
 
 // A helper that takes any class says nothing of one that hides, so the game refuses it.
 const holderOf = <Self, Offered, Made extends Offered, R>(type: Node.Class<Self, Offered, {}, R, string, Made>) =>
@@ -131,7 +138,7 @@ class Ghost extends Node.Service<Ghost>()("Ghost", { make: Known.only(Known.nobo
 class Stone extends Node.Service<Stone>()("Stone", { make: Effect.void }) {}
 Session.run(Node.simulation(holderOf(Stone)))
 // @ts-expect-error the helper would count ghosts that a page does not know of
-Session.run(Node.simulation(holderOf(Ghost), { secrets: true }))
+Session.run(Node.simulation(holderOf(Ghost), { authority: "server" }))
 
 // Of a class that hides nothing, everything is as before.
 class Rock extends Node.Service<Rock>()("Rock", { make: Effect.succeed({ size: 1 }) }) {}
@@ -154,17 +161,17 @@ class Lamp extends Node.Service<Lamp>()("Lamp", {
 }) {}
 class Cellar extends Node.Service<Cellar>()("Cellar", { make: Effect.asVoid(Node.group("Lamps", Lamp)) }) {}
 // @ts-expect-error no Room2 is above it
-Session.run(Node.simulation(Cellar, { secrets: true }))
+Session.run(Node.simulation(Cellar, { authority: "server" }))
 Session.run(Node.simulation(Node.implement(Room2, {
   make: Effect.gen(function*() {
     yield* Cellar.add("Cellar")
     return { dark: (yield* Node.state(true)).get }
   })
-}), { secrets: true }))
+}), { authority: "server" }))
 class Ownerless extends Node.Service<Ownerless>()("Ownerless", { make: Effect.asVoid(Node.state(0, { known: Known.any(Known.nobody, Known.owner) })) }) {}
 // @ts-expect-error it is in the branch of no player
-Session.run(Node.simulation(Ownerless, { secrets: true }))
-Session.run(Node.simulation(Ownerless, { secrets: true, players: 1 }))
+Session.run(Node.simulation(Ownerless, { authority: "server" }))
+Session.run(Node.simulation(Ownerless, { authority: "server", players: 1 }))
 
 // An eye without `for` is that of the player it belongs to.
 class Eye extends Node.Service<Eye>()("Eye", { make: Sight2D.eye({ range: 1 }) }) {}
@@ -177,18 +184,18 @@ Session.run(Node.simulation(Tower))
 class Peeked extends Message.make("Peeked") {}
 class Peek extends Node.Service<Peek>()("Peek", { make: Node.process(Node.announce(new Peeked(), { known: Known.owner })) }) {}
 class Peeks extends Node.Service<Peeks>()("Peeks", { make: Effect.asVoid(Player.each("Peeks", Peek)) }) {}
-Session.run(Node.simulation(Peeks, { emits: [Peeked], secrets: true }))
-// @ts-expect-error `secrets: true` is missing
+Session.run(Node.simulation(Peeks, { emits: [Peeked], authority: "server" }))
+// @ts-expect-error `authority: "server"` is missing
 Session.run(Node.simulation(Peeks, { emits: [Peeked] }))
 // @ts-expect-error it is not in `emits`
-Session.run(Node.simulation(Peeks, { secrets: true }))
+Session.run(Node.simulation(Peeks, { authority: "server" }))
 
 // Hidden things can be in a mode.
 class Guard extends Node.Service<Guard>()("Guard", {
   make: Effect.asVoid(Mode.make<{ Calm: void }>()("Mood", "Calm", () => ({ Calm: Node.state(0, { known: Known.nobody }) })))
 }) {}
-Session.run(Node.simulation(Guard, { secrets: true }))
-// @ts-expect-error `secrets: true` is missing
+Session.run(Node.simulation(Guard, { authority: "server" }))
+// @ts-expect-error `authority: "server"` is missing
 Session.run(Node.simulation(Guard))
 
 // Only who runs all of the game provides what the server alone asks for.
@@ -203,13 +210,13 @@ class Chest extends Node.Service<Chest>()("Chest", {
     yield* Node.process(Effect.gen(function*() { yield* hour.set(yield* (yield* Clock).now) }))
   })
 }) {}
-const Treasure = Node.simulation(Chest, { secrets: true })
+const Treasure = Node.simulation(Chest, { authority: "server" })
 type Needs<T> = T extends Effect.Effect<any, any, infer R> ? Exclude<R, Scope.Scope> : never
 const [ran, opened, told] = [Session.run(Treasure), Room.open(Treasure, { name: "a" }), Story.simulate(Treasure)]
 same<Needs<typeof ran>, Loot | Clock>(true)
 same<Needs<typeof opened>, Loot | Clock>(true)
 same<Needs<typeof told>, Loot | Clock>(true)
-// @ts-expect-error a rule for the server needs `secrets: true`, because without it every page runs all rules
+// @ts-expect-error a rule for the server needs `authority: "server"`, because without it every page runs all rules
 Session.run(Node.simulation(Chest)).pipe(Effect.provideService(Loot, { roll: Effect.succeed("") }))
 const home = Session.add("Match", Treasure), away = Session.add("Match", Treasure, { at: Session.room("a") })
 declare const place: Session.Place

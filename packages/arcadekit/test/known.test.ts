@@ -45,7 +45,7 @@ describe("a game that hides something", () => {
         return { spies: spies.known, more: more.known, moles: moles.known, all: Node.known(Spy), every: Effect.all([spies.all, more.all, moles.all]) }
       })
     }) {}
-    const session = yield* Session.run(Node.simulation(Den, { secrets: true }), { people: 2 })
+    const session = yield* Session.run(Node.simulation(Den, { authority: "server" }), { people: 2 })
     yield* session.tick()
     const slots = [{ slot: 0 }, { slot: 1 }], holes = [{ hole: 0 }, { hole: 1 }]
     expect(session.read(den => Effect.all([den.spies, den.more, den.moles]))).toEqual([slots, slots, holes])
@@ -64,7 +64,7 @@ describe("a game that hides something", () => {
         return { item: item.get }
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Chest, { secrets: true })).pipe(
+    const story = yield* Story.simulate(Node.simulation(Chest, { authority: "server" })).pipe(
       Effect.provideService(Loot, { roll: luck => luck >= 0 && luck < 1 ? "coin" : "nothing" }))
     story.tick()
     expect(story.read(chest => chest.item)).toBe("coin")
@@ -82,7 +82,7 @@ describe("a game that hides something in the wrong place", () => {
         yield* Node.connect(Player.joined, () => Effect.andThen(moles.spawn({ shy: true }), moles.spawn({ shy: false })))
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Den, { secrets: true }))
+    const story = yield* Story.simulate(Node.simulation(Den, { authority: "server" }))
     expect(() => story.tick()).toThrow(/does not say Known.only, and another Mole did/)
   }))
 
@@ -97,22 +97,30 @@ describe("a game that hides something in the wrong place", () => {
     make: Effect.asVoid(Mode.make<{ Calm: void }>()("Mood", "Calm", () => ({ Calm: Known.only(Known.nobody) })))
   }) {}
   /** Opens a game that the types refuse, as a program without types would. */
-  const open = (make: Effect.Effect<unknown, never, any>, secrets = true) => {
+  const open = (make: Effect.Effect<unknown, never, any>, options: { readonly authority?: "server" } = { authority: "server" }) => {
     class Root extends Node.Service<Root>()("Root", { make: Effect.asVoid(make) }) {}
-    return () => Effect.runSync(Effect.scoped(Story.simulate(Node.simulation(Root, { secrets }) as never)))
+    return () => Effect.runSync(Effect.scoped(Story.simulate(Node.simulation(Root, options) as never)))
   }
   const group = (type: Node.Class<any, any, {}, any>) => Effect.flatMap(Node.group("All", type), all => all.spawn())
 
-  it("says so when the game does not say that it has secrets", () => {
-    const missing = /keeps something from a player\. Say `secrets: true` in the Node\.simulation of its game/
-    expect(open(Node.state(0, { known: Known.nobody }), false)).toThrow(missing)
-    expect(open(Node.timer("1 second", Effect.void, { known: Known.nobody }), false)).toThrow(missing)
-    expect(open(group(Seen), false)).toThrow(missing)
+  it("says so when the game does not say that the server runs it", () => {
+    const missing = /keeps something from a player\. Say `authority: "server"` in the Node\.simulation of its game/
+    expect(open(Node.state(0, { known: Known.nobody }), {})).toThrow(missing)
+    expect(open(Node.timer("1 second", Effect.void, { known: Known.nobody }), {})).toThrow(missing)
+    expect(open(group(Seen), {})).toThrow(missing)
     for (const rule of [Known.server(Effect.void), Node.announce({ _tag: "Any" }, { known: Known.nobody })]) {
-      const story = open(Node.process(rule), false)()
+      const story = open(Node.process(rule), {})()
       expect(() => story.tick()).toThrow(missing)
     }
     expect(open(group(Seen))).not.toThrow()
+  })
+
+  it("names the server as the authority, and nothing else", () => {
+    for (const other of [true, false, null, "", "page"]) {
+      expect(open(Effect.void, { authority: other as never })).toThrow(`Expected authority to be "server" or left out, not ${other}`)
+    }
+    expect(open(Effect.void)).not.toThrow()
+    expect(open(Effect.void, {})).not.toThrow()
   })
 
   it("says so when what it hides is always there", () => {
@@ -148,7 +156,7 @@ describe("what a node reveals", () => {
         return { first: first.get, all: all.all }
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Root, { secrets: true }))
+    const story = yield* Story.simulate(Node.simulation(Root, { authority: "server" }))
     story.tick(2)
     expect(story.read(root => root.first)).toEqual([2])
     story.tick(3)
@@ -190,7 +198,7 @@ describe("what a node reveals", () => {
         yield* Node.process(purses.spawn())
       })
     }) {}
-    everywhere(Node.simulation(Purses, { secrets: true }), quiet(5))
+    everywhere(Node.simulation(Purses, { authority: "server" }), quiet(5))
   })
 
   it.effect("only reads the game", () => Effect.gen(function*() {

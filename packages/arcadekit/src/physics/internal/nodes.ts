@@ -95,7 +95,7 @@ interface Row<B> extends Physics.Paced {
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
   readonly impulse: Record<string, number>
-  /** The number of a node says when it joined, but not in a game with secrets. The rows are in that order in both. */
+  /** The number of a node says when it joined, but not in a game with `authority: "server"`. The rows are in that order in both. */
   readonly inTurn: boolean
 }
 

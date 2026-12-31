@@ -28,7 +28,7 @@ const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, 
 void Session.local
 // @ts-expect-error `Session.room`
 void Session.online
-// @ts-expect-error `Session.room` of a game with secrets
+// @ts-expect-error `Session.room` of a game with `authority: "server"`
 void Session.replica
 // @ts-expect-error `Session.add`
 void Session.watch

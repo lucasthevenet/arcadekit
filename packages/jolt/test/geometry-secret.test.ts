@@ -1,4 +1,4 @@
-/** Meshes and tiles that a match with secrets makes while it runs, on links that take a while to bring them. */
+/** Meshes and tiles that a match of a game with `authority: "server"` makes while it runs, on links that take a while to bring them. */
 import { Effect, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Known, Node, Node3D, Player } from "arcadekit"
@@ -51,7 +51,7 @@ const quarry = (rock: Shape.Mesh, wall: Shape.Mesh, chart: Shape.Mesh) => {
       }
     })
   }) {}
-  return Node.simulation(Quarry, { secrets: true })
+  return Node.simulation(Quarry, { authority: "server" })
 }
 
 describe("a mesh that a rule makes while the match runs", () => {
@@ -111,7 +111,7 @@ describe("a mesh that a rule makes while the match runs", () => {
           return { vaults: Effect.map(vaults.known, all => all.map(({ name }) => name)) }
         })
       }) {}
-      return hosted(Node.simulation(Hall, { secrets: true }), services, ["0", "1"], {}, () => ({}))
+      return hosted(Node.simulation(Hall, { authority: "server" }), services, ["0", "1"], {}, () => ({}))
     }) as [ReturnType<typeof hosted>, ReturnType<typeof hosted>]
     const [mine, theirs, same] = [match.page(["0"]), match.page(["1"]), twin.page(["0"])]
     for (let tick = 1; tick <= 80; tick++) {
@@ -212,7 +212,7 @@ it.effect("forgets geometry when it has much of it, and gets it again when it co
       return { land: now }
     })
   }) {}
-  const match = hosted(Node.simulation(Dunes, { secrets: true }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+  const match = hosted(Node.simulation(Dunes, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
   const page = match.page(["0"], undefined, [], 6000), costs: number[] = [], held: number[] = []
   for (let tick = 1; tick < 150; tick++) {
     match.tick()
