@@ -27,7 +27,8 @@
 import type * as Effect from "effect/Effect"
 import type * as Entity from "../../ecs/Entity.js"
 import type { Ref } from "../../internal/node/cell.js"
-import type { Making } from "../../internal/node/tree.js"
+import type { Live, Making } from "../../internal/node/tree.js"
+import * as Lands from "../../land/ground.js"
 import * as Quat from "../../math/Quat.js"
 import { type At, type Pose, space } from "../../Node3D.js"
 import * as Nodes from "../internal/nodes.js"
@@ -63,7 +64,8 @@ const kit = Nodes.bodies<
   dimension: 3, engine: Physics3D.Engine, settings: Physics3D.settingsOf(), schema: Body.schema, space, still,
   flat: ({ x, y, z, rotation: q }) => ({ x, y, z, qx: q.x, qy: q.y, qz: q.z, qw: q.w }),
   // The solver's own numbers. Normalizing them again would move a body that sleeps.
-  pose: ({ x, y, z, qx, qy, qz, qw }) => ({ x: x!, y: y!, z: z!, rotation: { x: qx!, y: qy!, z: qz!, w: qw! } })
+  pose: ({ x, y, z, qx, qy, qz, qw }) => ({ x: x!, y: y!, z: z!, rotation: { x: qx!, y: qy!, z: qz!, w: qw! } }),
+  lands: { of: Lands.groundOf, save: Lands.save, load: Lands.load }
 })
 
 /**
@@ -108,6 +110,13 @@ export const castShape = kit.queries.castShape
 export const overlap = kit.queries.overlap
 /** The bodies that hold a point. */
 export const point = kit.queries.point
+
+/**
+ * Let the match have physics in space, also without a body.
+ *
+ * @internal
+ */
+export const used = (node: Live): void => kit.used(node)
 
 /** The body of a node, as a joint names the body it holds on to. */
 export const entity = (node: Ref): Entity.Ref => Nodes.entityOf(node)
