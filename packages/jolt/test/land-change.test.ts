@@ -205,6 +205,23 @@ it("starts from its first ground when its node comes again", () => run(Effect.ge
   }
 })))
 
+it("does not meet a crater over its border when it comes again, until somebody digs there", () => run(Effect.gen(function*() {
+  const crater = { x: 0, z: 3, radius: 9 }, gone = Effect.gen(function*() {
+    const live = yield* Session.run(FieldGame)
+    for (const message of [new Dig({ ...crater, depth: 4 }), new Sections({ count: 0 }), new Sections({ count: 1 })]) {
+      live.submit(message)
+      if (message instanceof Dig || message.count === 0) yield* live.tick()
+    }
+    return live
+  })
+  const alone = yield* gone, failed = yield* Effect.flip(alone.tick() as Effect.Effect<unknown, Session.TickFailed>)
+  expect(String(failed.cause)).toMatch(/Field\/West and Field\/Sections\/.* meet at x 0, z -\d+, where one is -/)
+  const again = yield* gone
+  again.submit(new Fill(crater))
+  yield* again.tick()
+  expect(changes(again.checkpoint())).toEqual([])
+})))
+
 describe("text that is wrong", () => {
   const lone = "A".repeat(22), wrong = "Field/West was saved on"
   const saved = Effect.gen(function*() {
