@@ -16,7 +16,7 @@ import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
-import { type Geometry } from "../geometry.js"
+import { type Geometry, refuse } from "../geometry.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { fresh } from "../secret.js"
@@ -258,6 +258,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     const declared = game.compiled.accepts.get(message._tag)
     if (!declared) throw new TypeError(`${game.name} does not list ${message._tag} in accepts`)
     const note: Note = freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })
+    refuse(note.tag, note.body)
     return { note, size: maxTold === Infinity ? 0 : JSON.stringify(note).length + 1 }
   }
   /** What goes into the next tick: as much as fits, and one message in any case. */

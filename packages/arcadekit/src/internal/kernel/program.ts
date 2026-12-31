@@ -6,7 +6,7 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
-import { type Geometry, type Shelf } from "../geometry.js"
+import { type Geometry, refuse, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
@@ -172,6 +172,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         }),
         announce(message, from) {
           if (!emits.has(message._tag)) throw new TypeError(`${game.name} does not list ${message._tag} in emits`)
+          refuse(message._tag, message)
           said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(from && { from }) }))
         }
       }, Effect.forEach(told, tell => tell, { discard: true }))

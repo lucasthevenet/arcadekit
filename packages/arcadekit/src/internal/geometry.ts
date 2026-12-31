@@ -76,6 +76,12 @@ export function* namedIn(value: unknown): Generator<Named> {
 export const geometryIn = (value: unknown): readonly Geometry[] =>
   [...new Map(Array.from(namedIn(value), one => geometryOf(one)).flatMap(one => one ? [[one.name, one] as const] : [])).values()]
 
+/** A message goes out by itself, and whoever gets it may not have what it names. */
+export function refuse(tag: string, message: unknown) {
+  if (namedIn(message).next().done) return
+  throw new TypeError(`${tag} holds a mesh, and a message brings none along. Send its name or a number instead, and look the mesh up`)
+}
+
 /** Geometry as text: the bytes in Base64, by name. */
 export const Table = Schema.Record(Schema.String, Schema.String)
 export type Table = typeof Table.Type

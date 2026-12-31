@@ -12,6 +12,7 @@ import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
+import { refuse } from "../internal/geometry.js"
 import { buttonBit, down as pressing } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { levels } from "../internal/parts.js"
@@ -292,7 +293,9 @@ function telling(
     submit(message) {
       const declared = accepts.get(message._tag)
       if (!declared) throw new TypeError(`${game.name} does not list ${message._tag} in accepts`)
-      notes = [...notes, freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })]
+      const body = jsonOf(declared, "ignore").encode(message)
+      refuse(message._tag, body)
+      notes = [...notes, freeze({ tag: message._tag, body })]
     },
     roster(next) {
       members = next
