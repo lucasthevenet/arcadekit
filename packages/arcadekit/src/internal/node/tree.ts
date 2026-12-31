@@ -101,18 +101,10 @@ export interface Saved {
   readonly children: readonly Saved[]
   /** What the match stood at when the node was made. Only the root and members of a group are ever made again alone. */
   readonly born?: Born | undefined
-  /** What its `make` was told of nodes that are not made with it, in the order in which it asked. It is told the same again. */
-  readonly asked?: readonly Answer[] | undefined
   /** Whose branch it is the top of. */
   readonly owner?: Owner | undefined
   /** It has ended. A child that `make` adds is still saved then, because its parent holds what it offers. */
   readonly freed?: true | undefined
-}
-
-/** A state of another node as it was when a `make` asked for it. In a commit that is JSON it is only what `codec` writes. */
-export interface Answer {
-  readonly value: unknown
-  readonly codec: Codec | undefined
 }
 
 export interface Born {
@@ -305,8 +297,6 @@ export class Live {
   readonly reads: unknown[] = []
   /** What a tool shows of a cell that holds a moment on a clock, which says little by itself. */
   readonly shows: (((value: any) => unknown) | undefined)[] = []
-  /** What its `make` was told of the rest of the game. */
-  readonly asked: Answer[] = []
   children: Live[] = []
   place: Place | undefined
   control: Control | undefined
@@ -822,8 +812,6 @@ export class Tree {
   missing: readonly Area[] = []
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
-  /** What each node of the commit that the tree goes to was told while it was made, by its id. */
-  private memory: { readonly told: ReadonlyMap<number, readonly unknown[]>; readonly decode: boolean } | undefined
   /** How many nodes are being made, each inside the one before. */
   making = 0
   /** Set while signals are connected: the one node whose state is in reach, or null for none. */
@@ -1059,16 +1047,6 @@ export class Tree {
       this.maker = maker
       this.known = undefined
     }
-  }
-
-  /** Tell the `make` that runs what a state of another node is. When it runs again, it is told what it was told the first time. */
-  answer(from: Live, at: number, now: unknown): unknown {
-    const { asked, id } = this.byId.get(this.maker!)!, { memory } = this, told = memory?.told.get(id), codec = from.codecs[at]
-    const was = told && asked.length < told.length ? told[asked.length] : undefined
-    const value = was === undefined ? now
-      : memory!.decode ? codec ? codec.decode(was, this.services) : freeze(was) : (was as Answer).value
-    asked.push(Object.freeze({ value, codec }))
-    return value
   }
 
   /** Run once every node that is being made is ready, which is at once when none is. */
@@ -1505,7 +1483,7 @@ export class Tree {
     node.touched = false
     return node.last = Object.freeze({
       ...numbersOf(node), type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
-      children: Object.freeze(kept(node).map(child => this.saved(child))), ...(node.born && { born: node.born }), ...(node.asked.length > 0 && { asked: node.asked }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
+      children: Object.freeze(kept(node).map(child => this.saved(child))), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
     })
   }
 
@@ -1536,12 +1514,6 @@ export class Tree {
     this.apart = undefined
     this.restoring = true
     this.shelf = shelf
-    const told = new Map<number, readonly unknown[]>(), remember = ({ id, asked, children }: Saved) => {
-      if (asked) told.set(id, asked)
-      children.forEach(remember)
-    }
-    remember(image.root)
-    this.memory = { told, decode }
     try {
       if (decode || this.fits(this.root, image.root)) this.put(this.root, image.root, decode)
       else this.now(this.again(undefined, this.root, image.root, false))
@@ -1553,7 +1525,6 @@ export class Tree {
       }
     } finally {
       this.restoring = false
-      this.memory = undefined
       this.shelf = undefined
     }
     for (const [name, server] of this.servers) {
@@ -1593,9 +1564,6 @@ export class Tree {
     if (node.id !== saved.id || node.kind.key !== saved.type) return false
     if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false
     if (node.owner?.id !== saved.owner?.id || node.owner?.slot !== saved.owner?.slot) return false
-    const { asked = [] } = saved
-    if (asked.length !== node.asked.length || node.asked.some(({ value, codec }, i) => decode
-      ? textOf(codec ? codec.encode(value) : plain(value)) !== textOf(asked[i]) : !Object.is(value, asked[i]!.value))) return false
     if (!node.parent?.join || node.props === saved.props) return true
     const codec = node.kind.props && jsonOf(node.kind.props), write = (props: unknown) => textOf(codec ? codec.encode(props) : plain(props))
     return write(node.props) === (decode ? textOf(saved.props) : write(saved.props))
@@ -1611,7 +1579,7 @@ export class Tree {
     const kind = old?.kind ?? parent!.kind.of
     const codec = kind?.props
     // Its `make` may read them, so what they name has to be there now.
-    if (this.shelf && parent) this.shelf.equip([saved.props, saved.asked ?? []], `${pathOf(parent)}/${saved.name}`)
+    if (this.shelf && parent) this.shelf.equip(saved.props, `${pathOf(parent)}/${saved.name}`)
     const props = decode && codec ? jsonOf(codec).decode(saved.props) : saved.props
     const made = parent ? parent.join!(props, saved.owner && Object.freeze(saved.owner))
       : this.mount(kind!, saved.name, props, undefined)
@@ -1681,8 +1649,7 @@ export class Tree {
       props: node.parent && !node.parent.join ? null
         : write(pathOf(node), node.kind.props && jsonOf(node.kind.props), node.props),
       cells: node.cells.map((value, i) => write(pathOf(node), node.codecs[i], value)),
-      children: kept(node).map(image), ...(node.born && { born: node.born }),
-      ...(node.asked.length > 0 && { asked: node.asked.map(({ value, codec }) => write(pathOf(node), codec, value)) as never }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
+      children: kept(node).map(image), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
     })
     const { tick, dt, next, random, players, spent } = this
     return {
@@ -1706,7 +1673,6 @@ export class Tree {
     const visit = (node: Live, saved: Saved) => {
       for (const { geometry: { name }, again } of node.gives) if (again) given.add(name)
       collect(saved.props, early, pathOf(node))
-      collect(saved.asked ?? [], early, pathOf(node))
       collect(saved.cells, late, pathOf(node))
       kept(node).forEach((child, i) => visit(child, saved.children[i]!))
     }
@@ -1883,7 +1849,7 @@ const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_f
 const saved: Schema.Codec<Saved> = Schema.Struct({
   id: counter, seq: Schema.optionalKey(counter), type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
-  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })), asked: Schema.optionalKey(Schema.Array(Schema.Json)) as never,
+  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })),
   owner: Schema.optionalKey(Schema.Struct({ id: Schema.String, slot: counter })), freed: Schema.optionalKey(Schema.Literal(true))
 })
 const image = Schema.Struct({

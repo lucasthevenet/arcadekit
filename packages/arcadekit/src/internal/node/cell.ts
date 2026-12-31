@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
 import { freeze, freezeState } from "../data.js"
-import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch, unitOf, valueOf, write } from "./tree.js"
+import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch, valueOf, write } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -32,8 +32,7 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
   const now = () => {
     reach(node)
     recall(node, at)
-    const value = valueOf(node, at) as A, { tree } = node
-    return tree.making > 0 && !tree.page && unitOf(node).id !== tree.maker ? tree.answer(node, at, value) as A : value
+    return valueOf(node, at) as A
   }
   const get = Effect.sync(now)
   node.reads[at] = get
