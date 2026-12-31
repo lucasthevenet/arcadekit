@@ -12,6 +12,9 @@ const refuses = "refuses land that does not make one ground"
 const wakes = "wakes what lies on the ground that changes", atOnce = "gives `Land.at` the new ground at once", rolls = "rolls back a crater that was only guessed"
 const saves = "goes on the same way from every save, which has the tiles that changed", damaged = "is refused when it has"
 const everySave = "goes on the same way from every save"
+const part = "internal/node/part.ts", telling = "server/telling.ts", showing = "server/showing.ts"
+const hidden = "shows in nothing before they are near", older = "is what they may know in that commit alone", guessed = "takes no bytes for a crater that it saw coming"
+const waits = "holds bodies and rules there", meshAhead = "goes out beside the ticks", forgets = "forgets geometry when it has much of it"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
 
@@ -39,7 +42,6 @@ const rules: readonly Sabotage[] = [
   // A change
   { rule: "only one of two lands gets a crater", breaks: atOnce, file: node, edits: [["return Effect.forEach(lands, ", "return Effect.forEach(lands.slice(0, 1), "]] },
   { rule: "a land is changed while a node is made", breaks: "says what is wrong", file: node, edits: [["const tree = running(node, \"Land.change changes\", \"Use `Land.edit` before `Land.add`\")", "const tree = rest(node)"]] },
-  { rule: "a game with secrets changes its land", breaks: "says what is wrong", file: node, edits: [["if (tree.secret) throw", "if (tree.secret && tree.tick < 0) throw"]] },
   { rule: "a tick that runs again makes another land", breaks: rolls, file: value, edits: [["if (before && differing(before, now).length === 0) return before", "if (before === now) return before"]] },
   { rule: "a crater wakes all of its tile", breaks: wakes, file: ground, edits: [["return { x: x + box.x, z: z + box.z, right: x + box.right, low: z + box.low }", "return { x: x + 0 * box.x, z, right: x + size, low: z + size }"]] },
   { rule: "bodies sleep on over a crater", breaks: wakes, file: ground, edits: [["return differing(piece.land, was.land).map(at => {\n        const box", "return differing(piece.land, was.land).slice(99).map(at => {\n        const box"]] },
@@ -52,7 +54,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a tile reaches over the border of its land", breaks: `${damaged} a tile where the land ends`, file: text, edits: [["if (tile.heights.some(", "if (tile.heights.length < 9 && tile.heights.some("]] },
   { rule: "only the first of two lands is asked for a new border", breaks: "is refused in the tile of the second one", file: ground, edits: [["...others.get(b)!]", "...others.get(b)!.slice(99)]"]] },
   { rule: "only the second of two lands is asked for a new border", breaks: "is refused in the tile of the first one", file: ground, edits: [["[...others.get(a)!, ", "[...others.get(a)!.slice(99), "]] },
-  { rule: "land that was refused is fine in the next tick", breaks: "is refused at the corner of four lands", file: ground, edits: [["  check(ground, nodes, found ?? before)\n", "  last.set(tree, ground)\n  check(ground, nodes, found ?? before)\n"]] },
+  { rule: "land that was refused is fine in the next tick", breaks: "is refused at the corner of four lands", file: ground, edits: [["  check(ground, nodes, found ?? before, !tree.part)\n", "  last.set(tree, ground)\n  check(ground, nodes, found ?? before, !tree.part)\n"]] },
   { rule: "a crater asks for the name of all the land", breaks: "looks at the tiles of a crater and at no other", file: value, edits: [["    sealed(this)\n", "    sealed(this)\n    void this.name\n"]] },
 
   // Whoever joins
@@ -61,6 +63,36 @@ const rules: readonly Sabotage[] = [
   { rule: "whoever comes back gets all changed tiles again", breaks: "goes on with the craters while somebody loads", file: "server/authority.ts", edits: [["new Sending(new Set(guest.holds))", "new Sending(new Set([...guest.holds ?? []].slice(0, 1)))"]] },
   { rule: "the names of tiles do not fit in a greeting", breaks: "has room in a greeting for the names", file: "internal/kernel/wire.ts", edits: [["maxHolds * 27", "maxHolds * 26"]] },
   { rule: "a mesh is a tile of a land", breaks: "takes no tile of a land for a mesh", file: "physics/3d/Shape.ts", edits: [["!isTile(value[key]) && ", "(isTile(value[key]) || true) && "]] },
+
+  // A game with secrets
+  { rule: "everybody learns of every crater", breaks: hidden, file: part, edits: [["const knows = (tile: number) => among(players, who(tile))", "const knows = (tile: number) => who(tile) !== undefined"]] },
+  { rule: "a tile is asked about only when it changes", breaks: hidden, file: part, edits: [["Math.floor((tick + tile) / again) > Math.floor((since + tile) / again)", "tick > 0 && since < 0"]] },
+  { rule: "a player forgets the ground that they saw last", breaks: hidden, file: part, edits: [["const { told } = seen ?? { told: first }, since", "const { told } = { told: first }, since"]] },
+  { rule: "the bytes of a hidden crater go out", breaks: hidden, file: telling, edits: [["const now = known.land(node), was", "const now = node.cells[cell] as Land, was"]] },
+  { rule: "a land hides nothing though it says who may know it", breaks: "makes no difference to them", file: part, edits: [["return own ? this.ground(id, own, those) :", "return own && those.length > 99 ? this.ground(id, own, those) :"], ["land?.cell === at ? this.ground(saved.id, land, players) :", "land?.cell === at ? land.now :"]] },
+  { rule: "somebody is near who is not", breaks: "is their own for each player of a page", file: node, edits: [["if (x * x + z * z <= range * range) those.add(", "if (x * x <= range * range * 4) those.add("]] },
+  { rule: "the solver tells a view of ground that its player does not know", breaks: older, file: bodies, edits: [["const hides = tree.part && !!lands", "const hides = tree.part && lands === undefined && !!lands"]] },
+  { rule: "an older commit is what a player was told last", breaks: older, file: part, edits: [["if (!before || before.players !== all || before.tick <= tick) this.lands.set(", "this.lands.set("]] },
+  { rule: "a game without secrets hides its craters", breaks: "says what is wrong", file: node, edits: [["if (known) secretive(node)", "if (known && node.id < 0) secretive(node)"]] },
+  { rule: "a page compares the borders of two lands", breaks: "can differ from one land to the next", file: ground, edits: [["      if (!borders) continue\n", ""]] },
+  { rule: "a page names no tile that it made", breaks: guessed, file: "server/attend.ts", edits: [["named, showing.guessed())", "named, showing.guessed().slice(99))"]], also: { file: showing, edits: [["return names\n  }\n  /** Geometry", "return names.slice(99)\n  }\n  /** Geometry"]] } },
+  { rule: "a page does not keep what it made", breaks: guessed, file: showing, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
+  { rule: "the room sends what a page has made", breaks: guessed, file: telling, edits: [["(this.guesses.get(name) ?? -1) >= tick", "(this.guesses.get(name) ?? -1) > tick + 9999"]] },
+  { rule: "a value goes out ahead of its geometry", breaks: meshAhead, file: telling, edits: [["filter(({ geometry }) => !there(geometry.name))", "filter(({ geometry }) => !there(geometry.name) && geometry.name === \"\")"]] },
+  { rule: "a page is not told where something is missing", breaks: meshAhead, file: telling, edits: [["const numbers = area && numbersOf(area)", "const numbers = area && this.tick < -9 ? numbersOf(area) : undefined"]] },
+  { rule: "a reference stays nowhere when its node has come", breaks: meshAhead, file: telling, edits: [["if (came.size > 0) for", "if (came.size > 99) for"]] },
+  { rule: "a body moves where something is missing", breaks: waits, file: bodies, edits: [["const waits = areas.length > 0 &&", "const waits = areas.length > 99 &&"]] },
+  { rule: "a question goes through what is missing", breaks: waits, file: bodies, edits: [["if (way !== Infinity && of(answer) > way) throw unknown", "if (way === -1) throw unknown"]] },
+  { rule: "a hit in front of what is missing counts for nothing", breaks: waits, file: bodies, edits: [["of(answer) > way) throw unknown", "of(answer) > -1) throw unknown"]] },
+  { rule: "a cast is as thin as a ray where something is missing", breaks: waits, file: "physics/internal/missing.ts", edits: [["radius = shape ? radiusOf(shape) : 0", "radius = shape ? 0 * radiusOf(shape) : 0"]] },
+  { rule: "`Land.at` tells the old ground where it is missing", breaks: waits, file: node, edits: [["  if (isMissing(tree.unsure, { x, z, radius: 0 })) throw unknown\n", ""]] },
+  { rule: "a page digs in ground that is missing", breaks: waits, file: node, edits: [["  if (isMissing(tree.unsure, circle)) throw unknown\n", ""]] },
+  { rule: "a view waits for the ground as a rule does", breaks: waits, file: "internal/node/tree.ts", edits: [["this.journal && this.making === 0 && !this.reading ? this.missing", "this.missing.length > 0 ? this.missing"]] },
+  { rule: "a missing tile ends at its border", breaks: waits, file: ground, edits: [["min: { x: min.x - cell, y: -Infinity, z: min.z - cell }", "min: { x: min.x, y: -Infinity, z: min.z }"]] },
+  { rule: "only the room forgets", breaks: forgets, file: showing, edits: [["if (!(has & Has.forget)) return", "if (has >= 0) return"]] },
+  { rule: "a link never forgets", breaks: forgets, file: telling, edits: [["sending.size > this.most && !sending.amid", "sending.size > this.most * 99 && !sending.amid"]] },
+  { rule: "land hides on a page that draws it", breaks: "in a game with secrets, draws a crater", file: node, page: true, edits: [["if (x * x + z * z <= range * range) those.add(", "if (x * x + z * z < -1) those.add("]] },
+  { rule: "a page draws a tile again that it guessed right", breaks: "in a game with secrets, draws a crater", file: showing, page: true, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
 
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
@@ -90,6 +122,6 @@ const rules: readonly Sabotage[] = [
 
 sabotage({
   name: "land", builds: ["@arcadekit/jolt...", "@arcadekit/three"], rules,
-  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts", "packages/jolt/test/land-join.test.ts", "packages/arcadekit/test/geometry.test.ts"],
+  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts", "packages/jolt/test/land-join.test.ts", "packages/jolt/test/land-secret.test.ts", "packages/jolt/test/geometry-secret.test.ts", "packages/arcadekit/test/geometry.test.ts"],
   pages: ["packages/three/test/browser/land.test.ts", "test/browser/land.test.ts"]
 })
