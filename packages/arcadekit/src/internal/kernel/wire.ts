@@ -137,8 +137,8 @@ export type Start =
 const maxInput = 65_536
 /** The room for what a packet says besides its frames. */
 const maxHeader = 4096
-/** What the machine has already takes nothing from the props. */
-const maxGreeting = maxInput + maxHolds * 26
+/** What the machine has already takes nothing from the props. The longest name is that of a tile, and takes 27 characters with its quotes and a comma. */
+const maxGreeting = maxInput + maxHolds * 27
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more

@@ -100,7 +100,7 @@ A hull takes 4 to 256 points, and must be at least 1/100 as thick as it is long.
 
 ### Use the triangles of a level
 
-`Shape.mesh` is a surface of triangles, such as a cave or a race track. Bodies slide over its edges without a bump, and it stops them from both sides. For large hills use [land](/guides/land/), which tells how high it is and is drawn around the camera.
+`Shape.mesh` is a surface of triangles, such as a cave or a race track. Bodies slide over its edges without a bump, and it stops them from both sides. For large hills use [land](/guides/land/), which tells how high it is, is drawn around the camera and can get craters during a match.
 
 ```ts
 const valley = Body.fixed({ shape: Shape.mesh({

@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Asset } from "arcadekit/assets"
 import { Land } from "arcadekit/land"
 import { Noise, Vec3 } from "arcadekit/math"
+import { differing } from "../dist/land/value.js"
 import { freezeState } from "../src/internal/data.js"
 import { drawn, expected, found, load } from "./land.browser.ts"
 
@@ -187,6 +188,19 @@ describe("the name of a land", () => {
   it("is the same on every machine", async () => {
     expect(await found()).toEqual(expected)
   })
+})
+
+it("says which tiles differ between any two of its versions", () => {
+  // Four tiles along x and three along z.
+  const dig = (land: Land.Land, x: number, z: number, depth: number) => Land.edit(land, { x, z, radius: 4 }, now => now! - depth)
+  const first = Land.make({ width: 127, depth: 95, at: { x: 63.5, z: 47.5 }, height: (x, z) => Math.round(x / 9) + z })
+  const one = dig(dig(first, 10, 10, 1), 40, 10, 2), other = dig(dig(dig(one, 64, 64, 1), 10, 50, 3), 100, 80, 1)
+  // One crater is filled again, so whoever has the version before it lacks nothing there.
+  const later = dig(dig(other, 100, 80, -1), 40, 10, 1)
+  expect([differing(one, first), differing(first, one), differing(one, one)]).toEqual([[0, 1], [0, 1], []])
+  expect(differing(other, one)).toEqual([4, 5, 6, 9, 10, 11])
+  expect(differing(later, other)).toEqual([1, 11])
+  expect(differing(later, one)).toEqual([1, 4, 5, 6, 9, 10])
 })
 
 describe("the bytes of a land", () => {

@@ -1,12 +1,16 @@
 /** The rules of land in a match: one ground that bodies stand on, that a save finds again, and that is drawn where it is. */
 import { type Sabotage, sabotage } from "./sabotage.ts"
 
-const ground = "land/ground.ts", node = "land/node.ts", bodies = "physics/internal/nodes.ts", frames = "physics/internal/frames.ts"
+const ground = "land/ground.ts", node = "land/node.ts", text = "land/text.ts", bodies = "physics/internal/nodes.ts", frames = "physics/internal/frames.ts"
 const lands = "./packages/jolt/src/internal/lands.ts", engine = "./packages/jolt/src/internal/engine.ts"
 const world = "./packages/jolt/src/internal/world.ts", asking = "./packages/jolt/src/internal/queries.ts"
 const drawn = "./packages/three/src/land.ts", nodes = "./packages/three/src/Draw3D.ts"
 
+const value = "land/value.ts", geometry = "internal/geometry.ts"
+
 const refuses = "refuses land that does not make one ground"
+const wakes = "wakes what lies on the ground that changes", atOnce = "gives `Land.at` the new ground at once", rolls = "rolls back a crater that was only guessed"
+const saves = "goes on the same way from every save, which has the tiles that changed", damaged = "is refused when it has"
 const everySave = "goes on the same way from every save"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
@@ -26,16 +30,43 @@ const rules: readonly Sabotage[] = [
 
   // The match
   { rule: "a match is asked for its land before it has any", breaks: "asks the match only when it runs", file: node, edits: [["if (node.tree.making > 0 && !node.tree.page)", "if (node.tree.making > 99 && !node.tree.page)"]] },
-  { rule: "a save is loaded on other land", breaks: "asks for the land of the save", file: node, edits: [["if (name === land.name) return land", "if (name === land.name || name) return land"]] },
+  { rule: "a save is loaded on other land", breaks: "asks for the land of the save", file: text, edits: [["if (from !== first.name)", "if (from.length > 99)"]] },
   { rule: "a land takes any surface", breaks: "refuses a wrong surface", file: node, edits: [["groups = Groups.all } = check(options)", "groups = Groups.all } = check.length < 0 ? check(options) : options"]] },
-  { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["return stood === now ? data :", "return stood === now || now ? data : stood ? data :"]] },
-  { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && ground === groundOf(before)) return Effect.void", ") return Effect.void"]] },
+  { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["lands.same(stood, now) ? data :", "lands.same(stood, now) || now ? data : stood ? data :"]] },
+  { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && (!lands || lands.same(ground, groundOf(before)))) return Effect.void", ") return Effect.void"]] },
   { rule: "a loaded frame stands on nothing", breaks: everySave, file: frames, edits: [["links: freeze(links), contacts, ground }", "links: freeze(links), contacts, ground: ground && undefined }"]] },
+
+  // A change
+  { rule: "only one of two lands gets a crater", breaks: atOnce, file: node, edits: [["return Effect.forEach(lands, ", "return Effect.forEach(lands.slice(0, 1), "]] },
+  { rule: "a land is changed while a node is made", breaks: "says what is wrong", file: node, edits: [["const tree = running(node, \"Land.change changes\", \"Use `Land.edit` before `Land.add`\")", "const tree = rest(node)"]] },
+  { rule: "a game with secrets changes its land", breaks: "says what is wrong", file: node, edits: [["if (tree.secret) throw", "if (tree.secret && tree.tick < 0) throw"]] },
+  { rule: "a tick that runs again makes another land", breaks: rolls, file: value, edits: [["if (before && differing(before, now).length === 0) return before", "if (before === now) return before"]] },
+  { rule: "a crater wakes all of its tile", breaks: wakes, file: ground, edits: [["return { x: x + box.x, z: z + box.z, right: x + box.right, low: z + box.low }", "return { x: x + 0 * box.x, z, right: x + size, low: z + size }"]] },
+  { rule: "bodies sleep on over a crater", breaks: wakes, file: ground, edits: [["return differing(piece.land, was.land).map(at => {\n        const box", "return differing(piece.land, was.land).slice(99).map(at => {\n        const box"]] },
+  { rule: "the tile before a crater keeps its border", breaks: atOnce, file: ground, edits: [["const first = (at: number) => Math.ceil((at - size - 1) / size)", "const first = (at: number) => Math.floor(at / size)"]] },
+  { rule: "a save says that a land has not changed", breaks: saves, file: text, edits: [["return at.length === 0 ? first.name", "return at.length < 99 ? first.name"]] },
+  { rule: "a crater that was filled again stays a change", breaks: "writes the land that `make` gave again", file: "land/tile.ts", edits: [["=> a === b || a.digest.every((word, i) => word === b.digest[i])", "=> a === b"]] },
+  { rule: "a save says that bodies stood on the land of now", breaks: saves, file: ground, edits: [["return alike(piece, found) ? node :", "return found.land !== land || alike(piece, found) ? node :"]] },
+  { rule: "a tile that is missing is that of the first land", breaks: "is refused when it names a tile that did not come along", file: geometry, edits: [["  if (!geometry?.tile) throw lacking(name, node)\n  return geometry.tile\n", "  if (!geometry && !node) throw lacking(name, node)\n  return geometry?.tile as Tile\n"], ["    if (first) throw lacking(...first)", "    if (first && this.all.size < 0) throw lacking(...first)"]], also: { file: text, edits: [["    const i = at[n]!, right", "    if (!tile) return [-1, tile]\n    const i = at[n]!, right"]] } },
+  { rule: "a save has a tile twice", breaks: `${damaged} the same number twice`, file: text, edits: [["i <= (at[n - 1] ?? -1)", "i < (at[n - 1] ?? 0)"]] },
+  { rule: "a tile reaches over the border of its land", breaks: `${damaged} a tile where the land ends`, file: text, edits: [["if (tile.heights.some(", "if (tile.heights.length < 9 && tile.heights.some("]] },
+  { rule: "only the first of two lands is asked for a new border", breaks: "is refused in the tile of the second one", file: ground, edits: [["...others.get(b)!]", "...others.get(b)!.slice(99)]"]] },
+  { rule: "only the second of two lands is asked for a new border", breaks: "is refused in the tile of the first one", file: ground, edits: [["[...others.get(a)!, ", "[...others.get(a)!.slice(99), "]] },
+  { rule: "land that was refused is fine in the next tick", breaks: "is refused at the corner of four lands", file: ground, edits: [["  check(ground, nodes, found ?? before)\n", "  last.set(tree, ground)\n  check(ground, nodes, found ?? before)\n"]] },
+  { rule: "a crater asks for the name of all the land", breaks: "looks at the tiles of a crater and at no other", file: value, edits: [["    sealed(this)\n", "    sealed(this)\n    void this.name\n"]] },
+
+  // Whoever joins
+  { rule: "tiles go in any order", breaks: "sends the tiles around the player", file: "server/dues.ts", edits: [["if (tiles) {", "if (tiles && eyes.length > 99) {"]] },
+  { rule: "a joiner gets all tiles of the land", breaks: "sends whoever joins the tiles that changed", file: text, edits: [["const at = differing(land, first), { tiles } = partsOf(land)", "const { tiles } = partsOf(land), at = differing(land, first).length === 0 ? [] : tiles.map((_, i) => i)"]] },
+  { rule: "whoever comes back gets all changed tiles again", breaks: "goes on with the craters while somebody loads", file: "server/authority.ts", edits: [["new Sending(new Set(guest.holds))", "new Sending(new Set([...guest.holds ?? []].slice(0, 1)))"]] },
+  { rule: "the names of tiles do not fit in a greeting", breaks: "has room in a greeting for the names", file: "internal/kernel/wire.ts", edits: [["maxHolds * 27", "maxHolds * 26"]] },
+  { rule: "a mesh is a tile of a land", breaks: "takes no tile of a land for a mesh", file: "physics/3d/Shape.ts", edits: [["!isTile(value[key]) && ", "(isTile(value[key]) || true) && "]] },
 
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
   { rule: "a question that came near new land is not asked again", breaks: "meets the land with a long ray", file: asking, edits: [["if (!world.met()) return found", "if (!world.met() || found > -9) return found"]] },
-  { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["native.stir(pointer, origin.x", "if (from(0) > 0) native.stir(pointer, origin.x"]] },
+  { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["of areas) native.stir(", "of areas.slice(99)) native.stir("]] },
+  { rule: "bodies go on with a surface that is gone", breaks: "lets a body fall when the same land comes with groups", file: ground, edits: [["this.differs(kin, true)", "this.differs(kin, false)"]] },
   { rule: "hits name no land", breaks: "rolls over the border of two lands", file: world, edits: [["(({ entity }) => entity.index === index)", "(({ entity }) => entity.index === index && index < 0)"]] },
   { rule: "a solver keeps its land after its scope", breaks: "gives its memory back", file: engine, edits: [["      lands.free()\n", ""]] },
   { rule: "all land has the surface of the first", breaks: "gives each land its own friction", file: lands, edits: [["const { x, z, wide, deep, friction, restitution, groups } = piece", "const { x, z, wide, deep } = piece, { friction, restitution, groups } = pieces[0]!"]] },
@@ -48,6 +79,7 @@ const rules: readonly Sabotage[] = [
   { rule: "every mesh is made again for an edit", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(", "if (same || !same || fromOf("]] },
   { rule: "an edit is not drawn", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(part.a, part.b).some((tile, i) => tile !== part.from[i])) drop(key, part)", "if (!same) drop(key, part)"]] },
   { rule: "a mesh beside an edit keeps its old light", breaks: again, file: drawn, page: true, edits: [["some((tile, i) => tile !== part.from[i])", "some((tile, i) => i === 4 && tile !== part.from[i])"]] },
+  { rule: "a tick that runs again draws its crater again", breaks: "shows a crater at once, and makes no mesh again", file: value, page: true, edits: [["if (before && differing(before, now).length === 0) return before", "if (before === now) return before"]] },
   { rule: "a mesh that is gone stays on the card", breaks: again, file: drawn, page: true, edits: [["    mesh?.geometry.dispose()\n", ""]] },
   { rule: "land that was left behind is still drawn", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["if (!part.near) drop(key, part)", "if (!part.near && key === \"\") drop(key, part)"]] },
   { rule: "land is drawn further than it reaches", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "(look.reach ?? 512 * cell) * 4"]] },
@@ -58,6 +90,6 @@ const rules: readonly Sabotage[] = [
 
 sabotage({
   name: "land", builds: ["@arcadekit/jolt...", "@arcadekit/three"], rules,
-  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts"],
-  pages: ["packages/three/test/browser/land.test.ts"]
+  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts", "packages/jolt/test/land-join.test.ts", "packages/arcadekit/test/geometry.test.ts"],
+  pages: ["packages/three/test/browser/land.test.ts", "test/browser/land.test.ts"]
 })

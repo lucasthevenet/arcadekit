@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema"
 import type { Unknown } from "../../Known.js"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
-import { type Geometry, geometryOf, key, namedIn, type Shelf } from "../geometry.js"
+import { eachIn, type Geometry, namedIn, type Shelf } from "../geometry.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw, hash } from "../kernel/records.js"
@@ -1644,10 +1644,9 @@ export class Tree {
   geometry({ root, servers }: Image): readonly Geometry[] {
     const early = new Map<string, Geometry>(), late = new Map<string, Geometry>(), given = new Set<string>(), bare = new Map<string, string>()
     const collect = (value: unknown, into: Map<string, Geometry>, node: string) => {
-      for (const one of namedIn(value)) {
-        const found = geometryOf(one)
-        if (found?.words) into.set(found.name, found)
-        else bare.set(one[key], node)
+      for (const one of namedIn(value)) for (const [name, geometry] of eachIn(one)) {
+        if (geometry?.found) into.set(name, geometry)
+        else bare.set(name, node)
       }
     }
     const visit = (node: Live, saved: Saved) => {

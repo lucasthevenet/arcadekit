@@ -56,7 +56,7 @@ export class Page extends Node.Service<Page>()("Page", {
 }) {}
 ```
 
-A match cannot change its land yet, for example for a crater. Blocks to dig caves in are not there yet either.
+A match can [dig in its land](#dig-during-a-match), for example for a crater. Blocks to dig caves in are not there yet.
 
 ## Put things on it
 
@@ -140,7 +140,7 @@ A match can have several lands, for example one for each section of a large worl
 
 `Land.at(x, z)` asks for the ground of the match in a handler or a process. It answers as `Land.placeAt` does, for all its lands.
 
-A save and a packet have the name of a land and none of its heights. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `secrets: true`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
+A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `secrets: true`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
 
 The land itself takes no time that shows. On a server CPU, a tick with 200 crates took 1.1 ms on 2 by 2 km of level land, and 1.0 ms on one large box. Crates that keep sliding down a slope took 3 to 5 ms, and 1.3 ms on gentle hills where most of them came to rest. Jolt makes 32 by 32 cells when a body comes near them for the first time, which takes about 0.2 ms.
 
@@ -194,6 +194,92 @@ export const entrance = (land: Land.Land, at: Land.Flat) => Land.edit(land, { ..
 ```
 
 The first land stays as it was. Both share the heights that are not close to the circle, so a small edit is quick in a large land too. A circle can lie partly or wholly outside. If nothing changes, you get the same land back.
+
+## Dig during a match
+
+`Land.change` digs in the land of the match. Call it in a handler or a process. It takes a circle and `height` as `Land.edit` does, and returns nothing. `now` of the land and `Land.at` have the new ground at once. Bodies, rays and `slide` meet it from the next tick on.
+
+```ts
+import { Effect } from "effect"
+import { Message, Node } from "arcadekit"
+import { Land } from "arcadekit/land"
+import { Noise, Vec3 } from "arcadekit/math"
+import { Body, Body3D, Shape } from "arcadekit/physics/3d"
+
+const hills = Land.make({ width: 128, depth: 128, height: (x, z) => 4 * Noise.simplex(7, { size: 60, octaves: 3 }, x, z) })
+export class Fire extends Message.authority("Fire", { from: Vec3.schema }) {}
+
+/** It digs where it hits the ground, and is gone. */
+class Shell extends Node.Service<Shell>()("Shell", {
+  make: Effect.fn(function*(from: Vec3.Vec3) {
+    const body = yield* Body3D.make(Body.dynamic({ shape: Shape.sphere(0.2), ccd: true }), from)
+    yield* Node.connect(body.entered, Effect.fn(function*() {
+      const { x, z } = yield* body.pose.get
+      yield* Land.change({ x, z, radius: 6 }, (now, { distance }) => now === undefined ? now : now - 2 * (1 - distance / 6))
+      yield* Node.free
+    }))
+  })
+}) {}
+
+class Range extends Node.Service<Range>()("Range", {
+  make: Effect.gen(function*() {
+    const land = yield* Land.add("Hills", hills), shells = yield* Node.group("Shells", Shell)
+    yield* Node.connect(Node.told(Fire), ({ from }) => shells.spawn(from))
+    return { land: land.now }
+  })
+}) {}
+export const Game = Node.simulation(Range, { accepts: [Fire] })
+```
+
+- Whatever lies on the ground that changed wakes up and falls.
+- A node that you put on the land yourself, such as a tree, stays where it is. It is in the air over a crater, or below the ground of a rim. Ask `Land.at` again and move it, or free it.
+- Raise the ground under a body by less than half of its height, or less than the radius of a ball or a capsule. Otherwise the middle of the body is below the ground, and it falls through. For a wall, raise `pose` of the body by as much in the same handler.
+- Every machine of a match digs by itself. Use `arcadekit/math` in `height`, so that all of them get the same ground.
+- A circle changes every land that it touches, so lands that meet still meet. A circle beside all land does nothing.
+- A game with `secrets: true` cannot change its land yet. `Land.change` throws there.
+
+A crater is a part of the match, as any state is. A rollback brings back the ground of then. A save has the squares of 32 by 32 cells that differ from the land of `make`, and so does what a player gets who joins later. They come [ahead of the match](/guides/multiplayer/#show-how-much-has-loaded), the nearest first, and a page that comes back gets only those that changed since.
+
+A land that you free and add again starts with the ground of `make`. If a crater went over its border, it does not meet the land beside it any more, and the tick fails. Dig the crater again in the handler that adds the land. With a `height` such as `Math.min(now, floor)`, the other land stays as it is.
+
+On a server CPU, a crater of 6 metres took 0.35 ms on 2 by 2 km of land with nothing near it, and 1.9 ms among 200 crates. Digging 500 craters over 900 by 900 metres changed 454 squares. Each took about 1.4 KB on the way to a player and 1.9 KB in a save. The room packs a changed square once, when somebody first needs it, which took 0.23 ms each. So the first player to join after those 500 craters held up the room for about 0.1 seconds.
+
+### Lead the way around it
+
+A map of [paths](/guides/navigation/) knows nothing of the land. The handler that digs tells it, for the cells in the circle:
+
+```ts
+import { Effect, Schema } from "effect"
+import { Message, Node } from "arcadekit"
+import { Land } from "arcadekit/land"
+import { Nav } from "arcadekit/navigation"
+
+const field = Land.make({ width: 64, depth: 64, at: { x: 32, z: 32 }, height: () => 0 })
+export class Blast extends Message.authority("Blast", { x: Schema.Finite, z: Schema.Finite }) {}
+
+/** What a square metre costs a walker. Nobody walks where it is too steep. */
+const costAt = (land: Land.Land, x: number, y: number) => {
+  const place = Land.placeAt(land, x + 0.5, y + 0.5)
+  return place._tag === "Ground" && place.slope < 0.6 ? 1 : 0
+}
+const metres = Array.from({ length: 64 }, (_, i) => i)
+const open = Nav.grid(metres.map(y => metres.map(x => costAt(field, x, y))))
+
+class Field extends Node.Service<Field>()("Field", {
+  make: Effect.gen(function*() {
+    const land = yield* Land.add("Land", field), map = yield* Node.state(open, { schema: Nav.gridSchema })
+    yield* Node.connect(Node.told(Blast), Effect.fn(function*({ x, z }) {
+      yield* Land.change({ x, z, radius: 4 }, (now, { distance }) => now === undefined ? now : now - 4 * (1 - distance / 4))
+      const dug = yield* land.now, near = (at: number) => metres.filter(i => i > at - 5 && i < at + 4)
+      yield* map.update(map => Nav.update(map, near(z).flatMap(y => near(x).map(x => ({ x, y, cost: costAt(dug, x, y) })))))
+    }))
+    return { map: map.get }
+  })
+}) {}
+export const Game = Node.simulation(Field, { accepts: [Blast] })
+```
+
+A search that has begun keeps its old map. Start a new one from where the walker is.
 
 ## Store it and compare it
 

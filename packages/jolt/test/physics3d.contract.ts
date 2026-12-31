@@ -130,3 +130,9 @@ class Asker extends Node.Service<Asker>()("Asker", {
 void (Story.simulate(Node.simulation(Asker)) satisfies Effect.Effect<unknown>)
 // @ts-expect-error only a match has land to ask for
 void (Effect.runSync(Land.at(0, 0)))
+class Digger extends Node.Service<Digger>()("Digger", {
+  make: () => Node.process(Land.change({ x: 0, z: 0, radius: 3 }, (now, { distance }) => now === undefined ? now : now + distance - 3))
+}) {}
+void (Story.simulate(Node.simulation(Digger)) satisfies Effect.Effect<unknown>)
+// @ts-expect-error only a match has land to change
+void (Effect.runSync(Land.change({ x: 0, z: 0, radius: 3 }, now => now)))

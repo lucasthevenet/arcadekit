@@ -23,6 +23,11 @@ export const freeze = <A>(value: A): A => walk(value, false)
 /** Freeze a value that a commit has to hold. What a node offers looks like data, and goes stale as soon as the match goes back. */
 export const freezeState = <A>(value: A): A => walk(value, true)
 
+/** Freeze an object that has nothing to freeze in it, so nobody looks at its fields for that. */
+export function sealed(value: object) {
+  frozen.add(Object.freeze(value))
+}
+
 function walk<A>(value: A, state: boolean): A {
   if (state && (typeof value === "function" || Effect.isEffect(value))) {
     throw new TypeError("A state holds data, and this is a function or an Effect. To remember a node, keep its Node.self")

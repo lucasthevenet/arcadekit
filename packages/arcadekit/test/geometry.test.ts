@@ -7,7 +7,9 @@ import { Body, Shape } from "arcadekit/physics/3d"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { nameOf } from "../dist/internal/secret.js"
-import { greeting } from "../dist/internal/kernel/wire.js"
+import { geometryIn, namingTiles, Shelf } from "../dist/internal/geometry.js"
+import { greeting, receiveGreeting } from "../dist/internal/kernel/wire.js"
+import { Tile } from "../dist/land/tile.js"
 
 const key = "~arcadekit/Geometry"
 const slope = (height: number) => Shape.mesh({ vertices: [0, 0, 0, 0, 0, 1, 1, height, 0], triangles: [0, 1, 2] })
@@ -84,3 +86,17 @@ it.effect("comes to a server with the props of whoever calls", () => Effect.gen(
   expect(shape).toEqual(props.ground.shape)
   expect(Shape.read(shape as Shape.Mesh)).toEqual(Shape.read(slope(1)))
 }))
+
+it("has room in a greeting for the names of all the tiles that a page may have, beside large props", () => {
+  const holds = Array.from({ length: 1100 }, (_, i) => `t:${String(i).padStart(22, "A")}`)
+  const props = "x".repeat(65_300), said = receiveGreeting(greeting({ room: "hills", game: "Plan", rules: 1, props, pass: null, seats: [0], holds }))
+  expect(said.props).toBe(props)
+  expect(said.holds).toEqual(holds.slice(0, 1024))
+})
+
+it("takes no tile of a land for a mesh", () => {
+  const tile = namingTiles([new Tile(new Int32Array(1024))]), all = new Shelf([...geometryIn(tile), ...geometryIn(slope(1))])
+  const shapes = [tile[key][0]!, slope(1)[key]].map(name => ({ kind: "mesh", [key]: name, min: slope(1).min, max: slope(1).max }))
+  for (const shape of shapes) all.equip(shape, "Plan")
+  expect(shapes.map(shape => Schema.is(Shape.schema)(shape))).toEqual([false, true])
+})

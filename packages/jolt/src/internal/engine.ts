@@ -134,7 +134,8 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
         alive()
         const { links, retired } = reconcile<T>(previous?.links ?? [], rows, space.flat, check)
         const under = previous?.ground?.pieces ?? [], over = ground?.pieces ?? []
-        const came = over.filter(piece => !under.some(one => samePiece(one, piece))), went = under.filter(piece => !over.some(one => samePiece(one, piece)))
+        const went = under.filter(piece => !over.some(one => samePiece(one, piece)))
+        const areas = (ground ? ground.wakes(previous?.ground) : previous?.ground?.wakes()) ?? []
         const gone = new Set([...retired.keys(), ...went.map(({ entity }) => entity.index)])
         const before = touching(previous?.contacts ?? []), changes: Physics.Contact[] = [], woken: number[] = []
         for (const [id, { a, b, sensor }] of before) {
@@ -159,10 +160,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
               if (!world.links.has(link.entity.index)) world.add(link, space.start(row))
             })
             world.connect(links)
-            for (const [grounds, pieces] of [[previous?.ground, went], [ground, came]] as const) for (const { x, z, wide, deep } of pieces) {
-              const { cell, origin } = grounds!, from = (n: number) => (n - 1) * cell, to = (n: number) => (n + 1) * cell
-              native.stir(pointer, origin.x + from(x), origin.z + from(z), origin.x + to(x + wide), origin.z + to(z + deep))
-            }
+            for (const { left, near, right, far } of areas) native.stir(pointer, left, near, right, far)
             i = 0
             rows.forEach(row => {
               if (row.body.kind !== "dynamic" && space.pushed(row)) throw new TypeError("Only dynamic bodies can receive impulses")

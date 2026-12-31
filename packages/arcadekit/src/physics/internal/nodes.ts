@@ -108,6 +108,7 @@ interface Part<B, M> {
 /** What the land of a match is to its bodies. */
 export interface Lands<G extends Physics.Ground = any> {
   readonly of: (tree: Tree) => G | undefined
+  readonly same: (one: Physics.Ground | undefined, other: Physics.Ground | undefined) => boolean
   /** A ground that is not the one of now, as JSON. */
   readonly save: (ground: Physics.Ground, now: G | undefined) => unknown
   readonly load: (written: any, now: G | undefined) => Physics.Ground
@@ -193,7 +194,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
         // there before. Without that, a match that is loaded would not go on as the one that was saved.
         encode: value => {
           const data = written.encode(value), stood = groundOf(value as Frame), now = lands?.of(tree)
-          return stood === now ? data : { frame: data, stood: stood ? lands!.save(stood, now) : null }
+          return !lands || lands.same(stood, now) ? data : { frame: data, stood: stood ? lands.save(stood, now) : null }
         },
         decode: (json, services) => {
           const now = lands?.of(tree)
@@ -207,7 +208,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       step: Effect.suspend(() => {
         const { nodes, rows } = bodiesOf(tree)
         const before = server.value as Frame, ground = lands?.of(tree)
-        if (rows.length === 0 && before.contacts.length === 0 && ground === groundOf(before)) return Effect.void
+        if (rows.length === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
         const now = step(system, before, each(rows), tree.dt, ground)
         server.value = now
         const put = (node: Live, at: number, value: object) => {

@@ -90,7 +90,7 @@ Use `Behavior.make` from `arcadekit/ai` for a node that chooses between many pla
 
 Import `Level` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed maps. `Level.add` makes a node of each object. For a large world, `Level.world` keeps a node for each section near a player and loads its map on the authority. See [Authored worlds and streaming](https://arcadekit.dev/guides/level/).
 
-Import `Land` from `arcadekit/land` for ground with hills. `Land.make` calculates it and `Land.image` loads it from a heightmap. `Land.add` puts it in a match, where bodies of `@arcadekit/jolt/3d` stand on it, and `Draw3D.Land` of `@arcadekit/three` draws it. `Land.placeAt` says how high and how steep it is at a place. See [Land with hills](https://arcadekit.dev/guides/land/).
+Import `Land` from `arcadekit/land` for ground with hills. `Land.make` calculates it and `Land.image` loads it from a heightmap. `Land.add` puts it in a match, where bodies of `@arcadekit/jolt/3d` stand on it, and `Draw3D.Land` of `@arcadekit/three` draws it. `Land.placeAt` says how high and how steep it is at a place, and `Land.change` digs a crater during a match. See [Land with hills](https://arcadekit.dev/guides/land/).
 
 Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your nodes, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
 

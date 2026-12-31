@@ -92,7 +92,7 @@ A [room](/guides/server/#let-a-machine-in) says all but the last two, and your s
 
 ### Show how much has loaded
 
-A mesh that a handler made is not in the game that a player has, so the room sends it before the match starts there. The link stays `"connecting"` for that long, and `loading` says how many bytes have come:
+A mesh that a handler made is not in the game that a player has, and neither is a crater in a [land](/guides/land/#dig-during-a-match). The room sends both before the match starts there. The link stays `"connecting"` for that long, and `loading` says how many bytes have come:
 
 ```ts
 const progressOf = (link: Session.Link) =>
@@ -101,7 +101,7 @@ const progressOf = (link: Session.Link) =>
     : link.status
 ```
 
-The match goes on without this player, who has a place in it from the first moment and joins once everything is there. `of` can grow while the match makes more. The geometry around the players of the page comes first. A page that comes back into the same match gets only what is new since. A match whose geometry comes from `make` has no `loading`. See [meshes](/guides/physics3d/#use-the-triangles-of-a-level).
+The match goes on without this player, who has a place in it from the first moment and joins once everything is there. `of` can grow while the match makes more. The geometry around the players of the page comes first. A page that comes back into the same match gets only what is new since. A match whose geometry comes from `make`, and whose land nobody has changed, has no `loading`. See [meshes](/guides/physics3d/#use-the-triangles-of-a-level).
 
 ## Play with several people at one machine
 
@@ -677,11 +677,11 @@ Use a direct link for matches between friends. Run the host on [your own server]
 - **The guest leaves.** The match goes on. The guest's player stands still for the `grace` and then leaves.
 - **The host hides the page.** Browsers slow the timers of a hidden page. In Chromium a match at 60 ticks a second falls to about 5, for both players. Ask the hosting player to keep the page in front.
 
-A packet can take 256 KiB. The start of a match is one packet with the whole state, so a world with a very large state cannot start over a direct link. Meshes do not count, because they come in [packets of their own](#show-how-much-has-loaded).
+A packet can take 256 KiB. The start of a match is one packet with the whole state, so a world with a very large state cannot start over a direct link. Meshes and craters do not count, because they come in [packets of their own](#show-how-much-has-loaded).
 
 ## Membership changes
 
-A player joins at the next tick after `room.admit`, or once their machine has [the meshes it lacks](#show-how-much-has-loaded), and leaves when their link ends and the `grace` is over. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
+A player joins at the next tick after `room.admit`, or once their machine has [the geometry it lacks](#show-how-much-has-loaded), and leaves when their link ends and the `grace` is over. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
 
 State that belongs to a player lives in that player's branch and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back within the `grace` finds their car as it was. Whoever takes over a player of [`fill`](/guides/server/#fill-the-match) plays on with that car.
 

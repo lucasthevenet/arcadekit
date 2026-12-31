@@ -54,7 +54,7 @@ describe("Inspect", () => {
 
   it.effect("fails with one error for a text that is neither", () => Effect.gen(function*() {
     const { game } = yield* sent
-    for (const text of ["", "null", "{}", JSON.stringify({ format: 9 })]) {
+    for (const text of ["", "null", "{}", JSON.stringify({ format: 10 })]) {
       expect((yield* Effect.flip(Inspect.open(game, text)))._tag).toBe("InvalidFile")
     }
   }))

@@ -109,6 +109,14 @@ export interface Piece {
   readonly groups: number
 }
 
+/** A part of the world, from above. */
+export interface Area {
+  readonly left: number
+  readonly near: number
+  readonly right: number
+  readonly far: number
+}
+
 /**
  * The land that the bodies of a world in space stand on. It never changes: other land is another ground.
  *
@@ -124,6 +132,11 @@ export interface Ground {
   readonly pieces: readonly Piece[]
   /** The tiles that are not the same as in another ground on the same corners. Without one it is all of them. */
   readonly changed: (from?: Ground) => readonly (readonly [i: number, j: number])[]
+  /**
+   * Where this ground is not the same as the one of the tick before, or all of it without one. What touches or sleeps there
+   * has to look for the ground anew, and the solver goes through these in their order.
+   */
+  readonly wakes: (from?: Ground) => readonly Area[]
   /** All of a tile lies between these heights. Nothing for a tile without ground. */
   readonly range: (i: number, j: number) => readonly [low: number, high: number] | undefined
   /** The heights of 35 by 35 corners, along x first: those of the tile, with one before it and two after. A hole is `Infinity`. */
