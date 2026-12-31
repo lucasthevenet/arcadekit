@@ -9,9 +9,11 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import type * as Schema from "effect/Schema"
 import type * as Entity from "../../ecs/Entity.js"
+import { unknown } from "../../internal/errors.js"
 import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
+import type { Area as Missed } from "../../internal/node/missing.js"
 import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
@@ -21,6 +23,7 @@ import {
 import { PhysicsDebug, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
 import { frames } from "./frames.js"
+import type { Way } from "./missing.js"
 
 /** The solver knows a body by the id of its node. An id is never used again, so there is one generation. */
 export const entityOf = (ref: Ref): Entity.Ref => ({ index: ref.node, generation: 1 })
@@ -114,7 +117,15 @@ export interface Lands<G extends Physics.Ground = any> {
   readonly load: (written: any, now: G | undefined) => Physics.Ground
 }
 
-export interface Options<Settings, B, V, P, S, M, F, Id> {
+/** What becomes of bodies and rays near an area where a page lacks something. */
+export interface Missing<At, V, M, Shape> {
+  /** Whether a body touches one of the areas while it moves like this for so many seconds. */
+  readonly meets: (areas: readonly Missed[], shape: Shape, at: At, by: V | M, seconds: number) => boolean
+  /** How far something gets before it touches one, or Infinity. A ray has no shape, and what stays where it is has no way. */
+  readonly wayTo: (areas: readonly Missed[], at: At, way?: Way<V>, shape?: Shape) => number
+}
+
+export interface Options<Settings, B extends { readonly shape: object }, V, P, S, M, F, Id> {
   readonly dimension: 2 | 3
   readonly engine: Context.Key<Id, Physics.Solver<Settings, B, any, V, F, S>>
   readonly settings: Settings
@@ -127,13 +138,14 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
   readonly pose: (flat: Readonly<Record<string, number>>) => P
   /** Only for bodies in space. */
   readonly lands?: Lands
+  readonly missing?: Missing<V | P | F, V, M, B["shape"] | S>
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
 export function bodies<Settings, B extends { readonly kind: string; readonly shape: object }, V extends object, P extends object, S, M extends object, F, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
-  const { dimension, engine, schema, space, still, flat, pose: posed, lands } = options
+  const { dimension, engine, schema, space, still, flat, pose: posed, lands, missing } = options
   const key = `Physics${dimension}D`
   const definitions = jsonOf(schema)
   type BodyPart = Part<B, M>
@@ -161,16 +173,21 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     return found
   }
 
-  /** The nodes with a body, in the order they joined, and what the solver is told of each. */
-  function bodiesOf(tree: Tree) {
+  /**
+   * The nodes with a body, in the order they joined, and what the solver is told of each. One that comes to an area where
+   * something is missing stands still, because nobody can say what it falls on or runs into there.
+   */
+  function bodiesOf(tree: Tree, areas: readonly Missed[] = []) {
     const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
     const rows = nodes.map((node): Row<B> => {
-      const { definition, velocity, impulse, time: { pace } } = partOf(node)!
+      const { definition, velocity, impulse, time } = partOf(node)!, body = definition()
+      const waits = areas.length > 0 && velocity !== undefined &&
+        missing?.meets(areas, body.shape, poseOf(node, space), node.cells[velocity.at] as M, tree.dt), pace = waits ? 0 : time.pace
       const at = flat(poseOf(node, space))
       // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
       if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
       return {
-        entity: entityOf(refOf(node)), body: definition(), pose: at, pace, inTurn: tree.secret !== undefined,
+        entity: entityOf(refOf(node)), body, pose: at, pace, inTurn: tree.secret !== undefined,
         velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
         impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
       }
@@ -206,7 +223,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       measure: () => frame[PhysicsDebug](server.value as Frame),
       proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
       step: Effect.suspend(() => {
-        const { nodes, rows } = bodiesOf(tree)
+        const { nodes, rows } = bodiesOf(tree, tree.ahead ? tree.missing : [])
         const before = server.value as Frame, ground = lands?.of(tree)
         if (rows.length === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
         const now = step(system, before, each(rows), tree.dt, ground)
@@ -321,6 +338,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
           const dt = deltaOf(node)
+          if (tree.unsure.length > 0 && missing?.meets(tree.unsure, (node.cells[kind.at] as B).shape, poseOf(node, space), wanted, dt)) throw unknown
           const motion = dt === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
             entityOf(refOf(node)), scaled(wanted, dt), forSolver(options)
           ))
@@ -342,15 +360,29 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     return { ...touches(node, entered, exited), pose }
   })
 
-  const asked = <A>(ask: (frame: Frame) => A) => Effect.map(Current, node => ask(frameOf(rest(node))))
+  /** Ask the bodies. `far` says how far the question gets before it comes to an area where something is missing, and `of` how far the answer is. */
+  const asked = <A>(ask: (frame: Frame) => A, far: (areas: readonly Missed[], missing: Missing<V | P | F, V, M, B["shape"] | S>) => number, of: (answer: A) => number) =>
+    Effect.map(Current, node => {
+      const tree = rest(node), answer = ask(frameOf(tree))
+      if (missing && tree.unsure.length > 0) {
+        const way = far(tree.unsure, missing)
+        if (way !== Infinity && of(answer) > way) throw unknown
+      }
+      return answer
+    })
+  const reachOf = Option.match<number, Hit<V>>({ onNone: () => Infinity, onSome: ({ distance }) => distance })
   const hit = Option.map(({ entity, ...found }: Physics.Hit<V>): Hit<V> => ({ ...found, node: nodeRef(entity) }))
   const queries: Queries<V, F, S> = {
     raycast: (origin, direction, distance, filter = {}) =>
-      asked(frame => hit(frame.raycast(origin, direction, distance, forSolver(filter)))),
+      asked(frame => hit(frame.raycast(origin, direction, distance, forSolver(filter))),
+        (areas, { wayTo }) => wayTo(areas, origin, { direction, distance }), reachOf),
     castShape: (shape, pose, direction, distance, filter = {}) =>
-      asked(frame => hit(frame.castShape(shape, pose, direction, distance, forSolver(filter)))),
-    overlap: (shape, pose, filter = {}) => asked(frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef)),
-    point: (point, filter = {}) => asked(frame => frame.point(point, forSolver(filter)).map(nodeRef))
+      asked(frame => hit(frame.castShape(shape, pose, direction, distance, forSolver(filter))),
+        (areas, { wayTo }) => wayTo(areas, pose, { direction, distance }, shape), reachOf),
+    overlap: (shape, pose, filter = {}) => asked(frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef),
+      (areas, { wayTo }) => wayTo(areas, pose, undefined, shape), () => Infinity),
+    point: (point, filter = {}) => asked(frame => frame.point(point, forSolver(filter)).map(nodeRef),
+      (areas, { wayTo }) => wayTo(areas, point), () => Infinity)
   }
   return { configure, rigid, area, queries, used: ({ tree }: Live): void => { serverOf(tree) } }
 }

@@ -884,6 +884,11 @@ export class Tree {
   private gamble() {
     if (this.journal && this.making === 0) throw unknown
   }
+  /**
+   * Where a rule that runs ahead cannot say what there is, so it fails with `unknown`. Whoever looks at a page takes what is
+   * drawn there.
+   */
+  get unsure(): readonly Area[] { return this.journal && this.making === 0 && !this.reading ? this.missing : nowhere }
 
   /** What runs now, by its id. While a node is made, it is that node, whoever asked for it, so it can be made again. */
   private get actor() {
@@ -1775,6 +1780,7 @@ export class Tree {
 
 const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
+const nowhere: readonly Area[] = []
 /** For how many ticks at least a page remembers what its bots held. It never runs further ahead than that. */
 const remembered = 600
 /** The children a commit holds. Members of a group are only there while they live. */

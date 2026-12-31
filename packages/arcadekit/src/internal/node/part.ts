@@ -4,10 +4,16 @@
  * Who may know something follows from a commit alone. So nothing of it is saved, and a page that goes back in time finds
  * the same. A part is a commit of its own: it lacks the nodes that are hidden, and has {@link unseen} in the place of a
  * hidden value. A second tree stands at it, and views read that one as they read any other commit.
+ *
+ * Only land is different. A player keeps the ground that they saw last where they cannot see it now, so what they know of it
+ * follows from the commits before too. A {@link Sight} remembers that, and for a commit that is older than the last one it
+ * gives what they may know in that one alone.
  */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { unknown } from "../errors.js"
+import { landsOf, type Part as LandPart, part as landPart } from "../../land/ground.js"
+import { differing, type Land, mixed, partsOf as inside, sameAt, squareOf, Value } from "../../land/value.js"
 import type { State } from "../kernel/records.js"
 import { type Hidden, quickOf, unseen } from "./known.js"
 import { worldKey } from "./look.js"
@@ -81,8 +87,35 @@ interface Apart {
   rest?: Saved
 }
 
+/** A land of which players may know different parts, in one commit. */
+interface Ground {
+  readonly cell: number
+  readonly tick: number
+  readonly first: Land
+  readonly now: Land
+  /** Who may know what is in a tile now. It is asked once for all players. */
+  readonly who: (tile: number) => Knowers
+  /** The changed tiles that are asked about since a tick, sorted by who may know each. */
+  readonly due: Map<number, Sorted<number>>
+}
+/** After how many ticks a tile is asked about again. */
+const again = 6
+/** Whether it was the turn of a tile since a tick. Not all have theirs at once, and when it is does not depend on what is in it. */
+const isDue = (tile: number, since: number, tick: number) => Math.floor((tick + tile) / again) > Math.floor((since + tile) / again)
+
+/** What some players know of a land since they looked last. */
+interface Seen {
+  readonly players: string
+  readonly tick: number
+  /** The land as it was, and as they know it. */
+  readonly now: Land
+  readonly told: Land
+}
+
 /** Who may know what in one commit. It is worked out once for all players. */
 interface Audience {
+  /** The land that says who may know its changes, by the id of its node. */
+  readonly lands: ReadonlyMap<number, Ground>
   /** The nodes that have not ended, by id, each with the nearest veil that it is under or has itself. */
   readonly there: ReadonlyMap<number, Veil | undefined>
   /** The nodes that have ended and are still held by the node that added them. */
@@ -104,6 +137,24 @@ const knowers = (players: unknown): Knowers => players === "everybody" ? players
 /** Whom `who` of a node names right now. */
 export const named = (node: Live, who: Hidden["who"]): Run<Knowers> =>
   Effect.map(node.tree.asking(within(node, () => who as Run<unknown>)), knowers)
+
+function groundsOf(view: View<unknown>, tree: Tree): ReadonlyMap<number, Ground> {
+  return new Map(landsOf(tree).flatMap(({ id, freed, parts, cells }) => {
+    const { known, cell: { at: cell }, first } = parts.get(landPart) as LandPart
+    if (!known) return []
+    const now = cells[cell] as Land, { grid } = inside(first), answers = new Map<number, Knowers>()
+    const who = (tile: number) => {
+      const found = answers.get(tile)
+      if (found) return found
+      // The tree can stand at another commit by now. A land that is gone answers nothing more.
+      const at = view.tree.lease(view), node = at.byId.get(id)!, asked = known(squareOf(grid, tile)), quick = quickOf(asked)
+      const made = freed ? nobody : quick ? knowers(quick(node)) : at.now(named(node, asked))
+      answers.set(tile, made)
+      return made
+    }
+    return [[id, { cell, tick: view.image.tick, first, now, who, due: new Map() }]]
+  }))
+}
 
 const audiences = new WeakMap<View<unknown>, Audience>()
 function audienceOf(view: View<unknown>): Audience {
@@ -149,7 +200,7 @@ function audienceOf(view: View<unknown>): Audience {
   tree.now(Effect.forEach(asks, ask => ask, { discard: true }))
   // Each is behind the one that it is under.
   for (const veil of veils) veil.all = both(veil.who, veil.above?.all ?? "everybody")
-  const made: Audience = { there, freed, branches, cells, members: new Map(), apart: new Map() }
+  const made: Audience = { lands: groundsOf(view, tree), there, freed, branches, cells, members: new Map(), apart: new Map() }
   audiences.set(view, made)
   return made
 }
@@ -180,7 +231,8 @@ export function isFlat(value: object) {
 const refs = new WeakMap<object, readonly number[]>()
 /** The nodes that a value refers to. A value never changes, so it is searched once. */
 export function refsIn(value: unknown): readonly number[] {
-  if (typeof value !== "object" || value === null || !Array.isArray(value) && isFlat(value)) return none
+  // A land refers to nothing, and to look through it would take all of its heights.
+  if (typeof value !== "object" || value === null || value instanceof Value || !Array.isArray(value) && isFlat(value)) return none
   const known = refs.get(value)
   if (known) return known
   // What refers to itself is not searched again.
@@ -221,9 +273,9 @@ const openness = new WeakMap<Saved, Openness>()
 function opennessOf(saved: Saved, audience: Audience): Openness {
   const known = openness.get(saved)
   if (known !== undefined) return known
-  let made: Openness = audience.cells.has(saved.id) || hasRefs(saved.props) || saved.type !== worldKey && saved.cells.some(hasRefs) ? "apart" : "open"
+  let made: Openness = audience.lands.has(saved.id) ? "group" : audience.cells.has(saved.id) || hasRefs(saved.props) || saved.type !== worldKey && saved.cells.some(hasRefs) ? "apart" : "open"
   const around = saved.children.length > 0 ? audience.there.get(saved.id) : undefined
-  for (const child of saved.children) {
+  if (made !== "group") for (const child of saved.children) {
     // What nobody knows of is not looked at. In a large game that is most of it.
     const veiled = child.born !== undefined && audience.there.get(child.id) !== around, below = veiled ? "group" : opennessOf(child, audience)
     if (below === "group" || child.born && below === "apart") {
@@ -296,6 +348,8 @@ export interface Known {
   readonly has: (id: number) => boolean
   /** Whether they may know what a cell of such a node holds. */
   readonly sees: (id: number, cell: number) => boolean
+  /** The land of a node as they know it. */
+  readonly land: (node: Live) => Land
   /** The ids of the nodes that are not. */
   readonly gone: () => readonly number[]
 }
@@ -314,6 +368,8 @@ export interface Speaking {
  */
 export class Sight {
   private readonly known = new WeakMap<View<unknown>, Known>()
+  /** What they knew last of each land that says who may know its changes. */
+  private readonly lands = new Map<number, Seen>()
   /** What a node of a commit became the last time. A node in which nothing changed stays the same object. */
   private readonly last = new WeakMap<Saved, Saved>()
   constructor(private readonly players: () => readonly string[]) {}
@@ -327,7 +383,12 @@ export class Sight {
     // Who only asks whether they know a node, as for each signal, does not need the rest.
     let root: Saved | undefined
     const made: Known = {
-      for: those, has, sees: (id, cell) => among(those, audience.cells.get(id)?.get(cell)), root: () => root ??= this.cut(view.image.root, those, audience, has),
+      for: those, has, sees: (id, cell) => among(those, audience.cells.get(id)?.get(cell)),
+      land: ({ id, parts, cells }) => {
+        const own = audience.lands.get(id)
+        return own ? this.ground(id, own, those) : cells[(parts.get(landPart) as LandPart).cell.at] as Land
+      },
+      root: () => root ??= this.cut(view.image.root, those, audience, has),
       gone: () => [...freed, ...[...there.keys()].filter(id => !has(id))]
     }
     this.known.set(view, made)
@@ -337,15 +398,16 @@ export class Sight {
   private cut(saved: Saved, players: readonly string[], audience: Audience, has: (id: number) => boolean): Saved {
     const how = opennessOf(saved, audience)
     if (how === "open") return saved
-    const hidden = audience.cells.get(saved.id)
+    const hidden = audience.cells.get(saved.id), land = audience.lands.get(saved.id)
     const make = (last?: Saved): Saved => {
-      const cells = saved.type === worldKey ? saved.cells : saved.cells.map((value, at) =>
+      const cells = saved.type === worldKey ? saved.cells : saved.cells.map((value, at) => land?.cell === at ? this.ground(saved.id, land, players) :
         among(players, hidden?.get(at)) ? this.bare(value, has) : unseen)
       const children = (how === "group" ? membersOf(saved, audience).for(players) : saved.children)
         .map(child => this.cut(child, players, audience, has))
       const props = saved.born ? this.bare(saved.props, has) : saved.props
       const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((one, i) => one === b[i])
-      if (last && last.props === props && same(last.cells, cells) && same(last.children, children)) return last
+      // Whoever knows all of it is told the same as others who do.
+      for (const one of [saved, last]) if (one && one.props === props && same(one.cells, cells) && same(one.children, children)) return one
       return Object.freeze({ ...saved, props, cells: Object.freeze(cells), children: Object.freeze(children) })
     }
     if (how === "apart") {
@@ -355,6 +417,27 @@ export class Sight {
     const now = make(this.last.get(saved))
     this.last.set(saved, now)
     return now
+  }
+
+  /** A land as they know it: the ground that they saw last where they may not know what it is now. */
+  private ground(node: number, { tick, first, now, who, due }: Ground, players: readonly string[]): Land {
+    const all = players.join(), before = this.lands.get(node), seen = before?.players === all && before.tick <= tick ? before : undefined
+    const { told } = seen ?? { told: first }, since = seen?.tick ?? -Infinity
+    const knows = (tile: number) => among(players, who(tile))
+    const tiles = () => {
+      const changed = differing(now, first), turn = due.get(since) ?? new Sorted(changed.filter(tile => isDue(tile, since, tick)), who)
+      due.set(since, turn)
+      return new Set([
+        // What has changed is asked about at once.
+        ...differing(now, seen?.now ?? first).filter(knows), ...turn.for(players),
+        // A tile can be as it was at first again.
+        ...differing(told, first).filter(tile => isDue(tile, since, tick) && sameAt(now, first, tile) && knows(tile))
+      ].filter(tile => !sameAt(now, told, tile)))
+    }
+    const more = told === now ? none : [...tiles()], next = more.length === 0 ? told : mixed(told, now, more)
+    const made = differing(next, now).length === 0 ? now : next
+    if (!before || before.players !== all || before.tick <= tick) this.lands.set(node, { players: all, tick, now, told: made })
+    return made
   }
 
   /**

@@ -8,7 +8,7 @@
  * Both ends keep a list of the first field names that were written. So the packets of a link are read in the order in which
  * they were written. A value that names geometry takes only the names. The other end has got the numbers by then.
  */
-import { equipped, type Geometry, isWhole } from "../geometry.js"
+import { equipped, type Geometry, isWhole, key, listsTiles, type Tiles } from "../geometry.js"
 import { isRef } from "../node/part.js"
 import { unseen } from "../node/known.js"
 
@@ -20,7 +20,9 @@ const Tag = {
   /** Fields that went, that came and that changed, and a stretch of a list with another one in its place. */
   keys: 16, splice: 17,
   /** An object that names geometry which the other end has. */
-  geometry: 18
+  geometry: 18,
+  /** The tiles of a land that are others now, or that are as they were at first again. */
+  tiles: 19
 } as const
 /** From here on a tag is a small number by itself. */
 const small = 32
@@ -194,6 +196,7 @@ export class Writer {
   change(was: unknown, now: unknown): void {
     if (!isObject(was) || !isObject(now) || was === unseen || now === unseen || isRef(was) || isRef(now)) return this.value(now)
     if (Array.isArray(was) && Array.isArray(now)) return this.items(was, now)
+    if (listsTiles(was) && listsTiles(now) && was.from === now.from) return this.tiles(was, now)
     if (Array.isArray(was) || Array.isArray(now) || !isPlain(now) || isWhole(now)) return this.value(now)
     const before = was as Fields, after = now as Fields, names = Object.keys(before), next = Object.keys(after)
     const stay = names.filter(name => Object.hasOwn(after, name)), came = next.slice(stay.length)
@@ -217,6 +220,15 @@ export class Writer {
       this.whole(i)
       this.change(before[names[i]!], after[names[i]!])
     }
+  }
+  private tiles(was: Tiles, now: Tiles) {
+    const before = new Map(was.at.map((i, n) => [i, was[key][n]])), after = new Set(now.at)
+    this.byte(Tag.tiles)
+    this.list(was.at.filter(i => !after.has(i)), i => this.whole(i))
+    this.list(now.at.flatMap((i, n) => before.get(i) === now[key][n] ? [] : [[i, now[key][n]!] as const]), ([i, name]) => {
+      this.whole(i)
+      this.text(name)
+    })
   }
   private items(was: readonly unknown[], now: readonly unknown[]) {
     if (was.length === now.length) {
@@ -353,6 +365,14 @@ export class Reader {
         const front = this.whole(), gone = this.whole()
         if (!Array.isArray(was) || front + gone > was.length) throw damaged()
         return [...was.slice(0, front), ...this.many(() => this.value()), ...was.slice(front + gone)]
+      }
+      case Tag.tiles: {
+        if (!isObject(was) || !listsTiles(was)) throw damaged()
+        const { from } = was, tiles = new Map(was.at.map((i, n) => [i, was[key][n]!]))
+        this.many(() => { tiles.delete(this.whole()) })
+        this.many(() => { tiles.set(this.whole(), this.text()) })
+        const at = [...tiles.keys()].sort((a, b) => a - b)
+        return equipped({ from, at, [key]: at.map(i => tiles.get(i)!) }, this.find)
       }
       default: throw damaged()
     }

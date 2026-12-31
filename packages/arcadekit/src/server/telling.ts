@@ -13,7 +13,7 @@
  * that it was told before, or no such node, and the area where something is missing.
  */
 import { NodeFailed } from "../internal/errors.js"
-import { anyMesh, eachIn, type Geometry, geometryIn, isTile, type Named, namedIn } from "../internal/geometry.js"
+import { anyMesh, eachIn, type Geometry, geometryFor, geometryIn, type Named, namedIn } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Writer } from "../internal/kernel/bytes.js"
 import type { Compiled } from "../internal/kernel/game.js"
@@ -26,12 +26,13 @@ import { isFlat, isRef, type Known, refsIn, Sight } from "../internal/node/part.
 import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
 import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
-import { part as land } from "../land/ground.js"
+import { areaOfTile, boxOfTile, landsOf, part as land, type Part as LandPart } from "../land/ground.js"
+import { differing, type Land, mixed, partsOf, sameAt } from "../land/value.js"
 import type { Vec3 } from "../math/Vec3.js"
 import { space } from "../Node3D.js"
-import { awayFrom, eyesOf, reachOf } from "./dues.js"
+import { awayFrom, awayFromBox, eyesOf, reachOf } from "./dues.js"
 import { Sending } from "./parts.js"
-import { type Count, countdown, Has, nodesOf, paceOf, Tells, together } from "./units.js"
+import { type Count, countdown, Has, keepOf, nodesOf, paceOf, Tells, together } from "./units.js"
 
 /** One confirmed tick, and the one before it. */
 export interface Confirmed {
@@ -168,6 +169,8 @@ interface Need {
   readonly node: number
   /** The cell that names it. Without one it is in the props. */
   readonly cell: number | undefined
+  /** Which tile of a land it is. */
+  readonly tile?: number
   /** How far it is from those who look. */
   readonly away: number
   /** Where the other end must not take it that there is nothing. */
@@ -297,18 +300,32 @@ class Eye {
     const { game } = state, known = this.sight.at(game), tree = game.tree.lease(game)
     if (this.looked?.game === game) return this.looked.needs
     const needs: Need[] = []
-    let eyes: readonly Vec3[] | undefined
+    let from: readonly Vec3[] | undefined
+    const eyes = () => from ??= eyesOf(state, this.ids)
+    // What has ended belongs to whoever still holds it.
+    const mayKnow = (node: Live) => {
+      let there = node
+      while (there.freed && there.parent) there = there.parent
+      return known.has(there.id)
+    }
+    for (const node of landsOf(tree)) {
+      const { cell: { at: cell }, first } = node.parts.get(land) as LandPart
+      if (!mayKnow(node)) continue
+      const now = known.land(node), was = this.told(node.id)?.cells[cell] as Land | undefined ?? first
+      for (const tile of differing(now, was)) {
+        const geometry = sameAt(now, first, tile) ? undefined : geometryFor(partsOf(now).tiles[tile]!)
+        if (!geometry || this.kept(geometry.name)) continue
+        needs.push({ geometry, node: node.id, cell, tile, away: awayFromBox(eyes(), boxOfTile(now, tile)), area: areaOfTile(now, tile) })
+      }
+    }
     if (anyMesh()) for (const { node, cell, value } of namingsIn(game.image.root, tree)) {
       for (const [name, geometry] of eachIn(value)) {
         if (!geometry || this.kept(name)) continue
         const live = tree.byId.get(node)!
-        let there = live
-        // What has ended belongs to whoever still holds it.
-        while (there.freed && there.parent) there = there.parent
-        if (!known.has(there.id) || cell !== undefined && !known.sees(node, cell)) continue
+        if (!mayKnow(live) || cell !== undefined && !known.sees(node, cell)) continue
         const at = placeOf(live, known), reach = reachOf(value)
         needs.push({
-          geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes ??= eyesOf(state, this.ids), at) - reach) : Infinity,
+          geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes(), at) - reach) : Infinity,
           area: at && !live.freed && live.parts.has("Physics3D") ? {
             min: { x: at.x - reach, y: at.y - reach, z: at.z - reach }, max: { x: at.x + reach, y: at.y + reach, z: at.z + reach }
           } : undefined
@@ -321,12 +338,17 @@ class Eye {
   /** Whether the other end cannot begin to look yet, because the game itself names what it lacks. */
   waits(state: State, has: Held) {
     const { byId } = state.game.tree.lease(state.game)
-    return !this.root && this.needs(state).some(({ node, geometry }) => !has(geometry.name) && !topOf(byId.get(node)!).parent)
+    return !this.root && this.needs(state).some(({ node, geometry, tile }) => tile === undefined && !has(geometry.name) && !topOf(byId.get(node)!).parent)
   }
   /** Whether something has gone out by now that was missing when the other end was told last. */
   eager(has: Held) { return this.lacks.some(({ geometry }) => has(geometry.name)) }
   /** Whether the other end was told of a node. */
   knows(id: number) { return this.places.has(id) }
+  /** A node as the other end was told of it last. */
+  private told(id: number): Saved | undefined {
+    const spot = this.places.get(id)
+    return spot?.unit.nodes[spot.at[1]]
+  }
 
   /** The names of all geometry in what the other end was told. */
   names(tree: Tree): readonly string[] {
@@ -337,8 +359,8 @@ class Eye {
   }
 
   /**
-   * What they may know, as far as the other end has the geometry of it. A new unit that lacks some is left out, and a node
-   * that they know keeps the value that they were told last.
+   * What they may know, as far as the other end has the geometry of it. A new unit that lacks a mesh is left out, and a node
+   * that they know keeps the value that they were told last. Land keeps the tiles that it had.
    */
   private able(root: Saved, tree: Tree): Saved {
     const { lacks } = this, untold = new Set<number>(), on = new Set<number>(), keeps = new Map<number, Need[]>()
@@ -346,17 +368,20 @@ class Eye {
     if (lacks.length === 0) return root
     for (const lack of lacks) {
       const node = tree.byId.get(lack.node)!, top = topOf(node)
-      if (this.units.has(top.id)) keeps.set(node.id, [...keeps.get(node.id) ?? [], lack])
+      if (this.units.has(top.id) || lack.tile !== undefined) keeps.set(node.id, [...keeps.get(node.id) ?? [], lack])
       else for (const { id } of held(top)) untold.add(id)
       for (let at: Live | undefined = node; at; at = at.parent) on.add(at.id)
     }
     const able = (saved: Saved): Saved => {
       if (!on.has(saved.id)) return saved
-      const cells = [...saved.cells], spot = this.places.get(saved.id), was = spot?.unit.nodes[spot.at[1]]
+      const cells = [...saved.cells], was = this.told(saved.id), own = keeps.get(saved.id) ?? [], tiles = own.flatMap(({ tile }) => tile ?? [])
       let { props } = saved
-      for (const { cell } of was ? keeps.get(saved.id) ?? [] : []) {
-        if (cell === undefined) props = was!.props
-        else cells[cell] = was!.cells[cell]
+      if (tiles.length > 0) {
+        const { cell: { at }, first } = tree.byId.get(saved.id)!.parts.get(land) as LandPart
+        cells[at] = mixed(cells[at] as Land, was?.cells[at] as Land | undefined ?? first, tiles)
+      } else if (was) for (const { cell } of own) {
+        if (cell === undefined) props = was.props
+        else cells[cell] = was.cells[cell]
       }
       return Object.freeze({
         ...saved, props, cells: Object.freeze(cells),
@@ -626,8 +651,8 @@ const most = 2 ** 26
 export class Telling {
   private readonly names = new Map<string, number>()
   private readonly sending: Sending
-  /** What the other end says it has made, each with the last tick for which it keeps that. */
-  private readonly made = new Map<string, number>()
+  /** The tiles that the other end says it has made, each with the last tick for which it keeps that. */
+  private readonly guesses = new Map<string, number>()
   private eyes: readonly Eye[] = []
   /** Those who shall look, once the other end has the geometry of the game itself. */
   private coming: readonly Eye[] = []
@@ -644,11 +669,15 @@ export class Telling {
     this.sending = new Sending([], clock)
   }
 
-  /** The other end has the geometry with these names, wherever it got that. What it made itself it keeps until a tick. */
-  holds(names: Iterable<string>, until = Infinity) {
-    if (until === Infinity) this.sending.add(names)
-    // Only the tiles of a land are made in the ticks that it runs ahead.
-    else for (const name of names) if (isTile(name)) this.made.set(name, Math.max(until, this.made.get(name) ?? 0))
+  /** The other end has the geometry with these names, wherever it got that. */
+  holds(names: Iterable<string>) { this.sending.add(names) }
+  /**
+   * The other end has made these tiles for a tick that it ran ahead, and keeps them for a while. It may know the name of a
+   * crater that it was not told of. So a guess never shows in anything, but for the bytes of a tile that it is told of.
+   */
+  made(names: Iterable<string>, tick: number) {
+    const until = tick + keepOf(this.dt)
+    for (const name of names) this.guesses.set(name, Math.max(until, this.guesses.get(name) ?? 0))
   }
   /** The other end says how many bytes of geometry have come. */
   got(bytes: number) { this.sending.hear(bytes) }
@@ -664,7 +693,7 @@ export class Telling {
     this.sending.want(Array.from(due.values(), ({ geometry: { name, bytes }, away }) => ({ name, bytes, away })))
     return this.sending.packets()
   }
-  private has(name: string, tick: number) { return this.sending.has(name) || (this.made.get(name) ?? -1) >= tick }
+  private has(name: string, tick: number) { return this.sending.has(name) || (this.guesses.get(name) ?? -1) >= tick }
 
   /** The tick of the last packet. */
   get last() { return this.tick }
@@ -732,7 +761,7 @@ export class Telling {
       for (const { geometry: { name, bytes }, node } of guessed) if (eye.knows(node)) sending.add([name], bytes.length)
     }
     if (forget) sending.keep(eyes.flatMap(eye => eye.names(state.game.tree.lease(state.game))))
-    for (const [name, until] of this.made) if (until < state.tick) this.made.delete(name)
+    for (const [name, until] of this.guesses) if (until < state.tick) this.guesses.delete(name)
     this.turned = false
     this.tick = state.tick
     return to.done()

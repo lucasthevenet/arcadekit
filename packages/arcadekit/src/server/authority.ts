@@ -189,8 +189,6 @@ function once({ actions, groups }: Frame): Frame | undefined {
   return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
 }
 
-/** For how many seconds a machine keeps the tiles of a land that it made ahead of the room. */
-const keep = 1
 /** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
 /** For how many seconds a machine may take nothing of what it lacks. */
@@ -410,7 +408,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       const speaking = peer.voices.filter(({ player, since }) => tick > since && Object.hasOwn(frames, player))
       if (speaking.length > 0) peer.heard = Math.max(peer.heard, tick)
       const { telling } = peer
-      telling?.holds(made, tick + Math.round(keep * rate))
+      telling?.made(made, tick)
       for (const voice of speaking) {
         const frame = frames[voice.player]!
         hear(peer, voice, tick, telling ? naming(frame, number => telling.meant(number)) : frame)

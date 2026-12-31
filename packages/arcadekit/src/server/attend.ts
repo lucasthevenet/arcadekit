@@ -123,7 +123,7 @@ export function attend(
         measure.stepped(showing.head, current())
         // A message can name a node. The room knows it by another number than this machine.
         const named = Object.fromEntries(Array.from(now, ([player, frame]) => [player, naming(frame, id => showing.named(id))]))
-        yield* say(connection, wire.input(match, showing.head, named))
+        yield* say(connection, wire.input(match, showing.head, named, showing.guessed()))
       }
       room.beat()
     })

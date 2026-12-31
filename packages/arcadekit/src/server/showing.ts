@@ -17,6 +17,7 @@ import { type Geometry, geometryIn, lackingIn, read as readGeometry } from "../i
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
 import { type Placed, Players } from "../internal/kernel/players.js"
+import { maxMade } from "../internal/kernel/wire.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
 import type { Correction, Progress } from "../internal/kernel/timeline.js"
@@ -26,10 +27,11 @@ import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
+import { tilesOver } from "../land/ground.js"
 import { foreseen, type Guess, right, type Steers } from "./guess.js"
 import type { Frames } from "./pacing.js"
 import { Taking } from "./parts.js"
-import { type Count, Has, nodesOf, paceOf, Tells } from "./units.js"
+import { type Count, Has, keepOf, nodesOf, paceOf, Tells } from "./units.js"
 
 interface Unit {
   /** The node that joined a group, or the root. It is another object once the node was made again. */
@@ -235,6 +237,11 @@ export class Eye {
     this.sure = tree.at = new View<unknown>(tree, tree.save())
   }
 
+  /** The tiles of land that this machine made in the ticks that the room has not told of. */
+  made(): readonly Geometry[] {
+    return this.ahead && this.guesses.length > 0 ? tilesOver(this.ahead, this.sure.tree) : []
+  }
+
   /** All geometry in what the room told, which is what it takes to be here. */
   geometry(): readonly Geometry[] {
     return [...this.units.values()].flatMap(({ top, json }) => geometryIn([top.props, json]))
@@ -433,6 +440,8 @@ export class Showing {
   /** The geometry that this machine has for this link, and the parts of it that are on their way. */
   private geometry: Map<string, Geometry>
   private readonly taking = new Taking()
+  /** The tiles that it made itself, each with the last tick for which the room takes it that they are here. */
+  private readonly made = new Map<string, { readonly geometry: Geometry; readonly until: number }>()
   /** How many bytes of geometry have come, how many had when nothing was on its way, and how many there will be. */
   private got = 0
   private since = 0
@@ -455,6 +464,23 @@ export class Showing {
 
   /** The geometry that this machine has now, for when it comes back. */
   get holds(): Iterable<Geometry> { return this.geometry.values() }
+  /** The names of the tiles that this machine has made since it was asked last. They go out with the input of the newest tick. */
+  guessed(): readonly string[] {
+    const names: string[] = [], until = this.head + keepOf(this.dt)
+    for (const geometry of this.eyes.flatMap(eye => eye.made())) {
+      const { name } = geometry
+      if (names.length === maxMade || this.geometry.has(name) || this.made.has(name)) continue
+      this.made.set(name, { geometry, until })
+      names.push(name)
+    }
+    return names
+  }
+  /** Geometry that the room takes to be here. What it names once stays, wherever it came from. */
+  private find(name: string) {
+    const found = this.geometry.get(name) ?? this.made.get(name)?.geometry
+    if (found) this.geometry.set(name, found)
+    return found
+  }
   /** How much has come of the geometry that is on its way. */
   get loading() {
     const { got, of, since } = this
@@ -539,7 +565,7 @@ export class Showing {
     }
   }
   private hear(packet: Uint8Array) {
-    const from = new Reader(packet, this.names, name => this.geometry.get(name)), has = from.byte(), tick = from.whole()
+    const from = new Reader(packet, this.names, name => this.find(name)), has = from.byte(), tick = from.whole()
     if (tick < this.tick) throw damaged("it is older than the last one")
     if (has & Has.first) {
       const theirs = from.double()
@@ -556,6 +582,7 @@ export class Showing {
     for (const eye of this.eyes) eye.read(from, tick)
     from.end()
     this.tick = tick
+    for (const [name, { until }] of this.made) if (until < tick) this.made.delete(name)
     if (!(has & Has.forget)) return
     this.taking.forget()
     this.geometry = new Map(this.eyes.flatMap(eye => eye.geometry()).map(one => [one.name, one]))

@@ -4,6 +4,7 @@ import { eachIn, type Geometry, namedIn } from "../internal/geometry.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Area } from "../internal/node/missing.js"
 import { stood } from "../internal/node/place.js"
+import { playersIn } from "../internal/node/players.js"
 import { held } from "../internal/node/tree.js"
 import { changedIn } from "../land/ground.js"
 import { magnitude } from "../math/internal.js"
@@ -18,12 +19,9 @@ export const reachOf = (value: unknown) => hasBox(value) ? magnitude(
   Math.max(-value.min.x, value.max.x), Math.max(-value.min.y, value.max.y), Math.max(-value.min.z, value.max.z)
 ) : 0
 
-/** Where these players are. A player is where the first node of their branch is that has a place. */
-export const eyesOf = ({ game }: State, players: readonly string[]): readonly Vec3.Vec3[] => [...held(game.tree.lease(game).root)].flatMap(top => {
-  if (!top.owner || !players.includes(top.owner.id)) return []
-  const first = [...held(top)].find(({ place }) => place?.space === space), at = first && stood(first, space)
-  return at ? [at] : []
-})
+/** Where these players are. */
+export const eyesOf = ({ game }: State, players: readonly string[]): readonly Vec3.Vec3[] =>
+  playersIn(game.tree.lease(game)).flatMap(({ player, at }) => players.includes(player) ? [at] : [])
 
 /** How far a place is from the nearest of them. Without any all is equally far. */
 export const awayFrom = (eyes: readonly Vec3.Vec3[], at: Vec3.Vec3) =>

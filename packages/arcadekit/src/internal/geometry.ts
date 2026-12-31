@@ -78,7 +78,7 @@ export function naming(words: Words): Named {
 
 /** A tile is worked out once, however often it is written. */
 const tiles = new WeakMap<Tile, Geometry>()
-function geometryFor(tile: Tile) {
+export function geometryFor(tile: Tile): Geometry {
   const made = tiles.get(tile) ?? new Geometry(nameFor(tile), tile)
   tiles.set(tile, made)
   return made
@@ -121,6 +121,13 @@ export function equipped(json: object, find: (name: string) => Geometry | undefi
   }
   return hang(json, typeof json[key] === "string" ? one(json[key]) : json[key].map(one))
 }
+/** The JSON of a land that a match has changed: the one it was made from, and the numbers and the names of its other tiles. */
+export interface Tiles extends Named<readonly string[]> {
+  readonly from: string
+  readonly at: readonly number[]
+}
+export const listsTiles = (value: object): value is Tiles =>
+  "from" in value && typeof value.from === "string" && "at" in value && Array.isArray(value.at) && names(value) && value.at.length === value[key].length
 /** Whether a value names geometry, and has all of it. */
 export const isWhole = (value: object): boolean => names(value) && eachIn(value).every(([, geometry]) => geometry?.found)
 

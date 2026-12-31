@@ -21,6 +21,9 @@ export const Has = {
 /** What it tells one eye. */
 export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, steers: 32, areas: 64 } as const
 
+/** For how many ticks a page keeps the tiles of a land that it made ahead of its room. It is about a second. */
+export const keepOf = (dt: number) => Math.round(1 / dt)
+
 /** The nodes of a unit, each before those below it. */
 export function nodesOf<N extends { readonly children: readonly N[]; readonly born?: unknown }>(top: N): readonly N[] {
   if (top.children.length === 0) return [top]
