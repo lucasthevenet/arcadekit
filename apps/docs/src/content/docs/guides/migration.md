@@ -281,7 +281,7 @@ The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `ca
 | `h.frame`, `Vgpu.resource` and `beforeRender` | No replacement. `Gpu` makes all passes itself |
 | `format` and `colorSpace` | No replacement |
 
-`Gpu` needs the WebGPU feature `indirect-first-instance`, which `Vgpu` did not. Without it, starting the page fails with a `Renderer.Unavailable`.
+A picture whose rows have [meshes of their own](/guides/gpu/#hand-over-a-world) needs the WebGPU feature `indirect-first-instance`. On a graphics card without it, `Gpu.load` fails with a `Renderer.Unavailable`. The nodes of `Draw2D` do not need it.
 
 ### Cameras
 

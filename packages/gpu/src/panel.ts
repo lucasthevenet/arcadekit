@@ -210,7 +210,7 @@ export function builder(settings: Settings): Configured {
   const load = (picture: PictureNode) => Effect.gen(function*() {
     const plan = yield* attempt(() => planOf(picture))
     const shared = yield* device
-    yield* Effect.acquireRelease(Effect.sync(() => shared.plans.add(plan)), () => Effect.sync(() => {
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
       shared.plans.delete(plan)
       shared.card?.plans.delete(plan)
     }))
@@ -221,6 +221,8 @@ export function builder(settings: Settings): Configured {
       yield* Effect.tryPromise({ try: () => getReady(on, plan), catch: fail })
       // It may have been lost in the meantime.
     } while (shared.card !== card)
+    // Only now, or the next device would fail on a picture that this one has refused.
+    shared.plans.add(plan)
     return plan
   })
 
