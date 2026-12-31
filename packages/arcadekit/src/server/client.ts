@@ -107,7 +107,8 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       geometry.push(...came)
       yield* say(connection, wire.got(match, got))
       loading?.({ got, of }, came)
-      packet = yield* Effect.timeoutOrElse(connection.receive, {
+      // The start is one packet, however large, and nobody can see how much of that has come.
+      packet = yield* got === of ? connection.receive : Effect.timeoutOrElse(connection.receive, {
         duration: patience, orElse: () => Effect.fail(without(`${megabytes(got)} of ${megabytes(of)} MB arrived`))
       })
     }

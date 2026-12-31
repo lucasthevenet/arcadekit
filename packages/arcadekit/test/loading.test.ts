@@ -441,6 +441,16 @@ describe("a page that cannot get all of it", () => {
     expect(yield* bo.link).toMatchObject({ status: "refused", reason: "geometry", detail: `${mb(got)} of ${mb(all)} MB arrived` })
     expect(yield* ada.status).toBe("live")
   }))
+
+  it.effect("waits for as long as the start takes, once all parts are there", () => Effect.gen(function*() {
+    const { visit, beat, raise } = yield* valley()
+    yield* raise([100, 1])
+    // A slow link takes a while to carry a large state in one packet.
+    const bo = yield* visit({ name: "bo", spoil: packet => kindOf(packet) === "Parts" ? packet : undefined })
+    yield* beat(20)
+    yield* TestClock.adjust("1 minute")
+    expect(yield* bo.link).toMatchObject({ status: "connecting", loading: { got: bytesOf(100), of: bytesOf(100) } })
+  }))
 })
 
 describe("a place of somebody who is still on their way", () => {

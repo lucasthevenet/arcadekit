@@ -21,7 +21,9 @@ const reachOf = (value: unknown) => hasBox(value) ? magnitude(
  * branch is that has a place. Without one all of it is equally far, and so is geometry that no node with a place holds.
  */
 export function duesOf({ game }: State, players: readonly string[], geometry: Iterable<Geometry>): readonly Due[] {
-  const all = [...held(game.tree.lease(game).root)], away = new Map<string, number>()
+  const rows = new Map(Array.from(geometry, one => [one.name, one])), away = new Map<string, number>()
+  // Most matches have none, and to look through all their nodes would cost a joiner time.
+  const all = rows.size < 2 ? [] : [...held(game.tree.lease(game).root)]
   const eyes = all.flatMap(top => {
     if (!top.owner || !players.includes(top.owner.id)) return []
     const first = [...held(top)].find(({ place }) => place?.space === space), at = first && stood(first, space)
@@ -34,6 +36,5 @@ export function duesOf({ game }: State, players: readonly string[], geometry: It
       away.set(one[key], Math.max(0, Math.min(near, away.get(one[key]) ?? Infinity)))
     }
   }
-  const rows = new Map(Array.from(geometry, one => [one.name, one]))
   return Array.from(rows.values(), ({ name, bytes }) => ({ name, bytes, away: away.get(name) ?? Infinity }))
 }

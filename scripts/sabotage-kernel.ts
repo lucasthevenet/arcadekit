@@ -1302,6 +1302,8 @@ const rules: readonly Sabotage[] = [
     edits: [["|| nameOf(words) !== name) throw", "|| nameOf(words) === \"\") throw"]] },
   { rule: "a machine waits for ever for a room that sends nothing", breaks: "waits for a link that still moves", file: client,
     edits: [["const patience = \"10 seconds\"", "const patience = \"10 hours\""]] },
+  { rule: "a machine gives up while a large start is on its way", breaks: "waits for as long as the start takes", file: client,
+    edits: [["yield* got === of ? connection.receive : Effect", "yield* got > of ? connection.receive : Effect"]] },
   { rule: "a machine that lacks what the start names has lost its link", breaks: "hears why when the page said that it had it", file: client,
     edits: [["if (!lacking) throw cause", "if (!lacking?.message.startsWith(\"?\")) throw cause"]] },
   { rule: "a page forgets the meshes of a match that ends", breaks: "gets only what it does not have from before", file: matches,
