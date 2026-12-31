@@ -200,6 +200,16 @@ Most rules need nothing for that. A few do something else on a page:
 
 A page can be wrong. A ray passes over a body that it does not know, and a hero that the page thinks is dead may have been healed by somebody out of sight. Put what must not be taken back in `Known.server`, such as a death or the end of a round.
 
+### While geometry is on its way
+
+The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-game-with-secrets) go to a page beside the match, the nearest first. No tick waits for them. The room tells of a node, a state or a signal that has a mesh once the page has the triangles:
+
+- **A node with a new mesh comes when the mesh is there.** Until then the page is told only that something is missing around that place. It learns that much a little early, but only of what its players may know. A body that would move into the place stands still on the page, and a rule that asks what is there does nothing.
+- **A state keeps the value that it had** until the mesh in the new one is there.
+- **A signal with a mesh that the page does not have is not heard there.** Send a name or a number in it instead.
+
+A page gets each mesh once. When it has much more than it uses, it and the room forget what no node has any more.
+
 ### Show others where they are now
 
 What others do gets to a page late. Without more, it shows them where they were when the room last told of them. `shares` lets a page walk them on:

@@ -16,4 +16,4 @@ yield* Node.connect(Input.pressed(Drum.Hit), ({ ago }) => judge(ago))
 
 [Judge when a button was pressed](https://arcadekit.dev/guides/input/#judge-when-a-button-was-pressed) has an example.
 
-**Breaking:** peers speak wire version 21, so update the server and its pages together.
+**Breaking:** peers speak wire version 22, so update the server and its pages together.
