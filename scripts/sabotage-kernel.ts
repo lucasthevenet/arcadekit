@@ -1312,7 +1312,21 @@ const rules: readonly Sabotage[] = [
   { rule: "a page forgets what came before its link broke", breaks: "goes on with the rest when it broke off halfway", file: matches,
     edits: [["had = [...had ?? [], ...came]", "had = [...had ?? [], ...came.slice(0, 0)]"]] },
   { rule: "a page keeps the meshes of another room", breaks: "gets only what it does not have from before", file: matches,
-    edits: [["  const { kept } = matches\n  matches.kept = undefined\n", "  const { kept } = matches\n"]] }
+    edits: [["  const { kept } = matches\n  matches.kept = undefined\n", "  const { kept } = matches\n"]] },
+
+  // Geometry beside the ticks of a match with secrets
+  { rule: "the ticks of a match wait behind a mesh", breaks: "shares a link of", file: sending,
+    edits: [["window = pace?.window ?? windowBytes", "window = Math.max(pace?.window ?? 0, windowBytes)"]] },
+  { rule: "one packet of a mesh takes all that a slow link carries", breaks: "shares a link of", file: sending,
+    edits: [["Math.floor(window / 4)", "Math.floor(window)"]] },
+  { rule: "a room goes on with a part that a page forgot in half", breaks: "sends again what both ends forgot", file: sending,
+    edits: [["    this.sent.clear()\n", ""]] },
+  { rule: "a page keeps the half of a part that comes again", breaks: "sends again what both ends forgot", file: sending,
+    edits: [["forget() { this.open.clear() }", "forget() { this.open.delete(\"\") }"]] },
+  { rule: "a live link says nothing of what is on its way", breaks: "gets a mesh while it plays", file: matches,
+    edits: [["...(paused && { paused }), ...(loading && { loading }) }", "...(paused && { paused }) }"]] },
+  { rule: "a page gets the meshes of a match with secrets again when it comes back", breaks: "gets a mesh while it plays", file: authority,
+    edits: [["telling?.holds(guest.holds ?? [])", "telling?.holds([])"]] }
 ]
 
 sabotage({

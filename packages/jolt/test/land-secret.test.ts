@@ -133,9 +133,11 @@ describe("what a page knows of the ground", () => {
   })))
 
   it.effect("is what they may know in that commit alone, when it is an older one", () => run(Effect.gen(function*() {
-    const craters = { 30: [{ x: -390, z: 0, radius: 7 }], 60: [{ x: -390, z: 0, radius: 7 }], 70: [{ x: 440, z: 0, radius: 7 }] }
-    const match = hosted(battle(craters, 80), yield* Effect.context<never>(), ["0"], {}, () => ({})), part = new Part(() => ["0"]), commits: (typeof match.state)[] = []
-    for (let tick = 0; tick < 90; tick++) {
+    const craters = { 30: [{ x: -390, z: 0, radius: 7 }], 60: [{ x: -390, z: 0, radius: 7 }], 70: [{ x: 440, z: 0, radius: 7 }], 160: [{ x: -390, z: 0, radius: 7 }] }
+    // They stand beside the first craters and then go away.
+    const play = (tick: number) => ({ [Move.X.id]: tick > 90 ? 1 : 0 })
+    const match = hosted(battle(craters, 80), yield* Effect.context<never>(), ["0"], {}, play), part = new Part(() => ["0"]), commits: (typeof match.state)[] = []
+    for (let tick = 0; tick < 170; tick++) {
       match.tick()
       commits.push(match.state)
     }
@@ -145,10 +147,12 @@ describe("what a page knows of the ground", () => {
     }
     // A page goes back to a commit that it has not looked at, and then on.
     expect([deep(80), deep(20), deep(40), deep(85)]).toEqual([4, 0, 2, 4])
+    // What they saw last stays what it was, whatever the page looked at in between.
+    expect([deep(165), deep(20), deep(166)]).toEqual([4, 0, 4])
     // They know nothing of the last crater, and a ray that they send there meets the ground that they know.
-    const known = part.of(commits[89]!.game) as any, ray = () => Body3D.raycast({ x: 440, y: 50, z: 0 }, { x: 0, y: -1, z: 0 }, 99)
-    expect(landIn(known).name).not.toBe(landIn(commits[89]!.game).name)
-    expect([known, commits[89]!.game].map(one => Option.getOrThrow((one as any).read(ray) as Option.Option<Body3D.Hit>).point.y)).toEqual([440 / 64, expect.closeTo(440 / 64 - 2, 1)])
+    const known = part.of(commits[169]!.game) as any, ray = () => Body3D.raycast({ x: 440, y: 50, z: 0 }, { x: 0, y: -1, z: 0 }, 99)
+    expect(landIn(known).name).not.toBe(landIn(commits[169]!.game).name)
+    expect([known, commits[169]!.game].map(one => Option.getOrThrow((one as any).read(ray) as Option.Option<Body3D.Hit>).point.y)).toEqual([440 / 64, expect.closeTo(440 / 64 - 2, 1)])
   })))
 
   it.effect("is their own for each player of a page, and comes once", () => run(Effect.gen(function*() {
