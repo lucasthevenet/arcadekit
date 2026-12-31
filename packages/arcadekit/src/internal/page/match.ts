@@ -208,7 +208,7 @@ export function held<E, R>(
   /** Leave the geometry of the match for the next one, once. */
   function leave() {
     if (plan.mode === "local") return
-    const geometry = driver?.running ? written(driver.running.program, driver.running.confirmed).geometry : had
+    const geometry = driver?.running ? written(driver.running.program, driver.running.confirmed).geometry : driver?.holds ? [...driver.holds] : had
     had = undefined
     if (geometry) matches.kept = { room: plan.room, game: name, geometry }
   }
@@ -263,11 +263,16 @@ export function held<E, R>(
     // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
     yield* connection.send(greeting({
       room, game: name, rules: compiled.version, props, pass: plan.pass ?? null, seats: playing(),
-      // Geometry of a game with secrets comes along with what names it.
-      holds: compiled.secrets ? [] : geometry.map(({ name }) => name)
+      holds: geometry.map(({ name }) => name)
     }))
     if (compiled.secrets) {
-      enter(attended(yield* attend(game, connection, services, { match: room, dt })))
+      enter(attended(yield* attend(game, connection, services, {
+        match: room, dt, geometry,
+        loading(loading, holds) {
+          had = [...holds]
+          link = { ...at, status: "connecting", ...(loading && { loading }) }
+        }
+      })))
       return yield* Deferred.await(over)
     }
     const client = yield* joinMatch(game, connection, services, {
@@ -295,9 +300,9 @@ export function held<E, R>(
   /** Copy what the driver says of its room to the link, which is where a page reads it. */
   function tell() {
     if (link.status !== "live" || !driver) return
-    const member = driver.mine[0]?.player ?? null, { paused } = driver
-    if (paused === link.paused && member === link.member) return
-    link = { room: link.room, member, status: "live", ...(paused && { paused }) }
+    const member = driver.mine[0]?.player ?? null, { paused, loading } = driver
+    if (paused === link.paused && member === link.member && loading?.got === link.loading?.got && loading?.of === link.loading?.of) return
+    link = { room: link.room, member, status: "live", ...(paused && { paused }), ...(loading && { loading }) }
   }
 
   /** What each side heard the game announce. */

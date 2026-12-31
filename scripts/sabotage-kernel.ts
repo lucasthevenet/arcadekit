@@ -843,8 +843,10 @@ const rules: readonly Sabotage[] = [
   { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
   { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: client, edits: [["checkpoint: start.checkpoint, geometry, ", "checkpoint: start.checkpoint, "]] },
   { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },
-  { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: bytes, edits: [["if (this.sent.get(name)) return this.whole(0)", "if (this.sent.get(\"\")) return this.whole(0)"]] },
-  { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || geometryOf(now)) return this.value(now)", ") return this.value(now)"]] },
+  { rule: "a mesh goes over a link each time that somebody names it", breaks: "tells each link of a mesh once", file: telling, edits: [["if (!geometry || this.kept(name)) continue", "if (!geometry || name === \"\") continue"], ["if (!this.has(name, state.tick) && !(", "if (!("]],
+    also: { file: sending, edits: [["parts.filter(({ name }) => !this.holds.has(name))", "parts.slice()"]] } },
+  { rule: "a mesh in a state goes to whoever may not know that", breaks: "tells each link of a mesh once", file: telling, edits: [["cell !== undefined && !known.sees(node, cell)", "cell === -1 && !known.sees(node, cell)"]] },
+  { rule: "a mesh in place of another one is told as what changed of it", breaks: "tells each link of a mesh once", file: bytes, edits: [[" || isWhole(now)) return this.value(now)", ") return this.value(now)"]] },
   { rule: "a message holds a mesh", breaks: "refuses a mesh in a message", file: geometry, edits: [["if (namedIn(message).next().done) return", "if (namedIn([message].slice(1)).next().done) return"]] },
   { rule: "equal meshes are several shapes for the solver", breaks: "is one shape for the solver", file: "./packages/jolt/src/internal/shapes.ts", edits: [["this.space.nameOf?.(shape) ?? shape", "this.space.nameOf ? shape : shape"]] },
   // Jolt
@@ -1080,7 +1082,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a field that is gone stays", breaks: whatever, file: bytes,
     edits: [["before.filter((_, i) => !gone.has(i))", "before.filter((_, i) => !gone.has(i) || i >= 0)"]] },
   { rule: "a signal is heard with the wrong node", breaks: whatever, file: telling,
-    edits: [["!echo || this.places.has(echo.by) || freshly.has(echo.by)", "!echo || freshly.has(echo.by)"]] },
+    edits: [["if (!this.places.has(by) && !freshly.has(by)) return false", "if (!freshly.has(by)) return false"]] },
   { rule: "a packet may go on after its end", breaks: byDamage, file: bytes,
     edits: [["if (this.at !== this.bytes.length) throw", "if (this.at > this.bytes.length) throw"]] },
   { rule: "a game that is made in another way is shown all the same", breaks: "says so when its game is made in another way", file: showing,
@@ -1166,7 +1168,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a page keeps a guess that was wrong", breaks: "does the rest of a rule when `Known.wait` is around", file: showing,
     edits: [["this.known && right(sure, guess.view) &&", "this.known && (right(sure, guess.view) || tick > 0) &&"]] },
   { rule: "a page keeps ticks in which others steered as before", breaks: "runs its ticks again when somebody turns", file: showing,
-    edits: [["later.every(({ steers }) => steers === this.steers)", "later.every(({ steers }) => steers !== undefined)"]] },
+    edits: [["later.every(({ steers, missing }) => steers === this.steers && ", "later.every(({ steers, missing }) => steers !== undefined && "]] },
   { rule: "a node that a page saw coming is another one once it comes", breaks: "knows a node that it saw coming", file: showing,
     edits: [["const expected = guess && foreseen(", "const expected = guess && tree.tick > 0 ? undefined : guess && foreseen("]] },
   { rule: "a room tells how somebody steers of whom a part is hidden", breaks: "leaves them where the room told, without `shares`", file: part,
@@ -1269,7 +1271,7 @@ const rules: readonly Sabotage[] = [
   { rule: "parts go by their names alone", breaks: nearest, file: sending,
     edits: [["a.away === b.away ? byText(a.name, b.name) : a.away - b.away", "byText(a.name, b.name)"]] },
   { rule: "a mesh is as far away as the middle of its node", breaks: nearest, file: dues,
-    edits: [["at.z - eye.z) - reachOf(one))", "at.z - eye.z) - 0 * reachOf(one))"]] },
+    edits: [["awayFrom(eyes, at) - reachOf(one)", "awayFrom(eyes, at) - 0 * reachOf(one)"]] },
   { rule: "a mesh that two nodes hold is where the last of them is", breaks: nearest, file: dues,
     edits: [["away.get(name) ?? Infinity)))", "Infinity)))"]] },
   { rule: "all parts are sent at once", breaks: "sends no more ahead of the answers than a window", file: sending,
@@ -1311,7 +1313,22 @@ const rules: readonly Sabotage[] = [
   { rule: "a page forgets what came before its link broke", breaks: "goes on with the rest when it broke off halfway", file: matches,
     edits: [["had = [...had ?? [], ...came]", "had = [...had ?? [], ...came.slice(0, 0)]"]] },
   { rule: "a page keeps the meshes of another room", breaks: "gets only what it does not have from before", file: matches,
-    edits: [["  const { kept } = matches\n  matches.kept = undefined\n", "  const { kept } = matches\n"]] }
+    edits: [["  const { kept } = matches\n  matches.kept = undefined\n", "  const { kept } = matches\n"]] },
+
+  // Geometry beside the ticks of a match with secrets
+  { rule: "the ticks of a match wait behind a mesh", breaks: "shares a link of", file: sending,
+    edits: [["window = pace?.window(now) ?? windowBytes", "window = Math.max(pace?.window(now) ?? 0, windowBytes)"]] },
+  { rule: "a mesh after a pause goes out at once", breaks: "shares a link of", file: sending, edits: [["Math.min(trip, at - this.idle)", "(at < this.idle ? 0 : trip)"]] },
+  { rule: "one packet of a mesh takes all that a slow link carries", breaks: "shares a link of", file: sending,
+    edits: [["Math.floor(window / 4)", "Math.floor(window)"]] },
+  { rule: "a room goes on with a part that a page forgot in half", breaks: "sends again what both ends forgot", file: sending,
+    edits: [["    this.sent.clear()\n", ""]] },
+  { rule: "a page keeps the half of a part that comes again", breaks: "sends again what both ends forgot", file: sending,
+    edits: [["forget() { this.open.clear() }", "forget() { this.open.delete(\"\") }"]] },
+  { rule: "a live link says nothing of what is on its way", breaks: "gets a mesh while it plays", file: matches,
+    edits: [["...(paused && { paused }), ...(loading && { loading }) }", "...(paused && { paused }) }"]] },
+  { rule: "a page gets the meshes of a match with secrets again when it comes back", breaks: "gets a mesh while it plays", file: authority,
+    edits: [["telling?.holds(guest.holds ?? [])", "telling?.holds([])"]] }
 ]
 
 sabotage({

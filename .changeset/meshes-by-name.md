@@ -20,4 +20,4 @@ A match holds a mesh by its name. The triangles are no longer in the state, the 
 - `Shape.Mesh` has `kind`, its name, `min` and `max` in place of `vertices` and `triangles`. `Shape.read` returns the numbers as before.
 - A mesh that did not come from `Shape.mesh`, such as one from `JSON.parse`, is refused. Store the numbers of `Shape.read` and call `Shape.mesh` with them.
 - A message that holds a mesh is refused where it is sent. Send a name or a number, and look the mesh up.
-- Checkpoints use format 10, recordings format 15 and peers speak wire version 21. Earlier saves, recordings and clients are refused.
+- Checkpoints use format 10, recordings format 15 and peers speak wire version 22. Earlier saves, recordings and clients are refused.

@@ -5,10 +5,10 @@
  * nothing. A reference to a node is written as a place that both ends know, and never as the number it has here. One to a
  * node that the other end does not know is written as a reference to nowhere.
  *
- * Both ends keep a list of the first field names that were written, and the geometry that went along with the first value
- * that names it. So the packets of a link are read in the order in which they were written.
+ * Both ends keep a list of the first field names that were written. So the packets of a link are read in the order in which
+ * they were written. A value that names geometry takes only the names. The other end has got the numbers by then.
  */
-import { type Geometry, geometryOf, hang, isNamed, key, read, Sent } from "../geometry.js"
+import { equipped, type Geometry, isWhole, key, listsTiles, type Tiles } from "../geometry.js"
 import { isRef } from "../node/part.js"
 import { unseen } from "../node/known.js"
 
@@ -19,8 +19,10 @@ const Tag = {
   fields: 14, items: 15,
   /** Fields that went, that came and that changed, and a stretch of a list with another one in its place. */
   keys: 16, splice: 17,
-  /** An object that names geometry, and the bytes of that when the other end does not have them. */
-  geometry: 18
+  /** An object that names geometry which the other end has. */
+  geometry: 18,
+  /** The tiles of a land that are others now, or that are as they were at first again. */
+  tiles: 19
 } as const
 /** From here on a tag is a small number by itself. */
 const small = 32
@@ -58,8 +60,7 @@ export class Writer {
   private bound = false
   /** Says where a node is that the other end knows. */
   place: (id: number) => Place | undefined = () => undefined
-  /** Without `sent` the bytes of geometry are left out. Only what is not for one link is written so, and that names none. */
-  constructor(private readonly names: Map<string, number>, private readonly sent?: Sent<true>) {}
+  constructor(private readonly names: Map<string, number>) {}
 
   /** What `write` writes, when it is the same on every link. */
   static alike(write: (to: Writer) => void): Uint8Array | undefined {
@@ -175,23 +176,16 @@ export class Writer {
           return
         }
         if (!isPlain(value)) break
-        const fields = Object.entries(value), geometry = geometryOf(value)
-        this.byte(geometry ? Tag.geometry : Tag.object)
+        const fields = Object.entries(value)
+        this.byte(isWhole(value) ? Tag.geometry : Tag.object)
         this.whole(fields.length)
         for (const [name, one] of fields) {
           this.name(name)
           this.value(one)
         }
-        if (geometry) this.geometry(geometry)
         return
     }
     throw new TypeError("JSON does not hold this value. Give what says it a `schema`")
-  }
-  private geometry({ name, bytes }: Geometry) {
-    if (!this.sent) return
-    if (this.sent.get(name)) return this.whole(0)
-    this.sent.add(name, bytes.length, true)
-    this.raw(bytes)
   }
   spot([unit, node]: Place) {
     this.whole(unit)
@@ -202,7 +196,8 @@ export class Writer {
   change(was: unknown, now: unknown): void {
     if (!isObject(was) || !isObject(now) || was === unseen || now === unseen || isRef(was) || isRef(now)) return this.value(now)
     if (Array.isArray(was) && Array.isArray(now)) return this.items(was, now)
-    if (Array.isArray(was) || Array.isArray(now) || !isPlain(now) || geometryOf(now)) return this.value(now)
+    if (listsTiles(was) && listsTiles(now) && was.from === now.from) return this.tiles(was, now)
+    if (Array.isArray(was) || Array.isArray(now) || !isPlain(now) || isWhole(now)) return this.value(now)
     const before = was as Fields, after = now as Fields, names = Object.keys(before), next = Object.keys(after)
     const stay = names.filter(name => Object.hasOwn(after, name)), came = next.slice(stay.length)
     // The fields keep their order, and new ones are behind them. A value with another order is another value.
@@ -225,6 +220,15 @@ export class Writer {
       this.whole(i)
       this.change(before[names[i]!], after[names[i]!])
     }
+  }
+  private tiles(was: Tiles, now: Tiles) {
+    const before = new Map(was.at.map((i, n) => [i, was[key][n]])), after = new Set(now.at)
+    this.byte(Tag.tiles)
+    this.list(was.at.filter(i => !after.has(i)), i => this.whole(i))
+    this.list(now.at.flatMap((i, n) => before.get(i) === now[key][n] ? [] : [[i, now[key][n]!] as const]), ([i, name]) => {
+      this.whole(i)
+      this.text(name)
+    })
   }
   private items(was: readonly unknown[], now: readonly unknown[]) {
     if (was.length === now.length) {
@@ -265,7 +269,10 @@ export class Reader {
   private readonly view: DataView
   /** Gives the number that a node has here. */
   id: (place: Place) => number = () => { throw damaged() }
-  constructor(private readonly bytes: Uint8Array, private readonly names: string[], private readonly sent = new Sent<Geometry>()) {
+  /** `find` gives the geometry with a name that this end has. */
+  constructor(
+    private readonly bytes: Uint8Array, private readonly names: string[], private readonly find: (name: string) => Geometry | undefined = () => undefined
+  ) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   }
   /** Go on behind this many bytes, and say where they begin. */
@@ -337,8 +344,8 @@ export class Reader {
       case Tag.double: return this.double()
       case Tag.text: return this.text()
       case Tag.list: return this.many(() => this.value())
-      case Tag.object: return Object.fromEntries(this.many(() => [this.name(), this.value()] as const))
-      case Tag.geometry: return this.geometry()
+      case Tag.object: return this.object()
+      case Tag.geometry: return equipped(this.object(), this.find)
       case Tag.ref: return { node: this.id(this.spot()) }
       case Tag.nowhere: return { node: 0 }
       case Tag.hidden: return unseen
@@ -359,17 +366,19 @@ export class Reader {
         if (!Array.isArray(was) || front + gone > was.length) throw damaged()
         return [...was.slice(0, front), ...this.many(() => this.value()), ...was.slice(front + gone)]
       }
+      case Tag.tiles: {
+        if (!isObject(was) || !listsTiles(was)) throw damaged()
+        const { from } = was, tiles = new Map(was.at.map((i, n) => [i, was[key][n]!]))
+        this.many(() => { tiles.delete(this.whole()) })
+        this.many(() => { tiles.set(this.whole(), this.text()) })
+        const at = [...tiles.keys()].sort((a, b) => a - b)
+        return equipped({ from, at, [key]: at.map(i => tiles.get(i)!) }, this.find)
+      }
       default: throw damaged()
     }
   }
-  private geometry() {
-    const value = Object.fromEntries(this.many(() => [this.name(), this.value()] as const)), bytes = this.raw()
-    if (!isNamed(value)) throw damaged()
-    const name = value[key]
-    if (bytes.length > 0) this.sent.add(name, bytes.length, read(name, bytes))
-    const found = this.sent.get(name)
-    if (!found) throw damaged()
-    return hang(value, found)
+  private object() {
+    return Object.fromEntries(this.many(() => [this.name(), this.value()] as const))
   }
   private fields(was: unknown, gone: ReadonlySet<number>, came: readonly (readonly [string, unknown])[]) {
     if (!isObject(was) || Array.isArray(was)) throw damaged()

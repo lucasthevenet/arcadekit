@@ -22,6 +22,9 @@ export interface Driver<E, R> {
   readonly told?: Beat | undefined
   readonly progress?: (() => Progress) | undefined
   readonly paused: Paused | undefined
+  /** How much has come of the geometry of a game with secrets that is on its way, and all that this machine has of it. */
+  readonly loading?: Attending["loading"]
+  readonly holds?: Attending["holds"]
   readonly play: (seats: readonly number[]) => void
   readonly freeze: (frozen: boolean) => void
   /** One tick, from the frame of each seat of this machine. */
@@ -55,6 +58,8 @@ export function attended(room: Attending): Driver<never, never> {
     get mine() { return mine },
     get told() { return told },
     get paused() { return room.paused },
+    get loading() { return room.loading },
+    get holds() { return room.holds },
     play: room.play, freeze: room.freeze, progress: room.progress,
     // What was told before the link broke has happened, so the page hears it all the same.
     advance: frames => Effect.ensuring(room.advance(frames), Effect.sync(() => {

@@ -32,12 +32,19 @@ const tiled = "t:"
 export const isTile = (name: string) => name.startsWith(tiled)
 const nameFor = (content: Content) => content instanceof Tile ? tiled + textOf(content.digest) : nameOf(content)
 
+/** Most games have no mesh, and then nobody has to look for one. */
+let meshes = false
+export const anyMesh = () => meshes
+
 /** What hangs on a value. Without content, somebody read its name and the numbers are not found yet. */
 export class Geometry implements Equal.Equal {
   // Private, because whatever walks through a value refuses a typed array that it can reach.
   #content: Content | undefined
   #bytes: Uint8Array | undefined
-  constructor(readonly name: string, content?: Content) { this.#content = content }
+  constructor(readonly name: string, content?: Content) {
+    this.#content = content
+    if (!(content instanceof Tile)) meshes = true
+  }
   get found() { return this.#content !== undefined }
   /** The numbers, if it is a mesh that is found. */
   get words() { return this.#content instanceof Tile ? undefined : this.#content }
@@ -71,7 +78,7 @@ export function naming(words: Words): Named {
 
 /** A tile is worked out once, however often it is written. */
 const tiles = new WeakMap<Tile, Geometry>()
-function geometryFor(tile: Tile) {
+export function geometryFor(tile: Tile): Geometry {
   const made = tiles.get(tile) ?? new Geometry(nameFor(tile), tile)
   tiles.set(tile, made)
   return made
@@ -103,7 +110,26 @@ export const tilesIn = (value: Named<readonly string[]>, node: string): readonly
 })
 
 /** Hang geometry on JSON that names it. */
-export const hang = <A extends Named<Names>>(named: A, geometry: Hung): A => Object.assign(named, { [slot]: geometry })
+const hang = <A extends Named<Names>>(named: A, geometry: Hung): A => Object.assign(named, { [slot]: geometry })
+/** The same with what a machine has, which `find` gives. Throws for JSON that names none, and when some is not there. */
+export function equipped(json: object, find: (name: string) => Geometry | undefined): object {
+  if (!names(json)) throw new TypeError("Expected a value that names geometry")
+  const one = (name: string) => {
+    const found = find(name)
+    if (!found) throw new Lacking(`The geometry ${name} is missing. The room took it that this machine has it`)
+    return found
+  }
+  return hang(json, typeof json[key] === "string" ? one(json[key]) : json[key].map(one))
+}
+/** The JSON of a land that a match has changed: the one it was made from, and the numbers and the names of its other tiles. */
+export interface Tiles extends Named<readonly string[]> {
+  readonly from: string
+  readonly at: readonly number[]
+}
+export const listsTiles = (value: object): value is Tiles =>
+  "from" in value && typeof value.from === "string" && "at" in value && Array.isArray(value.at) && names(value) && value.at.length === value[key].length
+/** Whether a value names geometry, and has all of it. */
+export const isWhole = (value: object): boolean => names(value) && eachIn(value).every(([, geometry]) => geometry?.found)
 
 /** All that names geometry in a value. */
 export function* namedIn(value: unknown): Generator<Named<Names>> {
@@ -162,27 +188,6 @@ export const readTable = (table: Table = {}): readonly Geometry[] => Object.entr
   if (!bytes) throw new TypeError(`The geometry ${name} is damaged`)
   return read(name, bytes)
 })
-
-/** How many bytes of it both ends of a link remember. */
-const most = 2 ** 26
-
-/**
- * What went over one link by name, so that the name is enough the second time. A match can make geometry all the time, so
- * there is an end to it. Then both ends forget all of it, at the same place in their packets.
- */
-export class Sent<A> {
-  private readonly all = new Map<string, A>()
-  private size = 0
-  get(name: string) { return this.all.get(name) }
-  add(name: string, size: number, what: A) {
-    if (this.size + size > most) {
-      this.all.clear()
-      this.size = 0
-    }
-    this.all.set(name, what)
-    this.size += size
-  }
-}
 
 /** The geometry of all that is read together. What has the same name shares it. */
 export class Shelf {

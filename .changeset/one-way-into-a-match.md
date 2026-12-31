@@ -17,4 +17,4 @@ There is one way to open a match on a page, one way to run it on a server, and o
 | `input` of `Session.add` | `Input.map` in the branch of a seat |
 | `match.seats` | `match.mine` |
 
-Peers speak wire version 21, so update pages and servers together.
+Peers speak wire version 22, so update pages and servers together.

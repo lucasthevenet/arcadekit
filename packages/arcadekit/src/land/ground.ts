@@ -1,12 +1,13 @@
 /** All land of a match as one ground, which bodies stand on and handlers ask. */
-import { key, namingTiles } from "../internal/geometry.js"
+import { type Geometry, geometryFor, key, namingTiles } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
+import type { Area } from "../internal/node/missing.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type { Vec3 } from "../math/Vec3.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
-import { differing, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, tilesOf } from "./value.js"
+import { differing, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -177,9 +178,9 @@ export class Ground implements Physics.Ground {
 
 /**
  * Refuse land that does not make one ground. The nodes are those of the pieces. `from` is a ground that was fine, so two
- * lands that were in it already are compared only in the tiles that are others now.
+ * lands that were in it already are compared only in the tiles that are others now, and without `borders` not at all.
  */
-function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | undefined) {
+function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | undefined, borders: boolean) {
   const path = (one: Lying) => pathOf(nodes[pieces.indexOf(one)]!), [first] = pieces as [Lying]
   for (const node of nodes) for (let at: Live | undefined = node; at; at = at.parent) {
     if (at.hidden.some(it => it.cell === undefined)) {
@@ -224,6 +225,7 @@ function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | 
         const from = at(left, near), to = at(right, far)
         throw new TypeError(`${path(a)} and ${path(b)} both have land at x ${from.x} to ${to.x}, z ${from.z} to ${to.z}`)
       }
+      if (!borders) continue
       // In order, so that the first corner that does not meet is named, whichever of the two has changed there.
       const parts = [...others.get(a)!, ...others.get(b)!].map(one => (
         { x: Math.max(left, one.x), z: Math.max(near, one.z), right: Math.min(right, one.right), low: Math.min(far, one.low) }
@@ -280,7 +282,8 @@ export function groundOf(tree: Tree): Ground | undefined {
   // Only what `check` let through is in these two.
   const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
   const ground = found ?? new Ground(pieces)
-  check(ground, nodes, found ?? before)
+  // A page of a game with secrets gets some tiles later than others, so a crater can be on one side of a border only.
+  check(ground, nodes, found ?? before, !tree.part)
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)
   return ground
@@ -318,15 +321,28 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
 export function changedIn(node: Live): readonly { readonly name: string; readonly min: Vec3; readonly max: Vec3 }[] | undefined {
   const own = node.parts.get(part) as Part | undefined
   if (!own) return undefined
-  const land = node.last!.cells[own.cell.at] as Land, { grid: { cell, x0, z0, wide, deep }, tiles } = partsOf(land)
-  const all = differing(land, own.first), names = namingTiles(all.map(at => tiles[at]!))[key]
-  return all.map((at, n) => {
-    const i = at % tilesOf(wide) * size, j = Math.floor(at / tilesOf(wide)) * size, [low, high] = rangeOf(tiles[at]!)
-    // One without ground is at every height.
-    const [least, most] = low > high ? [high, low] : [low / fine * cell, high / fine * cell]
-    return {
-      name: names[n]!, min: { x: (x0 + i) * cell, y: least, z: (z0 + j) * cell },
-      max: { x: (x0 + Math.min(i + size, wide)) * cell, y: most, z: (z0 + Math.min(j + size, deep)) * cell }
-    }
+  const land = node.last!.cells[own.cell.at] as Land, { tiles } = partsOf(land), all = differing(land, own.first)
+  const names = namingTiles(all.map(at => tiles[at]!))[key]
+  return all.map((at, n) => ({ name: names[n]!, ...boxOfTile(land, at) }))
+}
+
+/** Where nobody can say what the ground is without a tile. The ground between two tiles depends on both. */
+export function areaOfTile(land: Land, at: number): Area {
+  const { min, max } = squareOf(partsOf(land).grid, at), { cell } = land
+  return { min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } }
+}
+
+/** The tiles that differ between the land of a node in one tree and in another one, as geometry. */
+export function tilesOver(now: Tree, before: Tree): readonly Geometry[] {
+  return landsOf(now).flatMap(({ id, parts, cells }) => {
+    const { at } = (parts.get(part) as Part).cell, land = cells[at] as Land, was = before.byId.get(id)?.cells[at] as Land | undefined
+    return was === undefined || was === land ? [] : differing(land, was).map(tile => geometryFor(partsOf(land).tiles[tile]!))
   })
+}
+
+/** The box around the ground of a tile. One without ground is at every height. */
+export function boxOfTile(land: Land, at: number): { readonly min: Vec3; readonly max: Vec3 } {
+  const { grid, tiles } = partsOf(land), { min, max } = squareOf(grid, at), [low, high] = rangeOf(tiles[at]!)
+  const [least, most] = low > high ? [high, low] : [low / fine * grid.cell, high / fine * grid.cell]
+  return { min: { x: min.x, y: least, z: min.z }, max: { x: max.x, y: most, z: max.z } }
 }

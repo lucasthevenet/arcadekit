@@ -3,6 +3,8 @@ import * as Equal from "effect/Equal"
 import { equal } from "../internal/kernel/bytes.js"
 import { unseen } from "../internal/node/known.js"
 import { worldKey } from "../internal/node/look.js"
+import type { Area } from "../internal/node/missing.js"
+import { differing, Value } from "../land/value.js"
 import type { Image, Owner, Saved, Tree, View } from "../internal/node/tree.js"
 
 /** How others steer whom the room tells of, by their slot: where each of the shared actions stands. */
@@ -13,6 +15,8 @@ export interface Guess {
   readonly view: View<unknown>
   /** What it took the others to do in it. */
   readonly steers: Steers
+  /** Where something was missing. */
+  readonly missing: readonly Area[]
 }
 
 const isPlain = (value: object) => {
@@ -32,6 +36,8 @@ function alike(a: unknown, b: unknown, loose = false): boolean {
       (loose || Math.abs(a - b) <= Math.min(most, least * Math.max(1, Math.abs(a))))
   }
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || a === unseen || b === unseen) return false
+  // To compare the names of two lands would take all of their heights.
+  if (a instanceof Value && b instanceof Value) return differing(a, b).length === 0
   if (!isPlain(a) || !isPlain(b)) return Equal.equals(a, b)
   const names = Object.keys(a)
   return Array.isArray(a) === Array.isArray(b) && names.length === Object.keys(b).length &&

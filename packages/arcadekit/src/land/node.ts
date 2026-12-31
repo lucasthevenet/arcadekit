@@ -1,8 +1,10 @@
 /** Land as a part of a match. */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { unknown } from "../internal/errors.js"
 import { cellOf, type Ref, refOf } from "../internal/node/cell.js"
 import { adopt, Current, type Kind, type Live, Making, pathOf, rest, type Tree } from "../internal/node/tree.js"
+import type { Area } from "../internal/node/missing.js"
 import type { InMatch, InTick } from "../Node.js"
 import * as Body3D from "../physics/3d/Body3D.js"
 import type * as Physics3D from "../physics/3d/Physics3D.js"
@@ -98,8 +100,31 @@ function running(node: Live, what: string, instead: string): Tree {
  *
  * @since 1.0.0-alpha.3
  */
-export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node =>
-  groundOf(running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`"))?.place(x, z) ?? outside)
+export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node => {
+  const tree = running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`")
+  if (isMissing(tree.unsure, { x, z, radius: 0 })) throw unknown
+  return groundOf(tree)?.place(x, z) ?? outside
+})
+/** Whether the ground in a circle, or some of it, is not here. An area of a mesh has an end above, and ground has none. */
+const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(({ min, max }) => min.y === -Infinity &&
+  x + radius >= min.x && x - radius <= max.x && z + radius >= min.z && z - radius <= max.z)
+
+/**
+ * Whether this machine has the ground at a place as the room said last. It is false only on the page of a game with
+ * `secrets: true`, while the page waits for that part of the land. A page draws the ground that it had there until then.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Land } from "arcadekit/land"
+ *
+ * export const cursor = (x: number, z: number) => Effect.map(Land.here(x, z), here => here ? "crosshair" : "wait")
+ * ```
+ *
+ * @since 1.0.0-alpha.3
+ */
+export const here = (x: number, z: number): Effect.Effect<boolean, never, Current | InMatch | InTick> => Effect.map(Current, node =>
+  !isMissing(running(node, "Land.here asks", "Ask it after `spawn`").missing, { x, z, radius: 0 }))
 const outside: Outside = Object.freeze({ _tag: "Outside" })
 
 /**
@@ -123,7 +148,7 @@ const outside: Outside = Object.freeze({ _tag: "Outside" })
  */
 export const change = (circle: Circle, height: Height): Effect.Effect<void, never, Current | InMatch | InTick> => Effect.flatMap(Current, node => {
   const tree = running(node, "Land.change changes", "Use `Land.edit` before `Land.add`")
-  if (tree.secret) throw new TypeError("Land.change cannot change the land of a game with `secrets: true` yet")
+  if (isMissing(tree.unsure, circle)) throw unknown
   // All of them are worked out before the first one is written.
   const lands = landsOf(tree).map(at => {
     const { cell } = at.parts.get(part) as Part

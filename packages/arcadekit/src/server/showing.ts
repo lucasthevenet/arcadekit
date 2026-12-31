@@ -13,21 +13,25 @@ import * as Schema from "effect/Schema"
 import { neutral } from "../input/frame.js"
 import { freeze } from "../internal/data.js"
 import { Refused } from "../internal/errors.js"
-import { type Geometry, Sent } from "../internal/geometry.js"
+import { type Geometry, geometryIn, lackingIn, read as readGeometry } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
 import { type Placed, Players } from "../internal/kernel/players.js"
+import { maxMade } from "../internal/kernel/wire.js"
 import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
 import type { Correction, Progress } from "../internal/kernel/timeline.js"
 import { unseen } from "../internal/node/known.js"
+import { type Area, areaOf } from "../internal/node/missing.js"
 import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
+import { tilesOver } from "../land/ground.js"
 import { foreseen, type Guess, right, type Steers } from "./guess.js"
 import type { Frames } from "./pacing.js"
-import { type Count, Has, nodesOf, paceOf, Tells } from "./units.js"
+import { Taking } from "./parts.js"
+import { type Count, Has, keepOf, nodesOf, paceOf, Tells } from "./units.js"
 
 interface Unit {
   /** The node that joined a group, or the root. It is another object once the node was made again. */
@@ -43,6 +47,7 @@ const space = 2 ** 20
 
 const readPlayers = Schema.decodeUnknownSync(Players)
 const readSteers = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
+const readArea = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
 const readOwner = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Tuple([Schema.String, Schema.Int])))
 
 const damaged = (what: string) => new TypeError(`This packet is damaged: ${what}`)
@@ -82,6 +87,8 @@ export class Eye {
   private guessed: Image | undefined
   private solved = false
   private steers: Steers = new Map()
+  /** Where the room has something that this machine lacks. */
+  private missing: readonly Area[] = []
   /** The newest guess of before the last correction, and the one that took its place. */
   private corrected: Corrected | undefined
   /** What they heard since somebody asked last. */
@@ -117,7 +124,7 @@ export class Eye {
     const { sure, guesses } = this, { tick } = sure.image
     if (this.ids.length === 0) return false
     const at = guesses.findIndex(({ view }) => view.image.tick === tick), guess = guesses[at], later = guesses.slice(at + 1)
-    if (guess && this.known && right(sure, guess.view) && later.every(({ steers }) => steers === this.steers)) {
+    if (guess && this.known && right(sure, guess.view) && later.every(({ steers, missing }) => steers === this.steers && missing === this.missing)) {
       this.guesses = later
       this.from = guess.view
       return false
@@ -142,8 +149,9 @@ export class Eye {
   /** Run the next tick on what this machine knows. */
   run(frames: Frames) {
     if (this.ids.length === 0) return
-    const { ids, sure, steers } = this, { players } = sure.image
+    const { ids, sure, steers, missing } = this, { players } = sure.image
     this.ahead ??= sure.tree.second(sure.image, true, true)
+    this.ahead.missing = missing
     const from = this.guesses.at(-1)?.view ?? (this.from ??= this.ahead.proceed(sure.image, this.guessed, this.solved))
     const own = ids.map(id => [id, frames.get(id) ?? neutral] as const)
     const others = players.flatMap(({ id, slot }) => {
@@ -153,7 +161,7 @@ export class Eye {
     const view = this.program.ahead(from, {
       players, frames: Object.fromEntries([...others, ...own]), works: player => ids.includes(player)
     })
-    this.guesses = [...this.guesses, { view, steers }]
+    this.guesses = [...this.guesses, { view, steers, missing }]
   }
 
   private unit(alias: number): Unit {
@@ -218,7 +226,25 @@ export class Eye {
       if (!declared) throw damaged(`the game has no message ${tag}`)
       this.facts.push({ tag, message: freeze(jsonOf(declared, "ignore").decode(from.value())) as Fact["message"] })
     })
+    if (tells & Tells.areas) {
+      const over = new Set(from.many(() => from.whole()))
+      tree.missing = this.missing = [...this.missing.filter((_, i) => !over.has(i)), ...from.many(() => {
+        const area = areaOf(readArea(from.value()))
+        if (!area) throw damaged("an area is no box")
+        return area
+      })]
+    }
     this.sure = tree.at = new View<unknown>(tree, tree.save())
+  }
+
+  /** The tiles of land that this machine made in the ticks that the room has not told of. */
+  made(): readonly Geometry[] {
+    return this.ahead && this.guesses.length > 0 ? tilesOver(this.ahead, this.sure.tree) : []
+  }
+
+  /** All geometry in what the room told, which is what it takes to be here. */
+  geometry(): readonly Geometry[] {
+    return [...this.units.values()].flatMap(({ top, json }) => geometryIn([top.props, json]))
   }
 
   /** Go on to a tick. Timers count down by themselves, as fast as they went in the last commit. */
@@ -369,6 +395,9 @@ export class Eye {
   }
 }
 
+/** What this machine got does not fit what the room took it to have. */
+const refused = (cause: unknown) => new Refused({ reason: "geometry", detail: cause instanceof Error ? cause.message : String(cause) })
+
 /** What those see who look at one thing together, and what they heard since the beat before. */
 export interface Sees {
   /** The newest tick, as this machine thinks it is. */
@@ -408,7 +437,15 @@ export interface Beat {
 /** Everything that a room tells this machine. */
 export class Showing {
   private readonly names: string[] = []
-  private readonly sent = new Sent<Geometry>()
+  /** The geometry that this machine has for this link, and the parts of it that are on their way. */
+  private geometry: Map<string, Geometry>
+  private readonly taking = new Taking()
+  /** The tiles that it made itself, each with the last tick for which the room takes it that they are here. */
+  private readonly made = new Map<string, { readonly geometry: Geometry; readonly until: number }>()
+  /** How many bytes of geometry have come, how many had when nothing was on its way, and how many there will be. */
+  private got = 0
+  private since = 0
+  private of = 0
   private eyes: readonly Eye[] = []
   private readonly count: Count = { nodes: 0 }
   /** What the players here did in the ticks that the room has not told of. */
@@ -421,7 +458,34 @@ export class Showing {
   heard = 0
   /** How many ticks there are between two packets at most, when the link takes them. */
   apart = 1
-  constructor(private readonly program: Program, private readonly dt: number) {}
+  constructor(private readonly program: Program, private readonly dt: number, had: Iterable<Geometry> = []) {
+    this.geometry = new Map(Array.from(had, one => [one.name, one]))
+  }
+
+  /** The geometry that this machine has now, for when it comes back. */
+  get holds(): Iterable<Geometry> { return this.geometry.values() }
+  /** The names of the tiles that this machine has made since it was asked last. They go out with the input of the newest tick. */
+  guessed(): readonly string[] {
+    const names: string[] = [], until = this.head + keepOf(this.dt)
+    for (const geometry of this.eyes.flatMap(eye => eye.made())) {
+      const { name } = geometry
+      if (names.length === maxMade || this.geometry.has(name) || this.made.has(name)) continue
+      this.made.set(name, { geometry, until })
+      names.push(name)
+    }
+    return names
+  }
+  /** Geometry that the room takes to be here. What it names once stays, wherever it came from. */
+  private find(name: string) {
+    const found = this.geometry.get(name) ?? this.made.get(name)?.geometry
+    if (found) this.geometry.set(name, found)
+    return found
+  }
+  /** How much has come of the geometry that is on its way. */
+  get loading() {
+    const { got, of, since } = this
+    return got < of ? { got: got - since, of: of - since } : undefined
+  }
 
   /** What the room calls a node of this machine. Nothing, when it is no node that the room has told of. */
   named(id: number): number | undefined {
@@ -480,8 +544,28 @@ export class Showing {
     return { confirmed: tick, predicted: Math.max(head, tick), rollbacks, mispredicted, corrected, missing: [] }
   }
 
+  /** Take some of the geometry that goes ahead of the next packet. It answers with how many bytes have come in all. */
+  take(packet: Uint8Array): number {
+    try {
+      const { got, of, whole } = this.taking.take(packet)
+      for (const { name, bytes } of whole) this.geometry.set(name, readGeometry(name, bytes))
+      if (got === of) this.since = got
+      this.of = of
+      return this.got = got
+    } catch (cause) {
+      throw refused(cause)
+    }
+  }
+
   read(packet: Uint8Array) {
-    const from = new Reader(packet, this.names, this.sent), tick = from.whole(), has = from.byte()
+    try {
+      this.hear(packet)
+    } catch (cause) {
+      throw lackingIn(cause) ? refused(cause) : cause
+    }
+  }
+  private hear(packet: Uint8Array) {
+    const from = new Reader(packet, this.names, name => this.find(name)), has = from.byte(), tick = from.whole()
     if (tick < this.tick) throw damaged("it is older than the last one")
     if (has & Has.first) {
       const theirs = from.double()
@@ -498,5 +582,9 @@ export class Showing {
     for (const eye of this.eyes) eye.read(from, tick)
     from.end()
     this.tick = tick
+    for (const [name, { until }] of this.made) if (until < tick) this.made.delete(name)
+    if (!(has & Has.forget)) return
+    this.taking.forget()
+    this.geometry = new Map(this.eyes.flatMap(eye => eye.geometry()).map(one => [one.name, one]))
   }
 }

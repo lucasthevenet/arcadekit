@@ -35,6 +35,14 @@ export interface Grid {
 }
 /** Tiles along x, or along z. The last one begins with the corners on the far border. */
 export const tilesOf = (cells: number) => Math.floor(cells / size) + 1
+/** The square of the ground that belongs to a tile, from its first corner to the first one of the next. */
+export function squareOf({ cell, x0, z0, wide, deep }: Grid, tile: number): { readonly min: Flat; readonly max: Flat } {
+  const i = tile % tilesOf(wide) * size, j = Math.floor(tile / tilesOf(wide)) * size
+  return {
+    min: { x: (x0 + i) * cell, z: (z0 + j) * cell },
+    max: { x: (x0 + Math.min(i + size, wide)) * cell, z: (z0 + Math.min(j + size, deep)) * cell }
+  }
+}
 
 /** The bits of numbers, as `nameOf` takes them. */
 function words(...values: number[]) {
@@ -82,6 +90,9 @@ export function partsOf(land: Land) {
   if (!(land instanceof Value)) throw new TypeError("Expected a land from `Land.make`, `Land.image`, `Land.edit` or `Land.decode`")
   return { grid: Value.grid(land), tiles: Value.tiles(land) }
 }
+
+/** Whether two lands on one grid are alike in a tile. */
+export const sameAt = (land: Land, other: Land, tile: number) => sameTile(partsOf(land).tiles[tile]!, partsOf(other).tiles[tile]!)
 
 /** What `differing` found, because everybody who follows a crater asks for the same two lands. */
 const asked = new WeakMap<Land, WeakMap<Land, readonly number[]>>()
@@ -290,6 +301,19 @@ function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
   const { grid, tiles } = partsOf(land), all = tiles.slice()
   for (const [i, heights] of changed) all[i] = new Tile(heights)
   return new Value(grid, all)
+}
+
+/** The last lands that were mixed for one. A link that lacks many tiles gets another one in each tick. */
+const mixes = new WeakMap<Land, readonly Land[]>(), keptMixes = 16
+/** A land with these tiles of another one on the same grid. Links that lack the same tiles get the same land. */
+export function mixed(land: Land, other: Land, at: Iterable<number>): Land {
+  const { grid, tiles } = partsOf(land), all = tiles.slice(), others = partsOf(other).tiles, made = mixes.get(land) ?? []
+  for (const i of at) all[i] = others[i]!
+  const found = made.find(one => partsOf(one).tiles.every((tile, i) => tile === all[i]))
+  if (found) return found
+  const mix = new Value(grid, all)
+  mixes.set(land, [...made, mix].slice(-keptMixes))
+  return mix
 }
 
 /**

@@ -390,7 +390,6 @@ it("says what is wrong", () => run(Effect.gen(function*() {
     Effect.map(Effect.flip(Effect.sandbox(playing(...all) as Effect.Effect<void, unknown>)), cause => String(cause))
   const change = Land.change(circle, () => 1)
   expect(yield* fails(change, Effect.void)).toContain("Land.change changes the match, and Root is still being made. Use `Land.edit` before `Land.add`")
-  expect(yield* fails(Effect.void, change, true)).toContain("Land.change cannot change the land of a game with `secrets: true` yet")
   expect(yield* fails(Effect.void, Land.change(circle, () => NaN))).toContain("`Land.change` gave NaN at x 0, z -3, where the land was 0 high")
-  yield* playing(Effect.void, change)
+  for (const secrets of [false, true]) yield* playing(Effect.void, change, secrets)
 })))

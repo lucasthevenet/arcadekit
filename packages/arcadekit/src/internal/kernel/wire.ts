@@ -33,8 +33,14 @@ const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
 const header = { version: Schema.Literal(wireFormat), match: Schema.String }
 
+/** How many tiles of a land one packet can say that a machine has made. */
+export const maxMade = 64
 /** The frames that one machine has for one tick, on their way to the authority: one for each player it speaks for. */
-const input = Schema.TaggedStruct("Input", { ...header, tick, frames: Schema.Record(Schema.String, FrameCodec) })
+const input = Schema.TaggedStruct("Input", {
+  ...header, tick, frames: Schema.Record(Schema.String, FrameCodec),
+  /** The tiles that a machine which runs ahead has made since its last packet, by name. */
+  made: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^t:[\w-]{22}$/))).check(Schema.isMaxLength(maxMade)))
+})
 /** One confirmed tick, on its way back. Who is in the match rides along only on the ticks it changes. */
 const commit = Schema.TaggedStruct("Commit", {
   ...header,
@@ -61,7 +67,7 @@ const link = Schema.TaggedStruct("Link", { ...header, asked: horizon, mine, paus
 const ask = Schema.TaggedStruct("Ask", {
   ...header, order: tick, frozen: Schema.Boolean, seats: Schema.optionalKey(Schema.Array(seat))
 })
-/** How many bytes of what is ahead of the start have come on this link so far. Packets can overtake each other, so it adds up. */
+/** How many bytes of geometry have come on this link so far. Packets can overtake each other, so it adds up. */
 const got = Schema.TaggedStruct("Got", { ...header, bytes: horizon })
 /** How much geometry a machine can say that it has. */
 const maxHolds = 1024
@@ -87,7 +93,7 @@ const greet = Schema.TaggedStruct("Greet", {
  */
 const refused = Schema.Struct({
   _tag: Schema.Literal("Refused"),
-  reason: Schema.Literals(["full", "denied", "version", "game", "closed", "checkpoint"]),
+  reason: Schema.Literals(["full", "denied", "version", "game", "closed", "checkpoint", "geometry"]),
   detail: Schema.optionalKey(Schema.String)
 })
 /** What a joining peer needs before its first tick. */
@@ -226,15 +232,15 @@ export function sessionProtocol(options: ProtocolOptions) {
     maxPrediction,
     // A frame holds JSON already, so it needs no codec to be written, as in a recording: a message
     // is encoded when it goes into the frame.
-    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>) =>
-      JSON.stringify({ _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames) }),
+    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>, made: readonly string[] = []) =>
+      JSON.stringify({ _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames), ...(made.length > 0 && { made }) }),
     /** Read the frames of a machine that speaks for so many players. */
     receiveInput(match: string, packet: string, players = 1) {
       const data = readInput(JSON.parse(bounded(packet, maxInput * Math.max(1, players) + maxHeader)))
       guard(data, match)
       // A packet can be shorter than what it says: `1e20` is written again as twenty-one digits. It is the frame as
       // this end writes it that has to fit in a commit. A peer that wrote its packet with `input` always passes.
-      return freeze({ tick: data.tick, frames: measured(data.frames) })
+      return freeze({ tick: data.tick, frames: measured(data.frames), ...(data.made && { made: data.made }) })
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({

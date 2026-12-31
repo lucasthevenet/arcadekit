@@ -285,7 +285,7 @@ describe("a game with secrets", () => {
           const tick = yield* Node.tick
           if (tick === 5) yield* chart.set([hills(slot === 0 ? cells : 2, 1, 0.5)])
           if (tick === 10 && slot === 0) yield* chart.update(([one]) => [one!, one!])
-          if (tick === 15) yield* chart.set([hills(2, 1, 0.2)])
+          if (tick === 18) yield* chart.set([hills(2, 1, 0.2)])
         })))
         return { chart: chart.get }
       })
@@ -304,30 +304,34 @@ describe("a game with secrets", () => {
   }
   const played = Effect.fnUntraced(function*(cells: number) {
     const match = hosted(charted(cells), yield* Effect.context<never>(), ["0", "1"], {}, () => ({}))
-    const pages = [match.page(["0"]), match.page(["1"])], late = match.page(["0"])
+    const pages = [match.page(["0"]), match.page(["1"])], late = match.page(["0"]), all = [...pages, late]
     for (let tick = 1; tick <= 40; tick++) {
       match.tick()
-      for (const page of tick < 12 ? pages : [...pages, late]) {
-        page.take()
+      for (const page of tick < 12 ? pages : all) {
+        if (!page.take()) continue
         // The solver of the page stands on the same cliff, which its own `make` drew otherwise.
         page.ahead(3)
-        assert.equal(page.differs(), undefined)
+        // A state keeps what it had until the mesh is there.
+        if (!page.showing.loading) assert.equal(page.differs(), undefined)
       }
+      if (tick === 17 || tick === 40) assert.ok(all.every(({ showing }) => !showing.loading), `a mesh is still on its way in tick ${tick}`)
     }
-    return { sizes: pages.map(({ sizes }) => sizes), late: late.sizes }
+    return { sizes: all.map(({ sizes }) => sizes), parts: all.map(({ parts }) => parts) }
   })
 
   it("tells each link of a mesh once, and nobody else of one that is secret", () => run(Effect.gen(function*() {
     const small = yield* played(2), large = yield* played(40), triangles = 2 * 40 * 40, bytes = 12 * 41 * 41 + 12 * triangles
-    const [mine, theirs] = large.sizes
-    expect(theirs).toEqual(small.sizes[1])
-    // It goes as bytes and not as text, in the packet that has its name first.
-    expect(mine![4]! - small.sizes[0]![4]!).toBeGreaterThan(bytes * 0.99)
-    expect(mine![4]!).toBeLessThan(bytes + 1000)
-    expect(mine![9]!).toBeLessThan(400)
-    expect(mine!.reduce((sum, size) => sum + size)).toBeLessThan(bytes + 20_000)
+    const sum = (sizes: readonly number[]) => sizes.reduce((sum, size) => sum + size, 0)
+    expect(large.sizes[1]).toEqual(small.sizes[1])
+    expect(large.parts[1]).toEqual(small.parts[1])
+    // It goes as bytes and not as text, ahead of the packet that has its name first.
+    const [mine, , late] = large.parts.map(sum), [less] = small.parts.map(sum)
+    expect(mine! - less!).toBeGreaterThan(bytes * 0.99)
+    expect(mine).toBeLessThan(bytes + 20_000)
+    // No tick is any longer for it. One that names a mesh has its name and its box.
+    for (const sizes of large.sizes) expect(Math.max(...sizes.filter(size => size > 0).slice(1))).toBeLessThan(400)
     // Somebody who comes back gets it once more, and only once, though the state has it twice.
-    expect(large.late[0]).toBeGreaterThan(bytes)
-    expect(large.late[0]).toBeLessThan(bytes + 3000)
+    expect(late).toBeGreaterThan(bytes)
+    expect(late).toBeLessThan(bytes + 5000)
   })))
 })
