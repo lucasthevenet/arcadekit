@@ -4,6 +4,7 @@ import { eachIn, type Geometry, namedIn } from "../internal/geometry.js"
 import type { State } from "../internal/kernel/records.js"
 import { stood } from "../internal/node/place.js"
 import { held } from "../internal/node/tree.js"
+import { changedIn } from "../land/ground.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec3 from "../math/Vec3.js"
 import { space } from "../Node3D.js"
@@ -18,7 +19,8 @@ const reachOf = (value: unknown) => hasBox(value) ? magnitude(
 
 /**
  * This geometry of the match, with its distance to the nearest of these players. A player is where the first node of their
- * branch is that has a place. Without one all of it is equally far, and so is geometry that no node with a place holds.
+ * branch is that has a place. Without one all of it is equally far, and so is geometry that no node with a place holds. A
+ * tile of a land is as far as the ground in it.
  */
 export function duesOf({ game }: State, players: readonly string[], geometry: Iterable<Geometry>): readonly Due[] {
   const rows = new Map(Array.from(geometry, one => [one.name, one])), away = new Map<string, number>()
@@ -29,11 +31,21 @@ export function duesOf({ game }: State, players: readonly string[], geometry: It
     const first = [...held(top)].find(({ place }) => place?.space === space), at = first && stood(first, space)
     return at ? [at] : []
   })
+  const reach = (name: string, far: (eye: Vec3.Vec3) => number) =>
+    away.set(name, Math.max(0, Math.min(...eyes.map(far), away.get(name) ?? Infinity)))
   if (eyes.length > 0) for (const node of all) {
+    const tiles = changedIn(node)
+    if (tiles) {
+      // Land lies where it was made, whatever node has it.
+      for (const { name, min, max } of tiles) reach(name, eye => {
+        const beside = (axis: "x" | "y" | "z") => Math.max(min[axis] - eye[axis], 0, eye[axis] - max[axis])
+        return magnitude(beside("x"), beside("y"), beside("z"))
+      })
+      continue
+    }
     const { props, cells } = node.last!, at = stood(node, space)
     if (at) for (const one of namedIn([props, cells])) for (const [name] of eachIn(one)) {
-      const near = Math.min(...eyes.map(eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z))) - reachOf(one)
-      away.set(name, Math.max(0, Math.min(near, away.get(name) ?? Infinity)))
+      reach(name, eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z) - reachOf(one))
     }
   }
   return Array.from(rows.values(), ({ name, bytes }) => ({ name, bytes, away: away.get(name) ?? Infinity }))

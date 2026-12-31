@@ -55,6 +55,13 @@ const rules: readonly Sabotage[] = [
   { rule: "land that was refused is fine in the next tick", breaks: "is refused at the corner of four lands", file: ground, edits: [["  check(ground, nodes, found ?? before)\n", "  last.set(tree, ground)\n  check(ground, nodes, found ?? before)\n"]] },
   { rule: "a crater asks for the name of all the land", breaks: "looks at the tiles of a crater and at no other", file: value, edits: [["    sealed(this)\n", "    sealed(this)\n    void this.name\n"]] },
 
+  // Whoever joins
+  { rule: "tiles go in any order", breaks: "sends the tiles around the player", file: "server/dues.ts", edits: [["if (tiles) {", "if (tiles && eyes.length > 99) {"]] },
+  { rule: "a joiner gets all tiles of the land", breaks: "sends whoever joins the tiles that changed", file: text, edits: [["const at = differing(land, first), { tiles } = partsOf(land)", "const { tiles } = partsOf(land), at = differing(land, first).length === 0 ? [] : tiles.map((_, i) => i)"]] },
+  { rule: "whoever comes back gets all changed tiles again", breaks: "goes on with the craters while somebody loads", file: "server/authority.ts", edits: [["new Sending(new Set(guest.holds))", "new Sending(new Set([...guest.holds ?? []].slice(0, 1)))"]] },
+  { rule: "the names of tiles do not fit in a greeting", breaks: "has room in a greeting for the names", file: "internal/kernel/wire.ts", edits: [["maxHolds * 27", "maxHolds * 26"]] },
+  { rule: "a mesh is a tile of a land", breaks: "takes no tile of a land for a mesh", file: "physics/3d/Shape.ts", edits: [["!isTile(value[key]) && ", "(isTile(value[key]) || true) && "]] },
+
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
   { rule: "a question that came near new land is not asked again", breaks: "meets the land with a long ray", file: asking, edits: [["if (!world.met()) return found", "if (!world.met() || found > -9) return found"]] },
@@ -82,6 +89,6 @@ const rules: readonly Sabotage[] = [
 
 sabotage({
   name: "land", builds: ["@arcadekit/jolt...", "@arcadekit/three"], rules,
-  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts"],
+  suites: ["packages/jolt/test/land.test.ts", "packages/jolt/test/land-room.test.ts", "packages/jolt/test/land-change.test.ts", "packages/jolt/test/land-join.test.ts", "packages/arcadekit/test/geometry.test.ts"],
   pages: ["packages/three/test/browser/land.test.ts"]
 })

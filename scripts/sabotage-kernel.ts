@@ -1269,7 +1269,7 @@ const rules: readonly Sabotage[] = [
   { rule: "parts go by their names alone", breaks: nearest, file: sending,
     edits: [["a.away === b.away ? byText(a.name, b.name) : a.away - b.away", "byText(a.name, b.name)"]] },
   { rule: "a mesh is as far away as the middle of its node", breaks: nearest, file: dues,
-    edits: [["away.set(name, Math.max(0, Math.min(near,", "away.set(name, Math.max(0, Math.min(near + reachOf(one),"]] },
+    edits: [["at.z - eye.z) - reachOf(one))", "at.z - eye.z) - 0 * reachOf(one))"]] },
   { rule: "a mesh that two nodes hold is where the last of them is", breaks: nearest, file: dues,
     edits: [["away.get(name) ?? Infinity)))", "Infinity)))"]] },
   { rule: "all parts are sent at once", breaks: "sends no more ahead of the answers than a window", file: sending,

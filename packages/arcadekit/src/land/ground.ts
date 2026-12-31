@@ -1,6 +1,8 @@
 /** All land of a match as one ground, which bodies stand on and handlers ask. */
+import { key, namingTiles } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
+import type { Vec3 } from "../math/Vec3.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
@@ -311,3 +313,20 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
   if (!found) throw new TypeError(`The physics stood on the land of node ${node}, which is not in this save`)
   return typeof one === "number" ? found : lying(node, read(one.land, found.first, `node ${node}`), found)
 }))
+
+/** The tiles that a match has changed in the land of a node, each with its name and the box around it. Nothing for a node without land. */
+export function changedIn(node: Live): readonly { readonly name: string; readonly min: Vec3; readonly max: Vec3 }[] | undefined {
+  const own = node.parts.get(part) as Part | undefined
+  if (!own) return undefined
+  const land = node.last!.cells[own.cell.at] as Land, { grid: { cell, x0, z0, wide, deep }, tiles } = partsOf(land)
+  const all = differing(land, own.first), names = namingTiles(all.map(at => tiles[at]!))[key]
+  return all.map((at, n) => {
+    const i = at % tilesOf(wide) * size, j = Math.floor(at / tilesOf(wide)) * size, [low, high] = rangeOf(tiles[at]!)
+    // One without ground is at every height.
+    const [least, most] = low > high ? [high, low] : [low / fine * cell, high / fine * cell]
+    return {
+      name: names[n]!, min: { x: (x0 + i) * cell, y: least, z: (z0 + j) * cell },
+      max: { x: (x0 + Math.min(i + size, wide)) * cell, y: most, z: (z0 + Math.min(j + size, deep)) * cell }
+    }
+  })
+}
