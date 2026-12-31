@@ -45,6 +45,8 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
   }
 
   const frames = new WeakMap<Frame, Stepped | undefined>()
+  /** The frame from which something was left out. */
+  const whole = new WeakMap<Frame, Frame>()
   function steppedOf(frame: Frame) {
     if (!frames.has(frame)) throw new TypeError("Foreign physics frame")
     return frames.get(frame)
@@ -146,20 +148,22 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     /** Read a saved frame whose bodies stood on this ground. */
     load,
     /** What the bodies stood on in this frame. */
-    groundOf: (frame: Frame) => steppedOf(frame)?.snapshot.ground,
+    groundOf: (frame: Frame) => steppedOf(whole.get(frame) ?? frame)?.snapshot.ground,
     /** The same frame for whoever may not know of these entities, so that nothing meets them. */
     without(frame: Frame, entities: readonly Entity.Ref[]): Frame {
       const gone = new Set(entities.map(({ index }) => index))
       const bodies = (steppedOf(frame)?.snapshot.links ?? []).flatMap(({ entity }) => gone.has(entity.index) ? [entity] : [])
       const past = <O extends { readonly exclude?: Entity.Ref | readonly Entity.Ref[] }>(options?: O) =>
         ({ ...options, exclude: [...Arr.ensure(options?.exclude ?? []), ...bodies] })
-      return Object.freeze({
+      const cut = Object.freeze({
         ...frame,
         raycast: (origin, direction, distance, filter) => frame.raycast(origin, direction, distance, past(filter)),
         castShape: (shape, pose, direction, distance, filter) => frame.castShape(shape, pose, direction, distance, past(filter)),
         overlap: (shape, pose, filter) => frame.overlap(shape, pose, past(filter)),
         point: (point, filter) => frame.point(point, past(filter))
       } satisfies Frame)
+      whole.set(cut, frame)
+      return cut
     },
     /** Step the frame a system received. `system` is what its run function was given. */
     step(system: object, previous: Frame, rows: Rows, dt: number, ground?: Physics.Ground): Frame {

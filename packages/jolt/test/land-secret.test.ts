@@ -6,6 +6,7 @@ import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
+import { Part } from "../../arcadekit/dist/internal/node/part.js"
 import { differing, partsOf, squareOf } from "../../arcadekit/dist/land/value.js"
 import { Story } from "arcadekit/testing"
 import { Jolt3D } from "@arcadekit/jolt/3d"
@@ -64,7 +65,7 @@ describe("a crater that a player cannot see", () => {
     const play = (tick: number) => ({ [Move.X.id]: tick < 230 || tick > 330 ? 1 : -1 })
     const hidden: Craters = { 20: [{ x: 0, z: 0, radius: 7 }], 40: [{ x: 440, z: 0, radius: 7 }], 320: [{ x: 3, z: 2, radius: 7 }] }
     const [match, plain] = [battle(hidden, range), battle({}, range)].map(game => hosted(game, services, ["0"], {}, play)) as [Match, Match]
-    const page = match.page(["0"]), other = plain.page(["0"]), depths: number[] = []
+    const page = match.page(["0"]), other = plain.page(["0"]), depths: number[] = [], kept = new Set<number>()
     let near = false, equal = 0
     for (let tick = 1; tick <= 420; tick++) {
       match.tick()
@@ -81,10 +82,14 @@ describe("a crater that a player cannot see", () => {
       expect(wrong(page)).toEqual([])
       expect(page.differs()).toBeUndefined()
       if (Math.abs(x) < 1) depths.push(Math.round((x / 64 - y) * 10) / 10)
+      const place = Land.placeAt(landIn(page.showing.eye(["0"])!.sure), 0, 0)
+      if (tick > 322 && x < -32 - range - 8 && place._tag === "Ground") kept.add(Math.round(-place.height * 10) / 10)
     }
     expect(equal).toBeGreaterThan(100)
     // There and back, and then once more after it was dug deeper out of sight.
     expect(depths).toEqual([2, 2, 3])
+    // From far away it stayed as deep as they had seen it.
+    expect([...kept]).toEqual([2])
   })))
 
   it.effect("makes no difference to them, and one to everybody without `known`", () => run(Effect.gen(function*() {
@@ -125,6 +130,25 @@ describe("what a page knows of the ground", () => {
     }
     expect(waits).toBeGreaterThan(5)
     expect(known).toBeGreaterThan(waits)
+  })))
+
+  it.effect("is what they may know in that commit alone, when it is an older one", () => run(Effect.gen(function*() {
+    const craters = { 30: [{ x: -390, z: 0, radius: 7 }], 60: [{ x: -390, z: 0, radius: 7 }], 70: [{ x: 440, z: 0, radius: 7 }] }
+    const match = hosted(battle(craters, 80), yield* Effect.context<never>(), ["0"], {}, () => ({})), part = new Part(() => ["0"]), commits: (typeof match.state)[] = []
+    for (let tick = 0; tick < 90; tick++) {
+      match.tick()
+      commits.push(match.state)
+    }
+    const deep = (tick: number) => {
+      const place = Land.placeAt(landIn(part.of(commits[tick - 1]!.game)), -390, 0) as Land.Ground
+      return Math.round((-390 / 64 - place.height) * 10) / 10
+    }
+    // A page goes back to a commit that it has not looked at, and then on.
+    expect([deep(80), deep(20), deep(40), deep(85)]).toEqual([4, 0, 2, 4])
+    // They know nothing of the last crater, and a ray that they send there meets the ground that they know.
+    const known = part.of(commits[89]!.game) as any, ray = () => Body3D.raycast({ x: 440, y: 50, z: 0 }, { x: 0, y: -1, z: 0 }, 99)
+    expect(landIn(known).name).not.toBe(landIn(commits[89]!.game).name)
+    expect([known, commits[89]!.game].map(one => Option.getOrThrow((one as any).read(ray) as Option.Option<Body3D.Hit>).point.y)).toEqual([440 / 64, expect.closeTo(440 / 64 - 2, 1)])
   })))
 
   it.effect("is their own for each player of a page, and comes once", () => run(Effect.gen(function*() {
