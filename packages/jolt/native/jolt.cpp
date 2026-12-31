@@ -178,12 +178,12 @@ API uint32 shape() {
 }
 API void unshape(uint32 id) { shapes[id] = nullptr; vacant.push_back(id); }
 
+static bool meet(uint32 a, uint32 b) { return (a >> 16 & b & 0xffff) != 0 && (b >> 16 & a & 0xffff) != 0; }
 #include "land.h"
 
 // --- Worlds ---
 
 static uint64 pairOf(uint32 a, uint32 b) { return a < b ? uint64(a) << 32 | b : uint64(b) << 32 | a; }
-static bool meet(uint32 a, uint32 b) { return (a >> 16 & b & 0xffff) != 0 && (b >> 16 & a & 0xffff) != 0; }
 
 /// The group of a body holds its 32 bits of `Groups`, and the subgroup its id. Joined bodies do not meet unless they ask to.
 struct Meet final : GroupFilter {
@@ -342,9 +342,12 @@ API World *create(uint32 bodies, uint32 contacts, float x, float y, float z, flo
 			PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, ta, tb, settings, of, filter);
 			return;
 		}
+		const uint32 groups = a.GetCollisionGroup().GetGroupID();
+		Land::against = b.GetShape()->GetSubType() == EShapeSubType::User1 ? &groups : nullptr;
 		Seams seams(collector);
 		PhysicsSystem::sDefaultSimCollideBodyVsBody(a, b, ta, tb, settings, seams, filter);
 		seams.finish(a, b, ta, tb, settings, filter);
+		Land::against = nullptr;
 	});
 	return w;
 }
@@ -711,6 +714,10 @@ API int step(World *w, int n, int pairs, float dt, int substeps) {
 	Seams::lift = gravity == Vec3::sZero() ? 0 : 0.03f * w->unit;
 	plane = w->flat ? &w->system : nullptr;
 	ContactConstraintManager::sSolvePairs = w->flat;
+	// Each piece of the land has its own friction and its own name, so a body that lies on two has a contact with either.
+	PhysicsSystem::sMayMerge = !w->land ? nullptr : [](const Body &a, const Body &b, const SubShapeID &a1, const SubShapeID &b1, const SubShapeID &a2, const SubShapeID &b2) {
+		return pieceOf(a, a1) == pieceOf(a, a2) && pieceOf(b, b1) == pieceOf(b, b2);
+	};
 	PhysicsSystem::sCastHit = !w->flat ? nullptr : [](const Body &a, const Body &b, RVec3Arg base, ShapeCastResult &r) {
 		Leaf own(a, r.mSubShapeID1, base), part(b, r.mSubShapeID2, base);
 		if (r.mFraction == 0) flatten(r, own, part);

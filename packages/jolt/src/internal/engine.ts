@@ -224,6 +224,7 @@ function serve<T extends Types>(native: Native, space: Space<T>): { readonly sol
       closed = true
       for (const world of cache.values()) world.free()
       cache.clear()
+      lands.free()
     }
   }
 }

@@ -32,6 +32,8 @@ struct Land final : Shape {
 	Ref<Sheet> sheets[256];
 	std::vector<Piece> pieces;
 	static inline std::set<uint32> wanted;
+	/// The groups of the body that collides with the land in a step, or nothing for a question, which has a filter of its own.
+	static inline const uint32 *against = nullptr;
 
 	Land(float cell, float x, float z, int32 firstX, int32 firstZ)
 		: Shape(EShapeType::User1, EShapeSubType::User1), cell(cell), x(x), z(z), firstX(firstX), firstZ(firstZ) {}
@@ -93,15 +95,19 @@ struct Land final : Shape {
 		}
 	}
 
-	/// Hands on what hits the tile itself, and not the corners around it.
+	/// Hands on what hits the tile itself, and not the corners around it. Nor what hits no piece, or one that the body does not
+	/// meet: Jolt would take the edge of the ground beside it for one between two triangles, and let the body sink in there.
 	template <class C> struct Inner final : C {
+		const Land &land;
 		C &next;
 		uint before;
-		Inner(C &next, uint before) : C(next), next(next), before(before) {}
+		Inner(const Land &land, C &next, uint before) : C(next), land(land), next(next), before(before) {}
 		void AddHit(const typename C::ResultType &r) override {
 			SubShapeID own = r.mSubShapeID2;
 			if (before) r.mSubShapeID2.PopID(before, own);
 			if (!inner(partOf(own))) return;
+			const Piece *piece = land.pieceOf(own);
+			if (!piece || (against && !meet(piece->groups, *against))) return;
 			next.AddHit(r);
 			this->UpdateEarlyOutFraction(next.GetEarlyOutFraction());
 		}
@@ -110,14 +116,14 @@ struct Land final : Shape {
 		const Land &land = *static_cast<const Land *>(b);
 		AABox box = a->GetWorldSpaceBounds(tb.InversedRotationTranslation() * ta, scaleA);
 		box.ExpandBy(Vec3::sReplicate(settings.mMaxSeparationDistance));
-		Inner<CollideShapeCollector> inner(out, ib.GetNumBitsWritten());
+		Inner<CollideShapeCollector> inner(land, out, ib.GetNumBitsWritten());
 		land.each(box, Vec3::sZero(), [&](uint32 n, const HeightFieldShape &field) {
 			if (!out.ShouldEarlyOut()) CollisionDispatch::sCollideShapeVsShape(a, &field, scaleA, scaleB, ta, tb.PreTranslated(land.corner(n)), ia, ib.PushID(n, cTileBits), settings, inner, filter);
 		});
 	}
 	static void cast(const ShapeCast &c, const ShapeCastSettings &settings, const Shape *b, Vec3Arg scale, const ShapeFilter &filter, Mat44Arg tb, const SubShapeIDCreator &ia, const SubShapeIDCreator &ib, CastShapeCollector &out) {
 		const Land &land = *static_cast<const Land *>(b);
-		Inner<CastShapeCollector> inner(out, ib.GetNumBitsWritten());
+		Inner<CastShapeCollector> inner(land, out, ib.GetNumBitsWritten());
 		land.each(c.mShapeWorldBounds, c.mDirection, [&](uint32 n, const HeightFieldShape &field) {
 			Vec3 at = land.corner(n);
 			if (!out.ShouldEarlyOut()) CollisionDispatch::sCastShapeVsShapeLocalSpace(c.PostTranslated(-at), settings, &field, scale, filter, tb.PreTranslated(at), ia, ib.PushID(n, cTileBits), inner);

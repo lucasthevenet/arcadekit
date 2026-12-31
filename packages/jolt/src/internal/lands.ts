@@ -7,7 +7,7 @@ type Ground = Physics.Ground
 export interface Made { readonly id: number }
 
 /** How many grounds are kept. A rollback goes back to one of them, and matches with other land take turns. */
-const capacity = 64
+const capacity = 256
 
 export const samePiece = (a: Physics.Piece, b: Physics.Piece) =>
   a.entity.index === b.entity.index && a.x === b.x && a.z === b.z && a.wide === b.wide && a.deep === b.deep
@@ -27,6 +27,11 @@ export class Lands {
   /** The one that was used last is at the end. */
   private readonly kept = new Set<Made>()
   constructor(private readonly native: Native) {}
+
+  free() {
+    for (const { id } of this.kept) this.native.unshape(id)
+    this.kept.clear()
+  }
 
   private keep(made: Made): Made {
     this.kept.delete(made)

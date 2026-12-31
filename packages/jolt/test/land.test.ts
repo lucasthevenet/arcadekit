@@ -1,11 +1,12 @@
 /** Bodies on land, on the real solver. */
-import { Effect, Option } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { expect, it } from "vitest"
 import { Known, Node } from "arcadekit"
 import { Land } from "arcadekit/land"
 import { Body, Body3D, Groups, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Jolt3D } from "@arcadekit/jolt/3d"
+import { native } from "../dist/internal/native.js"
 
 type Vector = { readonly x: number; readonly y: number; readonly z: number }
 const down: Vector = { x: 0, y: -1, z: 0 }
@@ -166,6 +167,71 @@ it("gives each land its own friction, bounce and groups", () => run(Effect.gen(f
   const under = (groups: number) => Option.isSome(story.read(() => Body3D.raycast({ x: 90, y: 50, z: 9 }, down, 90, { groups })))
   expect([under(Groups.make(2, 1)), under(Groups.make(4))]).toEqual([true, false])
 })))
+
+it("lets a body that lies across two lands touch both", () => run(Effect.gen(function*() {
+  const wide = Shape.box(4, 1, 4)
+  const story = yield* simulate(Effect.gen(function*() {
+    const west = yield* Land.add("West", level(), { friction: 1 }), east = yield* Land.add("East", level({ at: { x: 64, z: 0 } }), { friction: 0 })
+    const crate = yield* Thing.add("Crate", { body: Body.dynamic({ shape: wide }), at: { x: 33, y: 0.5, z: 0.3 } })
+    const gate = yield* Thing.add("Gate", { body: Body.fixed({ shape: wide, sensor: true }), at: { x: 33, y: 0.2, z: 10 } })
+    // It slides on ice until its first corner is on the other land.
+    const sled = yield* Thing.add("Sled", { body: Body.dynamic({ shape: wide, friction: 0 }), at: { x: 40, y: 0.5, z: -10, vx: -5 } })
+    return { west, east, crate, gate, sled }
+  })), both = story.read(({ west, east }) => [west.node, east.node])
+  const refs = (all: readonly Node.Ref[]) => new Set(all.map(({ node }) => node))
+  for (let tick = 0; tick < 300; tick++) {
+    story.tick()
+    const { x } = story.read(({ sled }) => sled.pose.get), touching = refs(story.read(({ sled }) => sled.touching))
+    // A contact is from the start of a tick, in which it goes on by a twelfth of a metre.
+    if (tick > 5 && Math.abs(x - 30) > 0.1 && Math.abs(x - 34) > 0.1) {
+      expect(touching, `at x ${x}`).toEqual(refs([...x < 34 ? [both[0]!] : [], ...x > 30 ? [both[1]!] : []]))
+    }
+  }
+  expect(refs(story.read(({ crate }) => crate.touching))).toEqual(refs(both))
+  expect(story.read(({ crate }) => crate.left)).toEqual([])
+  expect(refs(story.read(({ gate }) => gate.touching))).toEqual(refs(both))
+})))
+
+it("is as solid at its edge beside land that a body does not meet, and beside a gap", () => run(Effect.gen(function*() {
+  const ghosts = Groups.make(2, 2), body = ball({ groups: Groups.make(1, 0xfffd) })
+  const beside: readonly Effect.Effect<unknown, never, any>[] = [
+    Effect.void, Land.add("Ghost", level({ at: { x: 64, z: 0 } }), { groups: ghosts }), Land.add("Gap", level({ at: { x: 65, z: 0 } }))
+  ]
+  const ways = yield* Effect.forEach(beside, Effect.fnUntraced(function*(other) {
+    const story = yield* simulate(Effect.gen(function*() {
+      yield* Land.add("Solid", level())
+      yield* other
+      return yield* Thing.add("Ball", { body, at: { x: 32.05, y: 0.6, z: 0.3 } })
+    })), way: number[] = []
+    for (let tick = 0; tick < 48; tick++) {
+      story.tick()
+      way.push(story.read(ball => ball.pose.get).y)
+    }
+    return way
+  }))
+  expect(ways[1]).toEqual(ways[0])
+  expect(ways[2]).toEqual(ways[0])
+  // It rolls off slowly.
+  expect(ways[0]![35]).toBeGreaterThan(0.4)
+})))
+
+it("gives its memory back when the solver closes", async () => {
+  const solver = await native(), hills = level({ height: x => x / 4 })
+  /** The first place that is free for a shape. */
+  const vacant = () => {
+    const id = solver.land(0, 1, 0, 0, 0, 0, 0)
+    solver.unshape(id)
+    return id
+  }
+  const open = Effect.gen(function*() {
+    const story = yield* simulate(Land.add("Land", hills))
+    story.tick()
+    return vacant()
+  }).pipe(Effect.provide(Layer.fresh(Jolt3D.layer))) as Effect.Effect<number>
+  const before = vacant()
+  expect(await Effect.runPromise(open)).not.toBe(before)
+  expect(vacant()).toBe(before)
+})
 
 it("slides a character up a slope that it can take", () => run(Effect.gen(function*() {
   const story = yield* simulate(Effect.gen(function*() {

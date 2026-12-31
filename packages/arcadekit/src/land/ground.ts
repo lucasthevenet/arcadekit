@@ -177,9 +177,20 @@ const last = new WeakMap<Tree, Ground>()
 const made = new WeakMap<Land, Ground[]>()
 const kept = 64
 
+/** The nodes with land, for as long as the tree has the same nodes. */
+const known = new WeakMap<readonly Live[], readonly Live[]>()
+function landsOf(tree: Tree): readonly Live[] {
+  const all = tree.nodes(), found = known.get(all)
+  if (found) return found
+  const lands = all.filter(node => node.parts.has(part)).sort((a, b) => a.seq - b.seq)
+  // A node that is still being made can get its land after this.
+  if (tree.making === 0) known.set(all, lands)
+  return lands
+}
+
 /** All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. */
 export function groundOf(tree: Tree): Ground | undefined {
-  const nodes = tree.nodes().filter(node => !node.freed && node.parts.has(part)).sort((a, b) => a.seq - b.seq)
+  const nodes = landsOf(tree)
   if (nodes.length === 0) return undefined
   const pieces = nodes.map(node => {
     const own = node.parts.get(part) as Part
@@ -187,10 +198,10 @@ export function groundOf(tree: Tree): Ground | undefined {
   })
   const before = last.get(tree)
   if (before && samePieces(before.pieces, pieces)) return before
-  const { land } = pieces[0]!, known = made.get(land) ?? []
-  const ground = known.find(one => samePieces(one.pieces, pieces)) ?? new Ground(pieces)
+  const { land } = pieces[0]!, others = made.get(land) ?? []
+  const ground = others.find(one => samePieces(one.pieces, pieces)) ?? new Ground(pieces)
   check(ground, nodes)
-  if (!known.includes(ground)) made.set(land, [...known, ground].slice(-kept))
+  if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)
   return ground
 }
