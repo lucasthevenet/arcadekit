@@ -12,7 +12,9 @@ import { guard } from "../../../arcadekit/test/browser/guard.ts"
 guard()
 
 /** A page that shows a land, with a camera at `eye` that looks straight down. */
-const shown = Effect.fnUntraced(function*(first: Land.Land, props: Partial<Draw3D.LandProps> = {}, height = 100) {
+const shown = Effect.fnUntraced(function*(
+  first: Land.Land, props: Partial<Draw3D.LandProps> = {}, height = 100, before: (scene: T.Scene, device: T.WebGLRenderer) => void = () => {}
+) {
   let set!: (land: Land.Land) => Effect.Effect<void>, move!: (x: number, z: number) => Effect.Effect<void>
   class Eye extends Node.Service<Eye>()("Eye", {
     make: Effect.fnUntraced(function*() {
@@ -35,7 +37,7 @@ const shown = Effect.fnUntraced(function*(first: Land.Land, props: Partial<Draw3
   }) {}
   const element = yield* stage, scenes: T.Scene[] = [], devices: T.WebGLRenderer[] = []
   const { layer } = Three.configure({
-    preserveDrawingBuffer: true, beforeRender: (scene, _, device) => { scenes[0] = scene; devices[0] = device }
+    preserveDrawingBuffer: true, beforeRender: (scene, _, device) => { scenes[0] = scene; devices[0] = device; before(scene, device) }
   })
   const all = yield* Layer.build(Layer.merge(layer, services))
   const handle = yield* Effect.provide(Browser.attach(Browser.surface(Page, { size: [100, 100] }), element), all)
@@ -126,4 +128,47 @@ it.live("draws a large land only around the camera", () => Effect.gen(function*(
   expect(meshes().has("32,32")).toBe(false)
   expect(meshes().has("60,60")).toBe(true)
   expect(meshes().size).toBeLessThan(60)
+}))
+
+it.live("makes the nearest first, and not all for one picture", () => Effect.gen(function*() {
+  const sizes: number[][] = []
+  const { meshes, next } = yield* shown(Land.make({ width: 2048, depth: 2048, height: () => 0 }), {}, 100, scene => {
+    scene.traverse(one => { if (one instanceof T.LOD) sizes.push(one.children.map(({ position }) => Math.hypot(position.x + 16, position.z + 16))) })
+  })
+  while (sizes.at(-1)!.length !== sizes.at(-3)?.length) yield* next()
+  expect(meshes().size).toBeGreaterThan(800)
+  const drawn = sizes.filter(({ length }) => length > 0)
+  expect(drawn[0]).toHaveLength(32)
+  expect(Math.max(...drawn[0]!)).toBeLessThan(150)
+  drawn.slice(1).forEach((now, i) => expect(now.length - drawn[i]!.length).toBeLessThanOrEqual(32))
+}))
+
+it.live("stays in the picture when another camera looks at the scene too", () => Effect.gen(function*() {
+  const far = new T.PerspectiveCamera(), target = new T.WebGLRenderTarget(32, 32)
+  far.position.set(900, 100, 900)
+  far.lookAt(900, 0, 899)
+  let inside = false
+  const look = (device: T.WebGLRenderer, scene: T.Scene) => {
+    if (inside) return
+    inside = true
+    device.setRenderTarget(target)
+    device.render(scene, far)
+    device.setRenderTarget(null)
+    inside = false
+  }
+  // Like a mirror, it looks while the picture is drawn, and once more before that.
+  const mirror = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial())
+  mirror.position.y = 250
+  mirror.rotation.x = -Math.PI / 2
+  mirror.onBeforeRender = (device, scene) => look(device, scene as T.Scene)
+  const { meshes, next, color } = yield* shown(Land.make({ width: 2048, depth: 2048, height: () => 0 }), { reach: 100 }, 100, (scene, device) => {
+    scene.add(mirror)
+    look(device, scene)
+  })
+  yield* next()
+  const before = meshes()
+  expect(color(20, 20)).not.toEqual(black)
+  expect(before.has("32,32") && before.has("60,60")).toBe(true)
+  yield* next()
+  expect([...meshes()].filter(([name, mesh]) => before.get(name) !== mesh)).toEqual([])
 }))

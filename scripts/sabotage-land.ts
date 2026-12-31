@@ -37,19 +37,23 @@ const rules: readonly Sabotage[] = [
   { rule: "a question that came near new land is not asked again", breaks: "meets the land with a long ray", file: asking, edits: [["if (!world.met()) return found", "if (!world.met() || found > -9) return found"]] },
   { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["native.stir(pointer, origin.x", "if (from(0) > 0) native.stir(pointer, origin.x"]] },
   { rule: "hits name no land", breaks: "rolls over the border of two lands", file: world, edits: [["(({ entity }) => entity.index === index)", "(({ entity }) => entity.index === index && index < 0)"]] },
+  { rule: "a solver keeps its land after its scope", breaks: "gives its memory back", file: engine, edits: [["      lands.free()\n", ""]] },
   { rule: "all land has the surface of the first", breaks: "gives each land its own friction", file: lands, edits: [["const { x, z, wide, deep, friction, restitution, groups } = piece", "const { x, z, wide, deep } = piece, { friction, restitution, groups } = pieces[0]!"]] },
 
   // Drawing
   { rule: "land goes along with its node", breaks: triangles, file: nodes, page: true, edits: [["draw.land(key, land, material, props) : null, true)", "draw.land(key, land, material, props) : null)"]] },
   { rule: "a cell is cut from the other corners", breaks: triangles, file: drawn, page: true, edits: [["if (there[below]) index.push(first, below, last)", "if (there[below]) index.push(first, below, first + 1)"], ["if (there[first + 1]) index.push(first, last, first + 1)", "if (there[first + 1]) index.push(below, last, first + 1)"]] },
-  { rule: "a hole is drawn", breaks: triangles, file: drawn, page: true, edits: [["there.push(own !== undefined)", "there.push(true)"]] },
-  { rule: "light breaks where two meshes meet", breaks: "has the same light on both sides", file: drawn, page: true, edits: [["const i = a * size + p, j = b * size + q, own = height(i, j)", "const i = a * size + p, j = b * size + q, own = height(i, j), height2 = (i: number, j: number) => i < a * size || i > a * size + right ? undefined : height(i, j)"], ["rise(height(i - 1, j), height(i + 1, j))", "rise(height2(i - 1, j), height2(i + 1, j))"]] },
+  { rule: "a hole is drawn", breaks: triangles, file: drawn, page: true, edits: [["corner => !Number.isNaN(all[at(corner)]!)", "corner => corner >= 0 || !Number.isNaN(all[at(corner)]!)"]] },
+  { rule: "light breaks where two meshes meet", breaks: "has the same light on both sides", file: drawn, page: true, edits: [["    if (p === 0 || q === 0 || p > across || q > low + 1) continue\n", "    if (p === 0 || q === 0 || p > across || q > low + 1) { all[q * row + p] = NaN; continue }\n"]] },
   { rule: "every mesh is made again for an edit", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(", "if (same || !same || fromOf("]] },
   { rule: "an edit is not drawn", breaks: again, file: drawn, page: true, edits: [["if (!same || fromOf(part.a, part.b).some((tile, i) => tile !== part.from[i])) drop(key, part)", "if (!same) drop(key, part)"]] },
   { rule: "a mesh beside an edit keeps its old light", breaks: again, file: drawn, page: true, edits: [["some((tile, i) => tile !== part.from[i])", "some((tile, i) => i === 4 && tile !== part.from[i])"]] },
   { rule: "a mesh that is gone stays on the card", breaks: again, file: drawn, page: true, edits: [["    mesh?.geometry.dispose()\n", ""]] },
-  { rule: "land that was left behind is still drawn", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["> reach + side) drop(key, part)", "> reach + 1e9) drop(key, part)"]] },
-  { rule: "all of a land is drawn at once", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "(look.reach ?? 512 * cell) * 1e6"]] }
+  { rule: "land that was left behind is still drawn", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["if (!part.near) drop(key, part)", "if (!part.near && key === \"\") drop(key, part)"]] },
+  { rule: "land is drawn further than it reaches", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "(look.reach ?? 512 * cell) * 4"]] },
+  { rule: "all of a land is made for one picture", breaks: "makes the nearest first", file: drawn, page: true, edits: [["const most = 32", "const most = 3200"]] },
+  { rule: "the furthest is made first", breaks: "makes the nearest first", file: drawn, page: true, edits: [["a.away - b.away", "b.away - a.away"]] },
+  { rule: "a second camera takes land from the first", breaks: "stays in the picture when another camera", file: drawn, page: true, edits: [["    looked = true\n", "    looked = true\n    for (const [key, part] of parts) if (Math.hypot(camera.position.x - corners0(part.a), camera.position.z - corners0(part.b)) > 400) drop(key, part)\n"], ["export function landOf() {\n", "const corners0 = (n: number) => n * size - 1024\nexport function landOf() {\n"]] }
 ]
 
 sabotage({

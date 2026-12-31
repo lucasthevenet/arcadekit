@@ -132,6 +132,7 @@ An image with 8 bits a pixel is refused, because it has only 256 heights and the
 
 - `friction` and `restitution` are those of a body, and so is `groups`. The defaults are 0.5, 0 and everything.
 - It returns `node` and `now`. `node` is what `touching`, `entered` and the hit of a ray name. `now` is the land, for whoever draws it.
+- A body that lies on two lands touches both, and each one slows it with its own friction.
 - Rays, `Body3D.castShape`, `Body3D.overlap` and `Body3D.slide` meet the land as they meet bodies.
 - A land has no inside. A body that starts below it falls.
 
@@ -151,7 +152,7 @@ The land itself takes no time that shows. On a server CPU, a tick with 200 crate
 - `reach` is how far around the camera it is drawn. The default is 512 cells. Hide the edge with `Draw3D.Fog`, and set `far` of the camera at least as far.
 - `castShadow`, `receiveShadow`, `visible` and `renderOrder` are as those of a mesh.
 
-The land is drawn with every corner at every distance. With 512 cells of reach that is up to about 1.7 million triangles around the camera, and three.js leaves out those behind it. It took a quarter of a second on a server CPU to make them for the first picture, and up to 6 ms in a picture while the camera went on. On a phone, set a shorter `reach` or use larger cells. Where two lands meet, the light can show a thin line, because each one has its own slopes.
+The land is drawn with every corner at every distance. With 512 cells of reach that is up to about 1.7 million triangles around the camera, and three.js leaves out those behind it. The nearest are made first, 32 squares of 32 by 32 cells for each picture, so a page fills in within half a second instead of standing still. That took about 4 ms a picture on a server CPU. On a phone, set a shorter `reach` or use larger cells. Where two lands meet, the light can show a thin line, because each one has its own slopes.
 
 ## Ask what is at a place
 
