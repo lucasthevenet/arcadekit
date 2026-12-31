@@ -12,8 +12,8 @@ const refuses = "refuses land that does not make one ground"
 const wakes = "wakes what lies on the ground that changes", atOnce = "gives `Land.at` the new ground at once", rolls = "rolls back a crater that was only guessed"
 const saves = "goes on the same way from every save, which has the tiles that changed", damaged = "is refused when it has"
 const everySave = "goes on the same way from every save"
-const part = "internal/node/part.ts", telling = "server/telling.ts", showing = "server/showing.ts"
-const hidden = "shows in nothing before they are near", older = "is what they may know in that commit alone", guessed = "takes no bytes for a crater that it saw coming"
+const telling = "server/telling.ts", showing = "server/showing.ts"
+const guessed = "takes no bytes for a crater that it saw coming"
 const waits = "holds bodies and rules there", meshAhead = "goes out beside the ticks", forgets = "forgets geometry when it has much of it"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
@@ -65,16 +65,10 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh is a tile of a land", breaks: "takes no tile of a land for a mesh", file: "physics/3d/Shape.ts", edits: [["!isTile(value[key]) && ", "(isTile(value[key]) || true) && "]] },
 
   // A game with secrets
-  { rule: "everybody learns of every crater", breaks: hidden, file: part, edits: [["const knows = (tile: number) => among(players, who(tile))", "const knows = (tile: number) => who(tile) !== undefined"]] },
-  { rule: "a tile is asked about only when it changes", breaks: hidden, file: part, edits: [["Math.floor((tick + tile) / again) > Math.floor((since + tile) / again)", "tick < since && again === tile"]] },
-  { rule: "a player forgets the ground that they saw last", breaks: hidden, file: part, edits: [["const { told } = seen ?? { told: first }, since", "const { told } = { told: first }, since"]] },
-  { rule: "the bytes of a hidden crater go out", breaks: hidden, file: telling, edits: [["const now = known.land(node), was", "const now = node.cells[cell] as Land, was"]] },
-  { rule: "a land hides nothing though it says who may know it", breaks: "makes no difference to them", file: part, edits: [["return own ? this.ground(id, own, those) :", "return own && those.length > 99 ? this.ground(id, own, those) :"], ["land?.cell === at ? this.ground(saved.id, land, players) :", "land?.cell === at ? land.now :"]] },
-  { rule: "somebody is near who is not", breaks: "is their own for each player of a page", file: node, edits: [["if (x * x + z * z <= range * range) those.add(", "if (x * x + 0 * z <= range * range * 4) those.add("]] },
-  { rule: "the solver tells a view of ground that its player does not know", breaks: older, file: bodies, edits: [["const hides = tree.part && !!lands", "const hides = tree.part && tree.dt < 0 && !!lands"]] },
-  { rule: "an older commit is what a player was told last", breaks: older, file: part, edits: [["if (!before || before.players !== all || before.tick <= tick) this.lands.set(", "this.lands.set("]] },
-  { rule: "a game without secrets hides its craters", breaks: "says what is wrong", file: node, edits: [["if (known) secretive(node)", "if (known && node.id < 0) secretive(node)"]] },
-  { rule: "a page compares the borders of two lands", breaks: "can differ from one land to the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
+  { rule: "a page compares the borders of two lands", breaks: "comes for one land ahead of the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
+  { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: areaOfTile(now, tile) })", "area: tile < 0 ? areaOfTile(now, tile) : undefined })"]] },
+  { rule: "land comes from far away first", breaks: "comes with the nearest first after 500 craters", file: telling, edits: [["away: awayFromBox(eyes(), boxOfTile(now, tile))", "away: -awayFromBox(eyes(), boxOfTile(now, tile))"]] },
+  { rule: "a mesh goes to whoever may not know its node", breaks: "shows in nothing to a player who may not know its node", file: telling, edits: [["if (!mayKnow(live) ||", "if (!mayKnow(live) && cell === -1 ||"]] },
   { rule: "a page names no tile that it made", breaks: guessed, file: "server/attend.ts", edits: [["named, showing.guessed())", "named, showing.guessed().slice(99))"]], also: { file: showing, edits: [["return names\n  }\n  /** Geometry", "return names.slice(99)\n  }\n  /** Geometry"]] } },
   { rule: "a page does not keep what it made", breaks: guessed, file: showing, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
   { rule: "the room sends what a page has made", breaks: guessed, file: telling, edits: [["(this.guesses.get(name) ?? -1) >= tick", "(this.guesses.get(name) ?? -1) > tick + 9999"]] },
@@ -91,7 +85,6 @@ const rules: readonly Sabotage[] = [
   { rule: "a missing tile ends at its border", breaks: waits, file: ground, edits: [["min: { x: min.x - cell, y: -Infinity, z: min.z - cell }", "min: { x: min.x, y: -Infinity, z: min.z }"]] },
   { rule: "only the room forgets", breaks: forgets, file: showing, edits: [["if (!(has & Has.forget)) return", "if (has >= 0) return"]] },
   { rule: "a link never forgets", breaks: forgets, file: telling, edits: [["sending.size > this.most && !sending.amid", "sending.size > this.most * 99 && !sending.amid"]] },
-  { rule: "land hides on a page that draws it", breaks: "in a game with secrets, draws a crater", file: node, page: true, edits: [["if (x * x + z * z <= range * range) those.add(", "if (x * x + z * z < -1) those.add("]] },
   { rule: "a page draws a tile again that it guessed right", breaks: "in a game with secrets, draws a crater", file: showing, page: true, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
 
   // Jolt

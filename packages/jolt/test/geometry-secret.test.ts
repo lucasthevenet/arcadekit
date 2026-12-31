@@ -89,6 +89,46 @@ describe("a mesh that a rule makes while the match runs", () => {
     expect(Math.max(...page.sizes.slice(20))).toBeLessThan(500)
   })))
 
+  it.effect("shows in nothing to a player who may not know its node, and comes when they may", () => run(Effect.gen(function*() {
+    const services = yield* Effect.context<never>(), other = Player.Id.make("1")
+    // Two matches that differ in what is hidden: how large its mesh is, and where it stands.
+    const [match, twin] = [40, 2].map(cells => {
+      class Vault extends Node.Service<Vault>()("Vault", {
+        make: ({ shape, x }: { readonly shape: Shape.Mesh; readonly x: number }) => Effect.gen(function*() {
+          yield* Known.only(Effect.map(Node.tick, tick => tick < 60 ? new Set([other]) : "everybody"))
+          yield* Body3D.make(Body.fixed({ shape }), { x, y: 0, z: 0 })
+          return { name: shape[key] }
+        })
+      }) {}
+      class Hall extends Node.Service<Hall>()("Hall", {
+        make: () => Effect.gen(function*() {
+          yield* Player.each("Eyes", Eyes)
+          const vaults = yield* Node.group("Vaults", Vault)
+          yield* Node.process(Effect.gen(function*() {
+            yield* Random.next
+            if ((yield* Node.tick) === 30) yield* vaults.spawn({ shape: hills(cells, 1, 0.5), x: cells * 10 })
+          }))
+          return { vaults: Effect.map(vaults.known, all => all.map(({ name }) => name)) }
+        })
+      }) {}
+      return hosted(Node.simulation(Hall, { secrets: true }), services, ["0", "1"], {}, () => ({}))
+    }) as [ReturnType<typeof hosted>, ReturnType<typeof hosted>]
+    const [mine, theirs, same] = [match.page(["0"]), match.page(["1"]), twin.page(["0"])]
+    for (let tick = 1; tick <= 80; tick++) {
+      match.tick()
+      twin.tick()
+      const packet = mine.take(), copy = same.take()
+      theirs.take()
+      if (tick >= 60) continue
+      expect(packet).toEqual(copy)
+      expect([mine.parts.at(-1), same.parts.at(-1)]).toEqual([0, 0])
+      expect(mine.showing.eye(["0"])!.sure.tree.missing).toEqual([])
+    }
+    const name = hills(40, 1, 0.5)[key]
+    expect([mine, theirs].map(page => all(page.showing.eye(page.ids)!.sure).vaults)).toEqual([[name], [name]])
+    expect(sum(mine.parts)).toBe(sum(theirs.parts))
+  })))
+
   it.effect("leaves what a state held until then in its place", () => run(Effect.gen(function*() {
     const [rock, wall, chart] = [hills(40, 0.1, 0.5), hills(41, 0.1, 0.5), hills(42, 0.1, 0.5)] as const
     const match = hosted(quarry(rock, wall, chart), yield* Effect.context<never>(), ["0"], {}, () => ({}))

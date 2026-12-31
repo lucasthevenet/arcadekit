@@ -22,7 +22,7 @@ import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
 import { worldKey } from "../internal/node/look.js"
 import { type Area, numbersOf } from "../internal/node/missing.js"
-import { isFlat, isRef, type Known, refsIn, Sight } from "../internal/node/part.js"
+import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
 import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
 import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
@@ -184,13 +184,6 @@ function topOf(node: Live) {
   while (top.parent && !top.born) top = top.parent
   return top
 }
-/** Where a node is, as far as they may know that. */
-function placeOf(node: Live, known: Known): Vec3 | undefined {
-  for (let at: Live | undefined = node; at; at = at.parent) {
-    if (at.place?.cell !== undefined && !known.sees(at.id, at.place.cell)) return undefined
-  }
-  return stood(node, space)
-}
 
 /** What became of a unit in so many ticks. */
 function differenceOf({ live: top, nodes: after, since }: Became, before: readonly Saved[], paces: readonly number[], ticks: number): Difference {
@@ -323,7 +316,7 @@ class Eye {
         if (!geometry || this.kept(name)) continue
         const live = tree.byId.get(node)!
         if (!mayKnow(live) || cell !== undefined && !known.sees(node, cell)) continue
-        const at = placeOf(live, known), reach = reachOf(value)
+        const at = stood(live, space), reach = reachOf(value)
         needs.push({
           geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes(), at) - reach) : Infinity,
           area: at && !live.freed && live.parts.has("Physics3D") ? {
