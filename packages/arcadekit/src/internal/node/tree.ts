@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema"
 import type { Unknown } from "../../Known.js"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
+import { type Geometry, geometryOf, key, namedIn, type Shelf } from "../geometry.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw, hash } from "../kernel/records.js"
@@ -323,6 +324,8 @@ export class Live {
   screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
+  /** Geometry that its `make` gives a server, and gives again whenever it runs. So a checkpoint only names it. */
+  readonly gives: Geometry[] = []
   /** The cells that a page has set because of a prediction. */
   guesses: Set<number> | undefined
   /** Whether a page added it because of a prediction. */
@@ -775,6 +778,8 @@ export class Tree {
   private maker: number | undefined
   /** The id of the member that is about to be made again. */
   private known: number | undefined
+  /** The geometry of a commit, while that is read from JSON. */
+  private shelf: Shelf | undefined
   readonly dice: typeof Random.Random.Service
   /** Whether something of this tree runs. */
   busy = false
@@ -1468,9 +1473,9 @@ export class Tree {
 
   /**
    * Go to another commit of this game. Only what differs from where the tree stands is touched. With `decode` the commit
-   * is JSON, and the tree has just been opened for it.
+   * is JSON, and the tree has just been opened for it. `shelf` has the geometry that came along, if the JSON names any.
    */
-  restore(image: Image, decode = false) {
+  restore(image: Image, decode = false, shelf?: Shelf) {
     this.beat = undefined
     this.doomed = []
     this.waiting.length = 0
@@ -1484,11 +1489,19 @@ export class Tree {
     this.reading = false
     this.apart = undefined
     this.restoring = true
+    this.shelf = shelf
     try {
       if (decode || this.fits(this.root, image.root)) this.put(this.root, image.root, decode)
       else this.now(this.again(undefined, this.root, image.root, false))
+      if (shelf) {
+        // Every node is made by now, and the solver needs all of it.
+        for (const { gives } of held(this.root)) for (const one of gives) shelf.give(one)
+        for (const [name, value] of Object.entries(image.servers)) shelf.hang(value, name)
+        shelf.whole()
+      }
     } finally {
       this.restoring = false
+      this.shelf = undefined
     }
     for (const [name, server] of this.servers) {
       const value = image.servers[name]
@@ -1541,6 +1554,8 @@ export class Tree {
     this.random = saved.born!.random
     const kind = old?.kind ?? parent!.kind.of
     const codec = kind?.props
+    // Its `make` may read them, so what they name has to be there now.
+    if (this.shelf && parent) this.shelf.equip(saved.props, `${pathOf(parent)}/${saved.name}`)
     const props = decode && codec ? jsonOf(codec).decode(saved.props) : saved.props
     const made = parent ? parent.join!(props, saved.owner && Object.freeze(saved.owner))
       : this.mount(kind!, saved.name, props, undefined)
@@ -1560,6 +1575,8 @@ export class Tree {
     node.seq = seqOf(saved)
     node.cells = saved.cells.map((value, i) => {
       if (!decode) return value
+      // Numbers that are not there yet come with the `make` of some node.
+      this.shelf?.hang(value, pathOf(node))
       const codec = node.codecs[i]
       return codec ? codec.decode(value, this.services) : freeze(value)
     })
@@ -1595,7 +1612,7 @@ export class Tree {
   }
 
   /** The commit as JSON. Only the tree that is at it knows how each cell is written. */
-  encode(): unknown {
+  encode(): Image {
     const write = (path: string, codec: Codec | undefined, value: unknown) => {
       try {
         return codec ? codec.encode(value) : plain(value)
@@ -1603,7 +1620,7 @@ export class Tree {
         throw new NodeFailed({ node: path, cause })
       }
     }
-    const image = (node: Live): unknown => ({
+    const image = (node: Live): Saved => ({
       ...numbersOf(node), type: node.kind.key, name: node.name,
       props: node.parent && !node.parent.join ? null
         : write(pathOf(node), node.kind.props && jsonOf(node.kind.props), node.props),
@@ -1615,6 +1632,34 @@ export class Tree {
       tick, dt, next, random, players, ...(spent !== nobody && { spent }), root: image(this.root),
       servers: Object.fromEntries(this.serving().map(([name, { codec, value }]) => [name, write(name, codec, value)]))
     }
+  }
+
+  /**
+   * The geometry that has to come along with this commit, which `encode` wrote. What a `make` gives stays out, because the
+   * nodes are made again. But the props of a node are read before its `make` runs, so theirs comes along in any case.
+   */
+  geometry({ root, servers }: Image): readonly Geometry[] {
+    const early = new Map<string, Geometry>(), late = new Map<string, Geometry>(), given = new Set<string>(), bare = new Map<string, string>()
+    const collect = (value: unknown, into: Map<string, Geometry>, node: string) => {
+      for (const one of namedIn(value)) {
+        const found = geometryOf(one)
+        if (found?.words) into.set(found.name, found)
+        else bare.set(one[key], node)
+      }
+    }
+    const visit = (node: Live, saved: Saved) => {
+      for (const { name } of node.gives) given.add(name)
+      collect(saved.props, early, pathOf(node))
+      collect(saved.cells, late, pathOf(node))
+      kept(node).forEach((child, i) => visit(child, saved.children[i]!))
+    }
+    visit(this.root, root)
+    for (const [name, value] of Object.entries(servers)) collect(value, late, name)
+    for (const [name, node] of bare) {
+      if (early.has(name) || late.has(name) || given.has(name)) continue
+      throw new NodeFailed({ node, cause: new TypeError(`Nobody has the numbers of the geometry ${name}. Keep the mesh that Shape.mesh returns, and no copy of its fields`) })
+    }
+    return [...early.values(), ...[...late.values()].filter(({ name }) => !early.has(name) && !given.has(name))]
   }
 
   // What follows takes a part of a game on by what its room tells of it. No rule of the game runs for that.
@@ -1729,6 +1774,11 @@ const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 const remembered = 600
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
+/** A node and all below it that a commit holds. */
+function* held(node: Live): Generator<Live> {
+  yield node
+  for (const child of kept(node)) yield* held(child)
+}
 
 const onlyConnects = "What a group does for each member, the search for a signal and the body of a mode run again after a rollback. " +
   "So they can only connect signals and declare. Read and change the rest of the game in a handler, after `spawn` or in Mode.enter"

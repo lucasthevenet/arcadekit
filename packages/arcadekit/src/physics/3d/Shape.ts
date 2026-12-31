@@ -1,9 +1,10 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
+import { geometryOf, key, type Named, naming } from "../../internal/geometry.js"
 import * as Quat from "../../math/Quat.js"
 import type * as Vec3 from "../../math/Vec3.js"
 import { fault } from "../internal/hull.js"
-import { pack, unpack } from "../internal/mesh.js"
+import { boxOf, pack, unpack } from "../internal/mesh.js"
 
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 const radius = scalar.check(Schema.makeFilter(n => Math.fround(n) > 0))
@@ -30,13 +31,21 @@ const part = Schema.Struct({
 export type Part = typeof part.Type
 
 const compoundSchema = Schema.Struct({ kind: Schema.Literal("compound"), parts: Schema.NonEmptyArray(part) })
-const meshSchema = Schema.Struct({ kind: Schema.Literal("mesh"), vertices: Schema.String, triangles: Schema.String })
-  .check(Schema.makeFilter(mesh => {
-    const found = unpack(mesh)
-    return typeof found === "string" ? found : undefined
-  }))
-/** A surface without an inside. Its numbers are kept as text, and `read` returns them. */
-export type Mesh = typeof meshSchema.Type
+/**
+ * A surface without an inside, in the box from `min` to `max`. It holds the name of its triangles, which is the same for the
+ * same numbers and for no others. `read` returns the numbers. {@link mesh} makes one, and a copy with `{ ...mesh }` is good
+ * too. What only looks like one has no triangles, and no body takes it.
+ */
+export interface Mesh extends Named {
+  readonly kind: "mesh"
+  readonly min: Vec3.Vec3
+  readonly max: Vec3.Vec3
+}
+const hasFields = Schema.is(Schema.Struct({ kind: Schema.Literal("mesh"), [key]: Schema.String, min: point, max: point }))
+// It passes on the object that it gets, because the triangles hang on that.
+const meshSchema = Schema.declare((value): value is Mesh => hasFields(value) && geometryOf(value) !== undefined, {
+  expected: "a mesh with its triangles. Make it with Shape.mesh", "~sentinels": [{ key: "kind", literal: "mesh" }]
+})
 
 /** Every shape with an inside. */
 export const solid = Schema.Union([primitive, hullSchema, compoundSchema])
@@ -46,7 +55,6 @@ export type Shape = typeof schema.Type
 
 const check = Schema.decodeUnknownSync(primitive)
 const checkHull = Schema.decodeUnknownSync(hullSchema)
-const checkMesh = Schema.decodeUnknownSync(meshSchema)
 const checkParts = Schema.decodeUnknownSync(compoundSchema, { onExcessProperty: "error" })
 
 export const sphere = (radius: number): Primitive => freeze(check({ kind: "sphere", radius }))
@@ -84,8 +92,10 @@ export const compound = (parts: readonly Part[]): Solid => freeze(checkParts({ k
  * A surface of triangles, such as a cave or the ground of a level. It stops bodies from both sides. `vertices` has three
  * numbers for each vertex, in metres from the place of the body, and `triangles` has three indices for each triangle.
  *
- * A mesh has no inside, so only a fixed or a kinematic body takes one, and no area or sensor does. Every checkpoint holds
- * the whole mesh, so give the body a simpler one than you draw.
+ * A mesh has no inside, so only a fixed or a kinematic body takes one, and no area or sensor does.
+ *
+ * State and checkpoints hold the name of a mesh and not its triangles, which `make` gives again in every match that is
+ * loaded. A mesh that a handler makes comes along with each checkpoint as long as something in the match has it.
  *
  * @example
  * ```ts
@@ -104,17 +114,21 @@ export const compound = (parts: readonly Part[]): Solid => freeze(checkParts({ k
 export const mesh = ({ vertices, triangles }: {
   readonly vertices: ArrayLike<number>
   readonly triangles: ArrayLike<number>
-}): Mesh => freeze(checkMesh({ kind: "mesh", ...pack(vertices, triangles) }))
+}): Mesh => {
+  const words = pack(vertices, triangles)
+  return freeze({ kind: "mesh", ...naming(words), ...boxOf(words) })
+}
 
 /**
  * The numbers of a mesh, for a solver or to draw it. The arrays are copies.
  *
- * @throws a `TypeError` for a mesh that `Shape.mesh` would refuse.
+ * @throws a `TypeError` for what `Shape.mesh` did not make.
  * @category Accessors
  * @since 1.0.0-alpha.3
  */
 export function read(mesh: Mesh): { readonly vertices: Float32Array<ArrayBuffer>; readonly triangles: Uint32Array<ArrayBuffer> } {
-  const found = unpack(mesh)
-  if (typeof found === "string") throw new TypeError(found)
-  return found
+  const words = geometryOf(mesh)?.words
+  if (!words) throw new TypeError("This mesh has no triangles. Make it with Shape.mesh")
+  const { vertices, triangles } = unpack(words)
+  return { vertices: vertices.slice(), triangles: triangles.slice() }
 }

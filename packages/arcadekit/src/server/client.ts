@@ -87,7 +87,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       }),
       services as Context.Context<never>,
       {
-        ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window
+        ...rest, role: "client", checkpoint: start.checkpoint, geometry: start.geometry, maxPrediction: window
       }
     )
     const rate = Math.max(1, Math.round(1 / dt))

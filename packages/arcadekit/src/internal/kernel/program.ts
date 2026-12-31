@@ -6,10 +6,11 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
+import { type Geometry, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
-import { opened, parse, type Run, type Tree, View } from "../node/tree.js"
+import { type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
 import type { Frame } from "../../input/frame.js"
@@ -204,16 +205,19 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       }, Effect.void)
       return tree.at = new View<unknown>(tree, tree.save(), undefined, tree.echoes)
     },
-    /** The tree of a commit as JSON. */
-    encode: ({ game: view }: State): unknown => view.tree.lease(view).encode(),
-    /** Read a tree that `encode` wrote. */
-    decode(data: unknown, players: readonly Placed[], seed: Seed): State {
+    /** The tree of a commit as JSON, which only names the geometry in it. */
+    encode: ({ game: view }: State): Image => view.tree.lease(view).encode(),
+    /** The geometry that has to come along with what `encode` wrote. */
+    geometry: ({ game: view }: State, written: Image): readonly Geometry[] => view.tree.lease(view).geometry(written),
+    /** Read a tree that `encode` wrote. `shelf` has what came along, if the tree names any geometry. */
+    decode(data: unknown, players: readonly Placed[], seed: Seed, shelf?: Shelf): State {
       const tree = parse(data), { root } = tree
       stepOf(game, tree.dt)
+      shelf?.equip(root.props, root.name)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
         dt: tree.dt, globals, actions, plays, solo, shares: sharing, ...luck(seed), ...root.born!
       })
-      live.restore(tree, true)
+      live.restore(tree, true, shelf)
       return commit(live, freeze([...players]), seed)
     },
     /** A commit as text, for comparing two runs of one tick. */

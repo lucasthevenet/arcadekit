@@ -12,7 +12,7 @@ import { type Frame, merge, neutral, predict } from "../../input/frame.js"
 import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../errors.js"
 import { fit, said } from "../input.js"
-import { save } from "./checkpoint.js"
+import { named, save } from "./checkpoint.js"
 import { alike, type Member, members } from "./players.js"
 import type { Program } from "./program.js"
 import type { Fact, Input, Note, Probe, State } from "./records.js"
@@ -384,7 +384,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
           oldest++
         }
         const digest = hashInterval > 0 && tick % hashInterval === 0
-          ? hash(JSON.parse(save(program, state)))
+          ? hash(JSON.parse(named(program, state)))
           : undefined
         if (digest !== undefined) {
           fingerprints.set(tick, digest)

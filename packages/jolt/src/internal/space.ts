@@ -70,6 +70,8 @@ export interface Space<T extends Types> {
   readonly mass?: (shape: T["shape"]) => { readonly mass: number; readonly inertia: number }
   /** A shape without an inside. */
   readonly hollow: (shape: T["shape"]) => boolean
+  /** The name of a shape that has one. Equal ones share it, also after a load, when they are other objects. */
+  readonly nameOf?: (shape: T["shape"]) => string | undefined
   readonly joint: (joint: Joined<T>) => Joint.Definition
   readonly place: (vector: T["vector"]) => Vec3.Vec3
   readonly vector: (place: Vec3.Vec3) => T["vector"]

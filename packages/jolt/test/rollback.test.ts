@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { Physics } from "arcadekit/physics"
 import { Body, type Physics3D } from "arcadekit/physics/3d"
-import { hills, joint, random, rowsOf, Scene, settings, solid, withSolver, type Numbers } from "./scene.ts"
+import { copyOf, hills, joint, random, rowsOf, Scene, settings, solid, withSolver, type Numbers } from "./scene.ts"
 
 /** What a page has that joins a match: equal bytes and links, and none of the same objects. */
 const joined = (s: Physics3D.Snapshot): Physics3D.Snapshot => ({
-  solver: s.solver, bytes: s.bytes.slice(), links: structuredClone(s.links), contacts: s.contacts.map(c => new Physics.Contact(structuredClone({ ...c })))
+  solver: s.solver, bytes: s.bytes.slice(), links: copyOf(s.links), contacts: s.contacts.map(c => new Physics.Contact(copyOf({ ...c })))
 })
 const plain = (contacts: readonly Physics.Contact[]) => contacts.map(({ phase, a, b, sensor, substep }) => ({ phase, a: { ...a }, b: { ...b }, sensor, substep }))
 

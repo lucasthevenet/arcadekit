@@ -18,6 +18,7 @@ import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
 import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
 import { type Refusal, Refused } from "../errors.js"
+import { geometryIn, readTable, Shelf, Table, table } from "../geometry.js"
 import { hash } from "../../replay/values.js"
 import { Members } from "./players.js"
 import { Notes } from "./records.js"
@@ -67,6 +68,8 @@ const greet = Schema.TaggedStruct("Greet", {
   /** The version of its rules. */
   rules: tick,
   props: Schema.Json,
+  /** What the props name. */
+  geometry: Schema.optionalKey(Table),
   pass: Schema.NullOr(Schema.Json),
   /** The seats of the machine that want to play. */
   seats: Schema.Array(seat)
@@ -86,8 +89,10 @@ const start = Schema.TaggedStruct("Start", {
   game: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   props: Schema.Json,
-  /** The commit to go on from, which says who is in the match. */
+  /** The commit to go on from, which says who is in the match. It only names its geometry. */
   checkpoint: Schema.String,
+  /** What the props and the commit name and no `make` gives, each once. */
+  geometry: Schema.optionalKey(Table),
   maxPrediction: tick,
   /** The version of the rules. Two peers with different ones would simulate two different games. */
   rules: tick,
@@ -110,7 +115,7 @@ const readRefused = Schema.decodeUnknownSync(refused)
 const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
-export type Greeting = Omit<typeof greet.Type, "_tag" | "version">
+export type Greeting = Omit<typeof greet.Type, "_tag" | "version" | "geometry">
 export type Hold = typeof hold.Type
 export type Mine = typeof mine.Type
 export interface Told {
@@ -154,13 +159,14 @@ function sameVersion(packet: unknown) {
 
 /** The first packet of a machine that wants to join a room. */
 export const greeting = (greeting: Greeting): string =>
-  bounded(JSON.stringify({ _tag: "Greet", version: wireFormat, ...greeting }), maxInput)
+  bounded(JSON.stringify({ _tag: "Greet", version: wireFormat, ...greeting, ...table(geometryIn(greeting.props)) }), maxInput)
 
 /** Read the first packet of a link. Throws `Refused` for a machine of another version. */
 export function receiveGreeting(packet: string): Greeting {
   const raw: unknown = JSON.parse(bounded(packet, maxInput))
   sameVersion(raw)
-  const { _tag: _tag, version: _version, ...greeting } = readGreeting(raw)
+  const { _tag: _tag, version: _version, geometry, ...greeting } = readGreeting(raw)
+  new Shelf(readTable(geometry)).equip(greeting.props, greeting.game)
   return freeze(greeting)
 }
 
@@ -281,7 +287,9 @@ export function sessionProtocol(options: ProtocolOptions) {
       if (Math.abs(data.rate - dt) > 1e-9) {
         refuse("version", `Expected ${dt} seconds a tick, not ${data.rate}`)
       }
-      return freeze(data)
+      const { geometry, ...body } = data, brought = readTable(geometry)
+      new Shelf(brought).equip(body.props, game)
+      return { ...freeze(body), geometry: brought }
     }
   }
 }

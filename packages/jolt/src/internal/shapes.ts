@@ -11,19 +11,22 @@ export function build<T extends Types>(native: Native, space: Space<T>, shape: T
 
 /** Native shapes that live as long as a body has them, so all worlds of a match share one mesh. */
 export class Shapes<T extends Types> {
-  private readonly made = new Map<T["shape"], { readonly id: number; users: number }>()
+  private readonly made = new Map<T["shape"] | string, { readonly id: number; users: number }>()
   constructor(private readonly native: Native, private readonly space: Space<T>) {}
 
+  private keyOf(shape: T["shape"]) { return this.space.nameOf?.(shape) ?? shape }
+
   take(shape: T["shape"]): number {
-    let entry = this.made.get(shape)
-    if (!entry) this.made.set(shape, entry = { id: build(this.native, this.space, shape), users: 0 })
+    const key = this.keyOf(shape)
+    let entry = this.made.get(key)
+    if (!entry) this.made.set(key, entry = { id: build(this.native, this.space, shape), users: 0 })
     entry.users++
     return entry.id
   }
   leave(shape: T["shape"]) {
-    const entry = this.made.get(shape)!
+    const key = this.keyOf(shape), entry = this.made.get(key)!
     if (--entry.users > 0) return
-    this.made.delete(shape)
+    this.made.delete(key)
     this.native.unshape(entry.id)
   }
 }

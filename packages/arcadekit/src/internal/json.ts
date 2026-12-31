@@ -11,6 +11,7 @@
  * is written as null, and it stays null where the schema takes both.
  */
 import * as Schema from "effect/Schema"
+import { geometryOf } from "./geometry.js"
 
 type Codec = Schema.ConstraintCodec<unknown, unknown>
 
@@ -29,7 +30,7 @@ export const textOf = (value: unknown): string => JSON.stringify(value, apart)
 function filled(value: unknown, filler: null | undefined): unknown {
   if (value === undefined) return filler
   if (Array.isArray(value)) return value.map(held => filled(held, filler))
-  if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value
+  if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype || geometryOf(value)) return value
   return Object.fromEntries(Object.entries(value).flatMap(([name, held]) => {
     const kept = filled(held, filler)
     return kept === undefined ? [] : [[name, kept]]

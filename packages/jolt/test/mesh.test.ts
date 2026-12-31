@@ -127,7 +127,9 @@ describe("a match that rolled back has the checkpoints of one that never did", (
 it.each<[string, (mesh: Shape.Mesh) => unknown, string]>([
   ["is dynamic", shape => ({ kind: "dynamic", shape }), "so it has no mass"],
   ["is a sensor", shape => ({ kind: "kinematic", shape, sensor: true }), "so nothing can be in it"],
-  ["is a part of a compound", shape => ({ kind: "fixed", shape: { kind: "compound", parts: [{ shape }] } }), "SchemaError"]
+  ["is a part of a compound", shape => ({ kind: "fixed", shape: { kind: "compound", parts: [{ shape }] } }), "SchemaError"],
+  // The solver would read numbers that are not there.
+  ["has no triangles", shape => ({ kind: "fixed", shape: JSON.parse(JSON.stringify(shape)) }), "Expected a mesh with its triangles. Make it with Shape.mesh"]
 ])("breaks one game only when a mesh written by hand %s", (_, body, message) => run(Effect.gen(function*() {
   const other = yield* Session.run(scene({ thing: Shape.sphere(0.4), ground: Body.fixed({ shape: hills }) }))
   yield* other.tick()
@@ -135,16 +137,6 @@ it.each<[string, (mesh: Shape.Mesh) => unknown, string]>([
   const ground = body(hills) as Body.Definition
   const exit = yield* Effect.exit(walk({ ground, walker: Body.kinematic({ shape: Shape.sphere(1) }), velocity: Vec3.unitX }))
   expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain(message)
-  yield* other.tick()
-})))
-
-it("breaks one game only when a mesh written by hand names a vertex it lacks", () => run(Effect.gen(function*() {
-  const other = yield* Session.run(scene({ thing: Shape.sphere(0.4), ground: Body.fixed({ shape: hills }) }))
-  yield* other.tick()
-  const { vertices } = Shape.mesh({ vertices: [0, 0, 0, 1, 0, 0, 0, 0, 1], triangles: [0, 1, 2] })
-  const shape: Shape.Mesh = { kind: "mesh", vertices, triangles: Shape.mesh({ vertices: Array(30).fill(0), triangles: [0, 1, 9] }).triangles }
-  const exit = yield* Effect.exit(walk({ ground: { kind: "fixed", shape }, walker: Body.kinematic({ shape: Shape.sphere(1) }), velocity: Vec3.unitX }))
-  expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Triangle 0 of the mesh names vertex 9, and there are 3")
   yield* other.tick()
 })))
 

@@ -28,7 +28,9 @@ import type * as Scope from "effect/Scope"
 import { type Entry, type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
+import { geometryIn, table } from "../internal/geometry.js"
 import { delayed, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
+import { written } from "../internal/kernel/checkpoint.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Paused, State } from "../internal/kernel/records.js"
@@ -456,11 +458,12 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         // A peer that does not run the game is told nothing of the simulation itself: what it may know comes with the next
         // beat. Only one that runs the game is given the checkpoint and the seed.
         if (!tells) {
+          const props = encodeProps(session.program.compiled, child.session.props)
+          const { text: checkpoint, geometry } = written(session.program, session.confirmed)
           yield* connection.send(wire.start(match, {
             // Only a game with secrets has another one.
             seed: session.confirmed.seed as number,
-            props: encodeProps(session.program.compiled, child.session.props),
-            checkpoint: session.checkpoint(),
+            props, checkpoint, ...table([...geometry, ...geometryIn(props)]),
             mine: mineOf(peer),
             ...(holding.now && { pause: holding.now })
           }))

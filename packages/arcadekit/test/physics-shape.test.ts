@@ -1,5 +1,4 @@
 import { Schema } from "effect"
-import * as Encoding from "effect/encoding/Base64"
 import { describe, expect, it } from "vitest"
 import type { Vec2, Vec3 } from "arcadekit/math"
 import { Body, Shape } from "arcadekit/physics/2d"
@@ -127,9 +126,32 @@ describe("Shape.mesh", () => {
     expect(Object.isFrozen(mesh)).toBe(true)
   })
 
-  it("comes back from JSON, also with a -0", () => {
-    const body = Space.Body.kinematic({ shape: Space.Shape.mesh({ vertices: corners.map(n => -n), triangles: halves }) })
-    expect(Schema.decodeUnknownSync(Space.Body.schema)(JSON.parse(JSON.stringify(body)))).toEqual(body)
+  it("has a name that only its numbers have, whatever array they come in", () => {
+    const { "~arcadekit/Geometry": name, min, max } = mesh
+    expect([min, max]).toEqual([{ x: 0, y: 0, z: 0 }, { x: 1, y: Math.fround(0.1), z: 1 }])
+    expect(name).toMatch(/^[\w-]{22}$/)
+    const nameOf = (vertices: ArrayLike<number>, triangles: ArrayLike<number>) => Space.Shape.mesh({ vertices, triangles })["~arcadekit/Geometry"]
+    expect(nameOf(Float64Array.from(corners), Uint8Array.from(halves))).toBe(name)
+    const others = [
+      nameOf(corners.with(3, 1.0001), halves), nameOf(corners, halves.with(0, 1)), nameOf(corners, halves.slice(3)),
+      nameOf([...corners, 0, 0, 0], halves)
+    ]
+    expect(new Set([name, ...others]).size).toBe(5)
+  })
+
+  it("goes into JSON as its name and its box, and needs its triangles to be a shape again", () => {
+    const body = Space.Body.kinematic({ shape: mesh }), read = Schema.decodeUnknownSync(Space.Body.schema)
+    const written = JSON.parse(JSON.stringify(body))
+    expect(Object.keys(written.shape).toSorted()).toEqual(["kind", "max", "min", "~arcadekit/Geometry"])
+    expect(read(body).shape).toBe(mesh)
+    expect(read({ ...body, shape: { ...mesh } })).toEqual(body)
+    const other = Space.Shape.mesh({ vertices: corners.map(n => -n), triangles: halves })
+    for (const shape of [written.shape, { ...mesh, "~arcadekit/Geometry": other["~arcadekit/Geometry"] }, { kind: "mesh", ...Space.Shape.read(mesh) }]) {
+      expect(() => read({ kind: "fixed", shape })).toThrow("Expected a mesh with its triangles. Make it with Shape.mesh")
+      expect(() => Space.Shape.read(shape as Space.Shape.Mesh)).toThrow("This mesh has no triangles. Make it with Shape.mesh")
+    }
+    // What is wrong with another shape says nothing of meshes.
+    expect(() => read({ kind: "fixed", shape: { kind: "sphere", radius: -1 } })).toThrow(/^(?![^]*mesh)/)
   })
 
   it.each<[string, readonly number[], readonly number[], string]>([
@@ -144,20 +166,6 @@ describe("Shape.mesh", () => {
     ["is too large", [1e39, ...corners.slice(1)], halves, "Vertex 0 of the mesh is not finite in 32 bits"]
   ])("refuses a mesh that %s", (_, vertices, triangles, message) => {
     expect(() => Space.Shape.mesh({ vertices, triangles })).toThrow(message)
-  })
-
-  it.each([
-    ["vertices", { vertices: "no text" }], ["vertices", { vertices: "" }], ["vertices", { vertices: "AAAA" }],
-    ["triangles", { triangles: "no text" }], ["triangles", { triangles: "" }], ["triangles", { triangles: "AAAA" }]
-  ])("refuses a literal whose %s are no such text", (part, wrong) => {
-    const shape = { ...mesh, ...wrong }, message = `The ${part} of the mesh are not the text of three`
-    expect(() => Space.Body.fixed({ shape })).toThrow(message)
-    expect(() => Space.Shape.read(shape)).toThrow(message)
-  })
-
-  it("refuses a literal that names a vertex it lacks, which would trap the solver", () => {
-    const shape = { ...mesh, triangles: Encoding.encode(new Uint8Array(Uint32Array.of(0, 1, 4).buffer)) }
-    expect(() => Space.Body.fixed({ shape })).toThrow("Triangle 0 of the mesh names vertex 4, and there are 4")
   })
 
   it("is only for a body that stands or is moved, and notices nothing", () => {
