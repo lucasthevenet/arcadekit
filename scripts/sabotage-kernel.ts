@@ -1060,7 +1060,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a game that is made in another way is shown all the same", breaks: "says so when its game is made in another way", file: showing,
     edits: [["if (live?.cells.length !== cells) throw otherwise(top)", "if (!live) throw otherwise(top)"], ["      if (ended.length !== nodes.length) throw otherwise(top)\n", ""], ["this.put(live, cell, json[node]![cell] = from.value())", "if (cell < live.cells.length) this.put(live, cell, json[node]![cell] = from.value())\n          else from.value()"]] },
   { rule: "a page has no answer about the bodies that it knows", breaks: "answers rays by the bodies that it knows", file: bodies,
-    edits: [["rows.length === 0 ? frame.initial()", "rows.length >= 0 ? frame.initial()"]] },
+    edits: [["rows.length === 0 && !ground ? frame.initial()", "rows.length >= 0 ? frame.initial()"]] },
   { rule: "who gets two players by default sees for both sides", breaks: onePlayer, file: "server/Room.ts",
     edits: [[", secrets ? 1 : Infinity)", ", secrets ? Infinity : Infinity)"]] },
   { rule: "what is drawn for a whole machine shows what one player knows", breaks: onePlayer, file: telling,
