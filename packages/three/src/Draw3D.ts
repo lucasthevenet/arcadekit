@@ -1,5 +1,5 @@
 /**
- * Nodes that draw themselves in space: boxes, meshes, glTF models, particles, lights, fog and a camera. Add them to a node
+ * Nodes that draw themselves in space: boxes, meshes, land, glTF models, particles, lights, fog and a camera. Add them to a node
  * of a page, most often to one that follows a node of a game, and put them on the page with `Browser.surface`.
  * `Three.layer` draws them. What `Draw2D` draws lies over them, on a canvas of its own from a renderer such as
  * `Canvas.layer`.
@@ -51,6 +51,7 @@ import * as Context from "effect/Context"
 import type * as T from "three"
 import { Node, type Node3D } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
+import type { Land as Lands } from "arcadekit/land"
 import { Quat } from "arcadekit/math"
 import { Particles3D } from "arcadekit/particles"
 import type * as Three from "./Three.js"
@@ -103,6 +104,40 @@ export class Plane extends Node.Service<Plane>()("Plane", {
 export class Mesh extends Node.Service<Mesh>()("Mesh", {
   make: nodes.shape<MeshProps>(({ draw }, key, { geometry, material, ...props }) =>
     geometry && material ? draw.mesh(key, geometry, material, props) : null)
+}) {}
+export interface LandProps extends Three.LandLook {
+  /** What `Land.make` gives, or `now` of a land in a match. Nothing is drawn before it is there. */
+  readonly land: Lands.Land | undefined
+  /** Of your own, so nodes can share it. Its picture is one unit of the world wide. `repeat` of the texture changes that. */
+  readonly material: T.Material | undefined
+}
+/**
+ * A land where it lies in the world, whatever carries the node. It is drawn as far as its `reach` from the camera, with
+ * every corner, so a body stands right on what is seen.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import * as T from "three"
+ * import { Node } from "arcadekit"
+ * import { Land } from "arcadekit/land"
+ * import { Noise } from "arcadekit/math"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * const hills = Land.make({ width: 256, depth: 256, height: (x, z) => 9 * Noise.simplex(7, { size: 80 }, x, z) })
+ * class Valley extends Node.Service<Valley>()("Valley", {
+ *   make: () => Effect.map(Land.add("Hills", hills), land => ({ land: land.now }))
+ * }) {}
+ *
+ * const grass = new T.MeshStandardMaterial({ color: 0x6f9a4d })
+ * export class ValleyView extends Node.Service<ValleyView>()("ValleyView", {
+ *   make: (valley: Node.Observed<typeof Valley>) => Draw3D.Land.add("Hills", { land: valley.land, material: grass, receiveShadow: true })
+ * }) {}
+ * ```
+ */
+export class Land extends Node.Service<Land>()("Land", {
+  make: nodes.shape<LandProps>(({ draw }, key, { land, material, ...props }) =>
+    land && material ? draw.land(key, land, material, props) : null, true)
 }) {}
 /** Many copies of one mesh, for a crowd that is no node each. */
 export class Instances extends Node.Service<Instances>()("Instances", {
