@@ -16,6 +16,6 @@ matrix({
     await page.goto(origin)
     const found = await page.evaluate(() => jolt.matches())
     assert.deepEqual(found, expected)
-    return { summary: `${found["3d"].length} matches of Jolt in space and ${found["2d"].length} in the plane with the bytes and answers of Node` }
+    return { summary: `${found["3d"].length} matches of Jolt in space, ${found["2d"].length} in the plane and ${found.land.length} on land with the bytes and answers of Node` }
   }
 })

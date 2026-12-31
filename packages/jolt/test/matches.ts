@@ -1,7 +1,10 @@
-import { Option } from "effect"
-import { Body, type Physics3D } from "arcadekit/physics/3d"
+import { Effect, Option } from "effect"
+import { Node, Session } from "arcadekit"
+import { Land } from "arcadekit/land"
+import { Noise } from "arcadekit/math"
+import { Body, Body3D, type Physics3D, Shape } from "arcadekit/physics/3d"
 import { Body as Body2, Shape as Shape2 } from "arcadekit/physics/2d"
-
+import { Jolt3D } from "@arcadekit/jolt/3d"
 import { hills, joint, random, rowsOf, Scene, settings, solid, withSolver } from "./scene.ts"
 import { hills2D, joint2D, Scene2D, shape2D, withSolver2D } from "./scene2d.ts"
 
@@ -67,4 +70,31 @@ const inPlane = () => withSolver2D(solver => Array.from({ length: 20 }, (_, i) =
   return `${bytes.end()} ${answers.end()}`
 }))
 
-export const matches = async () => ({ "3d": await inSpace(), "2d": await inPlane() })
+/** Games on two lands: for each, a hash of what it saves on the way, and one of what rays answer. */
+const onLand = () => Effect.runPromise(Effect.forEach([1, 2, 3, 4], Effect.fnUntraced(function*(seed) {
+  const r = random(seed), bytes = hasher(), answers = hasher()
+  const height = (x: number, z: number) => x * x + z * z < 4 ? undefined : 4 * Noise.simplex(seed, { size: 25, octaves: 3 }, x, z)
+  class Thing extends Node.Service<Thing>()("Thing", {
+    make: ({ body, at }: { readonly body: Body.Definition; readonly at: Body.Initial }) => Body3D.make(body, at)
+  }) {}
+  class Hills extends Node.Service<Hills>()("Hills", {
+    make: Effect.gen(function*() {
+      for (const x of [-20, 20]) yield* Land.add(`Land${x}`, Land.make({ width: 40, depth: 60, at: { x, z: 0 }, height }), { friction: 0.7 })
+      for (let i = 0; i < 30; i++) {
+        const body = Body.dynamic({ shape: i % 2 ? Shape.sphere(0.5) : Shape.box(1, 1, 1), friction: r.between(0, 1) })
+        yield* Thing.add(`Thing${i}`, { body, at: { ...r.vector(25), y: r.between(5, 9), rotation: r.turn() } })
+      }
+    })
+  }) {}
+  const session = yield* Session.run(Node.simulation(Hills), { seed })
+  for (let tick = 1; tick <= 180; tick++) {
+    yield* session.tick()
+    if (tick % 10) continue
+    bytes.json(session.checkpoint())
+    const from = { ...r.vector(30), y: 9 }, way = { ...r.vector(0.5), y: -1 }
+    answers.json(session.confirmed.game.read(() => Body3D.raycast(from, way, 40)))
+  }
+  return `${bytes.end()} ${answers.end()}`
+})).pipe(Effect.provide(Jolt3D.layer)))
+
+export const matches = async () => ({ "3d": await inSpace(), "2d": await inPlane(), land: await onLand() })
