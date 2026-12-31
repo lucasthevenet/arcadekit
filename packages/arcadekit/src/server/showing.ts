@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema"
 import { neutral } from "../input/frame.js"
 import { freeze } from "../internal/data.js"
 import { Refused } from "../internal/errors.js"
+import { type Geometry, Sent } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
 import { type Placed, Players } from "../internal/kernel/players.js"
@@ -407,6 +408,7 @@ export interface Beat {
 /** Everything that a room tells this machine. */
 export class Showing {
   private readonly names: string[] = []
+  private readonly sent = new Sent<Geometry>()
   private eyes: readonly Eye[] = []
   private readonly count: Count = { nodes: 0 }
   /** What the players here did in the ticks that the room has not told of. */
@@ -479,7 +481,7 @@ export class Showing {
   }
 
   read(packet: Uint8Array) {
-    const from = new Reader(packet, this.names), tick = from.whole(), has = from.byte()
+    const from = new Reader(packet, this.names, this.sent), tick = from.whole(), has = from.byte()
     if (tick < this.tick) throw damaged("it is older than the last one")
     if (has & Has.first) {
       const theirs = from.double()

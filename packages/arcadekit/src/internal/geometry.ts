@@ -104,6 +104,27 @@ export const readTable = (table: Table = {}): readonly Geometry[] => Object.entr
   return read(name, bytes)
 })
 
+/** How many bytes of it both ends of a link remember. */
+const most = 2 ** 26
+
+/**
+ * What went over one link by name, so that the name is enough the second time. A match can make geometry all the time, so
+ * there is an end to it. Then both ends forget all of it, at the same place in their packets.
+ */
+export class Sent<A> {
+  private readonly all = new Map<string, A>()
+  private size = 0
+  get(name: string) { return this.all.get(name) }
+  add(name: string, size: number, what: A) {
+    if (this.size + size > most) {
+      this.all.clear()
+      this.size = 0
+    }
+    this.all.set(name, what)
+    this.size += size
+  }
+}
+
 /** The geometry of all that is read together. What has the same name shares it. */
 export class Shelf {
   private readonly all = new Map<string, Geometry>()
