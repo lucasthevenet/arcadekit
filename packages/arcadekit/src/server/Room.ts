@@ -40,7 +40,7 @@ export interface Caller {
   /** How many people there want to play. Zero wants to watch. */
   readonly seats: number
   /** Tell it why not, and close the link. The `detail` is for a developer to read. */
-  readonly refuse: (reason: Refusal, detail?: string) => Effect.Effect<void>
+  readonly refuse: (reason: Exclude<Refusal, "geometry">, detail?: string) => Effect.Effect<void>
   /** @internal */
   readonly "~arcadekit/Caller": { readonly connection: Transport.Connection; readonly greeting: Greeting }
 }
@@ -314,7 +314,7 @@ function roomOf<E, R, S extends Shape>(
       if (key === "") throw new TypeError("Expected a key that names somebody")
       if (!Number.isSafeInteger(players) || players < 0) throw new RangeError("Expected a whole number of players")
       const { connection, greeting } = caller["~arcadekit/Caller"], why = unfit(greeting)
-      return why === undefined ? host.enter(connection, { key, players, wait, playing: greeting.seats })
+      return why === undefined ? host.enter(connection, { key, players, wait, playing: greeting.seats, holds: greeting.holds })
         : Effect.andThen(part(connection, why), Effect.fail(why))
     }),
     drop: key => host.expel(key, new Refused({ reason: "denied", detail: "The room has let this machine go" })),

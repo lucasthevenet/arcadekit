@@ -46,7 +46,7 @@ export class Desync extends Data.TaggedError("Desync")<{
 }> {}
 
 /** Why a machine may not be in a match. */
-export type Refusal = "full" | "denied" | "version" | "game" | "closed" | "checkpoint"
+export type Refusal = "full" | "denied" | "version" | "game" | "closed" | "checkpoint" | "geometry"
 
 /**
  * The room said no, or this machine cannot play what the room plays. A `Session.Transport` fails with it to say why, and

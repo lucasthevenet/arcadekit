@@ -2,12 +2,13 @@
  * What two peers of a session exchange: frames, who comes and goes, authority messages and pauses.
  *
  * A machine that joins a room greets it first, with what it wants to play and who it says it is. The room answers with the
- * start of the match, or with why not. An app adds no packet of its own to that.
+ * start of the match, or with why not. Geometry that the machine lacks comes ahead of the start in packets of bytes, which
+ * `parts.ts` has, and the machine answers with how much of it has come. An app adds no packet of its own to that.
  *
  * One link can speak for several players, one for each seat of its machine that plays. The machine asks for seats and the
  * host answers with the players it gave them, so nobody but the host decides who is in the match.
  *
- * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
+ * Every packet of text carries the wire version as a literal, and a decoder rejects another number before it reads anything
  * else, so a client of another release cannot half-understand this one.
  *
  * A `Message.authority` needs no packet of its own: it travels in the commit of its tick, beside the frames. Nothing a
@@ -18,7 +19,7 @@ import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
 import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
 import { type Refusal, Refused } from "../errors.js"
-import { geometryIn, readTable, Shelf, Table, table } from "../geometry.js"
+import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../geometry.js"
 import { hash } from "../../replay/values.js"
 import { Members } from "./players.js"
 import { Notes } from "./records.js"
@@ -60,6 +61,10 @@ const link = Schema.TaggedStruct("Link", { ...header, asked: horizon, mine, paus
 const ask = Schema.TaggedStruct("Ask", {
   ...header, order: tick, frozen: Schema.Boolean, seats: Schema.optionalKey(Schema.Array(seat))
 })
+/** How many bytes of what is ahead of the start have come on this link so far. Packets can overtake each other, so it adds up. */
+const got = Schema.TaggedStruct("Got", { ...header, bytes: horizon })
+/** How much geometry a machine can say that it has. */
+const maxHolds = 1024
 /** The first packet of a link to a room. The room believes nothing of it. */
 const greet = Schema.TaggedStruct("Greet", {
   version: Schema.Literal(wireFormat),
@@ -72,7 +77,9 @@ const greet = Schema.TaggedStruct("Greet", {
   geometry: Schema.optionalKey(Table),
   pass: Schema.NullOr(Schema.Json),
   /** The seats of the machine that want to play. */
-  seats: Schema.Array(seat)
+  seats: Schema.Array(seat),
+  /** The geometry that the machine has already, by name. If that is not true, only this machine cannot play. */
+  holds: Schema.optionalKey(Schema.Array(text).check(Schema.isMaxLength(maxHolds)))
 })
 /**
  * Why a machine is not in the match. This packet stays as it is in every version of the protocol, because it is what
@@ -89,10 +96,8 @@ const start = Schema.TaggedStruct("Start", {
   game: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   props: Schema.Json,
-  /** The commit to go on from, which says who is in the match. It only names its geometry. */
+  /** The commit to go on from, which says who is in the match. It only names its geometry, and so do the props. */
   checkpoint: Schema.String,
-  /** What the props and the commit name and no `make` gives, each once. */
-  geometry: Schema.optionalKey(Table),
   maxPrediction: tick,
   /** The version of the rules. Two peers with different ones would simulate two different games. */
   rules: tick,
@@ -108,6 +113,7 @@ const start = Schema.TaggedStruct("Start", {
 const readInput = Schema.decodeUnknownSync(input, strict)
 const readCommit = Schema.decodeUnknownSync(commit, strict)
 const readLink = Schema.decodeUnknownSync(link, strict)
+const readGot = Schema.decodeUnknownSync(got, strict)
 const readAsk = Schema.decodeUnknownSync(ask, strict)
 const readStart = Schema.decodeUnknownSync(start, strict)
 const readGreeting = Schema.decodeUnknownSync(greet, strict)
@@ -131,6 +137,8 @@ export type Start =
 const maxInput = 65_536
 /** The room for what a packet says besides its frames. */
 const maxHeader = 4096
+/** What the machine has already takes nothing from the props. */
+const maxGreeting = maxInput + maxHolds * 26
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
@@ -147,7 +155,7 @@ function bounded(packet: string, limit: number) {
 }
 
 /** Whether a packet says it is of this kind, from its first characters alone. The decoder of that kind has the last word. */
-const says = (packet: string, tag: "Ask" | "Link" | "Refused") => packet.startsWith(`{"_tag":"${tag}"`)
+const says = (packet: string, tag: "Ask" | "Got" | "Link" | "Refused") => packet.startsWith(`{"_tag":"${tag}"`)
 
 /** Refuse a packet of another version, if it says which one it is of. */
 function sameVersion(packet: unknown) {
@@ -158,12 +166,14 @@ function sameVersion(packet: unknown) {
 }
 
 /** The first packet of a machine that wants to join a room. */
-export const greeting = (greeting: Greeting): string =>
-  bounded(JSON.stringify({ _tag: "Greet", version: wireFormat, ...greeting, ...table(geometryIn(greeting.props)) }), maxInput)
+export const greeting = ({ holds = [], ...greeting }: Greeting): string => bounded(JSON.stringify({
+  _tag: "Greet", version: wireFormat, ...greeting, ...table(geometryIn(greeting.props)),
+  ...(holds.length > 0 && { holds: holds.slice(0, maxHolds) })
+}), maxGreeting)
 
 /** Read the first packet of a link. Throws `Refused` for a machine of another version. */
 export function receiveGreeting(packet: string): Greeting {
-  const raw: unknown = JSON.parse(bounded(packet, maxInput))
+  const raw: unknown = JSON.parse(bounded(packet, maxGreeting))
   sameVersion(raw)
   const { _tag: _tag, version: _version, geometry, ...greeting } = readGreeting(raw)
   new Shelf(readTable(geometry)).equip(greeting.props, greeting.game)
@@ -259,6 +269,14 @@ export function sessionProtocol(options: ProtocolOptions) {
       guard(data, match)
       return freeze({ order: data.order, frozen: data.frozen, ...(data.seats && { seats: data.seats }) })
     },
+    got: (match: string, bytes: number) => JSON.stringify({ _tag: "Got", version: wireFormat, match, bytes }),
+    /** Read how many bytes have come, or answer `undefined` for a packet of another kind. */
+    receiveGot(match: string, packet: string): number | undefined {
+      if (!says(packet, "Got")) return undefined
+      const data = readGot(JSON.parse(bounded(packet, maxInput)))
+      guard(data, match)
+      return data.bytes
+    },
     link(match: string, { asked, mine, pause }: Told) {
       return JSON.stringify({ _tag: "Link", version: wireFormat, match, asked, mine, pause: pause ?? null })
     },
@@ -273,8 +291,8 @@ export function sessionProtocol(options: ProtocolOptions) {
       const body = { match, game, maxPrediction, rules, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
-    /** Read the first packet that the host sends. */
-    receiveStart(match: string, packet: string) {
+    /** Read the start of the match. `beside` is the geometry that this machine has. */
+    receiveStart(match: string, packet: string, beside: readonly Geometry[] = []) {
       const raw: unknown = JSON.parse(packet)
       const refuse = (reason: "game" | "version", detail: string) => { throw new Refused({ reason, detail }) }
       sameVersion(raw)
@@ -287,9 +305,8 @@ export function sessionProtocol(options: ProtocolOptions) {
       if (Math.abs(data.rate - dt) > 1e-9) {
         refuse("version", `Expected ${dt} seconds a tick, not ${data.rate}`)
       }
-      const { geometry, ...body } = data, brought = readTable(geometry)
-      new Shelf(brought).equip(body.props, game)
-      return { ...freeze(body), geometry: brought }
+      new Shelf(beside).equip(data.props, game)
+      return freeze(data)
     }
   }
 }

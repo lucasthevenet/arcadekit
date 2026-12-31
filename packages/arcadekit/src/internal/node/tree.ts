@@ -1778,7 +1778,7 @@ const remembered = 600
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */
-function* held(node: Live): Generator<Live> {
+export function* held(node: Live): Generator<Live> {
   yield node
   for (const child of kept(node)) yield* held(child)
 }

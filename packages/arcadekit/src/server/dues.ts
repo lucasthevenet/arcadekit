@@ -1,0 +1,39 @@
+/** How far each geometry of a match is from the players of one machine, so that it gets the nearest first. */
+import * as Schema from "effect/Schema"
+import { type Geometry, key, namedIn } from "../internal/geometry.js"
+import type { State } from "../internal/kernel/records.js"
+import { stood } from "../internal/node/place.js"
+import { held } from "../internal/node/tree.js"
+import { magnitude } from "../math/internal.js"
+import * as Vec3 from "../math/Vec3.js"
+import { space } from "../Node3D.js"
+import type { Due } from "./parts.js"
+
+/** A mesh says how far its triangles reach from the node that holds it. */
+const hasBox = Schema.is(Schema.Struct({ min: Vec3.schema, max: Vec3.schema }))
+/** The farthest that anything in a box can be from the node, however that is turned. */
+const reachOf = (value: unknown) => hasBox(value) ? magnitude(
+  Math.max(-value.min.x, value.max.x), Math.max(-value.min.y, value.max.y), Math.max(-value.min.z, value.max.z)
+) : 0
+
+/**
+ * This geometry of the match, with its distance to the nearest of these players. A player is where the first node of their
+ * branch is that has a place. Without one all of it is equally far, and so is geometry that no node with a place holds.
+ */
+export function duesOf({ game }: State, players: readonly string[], geometry: Iterable<Geometry>): readonly Due[] {
+  const all = [...held(game.tree.lease(game).root)], away = new Map<string, number>()
+  const eyes = all.flatMap(top => {
+    if (!top.owner || !players.includes(top.owner.id)) return []
+    const first = [...held(top)].find(({ place }) => place?.space === space), at = first && stood(first, space)
+    return at ? [at] : []
+  })
+  if (eyes.length > 0) for (const node of all) {
+    const { props, cells } = node.last!, at = stood(node, space)
+    if (at) for (const one of namedIn([props, cells])) {
+      const near = Math.min(...eyes.map(eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z))) - reachOf(one)
+      away.set(one[key], Math.max(0, Math.min(near, away.get(one[key]) ?? Infinity)))
+    }
+  }
+  const rows = new Map(Array.from(geometry, one => [one.name, one]))
+  return Array.from(rows.values(), ({ name, bytes }) => ({ name, bytes, away: away.get(name) ?? Infinity }))
+}

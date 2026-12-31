@@ -1107,7 +1107,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what cannot be told to one player ends the match", breaks: "a room ends the link of a player whom it cannot tell", file: authority,
     edits: [["yield* Effect.logError(`${match} could not tell a player what they may know`, cause)", "yield* Effect.die(cause)"]] },
   { rule: "a room gives a page of a game with secrets a checkpoint", breaks: eachHand, file: authority,
-    edits: [["if (!tells) {", "if (tells || !tells) {"]] },
+    edits: [["parts: tells ? undefined : new Sending", "parts: new Sending"]] },
   { rule: "a page whose clock stands still falls behind until its link breaks", breaks: "goes on with the room while its page stands still", file: attend,
     edits: [["if (unattended <= Math.max(rate / 2, apart)) return", "if (unattended <= Infinity * apart) return"]] },
   { rule: "nodes with no number left between them keep the old ones", breaks: "has nodes in their order that come into sight later than younger ones", file: showing,

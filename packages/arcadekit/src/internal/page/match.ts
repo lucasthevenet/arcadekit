@@ -24,6 +24,8 @@ import type { Beat } from "../../server/showing.js"
 import { Transport } from "../../Session.js"
 import { freeze } from "../data.js"
 import { Refused, type TickFailed } from "../errors.js"
+import { type Geometry, geometryIn } from "../geometry.js"
+import { written } from "../kernel/checkpoint.js"
 import { compiledOf, encodeProps, type Shape, stepOf } from "../kernel/game.js"
 import type { Fact, Link, Seat, State } from "../kernel/records.js"
 import { type Child, open, type Running } from "../kernel/session.js"
@@ -145,6 +147,8 @@ export interface Driven<E = never, R = never> extends Seen {
 
 export class Matches<E, R> {
   readonly byPath = new Map<string, Driven<E, R>>()
+  /** The geometry of the last match, for when this page comes back to it. The next match takes it, and drops that of another one. */
+  kept: { readonly room: string | undefined; readonly game: string; readonly geometry: readonly Geometry[] } | undefined
   all() {
     return [...this.byPath.values()]
   }
@@ -197,6 +201,17 @@ export function held<E, R>(
   const over = Deferred.makeUnsafe<void>()
   let before: Shown["before"]
   let latest: Pick<Shown, "now" | "confirmed"> | undefined
+  const { kept } = matches
+  matches.kept = undefined
+  /** The geometry that this machine has of the match, until that runs. */
+  let had = kept?.room === plan.room && kept?.game === name ? kept?.geometry : undefined
+  /** Leave the geometry of the match for the next one, once. */
+  function leave() {
+    if (plan.mode === "local") return
+    const geometry = driver?.running ? written(driver.running.program, driver.running.confirmed).geometry : had
+    had = undefined
+    if (geometry) matches.kept = { room: plan.room, game: name, geometry }
+  }
 
   const options = { record: keep, dt, ...(policies.length > 0 && { policies }) }
   const answer = <A>(effect: Effect.Effect<A, never, any> | undefined) =>
@@ -224,6 +239,7 @@ export function held<E, R>(
   /** The room keeps its answer, so nothing retries by itself. It hears that this peer has gone. */
   function ended(cause: Cause.Cause<unknown>) {
     const error: unknown = Cause.squash(cause), { room, member } = link
+    leave()
     Deferred.doneUnsafe(over, Effect.void)
     link = error instanceof Refused ? { room, member, status: "refused", reason: error.reason, detail: error.message }
       : { room, member, status: (error as { readonly _tag?: string } | null)?._tag === "Desync" ? "desynced" : "lost", reason: String(error) }
@@ -234,6 +250,7 @@ export function held<E, R>(
 
   const enter = (made: Driver<E, R>) => {
     driver = made
+    had = undefined
     link = { ...at, status: "live" }
     tell()
     look()
@@ -241,16 +258,25 @@ export function held<E, R>(
 
   const joinRoom = Effect.scoped(Effect.gen(function*() {
     const transport = yield* Transport
-    const room = plan.room ?? "", connection = yield* transport.connect(room)
+    const room = plan.room ?? "", connection = yield* transport.connect(room), props = encodeProps(compiled, plan.props)
+    const geometry = [...geometryIn(props), ...had ?? []]
     // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
     yield* connection.send(greeting({
-      room, game: name, rules: compiled.version, props: encodeProps(compiled, plan.props), pass: plan.pass ?? null, seats: playing()
+      room, game: name, rules: compiled.version, props, pass: plan.pass ?? null, seats: playing(),
+      // Geometry of a game with secrets comes along with what names it.
+      holds: compiled.secrets ? [] : geometry.map(({ name }) => name)
     }))
     if (compiled.secrets) {
       enter(attended(yield* attend(game, connection, services, { match: room, dt })))
       return yield* Deferred.await(over)
     }
-    const client = yield* joinMatch(game, connection, services, { ...options, match: room })
+    const client = yield* joinMatch(game, connection, services, {
+      ...options, match: room, geometry,
+      loading(loading, came) {
+        had = [...had ?? [], ...came]
+        link = { ...at, status: "connecting", loading }
+      }
+    })
     enter(joined<E, R>(client as never))
     return yield* Deferred.await(over)
   })).pipe(Effect.catchCause(cause => Effect.sync(() => { if (!Cause.hasInterruptsOnly(cause)) ended(cause) })))
@@ -450,7 +476,10 @@ export function held<E, R>(
   } else host.fork(node, joinRoom)
   before = latest
   matches.byPath.set(path, match)
-  node.undo.push(() => { if (matches.byPath.get(path) === match) matches.byPath.delete(path) })
+  node.undo.push(() => {
+    leave()
+    if (matches.byPath.get(path) === match) matches.byPath.delete(path)
+  })
 
   /** The moment as the node that asks may see it. */
   const here = (at: "now" | "confirmed") => Effect.map(Effect.serviceOption(Current), by =>

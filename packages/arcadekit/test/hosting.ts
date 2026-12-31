@@ -14,6 +14,7 @@ import { declare, open, type OpenOptions } from "../dist/internal/kernel/session
 import { sessionProtocol, type Wire } from "../dist/internal/kernel/wire.js"
 import { authority, type Host as Inside, type Options as HostOptions, type Peer } from "../dist/server/authority.js"
 import { type Client as Joined, join as joinRoom, type JoinOptions } from "../dist/server/client.js"
+import { Taking } from "../dist/server/parts.js"
 
 export { sessionProtocol }
 
@@ -88,8 +89,9 @@ export function openHost<S extends Shape, GR, E = never, R = never>(
       game: game.name, rules: version, dt: 1 / inside.rate, maxPlayers: places,
       ...(opened.maxPrediction !== undefined && { maxPrediction: opened.maxPrediction })
     })
-    const enter = (key: string | null, link: Transport.Connection, playing: readonly number[], players = playing.length) =>
-      inside.enter(link, { key: key ?? undefined, players: key === null ? 0 : players, playing, wait: true })
+    const enter = (
+      key: string | null, link: Transport.Connection, playing: readonly number[], players = playing.length, holds?: readonly string[]
+    ) => inside.enter(link, { key: key ?? undefined, players: key === null ? 0 : players, playing, wait: true, holds })
     const forked = (effect: Effect.Effect<void, Refused | Transport.Failure>) =>
       Effect.asVoid(Effect.forkScoped(Effect.ignore(effect), { startImmediately: true }))
     const serve: Hosted["serve"] = (key, link, seats = [0]) => forked(enter(key, link, key === null ? [] : seats))
@@ -99,9 +101,12 @@ export function openHost<S extends Shape, GR, E = never, R = never>(
     const puppet = (key: string) => Effect.gen(function*() {
       const [here, there] = yield* Transport.pair({ capacity: 4096 })
       yield* serve(key, there)
-      yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.map(here.receive, packet => {
-        const { _tag, pause } = JSON.parse(String(packet)) as { readonly _tag: string; readonly pause?: { readonly at: number } | null }
+      const taking = new Taking()
+      yield* Effect.forkScoped(Effect.ignore(Effect.forever(Effect.flatMap(here.receive, packet => {
+        if (typeof packet !== "string") return here.send(wire.got(name, taking.take(packet).got))
+        const { _tag, pause } = JSON.parse(packet) as { readonly _tag: string; readonly pause?: { readonly at: number } | null }
         if (_tag === "Start" || _tag === "Link") until = pause?.at ?? Infinity
+        return Effect.void
       }))))
       // It hears first whether the match stands still.
       for (let i = 0; i < 10; i++) yield* Effect.yieldNow
@@ -123,8 +128,10 @@ export function openHost<S extends Shape, GR, E = never, R = never>(
       get members() { return [...inside.owners().keys()] },
       get paused() { return inside.paused },
       get peers() { return inside.peers.map(peer => ({ ...peer, player: peer.players[0] ?? null })) },
-      meet: (key, link, players = 1) => forked(Effect.flatMap(Room.greet(link), caller =>
-        enter(caller.seats === 0 ? null : key, link, caller["~arcadekit/Caller"].greeting.seats, players))),
+      meet: (key, link, players = 1) => forked(Effect.flatMap(Room.greet(link), caller => {
+        const { seats, holds } = caller["~arcadekit/Caller"].greeting
+        return enter(caller.seats === 0 ? null : key, link, seats, players, holds)
+      })),
       advance: (frames = {}) => Effect.gen(function*() {
         for (const key of Object.keys(frames)) if (!puppets.has(key)) puppets.set(key, yield* Effect.provideService(puppet(key), Scope.Scope, home))
         const tick = inside.session.progress().predicted + 1
