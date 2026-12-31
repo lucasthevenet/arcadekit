@@ -114,4 +114,45 @@ describe("parts", () => {
       expect(() => new Taking().take(broken)).toThrow("This packet is damaged")
     }
   })
+
+  it.each([[1, 100], [2, 60], [10, 50], [50, 150]])("shares a link of %s Mbit/s and %s ms with the ticks of a match, and holds none up for long", (mbit, trip) => {
+    let now = 0
+    const sending = new Sending([], () => now), taking = new Taking(), rate = mbit * 125_000
+    const down: { readonly at: number; readonly packet: Uint8Array }[] = [], up: { readonly at: number; readonly got: number }[] = []
+    let free = 0, waited = 0, end = 0
+    const put = (size: number) => free = Math.max(free, now) + size / rate
+    sending.want([part("mountain", 900 * kb)])
+    for (let tick = 0; end === 0; tick++) {
+      expect(tick).toBeLessThan(60 * 30)
+      now = tick / 60
+      while (up[0] && up[0].at <= now) sending.hear(up.shift()!.got)
+      for (const packet of sending.packets()) down.push({ at: put(packet.length) + trip / 2000, packet })
+      // A tick goes out behind all of that.
+      waited = Math.max(waited, free - now)
+      put(400)
+      // The page answers in its next beat.
+      while (down[0] && down[0].at <= now) {
+        const { got, of } = taking.take(down.shift()!.packet)
+        up.push({ at: now + trip / 2000, got })
+        if (got === of) end = now
+      }
+    }
+    expect(waited).toBeLessThan(0.1)
+    // It finds out how fast the link is within a few seconds, and then takes most of what the ticks leave of it.
+    expect(end).toBeLessThan(3 + 1.2 * 900 * kb / (rate - 400 * 60))
+  })
+
+  it("sends again what both ends forgot, and a part that had gone out in half from its beginning", () => {
+    const sending = new Sending(new Set()), taking = new Taking(), had = part("had", 9 * kb, 1), gone = part("gone", 9 * kb, 2), half = part("half", 400 * kb, 3)
+    sending.want([had, gone, half])
+    const first = sending.packets().map(packet => taking.take(packet))
+    expect(first.flatMap(({ whole }) => whole.map(({ name }) => name))).toEqual(["had", "gone"])
+    expect([sending.amid, sending.size]).toEqual([true, 256 * kb])
+    sending.keep(["had"])
+    taking.forget()
+    expect([sending.has("had"), sending.has("gone"), sending.amid, sending.size]).toEqual([true, false, false, 0])
+    sending.hear(first.at(-1)!.got)
+    sending.want([had, gone, half])
+    expect(carry(sending, taking).whole).toEqual([gone, half].map(plain))
+  })
 })

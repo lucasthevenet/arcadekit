@@ -644,9 +644,6 @@ interface Row {
   readonly before: Place | undefined
 }
 
-/** How many bytes of geometry one link gets before both ends forget what is not in use. */
-const most = 2 ** 26
-
 /** Everything that one link is told. */
 export class Telling {
   private readonly names = new Map<string, number>()
@@ -661,10 +658,13 @@ export class Telling {
   private readonly count: Count = { nodes: 0 }
   /** Whether the other end has yet to be told whose eyes these are. */
   turned = false
-  /** A link gets a packet every `apart` ticks at least, when it takes them. `clock` gives the seconds of the room, also while the match stands still. */
+  /**
+   * A link gets a packet every `apart` ticks at least, when it takes them. `clock` gives the seconds of the room, also while
+   * the match stands still. After `most` bytes of geometry both ends forget what is not in use.
+   */
   constructor(
     private readonly emits: Compiled["emits"], private readonly dt: number, private readonly window: number, private readonly apart = 1,
-    clock: () => number = () => this.tick * dt
+    clock: () => number = () => this.tick * dt, private readonly most = 2 ** 26
   ) {
     this.sending = new Sending([], clock)
   }
@@ -744,7 +744,7 @@ export class Telling {
     if (this.coming.length > 0) this.turn(this.playing, state)
     const { eyes, turned, sending } = this, there: Held = name => this.has(name, state.tick)
     if (eyes.length === 0 || !turned && state.tick <= this.tick && !eyes.some(eye => eye.eager(there))) return undefined
-    const to = new Writer(this.names), first = this.tick < 0, forget = sending.size > most && !sending.amid
+    const to = new Writer(this.names), first = this.tick < 0, forget = sending.size > this.most && !sending.amid
     to.byte((first ? Has.first : 0) | (turned ? Has.eyes : 0) | (forget ? Has.forget : 0))
     to.whole(state.tick)
     if (first) {

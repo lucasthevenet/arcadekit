@@ -49,8 +49,8 @@ export function hosted(game: Game<any, any>, services: Context.Context<never>, p
       news = [{ before, now: state, facts }]
     },
     /** A page of these players. Without a line all that is said is heard at once, and an answer with the next tick. */
-    page(ids: readonly string[], { rate, trip }: Line = { rate: Infinity, trip: 0 }, had: readonly Geometry[] = []) {
-      const now = () => state.tick * dt, telling = new Telling(run.compiled.emits, dt, 12, 1, now)
+    page(ids: readonly string[], { rate, trip }: Line = { rate: Infinity, trip: 0 }, had: readonly Geometry[] = [], most?: number) {
+      const now = () => state.tick * dt, telling = new Telling(run.compiled.emits, dt, 12, 1, now, most)
       const showing = new Showing(program(game, { services }), dt, had), part = new Part(() => ids)
       telling.holds(had.map(({ name }) => name))
       /** How many bytes each packet had, how many of geometry went out ahead of it, and for how many seconds it waited for others. */

@@ -28,7 +28,7 @@ const packetBytes = 16_384, packetPieces = 256
 /** How many bytes may be on their way at once. */
 const windowBytes = 262_144
 /** The same for a link that has yet to show how fast it is, and the least that is worth a packet there. */
-const firstBytes = 4096, leastBytes = 1024
+const firstBytes = 4096, leastBytes = 512
 /** With no more bytes than this to go, it is time to look at the match again. */
 const lastBytes = 65_536
 
@@ -115,7 +115,9 @@ export class Sending {
   packets(): readonly Uint8Array[] {
     const packets: Uint8Array[] = [], { pace } = this, window = pace?.window ?? windowBytes
     while (this.due.length > 0) {
-      const { left } = this, most = Math.min(packetBytes, left), room = Math.min(most, Math.floor(window) - this.out + this.got)
+      // On a shared link one packet as large as the window would leave nothing to do until its answer comes.
+      const full = pace ? Math.min(packetBytes, Math.max(leastBytes, Math.floor(window / 4))) : packetBytes
+      const most = Math.min(full, this.left), room = Math.min(most, Math.floor(window) - this.out + this.got)
       // A packet that is not full while there is more would only cost a header. A slow link takes small ones all the same.
       if (room < (pace ? Math.min(leastBytes, most) : most)) break
       const { out, got } = this

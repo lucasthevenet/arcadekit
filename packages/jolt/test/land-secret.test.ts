@@ -1,8 +1,10 @@
 /** Craters in a game with secrets: each page has the ground that its players may know, and nothing says that there is more. */
-import { Effect, Random } from "effect"
+import { Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node3D, Player } from "arcadekit"
 import { Land } from "arcadekit/land"
+import { Noise } from "arcadekit/math"
+import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
 import { differing, partsOf, squareOf } from "../../arcadekit/dist/land/value.js"
 import { Jolt3D } from "@arcadekit/jolt/3d"
@@ -195,5 +197,94 @@ describe("what a page knows of the ground", () => {
     }
     expect(back.parts.reduce((sum, size) => sum + size, 0)).toBe(0)
     expect(landIn(back.showing.eye(ids)!.sure).name).toBe(landIn(match.state.game).name)
+  })))
+})
+
+describe("a page that waits for the ground at a place", () => {
+  const down = { x: 0, y: -1, z: 0 }, along = { x: 1, y: 0, z: 0 }, unit = Shape.sphere(0.5), same: Land.Height = now => now
+  /** What a rule asks, and whether it can have an answer while the ground from x -1 to 65 is not here. A wall stands at -20. */
+  const asks: Readonly<Record<string, readonly [ask: Effect.Effect<unknown, never, any>, answers: boolean]>> = {
+    "a ray that hits before it": [Body3D.raycast({ x: -40, y: 30, z: 16 }, along, 200), true],
+    "a ray that ends before it": [Body3D.raycast({ x: -10, y: 30, z: 16 }, along, 8), true],
+    "a ray through it": [Body3D.raycast({ x: 16, y: 50, z: 16 }, down, 99), false],
+    "a ray that comes to it and hits nothing": [Body3D.raycast({ x: -10, y: 30, z: 16 }, along, 200), false],
+    "a cast that hits before it": [Body3D.castShape(unit, { x: -40, y: 30, z: 16 }, along, 200), true],
+    "a cast that touches it with its side": [Body3D.castShape(unit, { x: -1.3, y: 90, z: 16 }, down, 200), false],
+    "an overlap beside it": [Body3D.overlap(unit, { x: -30, y: 0, z: 16 }), true],
+    "an overlap in it": [Body3D.overlap(unit, { x: 16, y: 90, z: 16 }), false],
+    "a point beside it": [Body3D.point({ x: -30, y: 0, z: 16 }), true],
+    "a point in it": [Body3D.point({ x: 16, y: 90, z: 16 }), false],
+    "Land.at beside it": [Land.at(-2, 16), true],
+    "Land.at in it": [Land.at(-0.5, 16), false],
+    "Land.change beside it": [Land.change({ x: -30, z: 16, radius: 5 }, same), true],
+    "Land.change over its border": [Land.change({ x: -5, z: 16, radius: 5 }, same), false]
+  }
+  class Ask extends Node.Service<Ask>()("Ask", {
+    make: ({ ask }: { readonly ask: string }) => Effect.gen(function*() {
+      const last = yield* Node.state(0)
+      yield* Node.process(Effect.andThen(asks[ask]![0], Effect.flatMap(Node.tick, last.set)))
+      return { ask, last: last.get }
+    })
+  }) {}
+  const rough = Land.make({ width: 1024, depth: 64, height: (x, z) => Noise.simplex(3, { size: 40, octaves: 2 }, x, z) })
+  /** A crater that no rule of a page sees coming, with so much in it that its tiles take a while. */
+  const blast = (x: number, radius: number) => Land.change({ x, z: 0, radius }, (now, at) => now === undefined ? now : now - 4 - Noise.simplex(5, { size: 3, octaves: 2 }, at.x, at.z))
+  class Solid extends Node.Service<Solid>()("Solid", { make: ({ body, at }: { readonly body: Body.Definition; readonly at: Body.Initial }) => Body3D.make(body, at) }) {}
+  class Eyes extends Node.Service<Eyes>()("Eyes", { make: () => Effect.asVoid(Node3D.place({ x: -300, y: 0, z: 0 })) }) {}
+  class Pit extends Node.Service<Pit>()("Pit", {
+    make: () => Effect.gen(function*() {
+      yield* Land.add("Land", rough)
+      yield* Solid.add("Wall", { body: Body.fixed({ shape: Shape.box(1, 100, 100) }), at: { x: -20, y: 0, z: 0 } })
+      const ball = yield* Solid.add("Ball", { body: Body.dynamic({ shape: unit }), at: { x: 16, y: 3, z: 16 } })
+      const group = yield* Node.group("Asks", Ask)
+      yield* Effect.forEach(Object.keys(asks), ask => group.spawn({ ask }))
+      // The player stands far away, so what is near them comes first.
+      yield* Player.each("Eyes", Eyes)
+      yield* Node.process(Effect.gen(function*() {
+        yield* Random.next
+        if ((yield* Node.tick) !== 200) return
+        for (const x of [-400, -300, -200]) yield* blast(x, 40)
+        yield* blast(32, 30)
+      }))
+      return { ball: ball.pose.get, asks: Effect.flatMap(group.all, all => Effect.all(all.map(({ ask, last }) => Effect.map(last, tick => [ask, tick] as const)))) }
+    })
+  }) {}
+
+  it.effect("holds bodies and rules there, and none beside it, until the room says what there is", () => run(Effect.gen(function*() {
+    const services = yield* Effect.context<never>(), match = hosted(Node.simulation(Pit, { secrets: true }), services, ["0"], {}, () => ({}))
+    const page = match.page(["0"], { rate: 40_000, trip: 0.1 }), fell: number[] = []
+    let waited = 0
+    for (let tick = 1; tick <= 420; tick++) {
+      match.tick()
+      page.take()
+      if (!page.showing.any) continue
+      page.ahead(8)
+      const { sure, view } = page.showing.eye(["0"])! as { sure: any; view: any }, { head, tick: known } = page.showing
+      const waits = !sure.read(() => Land.here(16, 16)), ahead = view.read((root: any) => root.ball), told = sure.read((root: any) => root.ball)
+      expect(told).toEqual(page.may.read((root: any) => root.ball))
+      if (known < 100) continue
+      if (known < 200) expect(waits).toBe(false)
+      // Some of what is asked goes on to ground that comes later than that.
+      const clear = sure.tree.missing.length === 0
+      for (const [ask, last] of view.read((root: any) => root.asks)) {
+        if (asks[ask]![1] || waits || clear) expect(last, `${ask} in tick ${known}`).toBe(waits && !asks[ask]![1] ? known : head)
+      }
+      if (!waits) continue
+      waited++
+      fell.push(told.y)
+      // The one there stands where the room says it is. What everybody sees is the ground that there was before.
+      expect(ahead).toEqual(told)
+      const { height } = Land.placeAt(rough, 40, 16) as Land.Ground
+      for (const one of [sure, view]) {
+        expect(one.read(() => Land.at(40, 16)).height).toBe(height)
+        expect(Option.getOrThrow(one.read(() => Body3D.raycast({ x: 40, y: 50, z: 16 }, down, 99)) as Option.Option<Body3D.Hit>).point.y).toBeCloseTo(height, 2)
+      }
+    }
+    expect(waited).toBeGreaterThan(10)
+    // In the room it was falling all that time.
+    expect(fell[0]! - fell.at(-1)!).toBeGreaterThan(1)
+    const { sure } = page.showing.eye(["0"])!
+    expect(sure.read(() => Land.here(16, 16))).toBe(true)
+    expect(page.differs()).toBeUndefined()
   })))
 })
