@@ -1,7 +1,8 @@
+import { sealed } from "../internal/data.js"
 import { nameOf } from "../internal/secret.js"
 import { atan2 } from "../math/angles.js"
 import * as Vec3 from "../math/Vec3.js"
-import { fine, hole, size, Tile } from "./tile.js"
+import { fine, hole, sameTile, size, Tile } from "./tile.js"
 
 export interface Flat {
   readonly x: number
@@ -61,7 +62,8 @@ export class Value implements Land {
     this.cell = cell
     // A property of its own, so whatever compares two lands field by field sees that their heights differ.
     Object.defineProperty(this, "name", { enumerable: true, get: () => this.#name ??= named(grid, tiles) })
-    Object.freeze(this)
+    // Whoever walks through its fields asks for the name, and that takes every height.
+    sealed(this)
   }
   static grid(land: Value) { return land.#grid }
   static tiles(land: Value) { return land.#tiles }
@@ -79,6 +81,15 @@ function named({ cell, x0, z0, wide, deep }: Grid, tiles: readonly Tile[]) {
 export function partsOf(land: Land) {
   if (!(land instanceof Value)) throw new TypeError("Expected a land from `Land.make`, `Land.image`, `Land.edit` or `Land.decode`")
   return { grid: Value.grid(land), tiles: Value.tiles(land) }
+}
+
+/** The numbers of the tiles that have other heights in another land on the same grid, ascending. */
+export function differing(land: Land, other: Land): readonly number[] {
+  const found: number[] = []
+  if (land === other) return found
+  const { tiles } = partsOf(land), others = partsOf(other).tiles
+  for (let i = 0; i < tiles.length; i++) if (!sameTile(tiles[i]!, others[i]!)) found.push(i)
+  return found
 }
 
 const wrongCell = "Expected `cell` to be a finite distance above 0"
@@ -246,6 +257,35 @@ export interface Circle extends Flat {
 /** The new height of a corner, from the one it has and from where it is. */
 export type Height = (now: number | undefined, at: Flat & { readonly distance: number }) => number | undefined
 
+/** The new heights of each tile that an edit changes, by its number. `call` is who asked for it. */
+function edited(land: Land, { x, z, radius }: Circle, height: Height, call: string): ReadonlyMap<number, Int32Array> {
+  const { grid: { cell, x0, z0, wide, deep }, tiles } = partsOf(land), across = tilesOf(wide)
+  if (!Number.isFinite(x) || !Number.isFinite(z)) throw new RangeError(`Expected x and z to be finite, found ${x}, ${z}`)
+  if (!Number.isFinite(radius) || radius < 0) throw new RangeError(`Expected \`radius\` to be a finite distance of at least 0, found ${radius}`)
+  const changed = new Map<number, Int32Array>()
+  // The distance decides, so these may take in a corner too many.
+  const from = (middle: number, first: number) => Math.max(0, Math.floor((middle - radius) / cell - first))
+  const to = (middle: number, first: number, last: number) => Math.min(last, Math.ceil((middle + radius) / cell - first))
+  const left = from(x, x0), right = to(x, x0, wide), low = to(z, z0, deep)
+  for (let j = from(z, z0); j <= low; j++) for (let i = left; i <= right; i++) {
+    const at = { x: (x0 + i) * cell, z: (z0 + j) * cell }, dx = at.x - x, dz = at.z - z, distance = Math.sqrt(dx * dx + dz * dz)
+    if (distance > radius) continue
+    const index = (j >> 5) * across + (i >> 5), spot = (j & 31) * size + (i & 31), was = tiles[index]!.heights[spot]!
+    const now = was === hole ? undefined : heightOf(was, cell)
+    const steps = stepsOf(height(now, { ...at, distance }), cell, gave =>
+      `\`${call}\` ${gave} x ${at.x}, z ${at.z}, ${now === undefined ? "in a hole" : `where the land was ${now} high`}`)
+    if (steps === was) continue
+    let own = changed.get(index)
+    if (!own) changed.set(index, own = tiles[index]!.heights.slice())
+    own[spot] = steps
+  }
+  return changed
+}
+function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
+  const { grid, tiles } = partsOf(land)
+  return changed.size === 0 ? land : new Value(grid, tiles.map((tile, i) => changed.has(i) ? new Tile(changed.get(i)!) : tile))
+}
+
 /**
  * Another land, in which each corner of cells in a circle has the height that `height` gives. It gets the height there is,
  * or `undefined` in a hole, and can return `undefined` to dig one. The first land stays as it is, and is returned if
@@ -262,27 +302,6 @@ export type Height = (now: number | undefined, at: Flat & { readonly distance: n
  *
  * @since 1.0.0-alpha.3
  */
-export function edit(land: Land, { x, z, radius }: Circle, height: Height): Land {
-  const { grid, tiles } = partsOf(land), { cell, x0, z0, wide, deep } = grid, across = tilesOf(wide)
-  if (!Number.isFinite(x) || !Number.isFinite(z)) throw new RangeError(`Expected x and z to be finite, found ${x}, ${z}`)
-  if (!Number.isFinite(radius) || radius < 0) throw new RangeError(`Expected \`radius\` to be a finite distance of at least 0, found ${radius}`)
-  const changed = new Map<number, Int32Array>()
-  // The distance decides, so these may take in a corner too many.
-  const from = (middle: number, first: number) => Math.max(0, Math.floor((middle - radius) / cell - first))
-  const to = (middle: number, first: number, last: number) => Math.min(last, Math.ceil((middle + radius) / cell - first))
-  const left = from(x, x0), right = to(x, x0, wide), low = to(z, z0, deep)
-  for (let j = from(z, z0); j <= low; j++) for (let i = left; i <= right; i++) {
-    const at = { x: (x0 + i) * cell, z: (z0 + j) * cell }, dx = at.x - x, dz = at.z - z, distance = Math.sqrt(dx * dx + dz * dz)
-    if (distance > radius) continue
-    const index = (j >> 5) * across + (i >> 5), spot = (j & 31) * size + (i & 31), was = tiles[index]!.heights[spot]!
-    const now = was === hole ? undefined : heightOf(was, cell)
-    const steps = stepsOf(height(now, { ...at, distance }), cell, gave =>
-      `\`Land.edit\` ${gave} x ${at.x}, z ${at.z}, ${now === undefined ? "in a hole" : `where the land was ${now} high`}`)
-    if (steps === was) continue
-    let own = changed.get(index)
-    if (!own) changed.set(index, own = tiles[index]!.heights.slice())
-    own[spot] = steps
-  }
-  if (changed.size === 0) return land
-  return new Value(grid, tiles.map((tile, i) => changed.has(i) ? new Tile(changed.get(i)!) : tile))
+export function edit(land: Land, circle: Circle, height: Height): Land {
+  return withTiles(land, edited(land, circle, height, "Land.edit"))
 }

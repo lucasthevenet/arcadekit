@@ -65,7 +65,7 @@ const kit = Nodes.bodies<
   flat: ({ x, y, z, rotation: q }) => ({ x, y, z, qx: q.x, qy: q.y, qz: q.z, qw: q.w }),
   // The solver's own numbers. Normalizing them again would move a body that sleeps.
   pose: ({ x, y, z, qx, qy, qz, qw }) => ({ x: x!, y: y!, z: z!, rotation: { x: qx!, y: qy!, z: qz!, w: qw! } }),
-  lands: { of: Lands.groundOf, save: Lands.save, load: Lands.load }
+  lands: { of: Lands.groundOf, same: Lands.same, save: Lands.save, load: Lands.load }
 })
 
 /**

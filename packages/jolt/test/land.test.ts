@@ -280,6 +280,25 @@ it("wakes what lay on a land that goes, and nothing else", () => run(Effect.gen(
   expect(story.read(root => root.other.pose.get)).toEqual(rests)
 })))
 
+it("lets a body fall when the same land comes with groups that it does not meet", () => run(Effect.gen(function*() {
+  class Plain extends Node.Service<Plain>()("Plain", {
+    make: ({ groups }: { readonly groups: number }) => Effect.asVoid(Land.add("Land", level(), { groups }))
+  }) {}
+  const story = yield* simulate(Effect.gen(function*() {
+    const plains = yield* Node.group("Plains", Plain)
+    yield* plains.spawn({ groups: Groups.all })
+    // The box lies still by then and is awake yet, so the solver would go on with the contact that it has.
+    yield* Node.process(Effect.gen(function*() {
+      if ((yield* Node.tick) !== 20) return
+      yield* plains.free()
+      yield* plains.spawn({ groups: Groups.make(1, 2) })
+    }))
+    return yield* Thing.add("Crate", { body: box({ groups: Groups.make(4) }), at: { x: 3, y: 0.5, z: 0 } })
+  }))
+  story.tick(60)
+  expect(story.read(crate => crate.pose.get).y).toBeLessThan(0)
+})))
+
 it("goes on the same way from every save", () => run(Effect.gen(function*() {
   const story = yield* simulate(Sections), saves: string[] = []
   for (let tick = 0; tick < 230; tick++) {

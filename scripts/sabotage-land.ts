@@ -1,7 +1,7 @@
 /** The rules of land in a match: one ground that bodies stand on, that a save finds again, and that is drawn where it is. */
 import { type Sabotage, sabotage } from "./sabotage.ts"
 
-const ground = "land/ground.ts", node = "land/node.ts", bodies = "physics/internal/nodes.ts", frames = "physics/internal/frames.ts"
+const ground = "land/ground.ts", node = "land/node.ts", text = "land/text.ts", bodies = "physics/internal/nodes.ts", frames = "physics/internal/frames.ts"
 const lands = "./packages/jolt/src/internal/lands.ts", engine = "./packages/jolt/src/internal/engine.ts"
 const world = "./packages/jolt/src/internal/world.ts", asking = "./packages/jolt/src/internal/queries.ts"
 const drawn = "./packages/three/src/land.ts", nodes = "./packages/three/src/Draw3D.ts"
@@ -26,16 +26,17 @@ const rules: readonly Sabotage[] = [
 
   // The match
   { rule: "a match is asked for its land before it has any", breaks: "asks the match only when it runs", file: node, edits: [["if (node.tree.making > 0 && !node.tree.page)", "if (node.tree.making > 99 && !node.tree.page)"]] },
-  { rule: "a save is loaded on other land", breaks: "asks for the land of the save", file: node, edits: [["if (name === land.name) return land", "if (name === land.name || name) return land"]] },
+  { rule: "a save is loaded on other land", breaks: "asks for the land of the save", file: text, edits: [["if (from !== first.name)", "if (from.length > 99)"]] },
   { rule: "a land takes any surface", breaks: "refuses a wrong surface", file: node, edits: [["groups = Groups.all } = check(options)", "groups = Groups.all } = check.length < 0 ? check(options) : options"]] },
-  { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["return stood === now ? data :", "return stood === now || now ? data : stood ? data :"]] },
-  { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && ground === groundOf(before)) return Effect.void", ") return Effect.void"]] },
+  { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["lands.same(stood, now) ? data :", "lands.same(stood, now) || now ? data : stood ? data :"]] },
+  { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && (!lands || lands.same(ground, groundOf(before)))) return Effect.void", ") return Effect.void"]] },
   { rule: "a loaded frame stands on nothing", breaks: everySave, file: frames, edits: [["links: freeze(links), contacts, ground }", "links: freeze(links), contacts, ground: ground && undefined }"]] },
 
   // Jolt
   { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
   { rule: "a question that came near new land is not asked again", breaks: "meets the land with a long ray", file: asking, edits: [["if (!world.met()) return found", "if (!world.met() || found > -9) return found"]] },
-  { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["native.stir(pointer, origin.x", "if (from(0) > 0) native.stir(pointer, origin.x"]] },
+  { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["of areas) native.stir(", "of areas.slice(99)) native.stir("]] },
+  { rule: "bodies go on with a surface that is gone", breaks: "lets a body fall when the same land comes with groups", file: ground, edits: [["this.differs(kin, true)", "this.differs(kin, false)"]] },
   { rule: "hits name no land", breaks: "rolls over the border of two lands", file: world, edits: [["(({ entity }) => entity.index === index)", "(({ entity }) => entity.index === index && index < 0)"]] },
   { rule: "a solver keeps its land after its scope", breaks: "gives its memory back", file: engine, edits: [["      lands.free()\n", ""]] },
   { rule: "all land has the surface of the first", breaks: "gives each land its own friction", file: lands, edits: [["const { x, z, wide, deep, friction, restitution, groups } = piece", "const { x, z, wide, deep } = piece, { friction, restitution, groups } = pieces[0]!"]] },

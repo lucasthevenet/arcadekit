@@ -9,6 +9,7 @@ import type * as Physics3D from "../physics/3d/Physics3D.js"
 import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
 import { groundOf, type Part, part } from "./ground.js"
+import { read, write } from "./text.js"
 import { type Ground, type Hole, type Land, type Outside, partsOf } from "./value.js"
 
 /** How bodies meet a land. */
@@ -35,17 +36,10 @@ const kind: Kind = {
     partsOf(land)
     const { friction = 0.5, restitution = 0, groups = Groups.all } = check(options)
     Body3D.used(node)
-    const { at, get } = cellOf<Land>(node, land, {
-      // Whoever loads the match brings the land, so its name is enough.
-      encode: value => (value as Land).name,
-      decode: name => {
-        if (name === land.name) return land
-        throw new TypeError(`${pathOf(node)} was saved on the land ${String(name)}, and is ${land.name} now. ` +
-          "Load the same file, and calculate a land with `arcadekit/math` instead of `Math`")
-      }
-    })
-    node.parts.set(part, { at, friction, restitution, groups } satisfies Part)
-    return { node: refOf(node), now: get }
+    // Whoever loads the match brings the land, so its name is enough.
+    const cell = cellOf<Land>(node, land, { encode: value => write(value as Land, land), decode: json => read(json, land, pathOf(node)) })
+    node.parts.set(part, { cell, first: land, friction, restitution, groups } satisfies Part)
+    return { node: refOf(node), now: cell.get }
   })
 }
 

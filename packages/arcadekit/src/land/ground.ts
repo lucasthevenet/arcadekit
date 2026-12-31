@@ -1,10 +1,10 @@
 /** All land of a match as one ground, which bodies stand on and handlers ask. */
-import * as Effect from "effect/Effect"
+import type { State } from "../internal/node/cell.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
-import { decode, encode } from "./bytes.js"
-import { fine, hole, size } from "./tile.js"
-import { type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, tilesOf } from "./value.js"
+import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
+import { fine, hole, size, type Tile } from "./tile.js"
+import { differing, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -12,14 +12,28 @@ export interface Surface {
   readonly restitution: number
   readonly groups: number
 }
-/** What a node of `Land.add` keeps for the ground. The cell holds its land. */
-export interface Part extends Surface {
-  readonly at: number
+interface Own extends Surface {
+  /** The land that `make` gave. A match changes it, and a save has what differs. */
+  readonly first: Land
+}
+/** What a node of `Land.add` keeps for the ground. */
+export interface Part extends Own {
+  /** The land of now. */
+  readonly cell: State<Land> & { readonly at: number }
 }
 export const part = "Land"
 
 interface Lying extends Physics.Piece {
   readonly land: Land
+  readonly first: Land
+}
+
+/** Corners of a ground, from the first to the last one. */
+interface Corners {
+  readonly x: number
+  readonly z: number
+  readonly right: number
+  readonly low: number
 }
 
 /** Cells that the land of one match may go over, along x and along z. */
@@ -49,6 +63,23 @@ const heightAt = (land: Land, i: number, j: number) => {
   return tiles[(j >> 5) * tilesOf(grid.wide) + (i >> 5)]!.heights[(j & 31) * size + (i & 31)]!
 }
 
+/** The corners at which two tiles differ, in the smallest box. Its first corner is at 0, 0. */
+function boxOf({ heights }: Tile, other: Tile): Corners {
+  let x = size, z = size, right = -1, low = -1
+  heights.forEach((height, spot) => {
+    if (height === other.heights[spot]) return
+    const i = spot % size, j = Math.floor(spot / size)
+    x = Math.min(x, i)
+    right = Math.max(right, i)
+    z = Math.min(z, j)
+    low = j
+  })
+  return { x, z, right, low }
+}
+
+/** Every ground of a match is one of these. */
+const piecesOf = (ground: Physics.Ground | undefined): readonly Lying[] => (ground as Ground | undefined)?.pieces ?? []
+
 export class Ground implements Physics.Ground {
   readonly cell: number
   readonly origin: { readonly x: number; readonly z: number }
@@ -58,15 +89,43 @@ export class Ground implements Physics.Ground {
     this.origin = Object.freeze({ x: (x0 - Math.floor(x0)) * cell, z: (z0 - Math.floor(z0)) * cell })
   }
 
+  /**
+   * Where another ground on the same corners has other heights: all of a piece that only one of them has, and a box in each
+   * tile that differs. This follows from the two and not from how a machine came from one to the other. The land of another
+   * node can have another surface, and `nodes` says whether that counts.
+   */
+  private differs(from: Physics.Ground | undefined, nodes: boolean): readonly Corners[] {
+    if (from === this) return []
+    const had = piecesOf(from), as = (one: Lying) => (other: Lying) => one.x === other.x && one.z === other.z &&
+      one.wide === other.wide && one.deep === other.deep && (!nodes || one.entity.index === other.entity.index)
+    const whole = ({ x, z, wide, deep }: Lying): Corners => ({ x, z, right: x + wide, low: z + deep })
+    return [...had.filter(one => !this.pieces.some(as(one))).map(whole), ...this.pieces.flatMap(piece => {
+      const was = had.find(as(piece))
+      if (!was) return whole(piece)
+      const { tiles } = partsOf(piece.land), before = partsOf(was.land).tiles, across = tilesOf(piece.wide)
+      return differing(piece.land, was.land).map(at => {
+        const box = boxOf(tiles[at]!, before[at]!), x = piece.x + at % across * size, z = piece.z + Math.floor(at / across) * size
+        return { x: x + box.x, z: z + box.z, right: x + box.right, low: z + box.low }
+      })
+    })]
+  }
+
   changed(from?: Physics.Ground) {
-    const had = (from as Ground | undefined)?.pieces ?? [], all = new Map<string, readonly [i: number, j: number]>()
-    const as = (one: Lying) => (other: Lying) => one.x === other.x && one.z === other.z && one.land.name === other.land.name
-    for (const { x, z, wide, deep } of [...had.filter(one => !this.pieces.some(as(one))), ...this.pieces.filter(one => !had.some(as(one)))]) {
-      // The field of a tile has corners of the tiles around it too.
-      const first = (at: number) => Math.ceil((at - size - 1) / size), last = (at: number) => Math.floor((at + 1) / size)
-      for (let j = first(z); j <= last(z + deep); j++) for (let i = first(x); i <= last(x + wide); i++) all.set(`${i},${j}`, [i, j])
+    const all = new Map<string, readonly [i: number, j: number]>()
+    // The field of a tile has corners of the tiles around it too.
+    const first = (at: number) => Math.ceil((at - size - 1) / size), last = (at: number) => Math.floor((at + 1) / size)
+    for (const { x, z, right, low } of this.differs(from, false)) {
+      for (let j = first(z); j <= last(low); j++) for (let i = first(x); i <= last(right); i++) all.set(`${i},${j}`, [i, j])
     }
     return [...all.values()]
+  }
+
+  wakes(from?: Physics.Ground): readonly Physics.Area[] {
+    const { cell, origin } = this, kin = from?.cell === cell && from.origin.x === origin.x && from.origin.z === origin.z ? from : undefined
+    // A corner belongs to the cells on each side of it.
+    return [...(kin ? [] : from?.wakes() ?? []), ...this.differs(kin, true).map(({ x, z, right, low }) => ({
+      left: origin.x + (x - 1) * cell, near: origin.z + (z - 1) * cell, right: origin.x + (right + 1) * cell, far: origin.z + (low + 1) * cell
+    }))]
   }
 
   range(i: number, j: number) {
@@ -159,10 +218,10 @@ function check({ cell, pieces }: Ground, nodes: readonly Live[]) {
   })
 }
 
-const lying = (node: number, land: Land, { friction, restitution, groups }: Surface): Lying => {
+const lying = (node: number, land: Land, { first, friction, restitution, groups }: Own): Lying => {
   const { x0, z0, wide, deep } = partsOf(land).grid
   return Object.freeze({
-    entity: Object.freeze({ index: node, generation: 1 }), land, x: Math.floor(x0), z: Math.floor(z0), wide, deep, friction, restitution, groups
+    entity: Object.freeze({ index: node, generation: 1 }), land, first, x: Math.floor(x0), z: Math.floor(z0), wide, deep, friction, restitution, groups
   })
 }
 const samePieces = (a: readonly Lying[], b: readonly Lying[]) => a.length === b.length && a.every((one, i) => {
@@ -194,7 +253,7 @@ export function groundOf(tree: Tree): Ground | undefined {
   if (nodes.length === 0) return undefined
   const pieces = nodes.map(node => {
     const own = node.parts.get(part) as Part
-    return lying(node.id, node.cells[own.at] as Land, own)
+    return lying(node.id, node.cells[own.cell.at] as Land, own)
   })
   const before = last.get(tree)
   if (before && samePieces(before.pieces, pieces)) return before
@@ -206,24 +265,30 @@ export function groundOf(tree: Tree): Ground | undefined {
   return ground
 }
 
-type Written = number | (Surface & { readonly node: number; readonly land: string })
-const text = (bytes: Uint8Array) => {
-  let all = ""
-  for (let at = 0; at < bytes.length; at += 0x8000) all += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
-  return btoa(all)
+/** Whether two grounds of one match are alike. A machine that loaded a save has other objects than the one that wrote it. */
+export const same = (one: Physics.Ground | undefined, other: Physics.Ground | undefined): boolean => {
+  const a = piecesOf(one), b = piecesOf(other)
+  return one === other || a.length === b.length && a.every((piece, i) => alike(piece, b[i]!))
 }
+/** The land of a node lies where it was made, and always has the same surface. */
+const alike = (a: Lying, b: Lying) => a.entity.index === b.entity.index && differing(a.land, b.land).length === 0
+
+type Written = number | { readonly node: number; readonly land: Changed } | (Surface & { readonly node: number; readonly land: Complete })
 /**
- * A ground that bodies stood on, for a save that is made after the land has changed: the number of each node whose land is
- * still there, and all of what is not.
+ * A ground that bodies stood on, for a save that is made after the land has changed: the number of each node that has the
+ * same land still, what was different for one that has another land by now, and all of a land that is gone.
  */
-export const save = (ground: Physics.Ground, now: Ground | undefined): readonly Written[] => (ground as Ground).pieces.map(piece => {
-  if (now?.pieces.some(one => samePieces([one], [piece]))) return piece.entity.index
-  const { entity: { index }, land, friction, restitution, groups } = piece
-  return { node: index, land: text(encode(land)), friction, restitution, groups }
+export const save = (ground: Physics.Ground, now: Ground | undefined): readonly Written[] => piecesOf(ground).map(piece => {
+  const { entity: { index: node }, land, friction, restitution, groups } = piece, found = now?.pieces.find(({ entity }) => entity.index === node)
+  if (!found) return { node, land: writeAll(land), friction, restitution, groups }
+  return alike(piece, found) ? node : { node, land: write(land, found.first) }
 })
 export const load = (written: readonly Written[], now: Ground | undefined): Ground => new Ground(written.map(one => {
-  if (typeof one !== "number") return lying(one.node, Effect.runSync(decode(Uint8Array.from(atob(one.land), letter => letter.charCodeAt(0)))), one)
-  const found = now?.pieces.find(({ entity }) => entity.index === one)
-  if (!found) throw new TypeError(`The physics stood on the land of node ${one}, which is not in this save`)
-  return found
+  const node = typeof one === "number" ? one : one.node, found = now?.pieces.find(({ entity }) => entity.index === node)
+  if (typeof one !== "number" && "friction" in one) {
+    const land = readAll(one.land, `node ${node}`)
+    return lying(node, land, { ...one, first: land })
+  }
+  if (!found) throw new TypeError(`The physics stood on the land of node ${node}, which is not in this save`)
+  return typeof one === "number" ? found : lying(node, read(one.land, found.first, `node ${node}`), found)
 }))

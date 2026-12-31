@@ -11,4 +11,4 @@ A player who joins gets the meshes that handlers made ahead of the match, in pac
 
 The state itself is still one packet. A game with `secrets: true` tells its meshes as before.
 
-**Breaking:** peers speak wire version 20, so update pages and servers together.
+**Breaking:** peers speak wire version 21, so update pages and servers together.
