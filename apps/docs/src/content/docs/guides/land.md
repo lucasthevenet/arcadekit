@@ -26,7 +26,7 @@ class Valley extends Node.Service<Valley>()("Valley", {
   make: Effect.fn(function*() {
     const land = yield* Land.add("Hills", hills, { friction: 0.8 })
     yield* Ball.add("Ball")
-    return { land: land.now }
+    return { land }
   })
 }) {}
 const Game = Node.simulation(Valley)
@@ -131,7 +131,7 @@ An image with 8 bits a pixel is refused, because it has only 256 heights and the
 `Land.add(name, land, options)` makes a land a part of the match. It lies where it was made, whatever node adds it, and it is gone when that node is. The game needs the layer of `@arcadekit/jolt/3d`, also when it has no body.
 
 - `friction` and `restitution` are those of a body, and so is `groups`. The defaults are 0.5, 0 and everything.
-- It returns `node` and `now`. `node` is what `touching`, `entered` and the hit of a ray name. `now` is the land, for whoever draws it.
+- It returns the land of the match. Offer it from `make`, and a view gives it to [`Draw3D.Land`](#draw-it). Its `node` is what `touching`, `entered` and the hit of a ray name.
 - A body that lies on two lands touches both, and each one slows it with its own friction.
 - Rays, `Body3D.castShape`, `Body3D.overlap` and `Body3D.slide` meet the land as they meet bodies.
 - A land has no inside. A body that starts below it falls.
@@ -140,13 +140,36 @@ A match can have several lands, for example one for each section of a large worl
 
 `Land.at(x, z)` asks for the ground of the match in a handler or a process. It answers as `Land.placeAt` does, for all its lands.
 
+`make` of a node cannot ask for it. A player who joins or loads a save runs `make` again, and a crater may have changed the ground since. So ask in the handler that adds the node, and give it the height as a prop, which a save has:
+
+```ts
+import { Effect } from "effect"
+import { Message, Node, Node3D } from "arcadekit"
+import { Land } from "arcadekit/land"
+import { Vec3 } from "arcadekit/math"
+
+export class Plant extends Message.authority("Plant", { at: Vec3.schema }) {}
+
+class Tree extends Node.Service<Tree>()("Tree", { make: (at: Vec3.Vec3) => Effect.asVoid(Node3D.place(at)) }) {}
+
+export class Garden extends Node.Service<Garden>()("Garden", {
+  make: Effect.gen(function*() {
+    const trees = yield* Node.group("Trees", Tree)
+    yield* Node.connect(Node.told(Plant), Effect.fn(function*({ at: { x, z } }) {
+      const place = yield* Land.at(x, z)
+      if (place._tag === "Ground") yield* trees.spawn({ x, y: place.height, z })
+    }))
+  })
+}) {}
+```
+
 A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `authority: "server"`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
 
 The land itself takes no time that shows. On a server CPU, a tick with 200 crates took 1.1 ms on 2 by 2 km of level land, and 1.0 ms on one large box. Crates that keep sliding down a slope took 3 to 5 ms, and 1.3 ms on gentle hills where most of them came to rest. Jolt makes 32 by 32 cells when a body comes near them for the first time, which takes about 0.2 ms.
 
 ## Draw it
 
-`Draw3D.Land` of `@arcadekit/three` draws the same triangles that bodies stand on. Give it `now` of a land in the match, or what `Land.make` returned.
+`Draw3D.Land` of `@arcadekit/three` draws the same triangles that bodies stand on. Give it what a view sees of a land in the match, or what `Land.make` returned.
 
 - `material` is one that you make and dispose, so several nodes can share it. A texture on it is one metre wide. Set `texture.repeat` and `RepeatWrapping` for another size.
 - `reach` is how far around the camera it is drawn. The default is 512 cells. Hide the edge with `Draw3D.Fog`, and set `far` of the camera at least as far.
@@ -197,7 +220,7 @@ The first land stays as it was. Both share the heights that are not close to the
 
 ## Dig during a match
 
-`Land.change` digs in the land of the match. Call it in a handler or a process. It takes a circle and `height` as `Land.edit` does, and returns nothing. `now` of the land and `Land.at` have the new ground at once. Bodies, rays and `slide` meet it from the next tick on.
+`Land.change` digs in the land of the match. Call it in a handler or a process. It takes a circle and `height` as `Land.edit` does, and returns nothing. `Land.at` and views have the new ground at once. Bodies, rays and `slide` meet it from the next tick on.
 
 ```ts
 import { Effect } from "effect"
@@ -225,7 +248,7 @@ class Range extends Node.Service<Range>()("Range", {
   make: Effect.gen(function*() {
     const land = yield* Land.add("Hills", hills), shells = yield* Node.group("Shells", Shell)
     yield* Node.connect(Node.told(Fire), ({ from }) => shells.spawn(from))
-    return { land: land.now }
+    return { land }
   })
 }) {}
 export const Game = Node.simulation(Range, { accepts: [Fire] })
@@ -252,7 +275,7 @@ The room has the true ground. It sends a page the squares of 32 by 32 cells that
 
 A page knows which part of the land it waits for, and takes none of it for flat or empty. Until the part is there:
 
-- Views and `now` of the land show the ground that the page had there.
+- Views show the ground that the page had there.
 - A body that touches such a place, or would within the tick, stands still on that page.
 - A rule that asks for the ground there with `Land.at`, `Land.change`, `slide`, a ray or a cast [does nothing on the page](/guides/hidden-information/#what-a-page-does-ahead-of-the-room), and its result comes from the room. A hit in front of the place counts.
 - `Land.here(x, z)` is `false`, and `loading` of `match.link` says [how much is still to come](/guides/multiplayer/#show-how-much-has-loaded).
@@ -281,20 +304,20 @@ const field = Land.make({ width: 64, depth: 64, at: { x: 32, z: 32 }, height: ()
 export class Blast extends Message.authority("Blast", { x: Schema.Finite, z: Schema.Finite }) {}
 
 /** What a square metre costs a walker. Nobody walks where it is too steep. */
-const costAt = (land: Land.Land, x: number, y: number) => {
-  const place = Land.placeAt(land, x + 0.5, y + 0.5)
-  return place._tag === "Ground" && place.slope < 0.6 ? 1 : 0
-}
+const costOf = (place: Land.Ground | Land.Hole | Land.Outside) => place._tag === "Ground" && place.slope < 0.6 ? 1 : 0
 const metres = Array.from({ length: 64 }, (_, i) => i)
-const open = Nav.grid(metres.map(y => metres.map(x => costAt(field, x, y))))
+const open = Nav.grid(metres.map(y => metres.map(x => costOf(Land.placeAt(field, x + 0.5, y + 0.5)))))
 
 class Field extends Node.Service<Field>()("Field", {
   make: Effect.gen(function*() {
-    const land = yield* Land.add("Land", field), map = yield* Node.state(open, { schema: Nav.gridSchema })
+    yield* Land.add("Land", field)
+    const map = yield* Node.state(open, { schema: Nav.gridSchema })
     yield* Node.connect(Node.told(Blast), Effect.fn(function*({ x, z }) {
       yield* Land.change({ x, z, radius: 4 }, (now, { distance }) => now === undefined ? now : now - 4 * (1 - distance / 4))
-      const dug = yield* land.now, near = (at: number) => metres.filter(i => i > at - 5 && i < at + 4)
-      yield* map.update(map => Nav.update(map, near(z).flatMap(y => near(x).map(x => ({ x, y, cost: costAt(dug, x, y) })))))
+      const near = (at: number) => metres.filter(i => i > at - 5 && i < at + 4)
+      const cells = near(z).flatMap(y => near(x).map(x => ({ x, y })))
+      const costs = yield* Effect.forEach(cells, ({ x, y }) => Effect.map(Land.at(x + 0.5, y + 0.5), place => ({ x, y, cost: costOf(place) })))
+      yield* map.update(map => Nav.update(map, costs))
     }))
     return { map: map.get }
   })

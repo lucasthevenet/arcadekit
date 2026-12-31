@@ -105,12 +105,15 @@ export class Mesh extends Node.Service<Mesh>()("Mesh", {
   make: nodes.shape<MeshProps>(({ draw }, key, { geometry, material, ...props }) =>
     geometry && material ? draw.mesh(key, geometry, material, props) : null)
 }) {}
-export interface LandProps extends Three.LandLook {
-  /** What `Land.make` gives, or `now` of a land in a match. Nothing is drawn before it is there. */
-  readonly land: Lands.Land | undefined
+export interface LandProps extends Renderer.Props<Three.LandLook> {
+  /** What a view sees of a land that `Land.add` gave, or a land that no match has. Nothing is drawn before it is there. */
+  readonly land: Renderer.Bound<Lands.Land | undefined> | Node.Sights<Pick<Lands.Placed, "shown">>
   /** Of your own, so nodes can share it. Its picture is one unit of the world wide. `repeat` of the texture changes that. */
-  readonly material: T.Material | undefined
+  readonly material: Renderer.Bound<T.Material | undefined>
 }
+const land = nodes.shape<Three.LandLook & {
+  readonly land: Lands.Land | Lands.Shown | undefined; readonly material: T.Material | undefined
+}>(({ draw }, key, { land, material, ...props }) => land && material ? draw.land(key, land, material, props) : null, true)
 /**
  * A land where it lies in the world, whatever carries the node. It is drawn as far as its `reach` from the camera, with
  * every corner, so a body stands right on what is seen.
@@ -126,7 +129,7 @@ export interface LandProps extends Three.LandLook {
  *
  * const hills = Land.make({ width: 256, depth: 256, height: (x, z) => 9 * Noise.simplex(7, { size: 80 }, x, z) })
  * class Valley extends Node.Service<Valley>()("Valley", {
- *   make: () => Effect.map(Land.add("Hills", hills), land => ({ land: land.now }))
+ *   make: () => Effect.map(Land.add("Hills", hills), land => ({ land }))
  * }) {}
  *
  * const grass = new T.MeshStandardMaterial({ color: 0x6f9a4d })
@@ -136,8 +139,7 @@ export interface LandProps extends Three.LandLook {
  * ```
  */
 export class Land extends Node.Service<Land>()("Land", {
-  make: nodes.shape<LandProps>(({ draw }, key, { land, material, ...props }) =>
-    land && material ? draw.land(key, land, material, props) : null, true)
+  make: (props: LandProps) => land({ ...props, land: props.land && "shown" in props.land ? props.land.shown : props.land })
 }) {}
 /** Many copies of one mesh, for a crowd that is no node each. */
 export class Instances extends Node.Service<Instances>()("Instances", {

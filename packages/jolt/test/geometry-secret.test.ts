@@ -203,13 +203,13 @@ it.effect("forgets geometry when it has much of it, and gets it again when it co
   const forms = [1, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2]
   class Dunes extends Node.Service<Dunes>()("Dunes", {
     make: () => Effect.gen(function*() {
-      const { now } = yield* Land.add("Land", flat)
+      const land = yield* Land.add("Land", flat)
       yield* Node.process(Effect.gen(function*() {
         yield* Random.next
         const tick = yield* Node.tick, form = forms[tick / 10 - 1]
         if (form !== undefined) yield* Land.change({ x: 16, z: 16, radius: 10 }, draft(form))
       }))
-      return { land: now }
+      return { land }
     })
   }) {}
   const match = hosted(Node.simulation(Dunes, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))

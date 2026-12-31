@@ -37,14 +37,15 @@ function battle(craters: Craters) {
         yield* Random.next
         for (const { depth = 2, ...circle } of craters[yield* Node.tick] ?? []) yield* Land.change(circle, bowl(depth))
       }))
-      return { land: land.now, walkers: walkers.all }
+      return { land, walkers: walkers.all }
     })
   }) {}
   return Node.simulation(Front, { input: [Move], authority: "server" })
 }
 type Match = ReturnType<typeof hosted>
 type Page = ReturnType<Match["page"]>
-const landIn = (view: any): Land.Land => view.read((root: any) => root.land)
+/** The land in the state of a match, which only a renderer gets. */
+const landIn = (view: any): Land.Land => view.read((root: any) => root.land.shown)
 const poses = (view: any): readonly { readonly x: number; readonly y: number }[] => view.read((root: any) => Effect.flatMap(root.walkers, (all: any) => Effect.all(all.map(({ at }: any) => at))))
 /** The tiles in which the page has another ground than the room had in that tick, and that are in no area that waits. */
 const wrong = (page: Page) => {
@@ -57,6 +58,45 @@ const wrong = (page: Page) => {
 const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A>
 
 describe("what a page knows of the ground", () => {
+  it.effect("has the same height of a node for a page that comes after a crater", () => run(Effect.gen(function*() {
+    class Post extends Node.Service<Post>()("Post", {
+      make: ({ y }: { readonly y: number }) => Effect.gen(function*() {
+        const sum = yield* Node.state(0)
+        yield* Node.process(sum.update(all => all + y))
+        return { y }
+      })
+    }) {}
+    class Hill extends Node.Service<Hill>()("Hill", {
+      make: () => Effect.gen(function*() {
+        yield* Land.add("Land", Land.make({ width: 64, depth: 64, height: () => 10 }))
+        const posts = yield* Node.group("Posts", Post)
+        yield* Player.each("Walkers", Node.implement(Node.Contract<{ readonly Watcher: true }, {}>()("Watcher"), { make: () => Effect.succeed({}) }))
+        yield* Node.process(Effect.gen(function*() {
+          const tick = yield* Node.tick
+          if (tick === 5 || tick === 15) {
+            const place = yield* Land.at(0, 0)
+            yield* posts.spawn({ y: place._tag === "Ground" ? place.height : -99 })
+          }
+          if (tick === 10 || tick === 18) yield* Land.change({ x: 0, z: 0, radius: 6 }, now => now === undefined ? now : now - 4)
+        }))
+        return { posts: Effect.map(posts.all, all => all.map(({ y }) => y)) }
+      })
+    }) {}
+    const match = hosted(Node.simulation(Hill, { authority: "server" }), yield* Effect.context<never>(), ["0", "1"], {}, () => ({})), early = match.page(["0"]), late = match.page(["1"])
+    for (let tick = 1; tick <= 40; tick++) {
+      match.tick()
+      for (const page of tick < 20 ? [early] : [early, late]) {
+        page.take()
+        if (!page.showing.any) continue
+        page.ahead(4)
+        expect(page.differs(), `page ${page.ids.join()} in tick ${tick}`).toBeUndefined()
+      }
+    }
+    for (const view of [match.state.game, ...[early, late].map(page => page.showing.eye(page.ids)!.sure)] as any[]) {
+      expect(view.read((root: any) => root.posts)).toEqual([10, 6])
+    }
+  })))
+
   it.effect("is that of the room, or waits, on a slow line too", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), ids = ["0", "1", "2"]
     let seed = 1
@@ -128,11 +168,11 @@ describe("what a page knows of the ground", () => {
           yield* Random.next
           if ((yield* Node.tick) === 20) yield* Land.change({ x: 64, z: 0, radius: 30 }, (now, at) => now === undefined ? now : now - 4 - Noise.simplex(5, { size: 3, octaves: 2 }, at.x, at.z))
         }))
-        return { lands: Effect.all(lands.map(({ now }) => now)) }
+        return { lands: Effect.all(lands.map(({ shown }) => shown)) }
       })
     }) {}
     const match = hosted(Node.simulation(Field, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 20_000, trip: 0.1 })
-    const lands = (view: any) => view.read((root: any) => root.lands) as readonly Land.Land[], seen = new Set<string>()
+    const lands = (view: any) => view.read((root: any) => root.lands) as unknown as readonly Land.Land[], seen = new Set<string>()
     for (let tick = 0; tick < 120; tick++) {
       match.tick()
       page.take()

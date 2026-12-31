@@ -19,6 +19,14 @@ export interface Land {
   readonly cell: number
 }
 
+/**
+ * The ground of a match as it is now, for a renderer. It is no {@link Land}, because a match digs in it and a machine can
+ * lack a part of it. So only `Land.at` says what is at a place.
+ */
+export interface Shown {
+  readonly "~arcadekit/Land/Shown": true
+}
+
 /** The most cells of a land along x and along z. */
 const most = 4096
 /** The farthest that a land may begin from the origin, in cells. A `number` still has steps of a millionth of a cell there. */

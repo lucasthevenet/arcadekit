@@ -1,5 +1,5 @@
 import { fine, hole, size } from "./tile.js"
-import { type Land, partsOf, tilesOf } from "./value.js"
+import { type Land, partsOf, type Shown, tilesOf } from "./value.js"
 
 /** The corners of a land, for whoever draws it. */
 export interface LandCorners {
@@ -20,11 +20,12 @@ export interface LandCorners {
 }
 
 /**
- * Take a land apart, for a renderer of your own. A cell is two triangles. Both have its corners `i, j` and `i + 1, j + 1`,
- * and there is none where a corner has no height.
+ * Take a land apart, or that of a match, for a renderer of your own. A cell is two triangles. Both have its corners
+ * `i, j` and `i + 1, j + 1`, and there is none where a corner has no height.
  */
-export function cornersOf(land: Land): LandCorners {
-  const { grid: { cell, wide, deep }, tiles } = partsOf(land), across = tilesOf(wide), along = tilesOf(deep)
+export function cornersOf(shown: Land | Shown): LandCorners {
+  // What a match shows is the land in its state, under a type that nobody can ask.
+  const land = shown as Land, { grid: { cell, wide, deep }, tiles } = partsOf(land), across = tilesOf(wide), along = tilesOf(deep)
   return {
     cell, wide, deep, x: land.min.x, z: land.min.z,
     height(i, j) {

@@ -12,7 +12,7 @@ import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
 import { groundOf, landsOf, type Part, part } from "./ground.js"
 import { read, write } from "./text.js"
-import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf } from "./value.js"
+import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf, type Shown } from "./value.js"
 
 /** How bodies meet a land. */
 export interface Options {
@@ -23,11 +23,12 @@ export interface Options {
   /** What it meets, as `Groups.make` gives it. Everything by default. */
   readonly groups?: number
 }
-/** A land that is part of a match. */
+/** A land that is part of a match. Offer it to the view that draws it. */
 export interface Placed {
   /** What contacts and hits of the land name, for `exclude` and to tell it from a body. */
   readonly node: Ref
-  readonly now: Effect.Effect<Land>
+  /** What a renderer draws. A game asks for the ground with {@link at}. */
+  readonly shown: Effect.Effect<Shown>
 }
 
 const check = Schema.decodeUnknownSync(Schema.Struct(surface), { onExcessProperty: "error" })
@@ -41,7 +42,7 @@ const kind: Kind = {
     // Whoever loads the match brings the land, so its name is enough.
     const cell = cellOf<Land>(node, land, { encode: value => write(value as Land, land), decode: json => read(json, land, pathOf(node)) })
     node.parts.set(part, { cell, first: land, friction, restitution, groups } satisfies Part)
-    return { node: refOf(node), now: cell.get }
+    return { node: refOf(node), shown: cell.get as Effect.Effect<unknown> as Effect.Effect<Shown> }
   })
 }
 

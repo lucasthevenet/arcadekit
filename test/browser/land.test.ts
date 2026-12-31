@@ -27,7 +27,7 @@ class Valley extends Node.Service<Valley>()("Valley", {
   make: Effect.fnUntraced(function*() {
     const land = yield* Land.add("Hills", hills, { friction: 1 })
     for (let i = 0; i < 9; i++) yield* Ball.add(`Ball${i}`, { x: i % 3 * 20 - 20, z: Math.floor(i / 3) * 20 - 20 })
-    return { land: land.now }
+    return { land }
   })
 }) {}
 const Game = Node.simulation(Valley)
@@ -94,7 +94,7 @@ it.live("shows a crater at once, and makes no mesh again when the tick of it run
         digs++
         return Land.change({ x: 0, z: 0, radius: 6 }, (now, { distance }) => now === undefined ? now : now - 2 * (1 - distance / 6))
       }))
-      return { land: land.now }
+      return { land }
     })
   }) {}
   class RangeView extends Node.Service<RangeView>()("RangeView", {
@@ -168,7 +168,7 @@ it.live("in a game with server authority, draws a crater that the page saw comin
       yield* Node.after("0.5 seconds", dig(0, 0))
       // No page knows what the room draws, so it cannot see this one coming.
       yield* Node.after("1 second", Effect.andThen(Random.next, dig(32, 32)))
-      return { land: land.now }
+      return { land }
     })
   }) {}
   class RangeView extends Node.Service<RangeView>()("RangeView", {
@@ -196,7 +196,7 @@ it.live("in a game with server authority, draws a crater that the page saw comin
   const all = yield* Layer.build(Layer.mergeAll(layer, services, joining)), down = new T.Vector3(0, -1, 0)
   const handle = yield* Effect.provide(Browser.attach(Browser.surface(Screen, { size: [100, 100] }), element), all).pipe(Effect.provide(solver))
   const spots = [[0, 0], [32, 32]] as const, [near, unseen] = [[0, 0], [32, 32]].map(([x, z]) =>
-    Effect.map(room.read(range => range.land), land => (Land.placeAt(land, x!, z!) as Land.Ground).height)) as [Effect.Effect<number>, Effect.Effect<number>]
+    Effect.map(room.read(() => Land.at(x!, z!)), place => (place as Land.Ground).height)) as [Effect.Effect<number>, Effect.Effect<number>]
   let ahead = 0, drawn: readonly (number | undefined)[] = []
   for (let i = 0; i < 400 && drawn[1] !== -2; i++) {
     yield* handle.tick

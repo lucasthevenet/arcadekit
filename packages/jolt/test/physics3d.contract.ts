@@ -114,7 +114,7 @@ Body.kinematic({ shape: rock, sensor: ref.index > 0 })
 // Land in a match
 const field = Land.make({ width: 32, depth: 32, height: () => 0 })
 class Meadow extends Node.Service<Meadow>()("Meadow", {
-  make: () => Effect.map(Land.add("Land", field, { friction: 1 }), ({ now, node }) => ({ now, node }))
+  make: () => Effect.map(Land.add("Land", field, { friction: 1 }), land => ({ land }))
 }) {}
 // Bodies can stand on it, so whoever runs it needs a solver.
 void (Story.simulate(Node.simulation(Meadow)) satisfies Effect.Effect<unknown, never, Physics3D.Engine>)
@@ -122,6 +122,12 @@ void (Story.simulate(Node.simulation(Meadow)) satisfies Effect.Effect<unknown, n
 void (Story.simulate(Node.simulation(Meadow)) satisfies Effect.Effect<unknown>)
 // @ts-expect-error land has no density
 Land.add("Land", field, { density: 1 })
+// A `make` runs again for whoever joins, so it gets no ground that a crater can change. Whoever adds the node asks for it.
+export const rooted = Effect.gen(function*() {
+  const land = yield* Land.add("Land", field)
+  // @ts-expect-error what a match shows is for a renderer, and only `Land.at` says what is there
+  Land.placeAt(yield* land.shown, 0, 0)
+})
 // @ts-expect-error a land is made first
 Land.add("Land", { width: 32, depth: 32, height: () => 0 })
 class Asker extends Node.Service<Asker>()("Asker", {
