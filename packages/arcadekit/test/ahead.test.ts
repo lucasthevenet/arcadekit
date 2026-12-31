@@ -1,4 +1,4 @@
-/** A page of a game with secrets that runs ahead of its room: what it does itself, what it leaves to the room, and how it is corrected. */
+/** A page of a game with `authority: "server"` that runs ahead of its room: what it does itself, what it leaves to the room, and how it is corrected. */
 import { Context, Effect, Fiber, Layer, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Mode, Node, Node2D, Player, Session } from "arcadekit"
@@ -74,7 +74,7 @@ describe("what a page does ahead of its room", () => {
       })
     }) {}
     class Root extends Node.Service<Root>()("Root", { make: Effect.map(Player.each("Seats", Own), seats => ({ seat: Effect.map(seats.all, ([first]) => first) })) }) {}
-    return Node.simulation(Root, { input: [Go], secrets: true })
+    return Node.simulation(Root, { input: [Go], authority: "server" })
   }
   const seat = (what: (seat: any) => Effect.Effect<any, any, any>): Asks => root => Effect.flatMap(root.seat, what)
 
@@ -188,7 +188,7 @@ describe("what a page does ahead of its room", () => {
         })))
       })
     }) {}
-    const it = late(Node.simulation(Heap, { input: [Go], emits: [Said], secrets: true }), 3, () => ({}), { services: yield* Effect.context<never>() })
+    const it = late(Node.simulation(Heap, { input: [Go], emits: [Said], authority: "server" }), 3, () => ({}), { services: yield* Effect.context<never>() })
     let most = 0
     for (let i = 0; i < 60; i++) {
       it.tick()
@@ -238,7 +238,7 @@ describe("what a page does ahead of its room", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.map(Player.each("Walkers", Walker), all => ({ xs: Effect.flatMap(all.all, Effect.forEach(({ x }) => x)) }))
     }) {}
-    const it = late(Node.simulation(Field, { input: [Go], secrets: true }), 3, () => ({}), { players: ["0", "1"] })
+    const it = late(Node.simulation(Field, { input: [Go], authority: "server" }), 3, () => ({}), { players: ["0", "1"] })
     it.run(15)
     const [[mine, other], [sure, told]] = both(it.page, root => root.xs)
     expect(sure).toBe(told)
@@ -257,7 +257,7 @@ describe("what a page does ahead of its room", () => {
     class Yard extends Node.Service<Yard>()("Yard", {
       make: Effect.map(Player.each("All", Shy), all => ({ xs: Effect.flatMap(all.all, Effect.forEach(({ x }) => x)) }))
     }) {}
-    const shared = late(Node.simulation(Yard, { input: [Go], secrets: true, shares: [Go] }), 3, () => ({}), { players: ["0", "1"] })
+    const shared = late(Node.simulation(Yard, { input: [Go], authority: "server", shares: [Go] }), 3, () => ({}), { players: ["0", "1"] })
     shared.run(15)
     const [view, now] = both(shared.page, root => root.xs)
     expect(view).toEqual(now.map((x: number) => x + 6))
@@ -273,7 +273,7 @@ describe("what a page does ahead of its room", () => {
         return { all: Effect.all([open.get, hidden.get]) }
       })
     }) {}
-    const it = late(Node.simulation(Clocks, { input: [Go], secrets: true }), 3, () => ({})), seen: string[] = []
+    const it = late(Node.simulation(Clocks, { input: [Go], authority: "server" }), 3, () => ({})), seen: string[] = []
     for (let i = 0; i < 24; i++) {
       it.tick()
       if (i > 2) seen.push(both(it.page, root => root.all).map(all => all.map(Number).join("")).join(" "))
@@ -298,7 +298,7 @@ describe("what a page does ahead of its room", () => {
 describe("a page that is wrong, or that knows too little", () => {
   const simple = <R>(make: Effect.Effect<{ readonly all: Effect.Effect<unknown, Known.Unknown, any> }, never, R>, options = {}) => {
     class Root extends Node.Service<Root>()("Root", { make }) {}
-    return Node.simulation(Root as any, { input: [Go], secrets: true, ...options } as any) as Game<any, any>
+    return Node.simulation(Root as any, { input: [Go], authority: "server", ...options } as any) as Game<any, any>
   }
   const all: Asks = root => root.all, never: Play = () => ({})
 
@@ -326,7 +326,7 @@ describe("a page that is wrong, or that knows too little", () => {
         return { secret: secret.get, all: Effect.flatMap(things.all, Effect.forEach(({ both }) => both)) }
       }) as Effect.Effect<{ readonly secret: Effect.Effect<number, Known.Unknown>; readonly all: Effect.Effect<unknown, any, any> }, never, any>
     }) {}
-    const it = late(Node.simulation(Vault as any, { input: [Go], secrets: true } as any) as Game<any, any>, 3, never)
+    const it = late(Node.simulation(Vault as any, { input: [Go], authority: "server" } as any) as Game<any, any>, 3, never)
     it.run(7)
     expect(both(it.page, all)).toEqual([[[0, 1]], []])
     it.run(10)
@@ -439,7 +439,7 @@ describe("a page that is wrong, or that knows too little", () => {
     class Root extends Node.Service<Root>()("Root", {
       make: Effect.map(Player.each("Heroes", Hero), heroes => ({ xs: Effect.flatMap(heroes.all, Effect.forEach(({ x }) => x)) }))
     }) {}
-    const game = Node.simulation(Root, { input: [Go], secrets: true }), settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
+    const game = Node.simulation(Root, { input: [Go], authority: "server" }), settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
     const room = yield* Room.open(game, { name: "heroes", seed: 5 }), [here, there] = yield* Transport.pair({ capacity: 512 })
     yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), caller => room.admit(caller))))
     yield* here.send(greeting({ room: "heroes", game: game.name, rules: compiledOf(game).version, props: {}, pass: null, seats: [0] } as never))
@@ -487,7 +487,7 @@ describe("how others steer", () => {
           rests: Effect.flatMap(all.all, Effect.forEach(({ rests }) => rests)) }
       })
     }) {}
-    return Node.simulation(Field, { input: [Go], secrets: true, ...(shared && { shares: [Go] }) })
+    return Node.simulation(Field, { input: [Go], authority: "server", ...(shared && { shares: [Go] }) })
   }
   /** Both walk, and the other one turns around at tick 20. It also presses, which nobody is told. */
   const play: Play = (tick, id) => ({ [Go.Walk.id]: id === "0" ? 1 : tick < 20 ? 1 : -1, [Go.Do.id]: id === "1" && tick === 12 })
@@ -525,7 +525,7 @@ describe("how others steer", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.map(Player.each("Hoppers", Hopper), all => ({ xs: Effect.flatMap(all.all, Effect.forEach(({ x }) => x)) }))
     }) {}
-    const it = late(Node.simulation(Field, { input: [Go], secrets: true, shares: [Go] }), 3, play, { players: ["0", "1"] })
+    const it = late(Node.simulation(Field, { input: [Go], authority: "server", shares: [Go] }), 3, play, { players: ["0", "1"] })
     it.run(22)
     const [before] = both(it.page, xs)
     expect(it.eye().sure.image.tick).toBe(19)
@@ -549,7 +549,7 @@ describe("how others steer", () => {
 
   it("does not tell how somebody steers what is out of sight, or what is not theirs", () => {
     const steered = (Root: any) => {
-      const it = late(Node.simulation(Root, { input: [Go], secrets: true, shares: [Go] } as any) as Game<any, any>, 3, play, { players: ["0", "1"] })
+      const it = late(Node.simulation(Root, { input: [Go], authority: "server", shares: [Go] } as any) as Game<any, any>, 3, play, { players: ["0", "1"] })
       it.run(15)
       return [...(it.eye() as unknown as { readonly steers: ReadonlyMap<number, unknown> }).steers.keys()]
     }
@@ -605,7 +605,7 @@ describe("how others steer", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.map(Player.each("Walkers", Walker), all => ({ xs: Effect.flatMap(all.all, Effect.forEach(({ x }) => x)) }))
     }) {}
-    const it = late(Node.simulation(Field, { input: [Go], secrets: true, shares: [Go] }), 3, () => ({ [Go.Walk.id]: 1 }), { players: ["0", "1"] })
+    const it = late(Node.simulation(Field, { input: [Go], authority: "server", shares: [Go] }), 3, () => ({ [Go.Walk.id]: 1 }), { players: ["0", "1"] })
     it.run(50)
     const [view, sure] = both(it.page, xs)
     expect(view[1]).toBe(sure[1])
@@ -644,13 +644,13 @@ describe("how others steer", () => {
     expect(both(it.page, presses)).toEqual([[0, 1], [0, 1]])
   })
 
-  it("takes only groups of the input, in a game with secrets", () => {
+  it("takes only groups of the input, in a game with server authority", () => {
     class Empty extends Node.Service<Empty>()("Empty", { make: Effect.void }) {}
     const Other = Input.actions("Other", { X: Input.button() })
     // @ts-expect-error: the game does not read this group
-    expect(() => Node.simulation(Empty, { input: [Go], secrets: true, shares: [Other] })).toThrow(/lists in `input`/)
+    expect(() => Node.simulation(Empty, { input: [Go], authority: "server", shares: [Other] })).toThrow(/lists in `input`/)
     // @ts-expect-error: everybody knows all of this game
-    expect(() => Node.simulation(Empty, { input: [Go], shares: [Go] })).toThrow(/secrets/)
+    expect(() => Node.simulation(Empty, { input: [Go], shares: [Go] })).toThrow(/without `authority: "server"`/)
   })
 })
 
@@ -666,7 +666,7 @@ describe("a page that was wrong about where something is", () => {
     })
   }) {}
   class Track extends Node.Service<Track>()("Track", { make: Effect.asVoid(Player.each("Runners", Runner)) }) {}
-  const Race = Node.simulation(Track, { input: [Walk], secrets: true, shares: [Walk] })
+  const Race = Node.simulation(Track, { input: [Walk], authority: "server", shares: [Walk] })
   class RunnerView extends Node.Service<RunnerView>()("RunnerView", {
     make: Effect.fnUntraced(function*(runner: Node.Observed<typeof Runner>) {
       yield* Canvas.paint(h => Effect.succeed(h.circle(String(runner.slot), { x: 0, y: 0, radius: 1, fill: "red" })))

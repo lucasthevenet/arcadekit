@@ -392,7 +392,7 @@ it("refuses a wrong surface, and a land that some players may not know", () => r
   class Dark extends Node.Service<Dark>()("Dark", {
     make: () => Effect.flatMap(Node.group("Caves", Cave as never), (caves: any) => caves.spawn())
   }) {}
-  const cause = yield* Effect.flip(Effect.sandbox(Story.simulate(Node.simulation(Dark as never, { secrets: true }) as never) as Effect.Effect<Story.Story, never, any>))
+  const cause = yield* Effect.flip(Effect.sandbox(Story.simulate(Node.simulation(Dark as never, { authority: "server" }) as never) as Effect.Effect<Story.Story, never, any>))
   expect(String(cause)).toContain("Dark/Caves/#/Land is land that some players may not know, because of the Known.only of Dark/Caves/#")
 })))
 

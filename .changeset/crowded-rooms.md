@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-A room of a game with `secrets: true` has time for many more players. `packets` lets it tell each page less often than every tick:
+A room of a game with `authority: "server"` has time for many more players. `packets` lets it tell each page less often than every tick:
 
 ```ts
 const room = Room.open(Zone, { name: "zone", packets: 20 })

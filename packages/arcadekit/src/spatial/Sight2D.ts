@@ -27,7 +27,7 @@
  *   make: Effect.map(Player.each("Heroes", Hero), heroes => ({ heroes: heroes.known }))
  * }) {}
  *
- * export const Game = Node.simulation(Zone, { secrets: true })
+ * export const Game = Node.simulation(Zone, { authority: "server" })
  * ```
  */
 import * as Effect from "effect/Effect"

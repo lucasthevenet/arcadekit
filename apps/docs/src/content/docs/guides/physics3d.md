@@ -130,7 +130,7 @@ No `make` gives a body the mesh that a handler made, or one that is only in a `N
 - Give a body the mesh itself or a copy such as `{ ...mesh }`. Its fields alone, such as from `JSON.parse`, are refused, because they have no triangles.
 - A player who joins gets the triangles before the match starts there, about 18 bytes for each, in packets of 16 KiB. For the 49,928 above that is 0.9 MB in 56 packets. The nearest meshes come first, and a player who comes back gets only new ones. At most 256 KiB are on their way at once, so these take four round trips of the link and the time to carry 0.9 MB. The page can [show how much has loaded](/guides/multiplayer/#show-how-much-has-loaded).
 - Everything else of the match is still in one packet, and the limit of that is 1 MiB by default and 256 KiB over WebRTC.
-- A game with [secrets](/guides/secrets/#while-geometry-is-on-its-way) sends a page each mesh that its player may know, once and also when `make` gives it. The match goes on meanwhile, and the body is there when its mesh is.
+- A game with [`authority: "server"`](/guides/hidden-information/#while-geometry-is-on-its-way) sends a page each mesh that its player may know, once and also when `make` gives it. The match goes on meanwhile, and the body is there when its mesh is.
 - A message cannot hold a mesh. Send its name or a number instead, and look the mesh up.
 
 A mesh has no thickness, so a very thin body can fall through it. Of 413 coins of 2 cm that were dropped on hills, 4 fell through. No coin of 5 cm did, and nothing about half a metre high of any other shape. On the ground of a large box, none of them falls. Two meshes that touch do not report a contact.

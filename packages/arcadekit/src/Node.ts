@@ -151,11 +151,11 @@ export interface InMatch {
 export interface InTick {
   readonly "~arcadekit/Node": "a handler"
 }
-/** Asks for a game that says that it hides something. A room and a page know it before the match, and so does whoever reads the game. */
-export interface Secrets {
-  readonly "~arcadekit/Node": "Node.simulation with `secrets: true`"
+/** Asks for a game that says that the server runs all of it. A room and a page know it before the match, and so does whoever reads the game. */
+export interface ServerAuthority {
+  readonly "~arcadekit/Node": "Node.simulation with `authority: \"server\"`"
 }
-/** Asks for a place that a node may be missing from, because whether a node with `Known.only` is there is a secret. */
+/** Asks for a place that a node may be missing from, because whether a node with `Known.only` is there is hidden too. */
 export interface Hides {
   readonly "~arcadekit/Node": "Node.group, Player.each or Player.group"
 }
@@ -301,7 +301,7 @@ const kindOf = (type: unknown) => type as Kind
  */
 export function state<A, R = never>(
   initial: A, options: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown>; readonly known: Who<R> }
-): Effect.Effect<HiddenState<A>, never, Making | Secrets | Deferred<R>>
+): Effect.Effect<HiddenState<A>, never, Making | ServerAuthority | Deferred<R>>
 export function state<A>(
   initial: A, options?: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown> }
 ): Effect.Effect<State<A>, never, Making>
@@ -524,7 +524,7 @@ export const every = <R>(duration: Duration.Input, effect: Effect.Effect<unknown
  */
 export function timer<R, R2>(
   duration: Duration.Input, effect: Effect.Effect<unknown, never, R>, options: { readonly known: Who<R2> }
-): Effect.Effect<HiddenTimer, never, Making | Secrets | Deferred<R> | Deferred<R2>>
+): Effect.Effect<HiddenTimer, never, Making | ServerAuthority | Deferred<R> | Deferred<R2>>
 export function timer<R = never>(
   duration: Duration.Input, effect?: Effect.Effect<unknown, never, R>
 ): Effect.Effect<Timer, never, Making | Deferred<R>>
@@ -764,7 +764,7 @@ export const announce = <T extends string, O extends { readonly known: Who<any> 
   return Effect.map(named(node, options.known), known => beat.announce(message, { by, known }))
 }) as never
 /** What it asks for to tell only some players. */
-type Told<O> = [O] extends [never] ? never : O extends { readonly known: Who<infer R> } ? Secrets | R : never
+type Told<O> = [O] extends [never] ? never : O extends { readonly known: Who<infer R> } ? ServerAuthority | R : never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pages
@@ -1184,7 +1184,7 @@ type By<A extends readonly unknown[], S> = { readonly [K in keyof A]: A[K] exten
 
 export interface SimulationOptions<
   Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromOutside[],
-  N extends number = number, X extends boolean = boolean
+  N extends number = number, X extends "server" = "server"
 > {
   /** Every group of actions a node of this game reads. */
   readonly input?: G
@@ -1218,19 +1218,21 @@ export interface SimulationOptions<
    */
   readonly version?: number
   /**
-   * Some players may not know all of this game. One that hides something with `Known` does not compile without it.
+   * Who runs all of this game. Without it every machine of a match does. With `"server"` only the server does, and a page
+   * is told the part that its players may know and runs ahead on that. Choose it for many players, and use `Known.only` to
+   * keep what is far away out of the part of each page.
    *
-   * Its random numbers and the ids of its nodes come from a secret of the match then, so what a player sees says nothing
-   * about the rest. In a room each machine is told only what its players may know, and it runs ahead on that.
+   * It also lets a game hide something. One that does so with `Known` does not compile without it. The random numbers and
+   * the ids of the nodes come from a secret of the match then, so what a player sees says nothing about the rest.
    */
-  readonly secrets?: X
+  readonly authority?: X
   /**
    * The groups of `input` by which players steer. Who knows all branches of a player, and all nodes that ask for these, is
    * told how that player holds them. So their page can show where that player is now, and not where they were a moment ago.
    * It is never told what was pressed, nor a message. Nobody is told when a node asks that is in no branch of the player.
-   * Only a game with `secrets: true` needs it.
+   * Only a game with `authority: "server"` needs it.
    */
-  readonly shares?: X extends true ? readonly G[number][] : readonly []
+  readonly shares?: [X] extends [never] ? readonly [] : readonly G[number][]
 }
 
 /** The types of the game a class of nodes makes. */
@@ -1254,13 +1256,13 @@ export interface Simulated<Shape, Props, Model, Sent, Heard, Plays, Listens exte
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly FromOutside[] = readonly [], const N extends number = number, const X extends boolean = false
+  const A extends readonly FromOutside[] = readonly [], const N extends number = number, const X extends "server" = never
 >(
   type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N, X> = {}
 ): Game<
   Simulated<Shape, Props, Model, TypeOf<E>, By<A, Message.FromAuthority>, By<A, Message.FromPlayer>, IdsOf<G[number]>>,
   Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
-    | ([N] extends [1] ? Either<Owned> : never) | ([X] extends [true] ? Either<Secrets> : never)>>
+    | ([N] extends [1] ? Either<Owned> : never) | ([X] extends [never] ? never : Either<ServerAuthority>)>>
 > {
   return gameOf(kindOf(type), options as never) as never
 }

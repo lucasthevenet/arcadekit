@@ -22,7 +22,7 @@ export const Notes = Schema.Array(Schema.Struct({ tag: Schema.String, body: Sche
 export interface Fact {
   readonly tag: string
   readonly message: { readonly _tag: string }
-  /** Who said it and who may hear it, in a game with secrets. */
+  /** Who said it and who may hear it, in a game with `authority: "server"`. */
   readonly from?: Speaking
 }
 
@@ -91,7 +91,7 @@ export type Link = Linked & (
    * have come and how many there are, which can become more while the match goes on.
    */
   | { readonly status: "connecting"; readonly loading?: { readonly got: number; readonly of: number } }
-  /** The match runs. `loading` is there while this machine still gets geometry in a game with secrets. */
+  /** The match runs. `loading` is there while this machine still gets geometry in a game with `authority: "server"`. */
   | { readonly status: "live"; readonly loading?: { readonly got: number; readonly of: number } }
   /**
    * The room said no, or the versions differ. At home it is a checkpoint that does not belong to this game. `detail` says

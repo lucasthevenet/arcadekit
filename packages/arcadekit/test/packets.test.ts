@@ -1,4 +1,4 @@
-/** A room of a game with secrets that is large or has slow links: it runs each tick once, and can tell its pages less often. */
+/** A room of a game with `authority: "server"` that is large or has slow links: it runs each tick once, and can tell its pages less often. */
 import { runInNewContext } from "node:vm"
 import { setFlagsFromString } from "node:v8"
 import { Context, Effect, Exit, Fiber, Latch, type Scope } from "effect"
@@ -30,7 +30,7 @@ class Root extends Node.Service<Root>()("Root", {
     tick: Node.tick
   }))
 }) {}
-const Heroes = Node.simulation(Root, { input: [Go], secrets: true, shares: [Go], players: 32 })
+const Heroes = Node.simulation(Root, { input: [Go], authority: "server", shares: [Go], players: 32 })
 class Plain extends Node.Service<Plain>()("Plain", { make: Effect.void }) {}
 const Open = Node.simulation(Plain)
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
@@ -245,7 +245,7 @@ describe("a room that sends fewer packets than it has ticks", () => {
     for (const packets of [0, -1, NaN, Infinity]) {
       expect(String(yield* Effect.flip(Effect.sandbox(Room.open(Heroes, { name: "heroes", packets }))))).toMatch(/packets/)
     }
-    expect(String(yield* Effect.flip(Effect.sandbox(Room.open(Open, { name: "heroes", packets: 20 }))))).toMatch(/secrets: true/)
+    expect(String(yield* Effect.flip(Effect.sandbox(Room.open(Open, { name: "heroes", packets: 20 }))))).toMatch(/authority: "server"/)
     // More than there are ticks is one for each.
     const at = yield* meeting({ packets: 500 }), pages = yield* at.open([yield* at.enter(0)]), from = at.beat
     for (let i = 0; i < 20; i++) yield* at.step(pages, () => frame(0))
@@ -253,7 +253,7 @@ describe("a room that sends fewer packets than it has ticks", () => {
   }).pipe(Effect.scoped))
 })
 
-describe("a room of a game with secrets, when frames come late", () => {
+describe("a room of a game with server authority, when frames come late", () => {
   it.effect("runs each tick once, holds nobody up for one of them, and loses no press", () => Effect.gen(function*() {
     const ways = [0, 0, 4, 0, 20, 0, 12, 14, 15]
     let n = 0
@@ -308,7 +308,7 @@ class Bank extends Node.Service<Bank>()("Bank", {
 }) {}
 
 it.effect("a room ends the link of a player whom it cannot tell what they may know, and plays on with the others", () => Effect.gen(function*() {
-  const game = Node.simulation(Bank, { secrets: true }), room = yield* Room.open(game, { name: "bank" })
+  const game = Node.simulation(Bank, { authority: "server" }), room = yield* Room.open(game, { name: "bank" })
   const come = Effect.gen(function*() {
     const [here, there] = yield* Transport.pair({ capacity: 512 })
     yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), room.admit)))

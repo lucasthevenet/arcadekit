@@ -56,7 +56,7 @@ function forward(view: View<unknown>): Tree {
 export function program(game: Game<Shape, unknown>, { services, dt: clock, props = {} }: Options) {
   const dt = stepOf(game, clock)
   const compiled: Compiled = compiledOf(game)
-  const { secrets, kind, actions, plays, globals, emits, accepts, shows, shares } = compiled, solo = compiled.players === 1
+  const { authority, kind, actions, plays, globals, emits, accepts, shows, shares } = compiled, solo = compiled.players === 1
   const sharing: ReadonlySet<string> = new Set(shares.map(({ id }) => id))
   const fits = shows && checkOf(shows.model)
 
@@ -123,8 +123,8 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
 
   /** Where the random numbers of a match come from. */
   function luck(seed: Seed) {
-    if (secrets) return { random: 0, secret: secretOf(game.name, seed) }
-    if (typeof seed === "string") throw new TypeError(`${game.name} has no secrets, so its seed is a number`)
+    if (authority) return { random: 0, secret: secretOf(game.name, seed) }
+    if (typeof seed === "string") throw new TypeError(`${game.name} is a game without \`authority: "server"\`, so its seed is a number`)
     return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32) }
   }
 

@@ -44,7 +44,7 @@ const none = Layer.succeed(Physics3D.Engine)({ version: "none", step: without, r
 
 /** Let what waits for a packet run. */
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
-/** A game with secrets says all that it tells of a match as bytes too, and here that is a `Tick`. */
+/** A game with `authority: "server"` says all that it tells of a match as bytes too, and here that is a `Tick`. */
 export const kindOf = (packet: Transport.Packet) =>
   typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : isParts(packet) ? "Parts" : "Tick"
 

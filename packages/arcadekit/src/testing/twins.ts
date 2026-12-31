@@ -128,7 +128,7 @@ export function compare(
   game: Game<Shape, unknown>, stories: readonly [Story, Story], blind: Id, ticks: number,
   plays: readonly [(story: Story, tick: number) => void, (story: Story, tick: number) => void]
 ): Leak | undefined {
-  if (!compiledOf(game).secrets) throw new TypeError(`${game.name} keeps nothing from anybody. Say \`secrets: true\` in its Node.simulation`)
+  if (!compiledOf(game).authority) throw new TypeError(`${game.name} keeps nothing from anybody. Say \`authority: "server"\` in its Node.simulation`)
   if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive number of ticks")
   const [one, other] = stories.map(story => side(story, blind)) as [Side, Side]
   for (let tick = 1; tick <= ticks; tick++) {

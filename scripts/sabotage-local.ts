@@ -914,12 +914,12 @@ const rules: readonly Sabotage[] = [
   { rule: "a game and a guess get an input", breaks: "a game is refused, and so is a node of the page", file: web, page: true,
     edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] },
 
-  // What each seat sees of a game with secrets
+  // What each seat sees of a game with server authority
   { rule: "each seat sees no more than all of them may", breaks: ownHand, file: match,
     edits: [["const several = stations.length > 1", "const several = stations.length > 9"]] },
   { rule: "what is shown to all is what the first seat knows", breaks: outside, file: match,
     edits: [["seat === undefined || one.seat === seat ?", "one.seat === (seat ?? 0) ?"]] },
-  { rule: "a page sees all of a game with secrets", breaks: ownHand, file: match,
+  { rule: "a page sees all of a game with server authority", breaks: ownHand, file: match,
     edits: [["if (parts.size === 0) return [match]", "if (parts.size >= 0) return [match]"]] },
   { rule: "a seat follows its own as everybody sees it", breaks: ownHand, file: match,
     edits: [["own && several && seat === undefined ?", "own && several && seat === -1 ?"]] },

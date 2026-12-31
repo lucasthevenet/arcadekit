@@ -1,5 +1,6 @@
 /**
- * The other end of a room of a game with secrets: a machine that has the part of the match that its players may know.
+ * The other end of a room of a game with `authority: "server"`: a machine that has the part of the match that its players
+ * may know.
  *
  * It runs ahead of the room on what it knows, so what its players do shows at once, and it sends that. What the room says
  * then takes the place of what it guessed.

@@ -169,12 +169,12 @@ export interface Twins<S extends Shape = Shape> extends Settings {
 }
 
 /**
- * Test that a game with secrets gives nothing away. It plays two matches with the same seed, and compares after every tick
- * all that one player may know: the nodes, their props and values, the order they are in, the signals and the messages.
- * It gives the first thing that differs, or nothing.
+ * Test that a game that hides something gives nothing away. It plays two matches with the same seed, and compares after
+ * every tick all that one player may know: the nodes, their props and values, the order they are in, the signals and the
+ * messages. It gives the first thing that differs, or nothing.
  *
- * The types say what a rule reads, and not what it writes. So a rule can still copy a secret to where everybody sees it,
- * and this finds it, as far as the two matches go there.
+ * The types say what a rule reads, and not what it writes. So a rule can still copy something hidden to where everybody sees
+ * it, and this finds it, as far as the two matches go there.
  *
  * It cannot see a constant that `make` works out and offers. That is no state, so keep what comes from a draw in `Node.state`.
  *
@@ -194,7 +194,7 @@ export interface Twins<S extends Shape = Shape> extends Settings {
  *   })
  * }) {}
  * class Garden extends Node.Service<Garden>()("Garden", { make: Player.each("Seekers", Seeker) }) {}
- * const HideAndSeek = Node.simulation(Garden, { input: [Moves], secrets: true })
+ * const HideAndSeek = Node.simulation(Garden, { input: [Moves], authority: "server" })
  *
  * const [me, them] = [Player.Id.make("0"), Player.Id.make("1")]
  * export const leak = Story.twins(HideAndSeek, {

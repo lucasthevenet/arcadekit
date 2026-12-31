@@ -1,4 +1,4 @@
-/** Craters in a game with secrets: each page has the ground of the room, or knows where it is still missing. */
+/** Craters in a game with `authority: "server"`: each page has the ground of the room, or knows where it is still missing. */
 import { Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node3D, Player } from "arcadekit"
@@ -40,7 +40,7 @@ function battle(craters: Craters) {
       return { land: land.now, walkers: walkers.all }
     })
   }) {}
-  return Node.simulation(Front, { input: [Move], secrets: true })
+  return Node.simulation(Front, { input: [Move], authority: "server" })
 }
 type Match = ReturnType<typeof hosted>
 type Page = ReturnType<Match["page"]>
@@ -131,7 +131,7 @@ describe("what a page knows of the ground", () => {
         return { lands: Effect.all(lands.map(({ now }) => now)) }
       })
     }) {}
-    const match = hosted(Node.simulation(Field, { secrets: true }), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 20_000, trip: 0.1 })
+    const match = hosted(Node.simulation(Field, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 20_000, trip: 0.1 })
     const lands = (view: any) => view.read((root: any) => root.lands) as readonly Land.Land[], seen = new Set<string>()
     for (let tick = 0; tick < 120; tick++) {
       match.tick()
@@ -262,7 +262,7 @@ describe("a page that waits for the ground at a place", () => {
   }) {}
 
   it.effect("holds bodies and rules there, and none beside it, until the room says what there is", () => run(Effect.gen(function*() {
-    const services = yield* Effect.context<never>(), match = hosted(Node.simulation(Pit, { secrets: true }), services, ["0"], {}, () => ({}))
+    const services = yield* Effect.context<never>(), match = hosted(Node.simulation(Pit, { authority: "server" }), services, ["0"], {}, () => ({}))
     const page = match.page(["0"], { rate: 40_000, trip: 0.1 }), fell: number[] = []
     let waited = 0
     for (let tick = 1; tick <= 420; tick++) {

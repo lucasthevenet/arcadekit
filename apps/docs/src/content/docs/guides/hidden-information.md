@@ -1,11 +1,15 @@
 ---
-title: "Secrets of a game"
+title: "Hidden information"
 topics: [core, spatial]
 ---
 
-A hand of cards, a mine, a monster around the corner: a player must not know them, and neither must the page of that player, because whoever owns the machine can read all that is on it. `Known` says who may know something, right where the game makes it.
+A [room](/guides/server/) confirms every tick of a match, but by default each page runs the whole game as well. `authority: "server"` in `Node.simulation` changes that. The server runs all of the game and has the last word. A page gets only the part that its players may know and runs ahead on that part, so what a player does still shows at once.
 
-The server holds all of a game and has the last word. The page of a player shows the part that this player may know. So a game answers two questions: who may know it, and what a rule does where it is not known.
+- **Choose it for many players or a large world.** What a page does not know costs it no time and no traffic.
+- **Choose it when a player must not know something**, such as a hand of cards, a mine or a monster around the corner. The page of that player must not know it either, because whoever owns the machine can read all that is on it.
+- **Leave it out for a few friends** in a game that hides nothing. The room then sends only what the players do, and each page works out the rest by itself, random draws included.
+
+`Known` says which part a page gets. It hides something from the players who may not know it, right where the game makes it. A card that nobody else may see and a monster that is too far away to matter are hidden in the same way. So such a game answers two questions: who may know it, and what a rule does where it is not known.
 
 ## Hide a value
 
@@ -39,10 +43,10 @@ class Table extends Node.Service<Table>()("Table", {
     return { hands: hands.all }
   })
 }) {}
-export const CardGame = Node.simulation(Table, { input: [Moves], secrets: true })
+export const CardGame = Node.simulation(Table, { input: [Moves], authority: "server" })
 ```
 
-`secrets: true` belongs to every game that hides something. Without it the game does not compile. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either.
+Every game that hides something needs `authority: "server"` and does not compile without it. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either.
 
 Give an empty list its type with `as`, as above. In `Node.state<readonly number[]>([], { known })` TypeScript can no longer work out what `known` asks for, so it takes only a name that asks for nothing.
 
@@ -62,7 +66,7 @@ Each of them is an Effect that gives players, so your own can read the game, as 
 
 ## Hide a node
 
-`Known.only` in `make` hides a node with all below it. The others do not even know that it is there. So only what may be empty can hold such a node: `Node.group`, `Player.each` and `Player.group`. A child that `add` adds is always there, and hiding it does not compile.
+`Known.only` in `make` hides a node with all below it. The others do not even know that it is there. So only what may be empty can hold such a node: `Node.group`, `Player.each` and `Player.group`. A child that `add` adds is always there, and hiding it does not compile. In a large game, hide what is far away too.
 
 ```ts
 import { Sight2D } from "arcadekit/spatial"
@@ -91,7 +95,7 @@ class Zone extends Node.Service<Zone>()("Zone", {
     return { monsters: monsters.known }
   })
 }) {}
-export const ZoneGame = Node.simulation(Zone, { secrets: true })
+export const ZoneGame = Node.simulation(Zone, { authority: "server" })
 ```
 
 `monsters.known` gives those that this machine knows, which is what a view draws and what a rule about the nearest one asks. `monsters.all` cannot be answered on a page, so it can fail with `Unknown`. The same goes for `find`, for `of` of `Player.each`, and for `Node.known(Monster)` beside `Node.all(Monster)`.
@@ -124,9 +128,9 @@ export class Chest extends Node.Service<Chest>()("Chest", {
 
 Setting a value reads nothing, so `cards.set([])` needs none of them. `cards.update` reads, so it does.
 
-## Make something public of a secret
+## Reveal a part of what is hidden
 
-`Known.reveal` works something out from a secret and tells it to everybody who knows the node, such as how many cards a hand has. It is the one way in which a secret gets out, so search for `reveal` to see all that a game gives away.
+`Known.reveal` works something out from what is hidden and tells it to everybody who knows the node, such as how many cards a hand has. It is the one way in which something hidden gets out, so search for `reveal` to see all that a game gives away.
 
 The value is worked out when the node is there and again at the end of every tick. Within a tick it says what the last one left. It only reads the game. Give it a `schema` when JSON cannot hold the value.
 
@@ -167,7 +171,7 @@ Outside of the branches everybody looks at the same picture, so it shows only wh
 
 ## Play it in a room
 
-A [room](/guides/rooms/) opens a game with secrets like any other, and a page joins it like any other:
+A [room](/guides/rooms/) opens a game with `authority: "server"` like any other, and a page joins it like any other:
 
 ```ts
 import { Room } from "arcadekit/server"
@@ -179,7 +183,7 @@ export class Online extends Node.Service<Online>()("Online", {
 }) {}
 ```
 
-The room runs the game, and the page has its rules. So a player can read the rules in the code of the page, and nothing of the match that they may not know. Keep a rule that is a secret itself, such as the odds of a loot table, in a service that only the server has, and ask for it in `Known.server`.
+The room runs the game, and the page has its rules. So a player can read the rules in the code of the page, and nothing of the match that they may not know. Keep a rule that nobody may know, such as the odds of a loot table, in a service that only the server has, and ask for it in `Known.server`.
 
 The room sends each page only what the players of that page may know, as what changed since the last tick. The secret of the match, the real numbers of the nodes and what other players press never leave it. How others steer does, once the game [says so](#show-others-where-they-are-now). A monster that goes out of sight and one that dies look the same to the page. Somebody who only watches gets what everybody may know.
 
@@ -202,7 +206,7 @@ A page can be wrong. A ray passes over a body that it does not know, and a hero 
 
 ### While geometry is on its way
 
-The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-game-with-secrets) go to a page beside the match, the nearest first. No tick waits for them. The room tells of a node, a state or a signal that has a mesh once the page has the triangles:
+The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-game-with-authority-server) go to a page beside the match, the nearest first. No tick waits for them. The room tells of a node, a state or a signal that has a mesh once the page has the triangles:
 
 - **A node with a new mesh comes when the mesh is there.** Until then the page is told only that something is missing around that place. It learns that much a little early, but only of what its players may know. A body that would move into the place stands still on the page, and a rule that asks what is there does nothing.
 - **A state keeps the value that it had** until the mesh in the new one is there.
@@ -232,7 +236,7 @@ class Tank extends Node.Service<Tank>()("Tank", {
 class Battle extends Node.Service<Battle>()("Battle", {
   make: Effect.asVoid(Player.each("Tanks", Tank))
 }) {}
-export const BattleGame = Node.simulation(Battle, { input: [Drive, Weapons], secrets: true, shares: [Drive] })
+export const BattleGame = Node.simulation(Battle, { input: [Drive, Weapons], authority: "server", shares: [Drive] })
 ```
 
 Whoever knows a player is now also told how that player holds `Gas` and `Steer`. The page takes it that they go on like that, and it is wrong only when they turn. In a test with 64 tanks and a round trip of 100 ms, others were 1.3 cm off on average with `shares`, and 10 cm without.
@@ -260,7 +264,7 @@ The match and the pages still run 60 ticks a second. A page runs the rules on be
 - **Whoever only watches gets every tick**, because their page does not run ahead.
 - **All that was said comes along.** A signal or a message from a tick without a packet is in the next one.
 
-A room of a game with secrets waits one tick for a frame that is late, and then goes on without it. So one slow link holds up nobody. A press in a late frame still counts, in the next tick. `confirmationDelay` of the [room](/guides/server/#own-the-clock) makes it wait longer.
+A room of a game with `authority: "server"` waits one tick for a frame that is late, and then goes on without it. So one slow link holds up nobody. A press in a late frame still counts, in the next tick. `confirmationDelay` of the [room](/guides/server/#own-the-clock) makes it wait longer.
 
 ### What it asks of a game
 
@@ -275,15 +279,15 @@ A page makes each node with the `make` of the game, and then fills in what it wa
 
 The props of the game itself go to every page in the match. So does the order in which the nodes joined that a page knows, but not how many others came in between.
 
-What a state says is told as it is. So a clip that plays since its node was made says how old the node is, and so does the clock of a node that `Node.timeScale` has slowed down. Start such a thing when the node comes into sight, if its age is a secret.
+What a state says is told as it is. So a clip that plays since its node was made says how old the node is, and so does the clock of a node that `Node.timeScale` has slowed down. Start such a thing when the node comes into sight, if nobody may know its age.
 
-A room for a game with secrets gives each connection one player by default, because somebody with two players sees for both sides. Set `players` of `room.admit` to let two people play at one screen. A seat that has no player there sees nothing of the match in its branch.
+A room for a game with `authority: "server"` gives each connection one player by default, because somebody with two players sees for both sides. Set `players` of `room.admit` to let two people play at one screen. A seat that has no player there sees nothing of the match in its branch.
 
 ## Test it
 
-A [story](/guides/testing/) runs all of a game and reads all of it, secrets included. `story.read(table => table.hands)` needs nothing said about `Unknown`.
+A [story](/guides/testing/) runs all of a game and reads all of it, also what is hidden. `story.read(table => table.hands)` needs nothing said about `Unknown`.
 
-The types say what a rule reads, and not what it writes. So a rule can still copy a secret to where everybody sees it. `Story.twins` finds that. It plays two matches that differ only in what one player may not know, and gives the first thing by which this player can tell them apart, or nothing.
+The types say what a rule reads, and not what it writes. So a rule can still copy something hidden to where everybody sees it. `Story.twins` finds that. It plays two matches that differ only in what one player may not know, and gives the first thing by which this player can tell them apart, or nothing.
 
 ```ts
 import { Story } from "arcadekit/testing"

@@ -164,7 +164,7 @@ const whoKnows = ({ there }: Audience, id: number): Knowers => there.has(id) ? t
 /** What `Node.self` of a node that is not known turns into. No node has this number, so it is found nowhere. */
 const nowhere = Object.freeze({ node: 0 })
 
-/** Whether a value is `Node.self` of a node in a game with secrets. A small number is something else of the game. */
+/** Whether a value is `Node.self` of a node in a game with `authority: "server"`. A small number is something else of the game. */
 export const isRef = (value: object): value is { readonly node: number } =>
   "node" in value && Number.isSafeInteger(value.node) && value.node as number >= least && Object.keys(value).length === 1
 
@@ -194,7 +194,7 @@ export function refsIn(value: unknown): readonly number[] {
 
 const hasRefs = (value: unknown) => typeof value === "object" && value !== null && refsIn(value).length > 0
 
-/** A value without the references to nodes that are not known. Who that is would be a secret, and so would be that two are the same. */
+/** A value without the references to nodes that are not known. Who that is stays hidden, and so does whether two are the same. */
 function without<A>(value: A, has: (id: number) => boolean): A {
   if (typeof value !== "object" || value === null || refsIn(value).every(has)) return value
   if (isRef(value)) return nowhere as A

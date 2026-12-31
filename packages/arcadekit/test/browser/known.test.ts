@@ -17,7 +17,7 @@ class Hand extends Node.Service<Hand>()("Hand", {
   })
 }) {}
 class Table extends Node.Service<Table>()("Table", { make: Effect.asVoid(Player.each("Hands", Hand)) }) {}
-const Cards = Node.simulation(Table, { input: [Pad], secrets: true })
+const Cards = Node.simulation(Table, { input: [Pad], authority: "server" })
 
 const HandView = Browser.node(Hand, Effect.fnUntraced(function*(h, hand) {
   const cards = yield* Effect.catchTag(hand.cards, "Unknown", () => Effect.succeed("?"))

@@ -23,7 +23,7 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const Races = Node.simulation(Race)
 /** The same match for pages that are told what their players may know. */
-const SecretRaces = Node.simulation(Race, { secrets: true })
+const ServerRaces = Node.simulation(Race, { authority: "server" })
 
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
@@ -39,33 +39,33 @@ class Crowd extends Node.Service<Crowd>()("Crowd", {
 
 /** A table is in one room, where it plays a match. Going on to another room takes a new table. */
 class Table extends Node.Service<Table>()("Table", {
-  make: Effect.fnUntraced(function*({ room, secret }: { readonly room: string; readonly secret: boolean }) {
+  make: Effect.fnUntraced(function*({ room, server }: { readonly room: string; readonly server: boolean }) {
     yield* Crowd.add("Crowd")
-    const { link, read } = yield* Session.add("Match", secret ? SecretRaces : Races, asking(room))
+    const { link, read } = yield* Session.add("Match", server ? ServerRaces : Races, asking(room))
     return { link, course: read(race => race.course) }
   })
 }) {}
 
 /** A page that sits in the room it was last told to go to. */
 class Hall extends Node.Service<Hall>()("Hall", {
-  make: Effect.fnUntraced(function*({ secret }: { readonly secret: boolean }) {
+  make: Effect.fnUntraced(function*({ server }: { readonly server: boolean }) {
     const tables = yield* Node.group("Tables", Table)
-    yield* tables.spawn({ room: "harbor", secret })
+    yield* tables.spawn({ room: "harbor", server })
     return {
-      move: (room: string) => Effect.andThen(tables.free(), Effect.asVoid(tables.spawn({ room, secret }))),
+      move: (room: string) => Effect.andThen(tables.free(), Effect.asVoid(tables.spawn({ room, server }))),
       link: Effect.flatMap(tables.all, ([table]) => table!.link),
       course: Effect.flatMap(tables.all, ([table]) => Effect.map(table!.course, Option.getOrUndefined))
     }
   })
 }) {}
-const hall = (secret = false) =>
-  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall")), { props: { secret } }), story => ({
+const hall = (server = false) =>
+  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall")), { props: { server } }), story => ({
     story, tick: story.tick, move: (room: string) => story.click(Hall, hall => hall.move(room)),
     link: story.read(hall => hall.link), course: story.read(hall => hall.course)
   }))
 
 /** Rooms by name, each with a match of its own on the course it is named after. A room takes a moment to answer. */
-function town(options: { readonly secret?: boolean; readonly answer?: Effect.Effect<void> } = {}) {
+function town(options: { readonly server?: boolean; readonly answer?: Effect.Effect<void> } = {}) {
   const hosts = new Map<string, Hosted>()
   const asked: string[] = [], left: string[] = []
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
@@ -74,7 +74,7 @@ function town(options: { readonly secret?: boolean; readonly answer?: Effect.Eff
       yield* Effect.addFinalizer(() => Effect.sync(() => void left.push(room)))
       yield* options.answer ?? Effect.sleep("1 millis")
       const [here, there] = yield* Transport.pair()
-      const host = yield* openHost(many(options.secret ? SecretRaces : Races, { room, seats: 2, props: { course: room } }))
+      const host = yield* openHost(many(options.server ? ServerRaces : Races, { room, seats: 2, props: { course: room } }))
       yield* host.meet("0", there)
       hosts.set(room, host)
       return here
@@ -96,11 +96,11 @@ const wait = (at: Town) => Effect.gen(function*() {
 })
 
 describe("a page that goes on to another room", () => {
-  for (const [name, secret] of [["a match it has all of", false], ["a match it has a part of", true]] as const) {
+  for (const [name, server] of [["a match it has all of", false], ["a match it has a part of", true]] as const) {
     it(`leaves the old room and joins the new one: ${name}`, () => {
-      const rooms = town({ secret })
+      const rooms = town({ server })
       return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-        const page = yield* hall(secret)
+        const page = yield* hall(server)
         yield* page.tick()
         yield* wait(rooms)
         yield* page.tick(5)

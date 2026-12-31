@@ -117,15 +117,15 @@ export interface Seen {
   readonly asked: (what: "now" | "confirmed") => Moment | undefined
   /** What the signals of its game said since the last beat, and the tick that is confirmed. */
   readonly said: () => { readonly sure: readonly Echo[]; readonly guessed: readonly Echo[]; readonly settled: number } | undefined
-  /** Hides that the page was wrong about where something is. It has something to hide only in a room of a game with secrets. */
+  /** Hides that the page was wrong about where something is. It has something to hide only in a room of a game with `authority: "server"`. */
   readonly smoothing?: Smoothing
 }
 
-/** One session as the page drives it. In a game with secrets this is all of it, which no node of the page may see. */
+/** One session as the page drives it. In a game with `authority: "server"` this is all of it, which no node of the page may see. */
 export interface Driven<E = never, R = never> extends Seen {
   readonly name: string
   readonly link: Link
-  /** The simulation this machine runs. A game with secrets has none in a room, and nor has a match whose room is silent. */
+  /** The simulation this machine runs. Such a game has none in a room, and nor has a match whose room is silent. */
   readonly running: Running<E, R> | undefined
   /** The messages that the match takes from a player, by tag. */
   readonly accepts: ReadonlyMap<string, Message.FromPlayer>
@@ -163,7 +163,7 @@ export interface Moment {
   readonly tick: number
   readonly model: unknown
   readonly game?: Nodes<unknown> | undefined
-  /** What the room told of a game with secrets. Each side of the match has a game of its own in it. */
+  /** What the room told of a game with `authority: "server"`. Each side of the match has a game of its own in it. */
   readonly told?: Beat
   /** Whether it is what the room told, and not what this machine makes of it. */
   readonly sure?: boolean
@@ -265,7 +265,7 @@ export function held<E, R>(
       room, game: name, rules: compiled.version, props, pass: plan.pass ?? null, seats: playing(),
       holds: geometry.map(({ name }) => name)
     }))
-    if (compiled.secrets) {
+    if (compiled.authority) {
       enter(attended(yield* attend(game, connection, services, {
         match: room, dt, geometry,
         loading(loading, holds) {
@@ -426,7 +426,7 @@ export function held<E, R>(
   }
   // A machine with one seat has one side, whatever branch asks.
   const several = stations.length > 1, sideOf = (by: Live) => several ? seatOf(by) : undefined
-  const parts = new Map(compiled.secrets
+  const parts = new Map(compiled.authority
     ? [undefined, ...several ? stations.map(({ seat }) => seat) : []].map(seat => [seat, side(seat)] as const) : [])
 
   const match: Driven<E, R> = {

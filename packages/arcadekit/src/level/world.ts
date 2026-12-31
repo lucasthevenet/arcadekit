@@ -68,8 +68,8 @@ export interface World<Name extends string, T extends Objects, L extends string,
    * `props` runs once for each section that comes in, and its answer is saved with the node. A section that comes back
    * starts anew, so that is the place for what should last, such as which coins are gone.
    *
-   * In a game with secrets only the server works out which sections there are. With `Known.only` in the class, a page gets
-   * the maps of those sections that its players may know, and does not hear of the others.
+   * In a game with `authority: "server"` only the server works out which sections there are. With `Known.only` in the class,
+   * a page gets the maps of those sections that its players may know, and does not hear of the others.
    */
   readonly stream: {
     <Self, Offered, S extends Offered, Props extends Own<Id, Plan<T, L>>, R, R1, R2 = never>(
@@ -196,9 +196,9 @@ export function world<
       }
     })
     // What a game waits for says where its players are. Without it no page works out what is near, so the server does that.
-    const secret = (yield* Making).tree.secret && { known: Known.nobody }
+    const hidden = (yield* Making).tree.secret && { known: Known.nobody }
     // An answer takes as long as it takes, however fast time goes in here.
-    const asked = (yield* Node.state([] as typeof Asked.Type, { schema: Asked, ...secret })) as Node.State<typeof Asked.Type>
+    const asked = (yield* Node.state([] as typeof Asked.Type, { schema: Asked, ...hidden })) as Node.State<typeof Asked.Type>
     const dt = yield* Node.delta
     const near = Effect.map(around, areas => new Set(areas.flatMap(area => index.overlap(area as never))))
 
@@ -219,7 +219,7 @@ export function world<
       const missing = [...wanted].filter(id => !here.includes(id) && !before.some(one => one.id === id)).sort()
       // What was asked for in vain comes last, or a few broken maps would keep all others away.
       const next = [...missing, ...late.map(({ id }) => id)].slice(0, Math.max(0, most - waiting.length))
-      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }), secret || undefined)
+      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }), hidden || undefined)
       if (next.length > 0 || waiting.length + late.length < before.length) {
         yield* asked.set([...waiting, ...late.filter(({ id }) => !next.includes(id)), ...next.map(id => ({ id, at: tick }))])
       }

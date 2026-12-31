@@ -207,7 +207,7 @@ const rules: readonly Sabotage[] = [
     edits: [["if (next.size > maxTold && policy.oversized)", "if (next.size < 0 && policy.oversized)"]] },
   { rule: "a session without peers pays for fingerprints", breaks: "fingerprints no session that has no peer",
     file: "internal/kernel/session.ts",
-    edits: [["plan.mode === \"local\" && options.role === undefined || game.compiled.secrets", "game.compiled.secrets"]] },
+    edits: [["plan.mode === \"local\" && options.role === undefined || game.compiled.authority", "game.compiled.authority"]] },
   { rule: "a slow policy holds up the tick", breaks: "never holds up the game",
     file: "internal/kernel/session.ts",
     edits: [["    if (home === undefined) return answer\n",

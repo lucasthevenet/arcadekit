@@ -1,6 +1,7 @@
 /**
- * What a match with secrets costs a room and a page, with every player on a link of 50 ms each way: a shooter for 64 players
- * and a zone with 100 heroes and 1,000 monsters. `node bench/secrets.ts [shooter|teams|zone|crowd] [ticks] [ticks between two packets]`
+ * What a match of a game with `authority: "server"` costs a room and a page, with every player on a link of 50 ms each way:
+ * a shooter for 64 players and a zone with 100 heroes and 1,000 monsters.
+ * `node bench/authority.ts [shooter|teams|zone|crowd] [ticks] [ticks between two packets]`
  */
 import { Context, Effect } from "effect"
 import { Jolt2D } from "@arcadekit/jolt/2d"

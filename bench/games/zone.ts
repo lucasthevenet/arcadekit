@@ -83,4 +83,4 @@ const Zone = Node.implement(World, {
     }
   })
 })
-export const ZoneGame = Node.simulation(Zone, { input: [Walk, Fight], players: 100, secrets: true, shares: [Walk] })
+export const ZoneGame = Node.simulation(Zone, { input: [Walk, Fight], players: 100, authority: "server", shares: [Walk] })

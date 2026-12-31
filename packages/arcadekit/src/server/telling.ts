@@ -1,6 +1,6 @@
 /**
- * What a room tells one machine of a game with secrets: what its players know now, as what changed since they were told
- * last. It holds no more than that.
+ * What a room tells one machine of a game with `authority: "server"`: what its players know now, as what changed since they
+ * were told last. It holds no more than that.
  *
  * - No number that a node has on this machine. A node is named by the unit it belongs to, and a unit by a small number
  *   that is only good on this link.

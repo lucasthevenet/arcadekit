@@ -54,8 +54,8 @@ export interface Admission {
   readonly key?: string
   /**
    * At most this many players, and zero to let it watch. By default as many as it has seats that want to play, so set it
-   * where one machine shall not take every place. In a game with secrets it is one by default, because somebody who gets
-   * two players can see for both sides.
+   * where one machine shall not take every place. In a game with `authority: "server"` it is one by default, because
+   * somebody who gets two players can see for both sides.
    */
   readonly players?: number
   /** Let it watch while the match is full and play as soon as there is a place. It is refused as `full` otherwise. */
@@ -87,11 +87,12 @@ export interface Options<E = never, R = never> {
   readonly maxPrediction?: number
   /**
    * How many ticks to hold a tick open for a frame that has not arrived. Half of `maxPrediction` by default, and one in a
-   * game with `secrets`, where a player whose frame is late does not hold up the others.
+   * game with `authority: "server"`, where a player whose frame is late does not hold up the others.
    */
   readonly confirmationDelay?: number
   /**
-   * How many packets a second each page gets at most, in a game with `secrets`. Without it a page gets one for each tick.
+   * How many packets a second each page gets at most, in a game with `authority: "server"`. Without it a page gets one for
+   * each tick.
    *
    * The match and the pages still run every tick. A page runs ahead on the rules between two packets, so its own player
    * feels the same, and it learns a little later what others do. `packets: 20` takes a room at 60 ticks a second a good
@@ -260,10 +261,10 @@ export function open<S extends Shape, GR, E = never, R = never>(
   return overheard(Effect.gen(function*() {
     if (!Number.isSafeInteger(fill) || fill < 0) throw new RangeError("Expected `fill` to be a whole number of players")
     if (!Number.isFinite(grace) || grace < 0) throw new RangeError("Expected `grace` to be a number of seconds")
-    const { version, players = places, rate = 60, secrets } = compiledOf(game)
+    const compiled = compiledOf(game), { version, players = places, rate = 60 } = compiled
     if (packets !== undefined) {
       if (!Number.isFinite(packets) || packets <= 0) throw new RangeError("Expected `packets` to be a positive number of packets a second")
-      if (!secrets) throw new TypeError(`${game.name} sends what happened in each tick. \`packets\` is for a game with \`secrets: true\``)
+      if (!compiled.authority) throw new TypeError(`${game.name} sends what happened in each tick. \`packets\` is for a game with \`authority: "server"\``)
     }
     if (fill > players) throw new RangeError(`${game.name} is for ${players} players, not ${fill}`)
     if (reserve.length > players) throw new RangeError(`${game.name} is for ${players} players, not ${reserve.length}`)
@@ -282,7 +283,7 @@ export function open<S extends Shape, GR, E = never, R = never>(
     )
     yield* Effect.addFinalizer(() => host.close)
     yield* registered(host.session, name)
-    return roomOf<E, R, S>(name, host, { name: game.name, version }, secrets ? 1 : Infinity)
+    return roomOf<E, R, S>(name, host, { name: game.name, version }, compiled.authority ? 1 : Infinity)
   })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 

@@ -1,4 +1,4 @@
-/** A match of a game with secrets on a server, and pages that are told of it, without a room or a link. */
+/** A match of a game with `authority: "server"` on a server, and pages that are told of it, without a room or a link. */
 import type { Context } from "effect"
 import type { Input } from "arcadekit"
 import { type Game, stepOf } from "../dist/internal/kernel/game.js"

@@ -38,7 +38,7 @@ export interface Plan {
   readonly stations?: readonly number[]
   /** Local only: the players there are at least. Nobody is at the controls of those without a station. */
   readonly fill: number
-  /** What the match begins with. Without one it is 1, or a new secret for a game with secrets. */
+  /** What the match begins with. Without one it is 1, or a new secret for a game with `authority: "server"`. */
   readonly seed: number | undefined
   /** Online only: the room this session joins. */
   readonly room: string | undefined
@@ -196,7 +196,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const anchor = options.checkpoint ?? plan.resume
   const opened = seating(plan.stations ?? numbered(plan.seats), plan.fill)
   if (plan.mode === "local") crowd(child.game, opened.players.length)
-  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.secrets ? fresh() : 1)) : load(game, anchor, options.geometry)
+  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.authority ? fresh() : 1)) : load(game, anchor, options.geometry)
   /** Everybody in a local session, and who of them is at which seat. */
   let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
@@ -218,9 +218,9 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     maxPrediction: window,
     waits: options.waits === true,
     ...(retain !== undefined && { retain }),
-    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none. In a game with secrets
-    // no peer has the whole match.
-    hashInterval: plan.mode === "local" && options.role === undefined || game.compiled.secrets ? 0 : checkpointInterval,
+    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none. In a game with
+    // `authority: "server"` no peer has the whole match.
+    hashInterval: plan.mode === "local" && options.role === undefined || game.compiled.authority ? 0 : checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
       sure?.push(...confirmed.state.game.echoes)

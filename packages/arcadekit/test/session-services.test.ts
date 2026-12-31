@@ -25,7 +25,7 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-const Dark = Node.simulation(Cave, { players: 2, secrets: true })
+const Dark = Node.simulation(Cave, { players: 2, authority: "server" })
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -66,7 +66,7 @@ const settle = Effect.fnUntraced(function*(tick: Effect.Effect<void, unknown, Sc
 })
 
 describe.each([
-  ["at home", Session.here(), Game], ["in a room", Session.room("cave"), Game], ["in a room, with secrets", Session.room("dark cave"), Dark]
+  ["at home", Session.here(), Game], ["in a room", Session.room("cave"), Game], ["in a room, with server authority", Session.room("dark cave"), Dark]
 ] as const)("a match %s", (_, at, game) => {
   it.live("gets a service that is around it, and nothing that belongs to the page", () => Effect.gen(function*() {
     const story = yield* Story.run(view, { props: { at, game } })

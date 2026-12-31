@@ -33,8 +33,8 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
 }
 /**
  * Whether two commits have the same game node here. Its numbers are no part of that: when a correction adds a node before
- * this one, all later ones join later. What was made together always joined at the same distance. In a game with secrets an
- * id is never one of two nodes, so it says all of this.
+ * this one, all later ones join later. What was made together always joined at the same distance. In a game with
+ * `authority: "server"` an id is never one of two nodes, so it says all of this.
  */
 const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) => a.saved.id >= least || b.saved.id >= least
   ? a.saved.id === b.saved.id && a.saved.type === b.saved.type

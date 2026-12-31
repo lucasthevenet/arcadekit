@@ -156,7 +156,7 @@ A map is part of the match while its section is there. It is in checkpoints, in 
 
 ### Give each player their own part of the world
 
-By default every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. For many players, make it a [game with secrets](/guides/secrets/), and say in the section who may know it:
+By default every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. For many players, choose [`authority: "server"`](/guides/hidden-information/). Then the server alone runs the whole game, and a page gets only the part that its player may know. Say in the section who that is:
 
 ```ts
 import { Known } from "arcadekit"
@@ -206,16 +206,16 @@ const FrontierScene = Node.implement(Frontier, {
   })
 })
 const FrontierGame = Node.simulation(FrontierScene, {
-  input: [Pad], players: 100, emits: [Land.Wanted], accepts: [Land.Arrived], secrets: true
+  input: [Pad], players: 100, emits: [Land.Wanted], accepts: [Land.Arrived], authority: "server"
 })
 
 const serveMany = Room.open(FrontierGame, { name: "frontier", packets: 20, policies: [Land.load(FrontierGame)] })
   .pipe(Effect.provide(Asset.layer()))
 ```
 
-The server works out which sections there are and loads their maps. A page gets the maps of the sections that its player may know, and hears of no others. What the game waits for stays on the server too, because it says where the players are.
+The server works out which sections there are and loads their maps. A page gets the maps of the sections that its player may know, and hears of no others. So the rest of the world is hidden from that player too. What the game waits for stays on the server too, because it says where the players are.
 
-- `areas.known` gives the sections that this machine knows. `areas.all` and `areas.of` can fail with `Unknown`, because a page cannot say that a section is not there. [Say what happens then](/guides/secrets/#say-what-happens-where-it-is-not-known).
+- `areas.known` gives the sections that this machine knows. `areas.all` and `areas.of` can fail with `Unknown`, because a page cannot say that a section is not there. [Say what happens then](/guides/hidden-information/#say-what-happens-where-it-is-not-known).
 - Everything a page is told goes in one packet, so the limit of 139,264 characters does not apply. What the link takes does: 1 MiB over a WebSocket and 256 KiB over WebRTC, unless you [set it](/guides/server/#bound-network-work). A page that gets more loses its link. Leave room for all the sections that a player can come to know at once, because somebody who joins or is put somewhere else gets all of them together.
 
 ## Fill an ECS world

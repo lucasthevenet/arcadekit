@@ -15,7 +15,7 @@ yield* Node.connect(shell.entered, Effect.fn(function*() {
 - `Land.at` has the new ground at once. Bodies, rays and `slide` meet it from the next tick on, and what lies on it wakes up.
 - A rollback brings back the ground of then.
 - A save, a recording and the start of a player who joins have only the squares of 32 by 32 cells that changed. The nearest go to a player first, and a page that comes back gets only what changed since.
-- It works in a game with `secrets: true` too. Everybody in the match learns of every crater.
+- It works in a game with `authority: "server"` too. Everybody in the match learns of every crater.
 
 **Breaking:** a checkpoint has format 10 and a recording has format 15. Those from before are refused. Peers speak wire version 22, so update pages and servers together.
 

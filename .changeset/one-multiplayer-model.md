@@ -6,7 +6,7 @@ There is one multiplayer model. A room runs the whole game, and each page runs t
 
 | Gone | Now |
 | --- | --- |
-| `Replica.define` and `project` | `secrets: true` in `Node.simulation` |
+| `Replica.define` and `project` | `authority: "server"` in `Node.simulation` |
 | `shared` and `owner` of a view | `known` of `Node.state`, and `Known.reveal` |
 | `entity` of a view, and `Interest` | `Known.only(Sight2D.near)` in the node, and `Sight2D.eye` |
 | `Session.replica` | `Session.add(name, Game, { at: Session.room(room) })` |
@@ -22,8 +22,8 @@ make: Effect.fn(function*({ id, map }) {
 
 **Breaking**
 
-- The page has the rules of a game with secrets now. Keep a rule that is a secret itself in a service of the server, and ask for it in `Known.server`.
+- The page has the rules of a game with `authority: "server"` now. Keep a rule that nobody may know in a service of the server, and ask for it in `Known.server`.
 - A link has to be ordered and reliable. Views of a replica could get lost on their way, and what a room tells cannot. A transport of your own has to carry a `Uint8Array` as well as text.
 - Peers speak wire version 22, so update pages and servers together.
 
-[The upgrade guide](https://arcadekit.dev/guides/migration/#from-replicas-to-secrets) lists each old name beside its replacement.
+[The upgrade guide](https://arcadekit.dev/guides/migration/#from-replicas-to-authority-server) lists each old name beside its replacement.

@@ -282,7 +282,7 @@ export function groundOf(tree: Tree): Ground | undefined {
   // Only what `check` let through is in these two.
   const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
   const ground = found ?? new Ground(pieces)
-  // A page of a game with secrets gets some tiles later than others, so a crater can be on one side of a border only.
+  // A page of a game with `authority: "server"` gets some tiles later than others, so a crater can be on one side of a border only.
   check(ground, nodes, found ?? before, !tree.part)
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)

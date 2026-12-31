@@ -16,10 +16,10 @@ import { does, everywhere, quiet } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", { Go: Input.button(), End: Input.button() })
 
-/** The same game with secrets. */
-const secret = <G extends Parameters<typeof compiledOf>[0]>(game: G): G => {
+/** The same game with `authority: "server"`. */
+const served = <G extends Parameters<typeof compiledOf>[0]>(game: G): G => {
   const { kind, groups, players, version } = compiledOf(game)
-  return gameOf(kind, { input: groups, ...(players !== undefined && { players }), version, secrets: true }) as unknown as G
+  return gameOf(kind, { input: groups, ...(players !== undefined && { players }), version, authority: "server" }) as unknown as G
 }
 
 /** It draws while it is made, and so do those that it adds then. */
@@ -86,18 +86,18 @@ const watched = Effect.fnUntraced(function*(game: ReturnType<typeof arena>, seed
   return seen
 })
 
-describe("a game with secrets", () => {
+describe("a game with server authority", () => {
   it.effect("says nothing of a hidden node in the numbers and the luck of one that is seen", () => Effect.gen(function*() {
-    const alone = yield* watched(secret(arena(0)))
-    expect(yield* watched(secret(arena(1)))).toEqual(alone)
-    expect(yield* watched(secret(arena(5)))).toEqual(alone)
+    const alone = yield* watched(served(arena(0)))
+    expect(yield* watched(served(arena(1)))).toEqual(alone)
+    expect(yield* watched(served(arena(5)))).toEqual(alone)
     // Every other game counts, so there the same player can tell.
     expect(yield* watched(arena(1))).not.toEqual(yield* watched(arena(0)))
   }))
 
   it.effect("never draws a number twice, and none that another match draws", () => Effect.gen(function*() {
     const numbers = (seen: unknown) => (JSON.stringify(seen).match(/0\.\d+/g) ?? []).map(Number)
-    const one = yield* watched(secret(arena(0)), 1), two = yield* watched(secret(arena(0)), 2)
+    const one = yield* watched(served(arena(0)), 1), two = yield* watched(served(arena(0)), 2)
     // The two numbers of a shot stay for as long as the shot does, and every other one is new in each tick.
     const luck = [...one, ...two].flatMap(seen => numbers((seen as { luck: unknown }).luck))
     expect(luck).toHaveLength(120)
@@ -109,7 +109,7 @@ describe("a game with secrets", () => {
   }))
 
   it("goes on the same from every checkpoint and after every rollback", () => {
-    everywhere(secret(arena(2)), quiet(12))
+    everywhere(served(arena(2)), quiet(12))
   })
 
   it("keeps the numbers of what a player starts in another order after a rollback", () => {
@@ -129,7 +129,7 @@ describe("a game with secrets", () => {
         return { ids: Effect.map(shots.all, all => all.map(it => [it.by, it.self.node] as const)) }
       })
     }) {}
-    const on = program(secret(Node.simulation(Range, { input: [Pad], players: 1 })), { services: Context.empty() })
+    const on = program(served(Node.simulation(Range, { input: [Pad], players: 1 })), { services: Context.empty() })
     const ids = (state: ReturnType<typeof on.start>) => new Map(state.game.read(it => (it as { ids: Effect.Effect<(readonly [string, number])[]> }).ids))
     const start = on.tick(on.start([], 1), does())
     const only = on.tick(start, does(Pad.End)), both = on.tick(start, does(Pad.Go, Pad.End))
@@ -160,7 +160,7 @@ describe("a game with secrets", () => {
         return { log: log.get }
       })
     }) {}
-    const story = yield* Story.simulate(secret(Node.simulation(Hall, { input: [Pad], players: 1 })))
+    const story = yield* Story.simulate(served(Node.simulation(Hall, { input: [Pad], players: 1 })))
     story.tick(14)
     story.restore(story.checkpoint())
     story.press(Player.Id.make("0"), Pad.Go)
@@ -202,7 +202,7 @@ describe("a game with secrets", () => {
     // It is not the one that joined first, because the page of a player would learn who that is.
     const firsts = new Set<boolean>()
     for (const seed of [1, 2, 3, 4, 5, 6]) {
-      const story = yield* Story.simulate(secret(Node.simulation(Pass)), { seed })
+      const story = yield* Story.simulate(served(Node.simulation(Pass)), { seed })
       story.tick(700)
       const [first, second] = story.read(it => it.done)
       expect(Math.min(first!, second!)).toBeGreaterThan(0)
@@ -241,9 +241,9 @@ describe("a game with secrets", () => {
       expect(copy.checkpoint()).toBe(story.checkpoint())
       return seen
     })
-    const alone = yield* run(secret(fields(0))), numbers = alone.flat().flatMap(({ x, y }) => [x, y])
+    const alone = yield* run(served(fields(0))), numbers = alone.flat().flatMap(({ x, y }) => [x, y])
     expect(new Set(numbers).size).toBe(4 * 3 * 2)
-    expect(yield* run(secret(fields(3)))).toEqual(alone)
+    expect(yield* run(served(fields(3)))).toEqual(alone)
     expect(yield* run(fields(3))).not.toEqual(yield* run(fields(0)))
   }))
 
@@ -270,7 +270,7 @@ describe("a game with secrets", () => {
         return { floor, balls: Effect.flatMap(balls.all, all => Effect.forEach(all, it => Effect.all({ hits: it.hits, y: it.y }))) }
       })
     }) {}
-    const game = secret(Node.simulation(Yard)), story = yield* Story.simulate(game), copy = yield* Story.simulate(game)
+    const game = served(Node.simulation(Yard)), story = yield* Story.simulate(game), copy = yield* Story.simulate(game)
     story.tick(20)
     copy.restore(story.checkpoint())
     story.tick(80)
@@ -282,7 +282,7 @@ describe("a game with secrets", () => {
   }).pipe(Effect.provide(Jolt2D.layer)))
 
   it.effect("refuses a save in which a node does not say when it joined", () => Effect.gen(function*() {
-    const story = yield* Story.simulate(secret(arena(1)))
+    const story = yield* Story.simulate(served(arena(1)))
     story.tick(3)
     const before = story.checkpoint(), saved = JSON.parse(before)
     // The root is the first of all, so its two numbers are the same one.
@@ -306,7 +306,7 @@ describe("a game with secrets", () => {
         return { coins: coins.all }
       })
     }) {}
-    const on = program(secret(Node.simulation(Purse, { input: [Pad], players: 1 })), { services: Context.empty() })
+    const on = program(served(Node.simulation(Purse, { input: [Pad], players: 1 })), { services: Context.empty() })
     const coins = (state: ReturnType<typeof on.start>): number[] =>
       JSON.parse(save(on, state)).tree.root.children[0].children.map((it: { id: number }) => it.id)
     const first = on.tick(on.start([], 1), does(Pad.Go)), [taken] = coins(on.tick(first, does(Pad.Go))).slice(1)
@@ -319,7 +319,7 @@ describe("a game with secrets", () => {
   })
 
   it.effect("begins with a new secret each time, and saves it", () => Effect.gen(function*() {
-    const game = secret(arena(0)), seeds = new Set<unknown>()
+    const game = served(arena(0)), seeds = new Set<unknown>()
     for (let i = 0; i < 3; i++) {
       const saved = yield* Effect.scoped(Effect.flatMap(Session.run(game), run => Effect.as(run.tick(), run.checkpoint())))
       const { seed } = JSON.parse(saved)
@@ -329,13 +329,13 @@ describe("a game with secrets", () => {
       expect(save(on, load(on, saved))).toBe(saved)
       // The secret of one game is no seed of another one.
       const open = program(arena(0), { services: Context.empty() })
-      expect(() => load(open, saved)).toThrow("Arena has no secrets, so its seed is a number")
+      expect(() => load(open, saved)).toThrow("Arena is a game without `authority: \"server\"`, so its seed is a number")
     }
     expect(seeds.size).toBe(3)
   }))
 
   it.effect("begins a match in a room with a secret of its own", () => Effect.gen(function*() {
-    const game = secret(arena(0))
+    const game = served(arena(0))
     const room = yield* Room.open(game, { name: "arena" })
     yield* room.advance
     expect(JSON.parse(JSON.parse(yield* room.save).checkpoint).seed).toMatch(/^[0-9a-f]{64}$/)

@@ -111,7 +111,7 @@ const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.so
 
 /**
  * Whether this machine has the ground at a place as the room said last. It is false only on the page of a game with
- * `secrets: true`, while the page waits for that part of the land. A page draws the ground that it had there until then.
+ * `authority: "server"`, while the page waits for that part of the land. A page draws the ground that it had there until then.
  *
  * @example
  * ```ts

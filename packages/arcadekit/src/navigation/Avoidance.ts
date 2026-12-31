@@ -232,8 +232,8 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   const { tree, id } = node, { radius, groups } = checked(options)
   if (tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and Avoidance.unit is for a game`)
   if (node.parts.has(Key)) throw new TypeError(`${pathOf(node)} is a unit already`)
-  // Who joined first goes first. In a game with secrets it is drawn who does, because a page is told of this, and it must
-  // not say how many others there are or since when one of them is.
+  // Who joined first goes first. In a game with `authority: "server"` it is drawn who does, because a page is told of this,
+  // and it must not say how many others there are or since when one of them is.
   const rank = tree.secret ? Math.floor(tree.stream(node, Key)() * 2 ** 32) : id
   const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank }, goal: null })
   node.parts.set(Key, { at: cell.at, radius, groups } satisfies Part)

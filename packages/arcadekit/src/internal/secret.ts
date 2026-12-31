@@ -1,6 +1,6 @@
 /**
- * Numbers that nobody can work out from the numbers they have seen. A game with secrets takes its random draws and the
- * numbers of its nodes from here, so what a player is shown says nothing about what they are not shown.
+ * Numbers that nobody can work out from the numbers they have seen. A game with `authority: "server"` takes its random
+ * draws and the numbers of its nodes from here, so what a player is shown says nothing about what they are not shown.
  *
  * Each number is the HMAC-SHA256 of what it is for, with the secret of the match as the key. Web Crypto has it too, but
  * answers later, and a tick cannot wait. The secret decides nothing about how long this takes: no branch and no lookup
