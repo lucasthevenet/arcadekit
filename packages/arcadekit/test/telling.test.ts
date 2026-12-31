@@ -383,7 +383,7 @@ describe("a page that is told of a game with server authority", () => {
       })
     }) {}
     class Shed extends Node.Service<Shed>()("Shed", { make: Effect.asVoid(Kiln.add("Kiln")) }) {}
-    const match = hosted(Node.simulation(Shed, { secrets: true }), Context.empty(), ["0"], {}, () => ({}))
+    const match = hosted(Node.simulation(Shed, { authority: "server" }), Context.empty(), ["0"], {}, () => ({}))
     const page = match.page(["0"])
     for (let tick = 1; tick <= 40; tick++) {
       match.tick()

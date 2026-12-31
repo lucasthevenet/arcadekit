@@ -176,7 +176,7 @@ it.effect("comes for a node that has ended too, because its parent still holds i
       return { chart: Effect.map(sign.chart, mesh => mesh?.[key]), rock: Effect.map(orUnknown(sign.rock.get), rock => rock !== null && rock !== "?" && rock.node > 0) }
     })
   }) {}
-  const match = hosted(Node.simulation(Road, { secrets: true }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+  const match = hosted(Node.simulation(Road, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
   // The first page is there from the start, and forgets what it no longer needs. The other one joins when the sign is gone.
   const pages = [match.page(["0"], { rate: 60_000, trip: 0.1 }, [], 50_000)], seen: string[][] = [[], []]
   for (let tick = 1; tick <= 800; tick++) {
