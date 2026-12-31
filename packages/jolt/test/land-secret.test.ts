@@ -1,4 +1,4 @@
-/** Craters in a game with secrets: each page has the ground that its players may know, and nothing says that there is more. */
+/** Craters in a game with secrets: each page has the ground of the room, or knows where it is still missing. */
 import { Effect, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node3D, Player } from "arcadekit"
@@ -6,9 +6,7 @@ import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
-import { Part } from "../../arcadekit/dist/internal/node/part.js"
 import { differing, partsOf, squareOf } from "../../arcadekit/dist/land/value.js"
-import { Story } from "arcadekit/testing"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 
 const Move = Input.actions("Move", { X: Input.axis({ steps: 10 }), Dig: Input.button() })
@@ -18,10 +16,10 @@ const bowl = (depth: number): Land.Height => (now, { distance }) => now === unde
 /** What the match digs in a tick, whatever the players do. No page can say where, because the room draws a number first. */
 type Craters = Readonly<Record<number, readonly (Land.Circle & { readonly depth?: number })[]>>
 /** Players walk along x, each on a line of their own and so far apart, and dig 10 m ahead of them. */
-function battle(craters: Craters, range: number | undefined, apart = 300) {
+function battle(craters: Craters) {
   class Walker extends Node.Service<Walker>()("Walker", {
     make: () => Effect.gen(function*() {
-      const { slot } = yield* Player.Me, at = yield* Node3D.place({ x: slot * apart - 400, y: 0, z: slot * 4 })
+      const { slot } = yield* Player.Me, at = yield* Node3D.place({ x: slot * 300 - 400, y: 0, z: slot * 4 })
       yield* Node.process(Effect.gen(function*() {
         const { X, Dig } = yield* Input.read(Move), now = yield* at.get, x = now.x + X * 2
         if (Dig) yield* Land.change({ x: x + 10, z: now.z, radius: 7 }, bowl(1))
@@ -33,7 +31,7 @@ function battle(craters: Craters, range: number | undefined, apart = 300) {
   }) {}
   class Front extends Node.Service<Front>()("Front", {
     make: () => Effect.gen(function*() {
-      const land = yield* range === undefined ? Land.add("Land", wide) : Land.add("Land", wide, { known: Land.near(range) })
+      const land = yield* Land.add("Land", wide)
       const walkers = yield* Player.each("Walkers", Walker)
       yield* Node.process(Effect.gen(function*() {
         yield* Random.next
@@ -48,7 +46,7 @@ type Match = ReturnType<typeof hosted>
 type Page = ReturnType<Match["page"]>
 const landIn = (view: any): Land.Land => view.read((root: any) => root.land)
 const poses = (view: any): readonly { readonly x: number; readonly y: number }[] => view.read((root: any) => Effect.flatMap(root.walkers, (all: any) => Effect.all(all.map(({ at }: any) => at))))
-/** The tiles in which the page has another ground than it may know, and that are in no area that waits. */
+/** The tiles in which the page has another ground than the room had in that tick, and that are in no area that waits. */
 const wrong = (page: Page) => {
   const { sure } = page.showing.eye(page.ids)!, here = landIn(sure), { grid } = partsOf(here)
   return differing(here, landIn(page.may)).filter(tile => {
@@ -58,64 +56,18 @@ const wrong = (page: Page) => {
 }
 const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A>
 
-describe("a crater that a player cannot see", () => {
-  it.effect("shows in nothing before they are near, and then the ground is right", () => run(Effect.gen(function*() {
-    const services = yield* Effect.context<never>(), range = 60
-    // The first player comes near the crater at x 0, and goes away again while it is dug once more.
-    const play = (tick: number) => ({ [Move.X.id]: tick < 230 || tick > 330 ? 1 : -1 })
-    const hidden: Craters = { 20: [{ x: 0, z: 0, radius: 7 }], 40: [{ x: 440, z: 0, radius: 7 }], 320: [{ x: 3, z: 2, radius: 7 }] }
-    const [match, plain] = [battle(hidden, range), battle({}, range)].map(game => hosted(game, services, ["0"], {}, play)) as [Match, Match]
-    const page = match.page(["0"]), other = plain.page(["0"]), depths: number[] = [], kept = new Set<number>()
-    let near = false, equal = 0
-    for (let tick = 1; tick <= 420; tick++) {
-      match.tick()
-      plain.tick()
-      const packet = page.take(), same = other.take()
-      const { x, y } = poses(match.state.game)[0]!
-      near ||= Math.max(-32 - x, 0) <= range
-      if (!near) {
-        expect(packet).toEqual(same)
-        expect(page.parts.at(-1)).toBe(other.parts.at(-1))
-        equal++
-      }
-      page.ahead(4)
-      expect(wrong(page)).toEqual([])
-      expect(page.differs()).toBeUndefined()
-      if (Math.abs(x) < 1) depths.push(Math.round((x / 64 - y) * 10) / 10)
-      const place = Land.placeAt(landIn(page.showing.eye(["0"])!.sure), 0, 0)
-      if (tick > 322 && x < -32 - range - 8 && place._tag === "Ground") kept.add(Math.round(-place.height * 10) / 10)
-    }
-    expect(equal).toBeGreaterThan(100)
-    // There and back, and then once more after it was dug deeper out of sight.
-    expect(depths).toEqual([2, 2, 3])
-    // From far away it stayed as deep as they had seen it.
-    expect([...kept]).toEqual([2])
-  })))
-
-  it.effect("makes no difference to them, and one to everybody without `known`", () => run(Effect.gen(function*() {
-    const [me, them] = [Player.Id.make("0"), Player.Id.make("1")]
-    const leak = (range: number | undefined) => Story.twins(battle({}, range), {
-      roster: [me, them], blind: me, ticks: 40, one: () => {}, other: (hands, tick) => { if (tick === 5 || tick === 20) hands.raise(them, Move.Dig) }
-    })
-    expect(yield* leak(60)).toBeUndefined()
-    expect(yield* leak(undefined)).toMatchObject({ tick: 5, what: "now of a Land" })
-    // Whoever is near the crater sees that it is there.
-    expect(yield* leak(400)).toMatchObject({ tick: 5, what: "now of a Land" })
-  })))
-})
-
 describe("what a page knows of the ground", () => {
-  it.effect("is what its players may know, or waits, on a slow line too", () => run(Effect.gen(function*() {
+  it.effect("is that of the room, or waits, on a slow line too", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), ids = ["0", "1", "2"]
     let seed = 1
     const draw = () => (seed = seed * 48271 % 2147483647) / 2147483647
     const crater = () => ({ x: draw() * 1000 - 500, z: draw() * 60 - 30, radius: 7 })
     // One every few ticks, and now and then more than the line can bring at once.
     const craters = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [i * 5 + 3, Array.from({ length: i % 20 === 10 ? 80 : 1 }, crater)]))
-    const match = hosted(battle(craters, 90), services, ids, {}, (tick, id) => ({
+    const match = hosted(battle(craters), services, ids, {}, (tick, id) => ({
       [Move.X.id]: Math.floor(tick / 80 + Number(id)) % 2 === 0 ? 1 : -1, [Move.Dig.id]: tick % 40 === Number(id) * 7
     }))
-    const line = { rate: 30_000, trip: 0.1 }, pages = [match.page(["0"], line), match.page(["1"]), match.page(["2"], line), match.page(["0", "1"], line)]
+    const line = { rate: 125_000, trip: 0.1 }, pages = [match.page(["0"], line), match.page(["1"]), match.page(["2"], line), match.page(["0", "1"], line)]
     let waits = 0, known = 0
     for (let tick = 1; tick <= 330; tick++) {
       match.tick()
@@ -128,90 +80,58 @@ describe("what a page knows of the ground", () => {
         else known++
       }
     }
-    expect(waits).toBeGreaterThan(5)
-    expect(known).toBeGreaterThan(waits)
+    expect(Math.min(waits, known)).toBeGreaterThan(100)
   })))
 
-  it.effect("is what they may know in that commit alone, when it is an older one", () => run(Effect.gen(function*() {
-    const craters = { 30: [{ x: -390, z: 0, radius: 7 }], 60: [{ x: -390, z: 0, radius: 7 }], 70: [{ x: 440, z: 0, radius: 7 }], 160: [{ x: -390, z: 0, radius: 7 }] }
-    // They stand beside the first craters and then go away.
-    const play = (tick: number) => ({ [Move.X.id]: tick > 90 ? 1 : 0 })
-    const match = hosted(battle(craters, 80), yield* Effect.context<never>(), ["0"], {}, play), part = new Part(() => ["0"]), commits: (typeof match.state)[] = []
-    for (let tick = 0; tick < 170; tick++) {
-      match.tick()
-      commits.push(match.state)
-    }
-    const deep = (tick: number) => {
-      const place = Land.placeAt(landIn(part.of(commits[tick - 1]!.game)), -390, 0) as Land.Ground
-      return Math.round((-390 / 64 - place.height) * 10) / 10
-    }
-    // A page goes back to a commit that it has not looked at, and then on.
-    expect([deep(80), deep(20), deep(40), deep(85)]).toEqual([4, 0, 2, 4])
-    // What they saw last stays what it was, whatever the page looked at in between.
-    expect([deep(165), deep(20), deep(166)]).toEqual([4, 0, 4])
-    // They know nothing of the last crater, and a ray that they send there meets the ground that they know.
-    const known = part.of(commits[169]!.game) as any, ray = () => Body3D.raycast({ x: 440, y: 50, z: 0 }, { x: 0, y: -1, z: 0 }, 99)
-    expect(landIn(known).name).not.toBe(landIn(commits[169]!.game).name)
-    expect([known, commits[169]!.game].map(one => Option.getOrThrow((one as any).read(ray) as Option.Option<Body3D.Hit>).point.y)).toEqual([440 / 64, expect.closeTo(440 / 64 - 2, 1)])
-  })))
-
-  it.effect("is their own for each player of a page, and comes once", () => run(Effect.gen(function*() {
-    const services = yield* Effect.context<never>(), craters = { 30: [{ x: -340, z: 0, radius: 7 }], 60: [{ x: -272, z: 0, radius: 7 }] }
-    const match = hosted(battle(craters, 80, 60), services, ["0", "1"], {}, () => ({}))
-    const pages = [["0"], ["1"], ["0", "1"]].map(ids => match.page(ids))
-    const dug = (ids: readonly string[], x: number) => {
-      const place = Land.placeAt(landIn(pages[2]!.showing.eye(ids)!.sure), x, 0)
-      return place._tag === "Ground" && place.height < x / 64 - 1
-    }
-    for (let tick = 0; tick < 90; tick++) {
+  it.effect("is the same for each player of a page, and comes once", () => run(Effect.gen(function*() {
+    const services = yield* Effect.context<never>()
+    const match = hosted(battle({ 30: [{ x: -340, z: 0, radius: 7 }] }), services, ["0", "1"], {}, () => ({}))
+    const pages = [["0"], ["0", "1"]].map(ids => match.page(ids))
+    for (let tick = 0; tick < 60; tick++) {
       match.tick()
       for (const page of pages) page.take()
     }
-    // The one at -400 is not near the second crater, and the one at -340 is near both. Together they know what each of them does.
-    expect([["0"], ["1"], ["0", "1"]].map(ids => [dug(ids, -340), dug(ids, -272)])).toEqual([[true, false], [true, true], [true, false]])
-    const [one, other, both] = pages.map(({ parts }) => parts.reduce((sum, size) => sum + size, 0))
+    const { name } = landIn(match.state.game)
+    expect(name).not.toBe(wide.name)
+    expect([["0"], ["1"], ["0", "1"]].map(ids => landIn(pages[1]!.showing.eye(ids)!.sure).name)).toEqual([name, name, name])
+    const [one, both] = pages.map(({ parts }) => parts.reduce((sum, size) => sum + size, 0))
     expect(one).toBeGreaterThan(300)
-    expect(other).toBeGreaterThan(one!)
-    expect(both).toBe(other)
+    expect(both).toBe(one)
   })))
 
-  it.effect("can differ from one land to the next, where a crater goes over their border", () => run(Effect.gen(function*() {
+  it.effect("comes for one land ahead of the next, where a crater goes over their border", () => run(Effect.gen(function*() {
     const [west, east] = [0, 128].map(x => Land.make({ width: 128, depth: 64, at: { x, z: 0 }, height: () => 0 })) as [Land.Land, Land.Land]
-    class Walker extends Node.Service<Walker>()("Walker", {
-      make: () => Effect.gen(function*() {
-        const { slot } = yield* Player.Me
-        yield* Node3D.place({ x: slot * 256 - 50, y: 0, z: 0 })
-      })
-    }) {}
+    class Walker extends Node.Service<Walker>()("Walker", { make: () => Effect.asVoid(Node3D.place({ x: -50, y: 0, z: 0 })) }) {}
     class Field extends Node.Service<Field>()("Field", {
       make: () => Effect.gen(function*() {
-        const lands = [yield* Land.add("West", west, { known: Land.near(120) }), yield* Land.add("East", east, { known: Land.near(120) })]
+        const lands = [yield* Land.add("West", west), yield* Land.add("East", east)]
         yield* Player.each("Walkers", Walker)
         yield* Node.process(Effect.gen(function*() {
           yield* Random.next
-          if ((yield* Node.tick) === 20) yield* Land.change({ x: 64, z: 0, radius: 7 }, bowl(2))
+          if ((yield* Node.tick) === 20) yield* Land.change({ x: 64, z: 0, radius: 30 }, (now, at) => now === undefined ? now : now - 4 - Noise.simplex(5, { size: 3, octaves: 2 }, at.x, at.z))
         }))
         return { lands: Effect.all(lands.map(({ now }) => now)) }
       })
     }) {}
-    const match = hosted(Node.simulation(Field, { secrets: true }), yield* Effect.context<never>(), ["0", "1"], {}, () => ({})), pages = [["0"], ["1"]].map(ids => match.page(ids))
-    for (let tick = 0; tick < 60; tick++) {
+    const match = hosted(Node.simulation(Field, { secrets: true }), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 20_000, trip: 0.1 })
+    const lands = (view: any) => view.read((root: any) => root.lands) as readonly Land.Land[], seen = new Set<string>()
+    for (let tick = 0; tick < 120; tick++) {
       match.tick()
-      for (const page of pages) {
-        page.take()
-        page.ahead(4)
-        expect(page.differs()).toBeUndefined()
-      }
+      page.take()
+      if (!page.showing.any) continue
+      page.ahead(4)
+      const [one, other] = lands(page.showing.eye(["0"])!.sure)
+      seen.add(`${one!.name !== west.name} ${other!.name !== east.name}`)
     }
-    // The second player is 110 m from the ground beyond the border and 142 m from the border, so they see a cliff there.
-    const seen = pages.map(page => (page.showing.eye(page.ids)!.sure as any).read((root: any) => root.lands) as readonly Land.Land[])
-    expect(seen.map(([one, other]) => [one!.name !== west.name, other!.name !== east.name])).toEqual([[true, true], [false, true]])
+    // For a while the ground does not meet, and the page goes on all the same.
+    expect([...seen]).toEqual(["false false", "true false", "true true"])
+    expect(page.differs()).toBeUndefined()
   })))
 
   it.effect("takes no bytes for a crater that it saw coming, and is not corrected", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), dug = (tick: number) => ({ [Move.X.id]: 0.1, [Move.Dig.id]: tick === 30 || tick === 45 })
     // Nobody saw the last crater coming, and it is on a tile that the page digs in too.
-    const match = hosted(battle({ 90: [{ x: -384, z: 0, radius: 7 }] }, 90), services, ["0"], {}, dug)
+    const match = hosted(battle({ 90: [{ x: -384, z: 0, radius: 7 }] }), services, ["0"], {}, dug)
     const page = match.page(["0"], { rate: 1e6, trip: 0.1 })
     const to = (last: number) => {
       const from = page.parts.length
@@ -237,7 +157,7 @@ describe("what a page knows of the ground", () => {
   it.effect("comes with the nearest first after 500 craters, and only once", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), ids = ["0"]
     const craters = { 1: Array.from({ length: 500 }, (_, i) => ({ x: (i * 37) % 1000 - 500, z: (i * 13) % 60 - 30, radius: 7, depth: 0.5 })) }
-    const match = hosted(battle(craters, undefined), services, ids, {}, () => ({ [Move.X.id]: 0.1 })), line = { rate: 125_000, trip: 0.1 }
+    const match = hosted(battle(craters), services, ids, {}, () => ({ [Move.X.id]: 0.1 })), line = { rate: 125_000, trip: 0.1 }
     match.tick()
     const page = match.page(ids, line), loading: { readonly got: number; readonly of: number }[] = [], here: boolean[] = []
     let first = 0

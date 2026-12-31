@@ -302,21 +302,21 @@ class Eye {
     const needs: Need[] = []
     let from: readonly Vec3[] | undefined
     const eyes = () => from ??= eyesOf(state, this.ids)
-    // What has ended belongs to whoever still holds it.
-    const mayKnow = (node: Live) => {
-      let there = node
-      while (there.freed && there.parent) there = there.parent
-      return known.has(there.id)
-    }
     for (const node of landsOf(tree)) {
+      // Everybody stands on the same land, so there is nobody who may not know it.
       const { cell: { at: cell }, first } = node.parts.get(land) as LandPart
-      if (!mayKnow(node)) continue
-      const now = known.land(node), was = this.told(node.id)?.cells[cell] as Land | undefined ?? first
+      const now = node.cells[cell] as Land, was = this.told(node.id)?.cells[cell] as Land | undefined ?? first
       for (const tile of differing(now, was)) {
         const geometry = sameAt(now, first, tile) ? undefined : geometryFor(partsOf(now).tiles[tile]!)
         if (!geometry || this.kept(geometry.name)) continue
         needs.push({ geometry, node: node.id, cell, tile, away: awayFromBox(eyes(), boxOfTile(now, tile)), area: areaOfTile(now, tile) })
       }
+    }
+    // What has ended belongs to whoever still holds it.
+    const mayKnow = (node: Live) => {
+      let there = node
+      while (there.freed && there.parent) there = there.parent
+      return known.has(there.id)
     }
     if (anyMesh()) for (const { node, cell, value } of namingsIn(game.image.root, tree)) {
       for (const [name, geometry] of eachIn(value)) {
@@ -671,10 +671,7 @@ export class Telling {
 
   /** The other end has the geometry with these names, wherever it got that. */
   holds(names: Iterable<string>) { this.sending.add(names) }
-  /**
-   * The other end has made these tiles for a tick that it ran ahead, and keeps them for a while. It may know the name of a
-   * crater that it was not told of. So a guess never shows in anything, but for the bytes of a tile that it is told of.
-   */
+  /** The other end has made these tiles for a tick that it ran ahead, and keeps them for a while. */
   made(names: Iterable<string>, tick: number) {
     const until = tick + keepOf(this.dt)
     for (const name of names) this.guesses.set(name, Math.max(until, this.guesses.get(name) ?? 0))

@@ -1,14 +1,13 @@
 /** All land of a match as one ground, which bodies stand on and handlers ask. */
 import { type Geometry, geometryFor, key, namingTiles } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
-import type { Hidden } from "../internal/node/known.js"
 import type { Area } from "../internal/node/missing.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type { Vec3 } from "../math/Vec3.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
-import { differing, type Flat, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
+import { differing, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -24,8 +23,6 @@ interface Own extends Surface {
 export interface Part extends Own {
   /** The land of now. */
   readonly cell: State<Land> & { readonly at: number }
-  /** Who may know what has changed in a square of 32 by 32 cells. Without it everybody may. */
-  readonly known?: ((square: { readonly min: Flat; readonly max: Flat }) => Hidden["who"]) | undefined
 }
 export const part = "Land"
 
@@ -285,7 +282,7 @@ export function groundOf(tree: Tree): Ground | undefined {
   // Only what `check` let through is in these two.
   const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
   const ground = found ?? new Ground(pieces)
-  // Whoever has a part of the game can know of a crater on one side of a border only.
+  // A page of a game with secrets gets some tiles later than others, so a crater can be on one side of a border only.
   check(ground, nodes, found ?? before, !tree.part)
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)

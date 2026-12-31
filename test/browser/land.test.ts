@@ -163,11 +163,11 @@ it.live("in a game with secrets, draws a crater that the page saw coming before 
   class Digger extends Node.Service<Digger>()("Digger", { make: Effect.asVoid(Node3D.place({ x: 0, y: 0, z: 0 })) }) {}
   class Range extends Node.Service<Range>()("Range", {
     make: Effect.gen(function*() {
-      const land = yield* Land.add("Land", level, { known: Land.near(60) })
+      const land = yield* Land.add("Land", level)
       yield* Player.each("Diggers", Digger)
       yield* Node.after("0.5 seconds", dig(0, 0))
-      // No page knows what the room draws, so it can see neither of these coming. The second one is too far away for the player.
-      yield* Node.after("1 second", Effect.andThen(Random.next, Effect.andThen(dig(32, 32), dig(-72, -72))))
+      // No page knows what the room draws, so it cannot see this one coming.
+      yield* Node.after("1 second", Effect.andThen(Random.next, dig(32, 32)))
       return { land: land.now }
     })
   }) {}
@@ -195,7 +195,7 @@ it.live("in a game with secrets, draws a crater that the page saw coming before 
   }))
   const all = yield* Layer.build(Layer.mergeAll(layer, services, joining)), down = new T.Vector3(0, -1, 0)
   const handle = yield* Effect.provide(Browser.attach(Browser.surface(Screen, { size: [100, 100] }), element), all).pipe(Effect.provide(solver))
-  const spots = [[0, 0], [32, 32], [-72, -72]] as const, [near, unseen] = [[0, 0], [32, 32]].map(([x, z]) =>
+  const spots = [[0, 0], [32, 32]] as const, [near, unseen] = [[0, 0], [32, 32]].map(([x, z]) =>
     Effect.map(room.read(range => range.land), land => (Land.placeAt(land, x!, z!) as Land.Ground).height)) as [Effect.Effect<number>, Effect.Effect<number>]
   let ahead = 0, drawn: readonly (number | undefined)[] = []
   for (let i = 0; i < 400 && drawn[1] !== -2; i++) {
@@ -213,7 +213,7 @@ it.live("in a game with secrets, draws a crater that the page saw coming before 
     if (meshes.length > 0) expect(drawn).not.toContain(undefined)
     if ((yield* unseen) === 0) expect(drawn[1] ?? 0).toBe(0)
   }
-  expect(drawn).toEqual([-2, -2, 0])
+  expect(drawn).toEqual([-2, -2])
   expect(ahead).toBeGreaterThan(0)
   // The land is five by five meshes, and a crater is in one of them that has eight around it.
   expect(seen.size).toBe(25 + 9 + 9)

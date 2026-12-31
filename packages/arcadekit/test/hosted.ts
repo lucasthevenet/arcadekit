@@ -74,8 +74,6 @@ export function hosted(game: Game<any, any>, services: Context.Context<never>, p
           ahead.push(parts.reduce((sum, { length }) => sum + length, 0))
           sizes.push(packet?.length ?? 0)
           past.set(state.tick, state)
-          // The page keeps the ground that it saw last, and so does this.
-          part.at(state.game).root()
           while (down[0] && down[0].at <= now()) {
             const { what } = down.shift()!
             if (isParts(what)) {

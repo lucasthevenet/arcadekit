@@ -279,9 +279,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
   const told = new WeakMap<Image, Frame>()
   function frameOf(tree: Tree): Frame {
     const { value, settings } = serverOf(tree)
-    // On the machine that runs the match the solver stood on all of the ground, and a player may know another one.
-    const hides = tree.part && !!lands && !lands.same(lands.of(tree), definitionOf(settings).groundOf(value as Frame))
-    if (tree.ahead || !tree.told && !hides) return value as Frame
+    if (!tree.told || tree.ahead) return value as Frame
     const { image } = tree.at!, found = told.get(image) ?? standing(tree, settings)
     told.set(image, found)
     return found
