@@ -14,7 +14,7 @@ yield* Node.connect(Input.pressed(Moves.Draw), () => Known.wait(cards.update(car
 - `Known.everybody`, `nobody`, `owner`, `those` and `any` name players. `Sight2D` from `arcadekit/spatial` names those who are near or can see it.
 - Reading what is hidden can fail with `Unknown`, and a rule compiles once it says what happens then: `Known.wait`, `Known.server` or `Effect.catchTag`.
 - A group of nodes that hide has `known` for those this machine knows, and so has `Node.known(Class)`.
-- `Known.reveal` makes something public of a secret, such as how many cards a hand has.
-- `secrets: true` of `Node.simulation` is for a game that hides something. Its ids and its random draws come from a secret of the match.
+- `Known.reveal` tells a part of what is hidden, such as how many cards a hand has.
+- A game that hides something says `authority: "server"` in `Node.simulation`. Its ids and its random draws come from a secret of the match.
 
-[The guide](https://arcadekit.dev/guides/secrets/) hides a hand of cards and a monster.
+[The guide](https://arcadekit.dev/guides/hidden-information/) hides a hand of cards and a monster.

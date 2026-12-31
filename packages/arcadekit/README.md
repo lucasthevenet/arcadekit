@@ -229,7 +229,7 @@ What follows the game draws what the page predicts. The page around it reads wha
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking and invitations in application code, and open a `Room` for each lobby that starts. `reserve` gives everybody the place they had in the lobby.
 
-Use `Known` when a player must not know something, such as a hand of cards or a monster around the corner. A value or a node says who may know it, and the game says `secrets: true`. The room then sends each page only the part that its players may know, and the page runs ahead on that part. Read [Secrets of a game](https://arcadekit.dev/guides/secrets/).
+For many players, say `authority: "server"` in `Node.simulation`. The server then runs all of the game. Each page gets only the part that its players may know, and runs ahead on that part. With `Known`, a value or a node says who may know it. That also hides what a player must not know, such as a hand of cards or a monster around the corner. Read [Hidden information](https://arcadekit.dev/guides/hidden-information/).
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 

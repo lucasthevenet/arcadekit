@@ -684,12 +684,12 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `actions` of `Input.sampler` and `TestDevices.seats` | `controls: [PadKeys]` |
 | `UI.Keys` in `input` | `UI.DefaultKeys` in `Input.layer` |
 | `Focus.group(root, { columns })` of `arcadekit/accessibility`, with `move` and `gamepad` | [`UI.cursor(rows)`](/guides/ui/#build-a-menu) in a node of the page, and `h.item` in its view |
-| `authority` on a host or a session | Removed. What the authority says belongs to no player |
+| `authority` on a host or a session | Removed. What the authority says belongs to no player. The `authority` of `Node.simulation` is something else |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
-| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.add("Match", Race, { at: Session.room(room), props })`, with [`secrets: true`](#from-replicas-to-secrets) in the game |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.add("Match", Race, { at: Session.room(room), props })`, with [`authority: "server"`](#from-replicas-to-authority-server) in the game |
 | `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
 | `model` of a replicated match | `match.read` in the branch of a seat, which gives what that player may know |
 | `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
@@ -704,22 +704,22 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 `SessionHost` is gone, and so is every other way to run a match that several machines share. A room is on one side and a page is on the other. For a test, [hold both in one program](/guides/multiplayer/#try-a-match-over-a-slow-link).
 
-### From replicas to secrets
+### From replicas to `authority: "server"`
 
-`arcadekit/replication` is gone. A game no longer describes a second time what each player may see. It says so where it makes the value, and the room sends each page that part. The page runs the rules on it, so what a player does shows at once. [Secrets of a game](/guides/secrets/) teaches it.
+`arcadekit/replication` is gone. A game no longer describes a second time what each player may see. It says so where it makes the value, and the room sends each page that part. The page runs the rules on it, so what a player does shows at once. [Hidden information](/guides/hidden-information/) teaches it.
 
 | Before | Now |
 | --- | --- |
-| `Replica.define` and `project` | `secrets: true` in `Node.simulation` |
+| `Replica.define` and `project` | `authority: "server"` in `Node.simulation` |
 | `projection` on a server | Nothing. The room reads it from the game |
-| `shared` | A `Node.state` without `known`, or `Known.reveal` for what comes from a secret |
+| `shared` | A `Node.state` without `known`, or `Known.reveal` for what comes from something hidden |
 | `owner` | `known: Known.owner` in the branch of a player |
 | `entity`, `entities` and `id` | A node in a `Node.group`. `Known.only` in its `make` hides it |
 | `interest` and `Interest` | `Known.only(Sight2D.near)`, with a `Sight2D.eye` for each player. An eye has one range, and no wider one for leaving |
 | `input`, `messages` and `accepts` of a view | `input` and `accepts` of the game |
 | `lead` | Nothing. The page finds out how far ahead it has to be |
 
-Two things are different. The page has the rules of the game now, so [keep a secret rule on the server](/guides/secrets/#play-it-in-a-room). And a link has to be ordered and reliable, and it has to carry a `Uint8Array` as well as text.
+Two things are different. The page has the rules of the game now, so [keep a rule that nobody may know on the server](/guides/hidden-information/#play-it-in-a-room). And a link has to be ordered and reliable, and it has to carry a `Uint8Array` as well as text.
 
 ## What has no replacement
 

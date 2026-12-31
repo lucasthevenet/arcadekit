@@ -12,7 +12,7 @@ A match holds a mesh by its name. The triangles are no longer in the state, the 
 | Time of its fingerprint | 40 ms | 2.9 ms |
 
 - `make` gives a mesh again when a save is loaded or a player joins, so nothing of it is saved or sent. A mesh that a handler made comes along once, with a checkpoint or a recording, and to a player who joins.
-- A game with `secrets: true` tells each page a mesh once, and only when its player may know it.
+- A game with `authority: "server"` tells each page a mesh once, and only when its player may know it.
 - Two meshes with the same numbers have the same name, and the solver keeps one shape for both, also after a load.
 
 **Breaking:**

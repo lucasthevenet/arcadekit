@@ -3,10 +3,10 @@
 "@arcadekit/jolt": patch
 ---
 
-A page runs ahead of its room in a game with `secrets: true` too, on the part of the game that it knows. What a player does shows at once.
+A page runs ahead of its room in a game with `authority: "server"` too, on the part of the game that it knows. What a player does shows at once.
 
 ```ts
-export const Battle = Node.simulation(Field, { input: [Drive, Weapons], secrets: true, shares: [Drive] })
+export const Battle = Node.simulation(Field, { input: [Drive, Weapons], authority: "server", shares: [Drive] })
 ```
 
 - A rule that asks for what the page may not know, or draws a random number, does nothing at all there. Its result comes from the room. `Known.wait` makes a part of a rule wait, and `Known.server` leaves it to the room.
@@ -15,6 +15,6 @@ export const Battle = Node.simulation(Field, { input: [Drive, Weapons], secrets:
 - `match.progress` works in such a room.
 - `Story.twins` also finds how somebody steers, where a game shares that.
 - The number of the protocol went up, so pages and rooms need the same version.
-- In a game with secrets, Jolt takes bodies in the order in which they joined, so a page and its room get the same result. Other games are the same as before.
+- In such a game, Jolt takes bodies in the order in which they joined, so a page and its room get the same result. Other games are the same as before.
 
-[The guide](https://arcadekit.dev/guides/secrets/) says what a page does ahead of the room.
+[The guide](https://arcadekit.dev/guides/hidden-information/) says what a page does ahead of the room.
