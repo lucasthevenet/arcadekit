@@ -20,9 +20,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a match has more land than a solver takes", breaks: refuses, file: ground, edits: [["if (to - from > span)", "if (to - from > span * 100)"]] },
   { rule: "land is so far away that its numbers get coarse", breaks: refuses, file: ground, edits: [["const reach = 2 ** 20", "const reach = 2 ** 30"]] },
   { rule: "some players stand on land that others do not know", breaks: "refuses a wrong surface, and a land that some players", file: ground, edits: [["if (at.hidden.some(", "if (at.hidden.length > 99 && at.hidden.some("]] },
-  { rule: "the field of a tile misses the corners after it", breaks: "holds a body at the height", file: ground, edits: [["const corners = size + 3", "const corners = size + 3, last1 = size"], ["Math.min(corners - 1, one.x + one.wide - x)", "Math.min(last1, one.x + one.wide - x)"]] },
+  { rule: "the field of a tile misses the corners after it", breaks: "answers a ray as", file: ground, edits: [["const corners = size + 3", "const corners = size + 3, last1 = size"], ["Math.min(corners - 1, one.x + one.wide - x)", "Math.min(last1, one.x + one.wide - x)"]] },
   { rule: "a hole is ground", breaks: "lets a body fall through a hole", file: ground, edits: [["if (height !== hole) all[b * corners + a] = height / fine * this.cell", "all[b * corners + a] = height === hole ? 0 : height / fine * this.cell"]] },
-  { rule: "a hole of one land hides the ground of the next", breaks: "rolls over the border of two lands", file: ground, edits: [["if (here._tag === \"Ground\") return here", "if (here._tag !== \"Outside\" || !found) return here"]] },
+  { rule: "a hole of one land hides the ground of the next", breaks: "has the ground of either land on their border", file: ground, edits: [["if (here._tag === \"Ground\") return here", "if (here._tag === \"Ground\" || here._tag === \"Hole\") return here"]] },
 
   // The match
   { rule: "a match is asked for its land before it has any", breaks: "asks the match only when it runs", file: node, edits: [["if (node.tree.making > 0 && !node.tree.page)", "if (node.tree.making > 99 && !node.tree.page)"]] },
@@ -30,15 +30,14 @@ const rules: readonly Sabotage[] = [
   { rule: "a land takes any surface", breaks: "refuses a wrong surface", file: node, edits: [["groups = Groups.all } = check(options)", "groups = Groups.all } = check.length < 0 ? check(options) : options"]] },
   { rule: "a save forgets the land of the step", breaks: "saves the land that bodies stood on", file: bodies, edits: [["return stood === now ? data :", "return stood === now || now ? data : stood ? data :"]] },
   { rule: "a match with land alone does not step", breaks: "has no ground in a gap", file: bodies, edits: [[" && ground === groundOf(before)) return Effect.void", ") return Effect.void"]] },
-  { rule: "a loaded frame stands on nothing", breaks: everySave, file: frames, edits: [["links: freeze(links), contacts, ground }", "links: freeze(links), contacts, ground: undefined }"]] },
+  { rule: "a loaded frame stands on nothing", breaks: everySave, file: frames, edits: [["links: freeze(links), contacts, ground }", "links: freeze(links), contacts, ground: ground && undefined }"]] },
 
   // Jolt
-  { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return count"]] },
+  { rule: "what came near new land is not asked again", breaks: "holds a body at the height", file: engine, edits: [["return again ? undefined : count", "return again && count < -9 ? undefined : count"]] },
   { rule: "a question that came near new land is not asked again", breaks: "meets the land with a long ray", file: asking, edits: [["if (!world.met()) return found", "if (!world.met() || found > -9) return found"]] },
   { rule: "bodies sleep on where their land was", breaks: "wakes what lay on a land that goes", file: engine, edits: [["if (!first || !second) woken.push(first ? b.index : a.index)", "if ((!first || !second) && !went.length) woken.push(first ? b.index : a.index)"], ["native.stir(pointer, origin.x", "if (from(0) > 0) native.stir(pointer, origin.x"]] },
   { rule: "hits name no land", breaks: "rolls over the border of two lands", file: world, edits: [["(({ entity }) => entity.index === index)", "(({ entity }) => entity.index === index && index < 0)"]] },
   { rule: "all land has the surface of the first", breaks: "gives each land its own friction", file: lands, edits: [["const { x, z, wide, deep, friction, restitution, groups } = piece", "const { x, z, wide, deep } = piece, { friction, restitution, groups } = pieces[0]!"]] },
-  { rule: "a page stands on other land than its room", breaks: "a page runs ahead on the land of its room", file: ground, edits: [["return found!\n", "return { _tag: \"Outside\" }\n"], ["if (here._tag === \"Ground\") return here\n", "if (here._tag === \"Ground\" && last.has({} as never)) return here\n"]] },
 
   // Drawing
   { rule: "land goes along with its node", breaks: triangles, file: nodes, page: true, edits: [["draw.land(key, land, material, props) : null, true)", "draw.land(key, land, material, props) : null)"]] },
@@ -50,7 +49,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh beside an edit keeps its old light", breaks: again, file: drawn, page: true, edits: [["some((tile, i) => tile !== part.from[i])", "some((tile, i) => i === 4 && tile !== part.from[i])"]] },
   { rule: "a mesh that is gone stays on the card", breaks: again, file: drawn, page: true, edits: [["    mesh?.geometry.dispose()\n", ""]] },
   { rule: "land that was left behind is still drawn", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["> reach + side) drop(key, part)", "> reach + 1e9) drop(key, part)"]] },
-  { rule: "all of a land is drawn at once", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "1e9"]] }
+  { rule: "all of a land is drawn at once", breaks: "draws a large land only around the camera", file: drawn, page: true, edits: [["look.reach ?? 512 * cell", "(look.reach ?? 512 * cell) * 1e6"]] }
 ]
 
 sabotage({

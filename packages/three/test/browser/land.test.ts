@@ -64,7 +64,7 @@ const shown = Effect.fnUntraced(function*(first: Land.Land, props: Partial<Draw3
 const black = [0, 0, 0]
 
 it.live("draws the triangles that bodies stand on, and none in a hole", () => Effect.gen(function*() {
-  const land = Land.make({ width: 80, depth: 72, at: { x: 5, z: -2 }, height: (x, z) => x > 20 && x < 30 && z > 0 && z < 10 ? undefined : Math.abs(x) / 3 + z / 9 })
+  const land = Land.make({ width: 80, depth: 72, at: { x: 5, z: -2 }, height: (x, z) => x > 20 && x < 30 && z > 0 && z < 10 ? undefined : Math.abs(x) / 3 + x * z / 60 })
   const { meshes, color } = yield* shown(land)
   expect([...meshes().keys()].sort()).toEqual(["0,0", "0,1", "0,2", "1,0", "1,1", "1,2", "2,0", "2,1", "2,2"])
   const ray = new T.Raycaster()

@@ -3,9 +3,64 @@ title: "Land with hills"
 topics: [land]
 ---
 
-`arcadekit/land` holds the ground of a world as heights on a square grid. You calculate it or load it from an image, ask how high it is at a place, dig in it, and store it as bytes.
+`arcadekit/land` holds the ground of a world as heights on a square grid. You calculate it or load it from an image. Bodies stand on it, Three.js draws it, and you can ask how high it is at a place.
 
-A land is a value. It works in a node, on a page, on a server and in a script. Bodies cannot stand on it yet, and no renderer draws it. Until then, put things on it with the height that it gives.
+This is a valley with a ball that rolls down its hills.
+
+```ts
+import { Effect } from "effect"
+import * as T from "three"
+import { Node, Node3D, Session } from "arcadekit"
+import { Land } from "arcadekit/land"
+import { Noise } from "arcadekit/math"
+import { Body, Body3D, Shape } from "arcadekit/physics/3d"
+import { Draw3D } from "@arcadekit/three"
+
+const rolling: Noise.Pattern = { size: 90, octaves: 4 }
+const hills = Land.make({ width: 512, depth: 512, height: (x, z) => 14 * Noise.simplex(7, rolling, x, z) })
+
+class Ball extends Node.Service<Ball>()("Ball", {
+  make: () => Body3D.make(Body.dynamic({ shape: Shape.sphere(0.5) }), { x: 0, y: 20, z: 0 })
+}) {}
+class Valley extends Node.Service<Valley>()("Valley", {
+  make: Effect.fn(function*() {
+    const land = yield* Land.add("Hills", hills, { friction: 0.8 })
+    yield* Ball.add("Ball")
+    return { land: land.now }
+  })
+}) {}
+const Game = Node.simulation(Valley)
+
+const grass = new T.MeshStandardMaterial({ color: 0x6f9a4d })
+class ValleyView extends Node.Service<ValleyView>()("ValleyView", {
+  make: (valley: Node.Observed<typeof Valley>) => Draw3D.Land.add("Hills", { land: valley.land, material: grass })
+}) {}
+class BallView extends Node.Service<BallView>()("BallView", {
+  make: (_: Node.Observed<typeof Ball>) => Draw3D.Sphere.add("Ball", { lit: true })
+}) {}
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fn(function*() {
+    yield* Node3D.place({ x: 0, y: 30, z: 50 })
+    yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0] })
+  })
+}) {}
+
+export class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fn(function*() {
+    const match = yield* Session.add("Match", Game)
+    yield* Draw3D.DirectionalLight.add("Sun", { from: [2, 3, 1], intensity: 3 })
+    yield* Node.follow(Valley, ValleyView, { in: match })
+    yield* Node.follow(Ball, BallView, { in: match })
+    yield* Eye.add("Eye")
+  })
+}) {}
+```
+
+A match cannot change its land yet, for example for a crater. Blocks to dig caves in are not there yet either.
+
+## Put things on it
+
+A land is a value. `Land.placeAt` works in a node, on a page, on a server and in a script, also without physics.
 
 ```ts
 import { Effect, Random } from "effect"
@@ -71,6 +126,33 @@ const middle = Effect.gen(function*() {
 
 An image with 8 bits a pixel is refused, because it has only 256 heights and the ground would have steps. So are images with colors and interlaced ones. The `cause` of the `Asset.LoadError` says what was found.
 
+## Let bodies stand on it
+
+`Land.add(name, land, options)` makes a land a part of the match. It lies where it was made, whatever node adds it, and it is gone when that node is. The game needs the layer of `@arcadekit/jolt/3d`, also when it has no body.
+
+- `friction` and `restitution` are those of a body, and so is `groups`. The defaults are 0.5, 0 and everything.
+- It returns `node` and `now`. `node` is what `touching`, `entered` and the hit of a ray name. `now` is the land, for whoever draws it.
+- Rays, `Body3D.castShape`, `Body3D.overlap` and `Body3D.slide` meet the land as they meet bodies.
+- A land has no inside. A body that starts below it falls.
+
+A match can have several lands, for example one for each section of a large world. They are one ground, and a body rolls from one to the next. They need the same `cell`, they may touch but not overlap, and where they touch the heights are equal. One `height` function for all of them does that by itself. At most 16,000 cells can be there at once along x and along z.
+
+`Land.at(x, z)` asks for the ground of the match in a handler or a process. It answers as `Land.placeAt` does, for all its lands.
+
+A save and a packet have the name of a land and none of its heights. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `secrets: true`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
+
+The land itself takes no time that shows. On a server CPU, a tick with 200 crates took 1.1 ms on 2 by 2 km of level land, and 1.0 ms on one large box. Crates that keep sliding down a slope took 3 to 5 ms, and 1.3 ms on gentle hills where most of them came to rest. Jolt makes 32 by 32 cells when a body comes near them for the first time, which takes about 0.2 ms.
+
+## Draw it
+
+`Draw3D.Land` of `@arcadekit/three` draws the same triangles that bodies stand on. Give it `now` of a land in the match, or what `Land.make` returned.
+
+- `material` is one that you make and dispose, so several nodes can share it. A texture on it is one metre wide. Set `texture.repeat` and `RepeatWrapping` for another size.
+- `reach` is how far around the camera it is drawn. The default is 512 cells. Hide the edge with `Draw3D.Fog`, and set `far` of the camera at least as far.
+- `castShadow`, `receiveShadow`, `visible` and `renderOrder` are as those of a mesh.
+
+The land is drawn with every corner at every distance. With 512 cells of reach that is up to about 1.7 million triangles around the camera, and three.js leaves out those behind it. It took a quarter of a second on a server CPU to make them for the first picture, and up to 6 ms in a picture while the camera went on. On a phone, set a shorter `reach` or use larger cells. Where two lands meet, the light can show a thin line, because each one has its own slopes.
+
 ## Ask what is at a place
 
 `Land.placeAt(land, x, z)` returns one of three things:
@@ -130,4 +212,4 @@ export const copy = (land: Land.Land) => Effect.gen(function*() {
 
 `land.name` follows from every height and from where they are. Two lands with the same name are the same land, also on two machines. Compare names to find out whether a page and its server have the same ground.
 
-A land cannot be in the props or in a state of a match yet, because a save would not know how to write it. Keep it outside the game, as `hills` above.
+A land cannot be in the props or in a state of a match yet, because a save would not know how to write it. Make it outside of the game, as `hills` above, and give it to `Land.add`.

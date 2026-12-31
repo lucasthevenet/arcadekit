@@ -287,6 +287,16 @@ it("has no ground in a gap of one cell between two lands", () => run(Effect.gen(
   expect(story.read(() => Land.at(32.5, 0.3))).toEqual({ _tag: "Outside" })
 })))
 
+it("has the ground of either land on their border", () => run(Effect.gen(function*() {
+  // The triangles of the first land next to the border have no ground, and the border itself has.
+  const pitted = level({ height: (x, z) => x === 31 && z < 8 ? undefined : 0 })
+  const story = yield* simulate(Effect.andThen(Land.add("A", pitted), Land.add("B", level({ at: { x: 64, z: 0 } }))))
+  story.tick()
+  expect(Land.placeAt(pitted, 32, 4.5)).toEqual({ _tag: "Hole" })
+  expect(story.read(() => Land.at(32, 4.5))).toMatchObject({ _tag: "Ground", height: 0 })
+  expect(Option.isSome(story.read(() => Body3D.raycast({ x: 32, y: 9, z: 4.5 }, down, 20)))).toBe(true)
+})))
+
 it("refuses a wrong surface, and a land that some players may not know", () => run(Effect.gen(function*() {
   const fails = (make: Effect.Effect<unknown, never, any>) => Effect.map(Effect.sandbox(simulate(make)).pipe(Effect.flip), cause => String(cause))
   expect(yield* fails(Land.add("Land", level(), { friction: -1 }))).toContain("friction")
