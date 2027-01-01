@@ -64,11 +64,11 @@ describe("a mesh that a rule makes while the match runs", () => {
       page.take()
       if (!page.showing.any) continue
       page.ahead(6)
-      const { sure, view, echoes } = page.showing.eye(["0"])!.sees(), told = all(sure), ahead = all(view), here = told.rocks !== "?"
+      const { sure, view, echoes } = page.showing.eye(["0"])!.sees(), told = all(sure), ahead = all(view), here = told.rocks.length > 0
       expect(told.ball).toEqual(all(page.may).ball)
       if (here) comes ||= page.showing.tick
       // Nothing speaks of the rock before it is there. A reference to it is one to no node of this page.
-      expect([told.rocks, told.latest?.node > 0, echoes.length > 0]).toEqual(here ? [[rock[key]], true, true] : ["?", false, false])
+      expect([told.rocks, told.latest?.node > 0, echoes.length > 0]).toEqual(here ? [[rock[key]], true, true] : [[], false, false])
       if (here) expect(page.differs()).toBeUndefined()
       // The mesh is 15.8 m wide and deep, however it is turned.
       if (told.ball.x < 11.5 && !here) {

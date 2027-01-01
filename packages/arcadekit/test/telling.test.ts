@@ -438,24 +438,33 @@ describe("a page that is told of a game with server authority", () => {
     expect(page.beat().tick).toBe(match.state.tick)
   }))
 
-  it.effect("does not know whether there are nodes of a class that it has never seen", () => Effect.sync(() => {
+  it.effect("shows none of a class that it has never seen, and a rule that runs ahead waits for the room", () => Effect.sync(() => {
     class Mole extends Node.Service<Mole>()("Mole", { make: Known.only(Known.nobody) }) {}
     class Bush extends Node.Service<Bush>()("Bush", { make: Effect.void }) {}
     class Garden extends Node.Service<Garden>()("Garden", {
       make: Effect.gen(function*() {
         const moles = yield* Node.group("Moles", Mole), bushes = yield* Node.group("Bushes", Bush)
+        const ticks = yield* Node.state(0), calm = yield* Node.state(0)
         yield* Node.connect(Player.joined, () => Effect.andThen(moles.spawn(), bushes.spawn()))
+        yield* Node.process(ticks.update(n => n + 1))
+        yield* Node.process(Known.wait(Effect.flatMap(moles.all, all => all.length === 0 ? calm.update(n => n + 1) : Effect.void)))
         const count = <A>(all: Effect.Effect<readonly unknown[], A>) => Effect.map(all as Effect.Effect<readonly unknown[]>, all => all.length)
-        return { moles: count(moles.all), bushes: count(bushes.all), known: count(moles.known) }
+        return {
+          moles: count(moles.all), found: Effect.map(moles.find(() => true) as Effect.Effect<Option.Option<unknown>>, Option.isSome),
+          bushes: count(bushes.all), known: count(moles.known), ticks: ticks.get, calm: calm.get
+        }
       })
     }) {}
     const match = hosted(Node.simulation(Garden, { authority: "server" }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
     match.tick()
     page.take()
-    const { view } = page.showing.eye(["0"])!
-    const asked = (what: "moles" | "bushes" | "known") => view.read(garden => Effect.catch(
-      (garden as Record<typeof what, Effect.Effect<number, Known.Unknown>>)[what], () => Effect.succeed("unknown")) as Effect.Effect<unknown>)
-    expect([asked("moles"), asked("bushes"), asked("known")]).toEqual(["unknown", 1, 0])
+    page.ahead(3)
+    const { view, sure } = page.showing.eye(["0"])!
+    for (const at of [view, sure]) {
+      expect(at.read((garden: any) => Effect.all([garden.moles, garden.found, garden.bushes, garden.known]) as Effect.Effect<unknown>)).toEqual([0, false, 1, 0])
+    }
+    // The mole is there, so a page that acts as if there were none would be wrong.
+    expect(view.read((garden: any) => Effect.all([garden.ticks, garden.calm]) as Effect.Effect<unknown>)).toEqual([4, 0])
   }))
 
   it.effect("says so when its game is made in another way than the one of the room", () => Effect.sync(() => {

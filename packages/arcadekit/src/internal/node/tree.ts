@@ -959,11 +959,13 @@ export class Tree {
   private gamble() {
     if (this.journal && this.making === 0) throw unknown
   }
+  /** Whether what asks now is a rule that runs ahead of its room, and not somebody who looks at the page. */
+  get predicting(): boolean { return this.journal !== undefined && this.making === 0 && !this.reading }
   /**
    * Where a rule that runs ahead cannot say what there is, so it fails with `unknown`. Whoever looks at a page takes what is
    * drawn there.
    */
-  get unsure(): readonly Area[] { return this.journal && this.making === 0 && !this.reading ? this.missing : nowhere }
+  get unsure(): readonly Area[] { return this.predicting ? this.missing : nowhere }
 
   /** What runs now, by its id. While a node is made, it is that node, whoever asked for it, so it can be made again. */
   private get actor() {

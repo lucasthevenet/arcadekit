@@ -16,6 +16,6 @@ const match = yield* Session.add("Match", CardGame, { at: Session.room("cards") 
 - A message of a player can name a node that its page knows, and means the same node in the room.
 - In such a game, `Avoidance.unit` no longer lets the unit go first that joined first. It is drawn which one does, because a page would learn how old each unit is.
 - One connection gets one player by default. Set `players` of `room.admit` for two people at one screen.
-- A class says `Known.only` in all of its nodes or in none, and a match that breaks this says so. A page that has never seen a node of a class answers `Unknown` when it is asked for all of them.
+- A class says `Known.only` in all of its nodes or in none, and a match that breaks this says so. Of a class that a page has never seen it shows none, and a rule that asks for all of them waits for the room.
 
 A game without `authority` works as before. The number of the protocol went up, so pages and rooms need the same version.

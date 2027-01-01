@@ -314,7 +314,8 @@ describe("a page of a game that hides nodes", () => {
     const [mine, yours] = yield* story.read(screen => screen.eyes)
     const ask = (side: typeof mine) => story.read(() => Effect.all([side!.known, side!.model, side!.all, side!.every]))
     expect(yield* ask(mine)).toEqual([Option.some([8]), Option.some([8]), Option.none(), Option.none()])
-    expect(yield* ask(yours)).toEqual([Option.some([]), Option.some([]), Option.none(), Option.none()])
+    // This one has never seen a post, so there are none for it.
+    expect(yield* ask(yours)).toEqual([Option.some([]), Option.some([]), Option.some([]), Option.some([])])
     expect(yield* story.read(() => mine!.nexts)).toEqual(Option.some([true]))
     yield* walk(story, 0, 1, 4)
     expect(yield* ask(mine)).toEqual([Option.some([12, 8]), Option.some([12, 8]), Option.none(), Option.none()])
@@ -323,7 +324,7 @@ describe("a page of a game that hides nodes", () => {
     expect(log).toEqual(["0 sees 8", "0 sees 12"])
     // One that is found is the one, and only when none is found may there still be another.
     expect(Option.isSome(Option.flatten(yield* story.read(() => mine!.find)))).toBe(true)
-    expect(yield* story.read(() => yours!.find)).toEqual(Option.none())
+    expect(yield* story.read(() => yours!.find)).toEqual(Option.some(Option.none()))
     // The screen belongs to both, and there is no post that both see.
     expect(yield* story.read(screen => screen.model)).toEqual(Option.some([]))
   }).pipe(Effect.provide(Jolt2D.layer)))
@@ -459,3 +460,28 @@ describe("the part of a commit", () => {
     })
   })
 })
+
+it.effect("shows a view that there are none yet of a class that hides nothing", () => Effect.gen(function*() {
+  class Shell extends Node.Service<Shell>()("Shell", { make: Effect.void }) {}
+  class Tank extends Node.Service<Tank>()("Tank", {
+    make: Effect.gen(function*() {
+      const shells = yield* Node.group("Shells", Shell)
+      yield* Node.after("100 millis", shells.spawn())
+      return { flying: Effect.map(shells.all, all => all.length) }
+    })
+  }) {}
+  class Range extends Node.Service<Range>()("Range", { make: Effect.asVoid(Player.each("Tanks", Tank)) }) {}
+  const shown: number[] = []
+  class TankView extends Node.Service<TankView>()("TankView", {
+    make: (tank: Node.Observed<typeof Tank>) => Node.process(Effect.map(tank.flying, flying => { shown.push(flying) }))
+  }) {}
+  class Screen extends Node.Service<Screen>()("Screen", {
+    make: Effect.gen(function*() {
+      const match = yield* Session.add("Match", Node.simulation(Range, { authority: "server" }))
+      yield* Node.follow(Tank, TankView, { in: match })
+    })
+  }) {}
+  const story = yield* Story.run(page(Screen))
+  yield* story.tick(12)
+  expect([shown[0], shown.at(-1)]).toEqual([0, 1])
+}).pipe(Effect.scoped, Effect.provide(Input.layerSeats([keys("KeyA", "KeyB")]))))

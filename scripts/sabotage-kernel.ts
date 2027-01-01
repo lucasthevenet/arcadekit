@@ -60,7 +60,7 @@ const noPlace = "holds no place of a tank that is not seen, no number of a node,
 const byDamage = "fails by a packet that was damaged on its way"
 const small = "gets what does not fit in one packet in small ones"
 const nearest = "gets what is nearest to its players first"
-const neverSeen = "does not know whether there are nodes of a class that it has never seen"
+const neverSeen = "shows none of a class that it has never seen, and a rule that runs ahead waits"
 const eachHand = "shows each page the hand of its own player"
 const onePlayer = "gives a machine one player, and a second one only when"
 const standsStill = "stands still while a page pauses it"
@@ -1058,9 +1058,11 @@ const rules: readonly Sabotage[] = [
   { rule: "a hidden value is read", breaks: ownHand, file: hides,
     edits: [["node.cells[at] === unseen ?", "node.cells[at] === null ?"]] },
   { rule: "a page believes that it knows every node", breaks: saysUnknown, file: hides,
-    edits: [["=> hides.get(type) !== false", "=> hides.get(type) === null"]] },
-  { rule: "a page believes that a class it has never seen has no nodes", breaks: neverSeen, file: hides,
-    edits: [["=> hides.get(type) !== false", "=> hides.get(type) === true"]] },
+    edits: [["=> hides.get(type) ?? predicting", "=> hides.get(type) === undefined && predicting"]] },
+  { rule: "a rule that runs ahead believes that a class it has never seen has no nodes", breaks: neverSeen, file: hides,
+    edits: [["=> hides.get(type) ?? predicting", "=> hides.get(type) ?? (predicting && type === \"\")"]] },
+  { rule: "a view cannot ask for a class that it has never seen", breaks: "shows a view that there are none yet of a class", file: hides,
+    edits: [["=> hides.get(type) ?? predicting", "=> hides.get(type) ?? (predicting || type !== \"\")"]] },
   { rule: "some nodes of a class hide and nobody says so", breaks: "is told when only some nodes of a class say", file: hides,
     edits: [["else if (before !== hides) {", "else if (before !== hides && key === \"\") {"]] },
   { rule: "everybody sees which buttons a bot holds", breaks: "say nothing of the buttons that a bot holds", file: asked,
