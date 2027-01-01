@@ -499,7 +499,7 @@ A player feels a deep correction more than several shallow ones, so show `correc
 
 ## Hold a measured lead
 
-A frame arrives in time only if the page predicts its tick before the room confirms it. The page therefore runs ahead of the confirmed tick by about one round trip, counted in ticks. Each tick of the page runs zero, one or two ticks of the match to hold that lead. What a player does in a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
+A frame arrives in time only if the page predicts its tick before the room confirms it. The page therefore runs ahead of the confirmed tick by about one round trip, counted in ticks. Each tick of the page runs zero, one or two ticks of the match to hold that lead. What a player does in a skipped tick is kept for the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
 
 Each confirmed tick reports the newest tick the room has heard from each player. The page remembers what was confirmed when it predicted each tick. The difference between the two is one sample of the round trip.
 
@@ -507,6 +507,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 
 - **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
 - **During a stall** the page sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
+- **After a stall** each tap of a button gets a tick of its own, so two taps stay two taps. Eight of them happen at most, one tick after the other, and all later ones count as the eighth. The [`ago`](/guides/input/#judge-when-a-button-was-pressed) of each says when it was.
 - **When the link improves**, the long round trips leave the window and the lead falls.
 - **In a hidden page** the clock stops after two last ticks. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
 

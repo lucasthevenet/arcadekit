@@ -964,9 +964,9 @@ describe("the authority and a member it stops hearing", () => {
     const { client, host } = yield* open
     const both = Effect.andThen(client.advance(), host.advance({ "1": Input.neutral }))
     yield* Effect.repeat(both, { times: 19 })
-    const { predicted } = client.session.progress()
+    // All that the room said is heard before the wait begins.
+    yield* Effect.repeat(Effect.yieldNow, { times: 30 })
     for (let at = 0; at < ticks; at++) yield* client.advance(does(at))
-    expect(client.session.progress().predicted - predicted).toBeLessThan(20)
     yield* Effect.repeat(both, { times: 59 })
     yield* client.settle
     expect(client.session.read(race => race.taps)).toBe(taps(host))
@@ -979,10 +979,10 @@ describe("the authority and a member it stops hearing", () => {
       expect(taps(host)).toBe(2)
     }))))
 
-  it("does no more taps after a long wait than the prediction window has ticks", () =>
+  it("does eight taps at most after a long wait", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* waiting(600, at => at >= 20 && at % 5 === 0 ? tap : Input.neutral)
-      expect(taps(host)).toBe(12)
+      expect(taps(host)).toBe(8)
     }))))
 
   it("loses no message and no turn of a wheel that came between two taps", () =>

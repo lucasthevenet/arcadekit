@@ -24,7 +24,7 @@ const parts = 128
  * A device says no more than this many ticks, before or after. A page runs five of them at most for one displayed frame. A
  * browser may tell of a press only after the frame that ends such a gap, and the next frame can come two ticks later.
  */
-const reach = 8
+export const reach = 8
 
 /** How many ticks before the end of its tick a press went down, as a frame has it. */
 export const agoOf = (ticks: number) => Math.round(Math.min(reach, Math.max(-reach, ticks)) * parts) / parts || 0
@@ -40,6 +40,12 @@ export function pressOf(held: boolean, ...all: readonly (Entry | undefined)[]): 
   for (const one of all) if (isPress(one) && one.pressed) return one.ago === undefined ? { held, pressed: true } : { held, pressed: true, ago: one.ago }
   return { held, pressed: false }
 }
+
+/** Whether a button is pressed in both frames. One frame has room for one press of it. */
+export const twice = (first: Frame, second: Frame): boolean => Object.entries(first.actions).some(([action, before]) => {
+  const after = second.actions[action]
+  return isPress(before) && before.pressed && isPress(after) && after.pressed
+})
 
 /** What the event of a press says of when it was, in ticks. */
 export const momentOf = ({ ago }: Press) => ago === undefined ? undefined : { data: ago }

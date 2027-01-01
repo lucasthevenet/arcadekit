@@ -45,8 +45,9 @@ export interface Client<E = never, R = never, out S extends Shape = Shape> {
   readonly settle: Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /**
    * One tick of the host's clock: take what the room confirmed, then predict zero, one or two ticks to hold the
-   * measured lead. A tick it skips keeps its frame for the next one, and a tick it doubles repeats no press and no
-   * turn of the wheel. While the match stands still it runs no tick and forgets what the player does.
+   * measured lead. A tick it skips keeps its frame for the next one, where eight taps of a button at most stay apart, each
+   * in a tick of its own. A tick it doubles repeats no press and no turn of the wheel. While the match stands still it
+   * runs no tick and forgets what the player does.
    */
   readonly advance: (frames?: readonly Frame[]) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** The lead this peer holds between its predicted and its confirmed tick, measured from the room's reports. */
