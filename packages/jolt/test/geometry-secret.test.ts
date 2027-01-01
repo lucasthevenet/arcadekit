@@ -1,20 +1,24 @@
 /** Meshes and tiles that a match of a game with `authority: "server"` makes while it runs, on links that take a while to bring them. */
 import { Effect, Exit, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Known, Node, Node2D, Node3D, Player } from "arcadekit"
+import { Known, Mode, Node, Node2D, Node3D, Player } from "arcadekit"
+import { Ability } from "arcadekit/abilities"
 import { Query, World } from "arcadekit/ecs"
 import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Avoidance } from "arcadekit/navigation"
+import { Body as Flat, Body2D, Groups, Shape as Outline } from "arcadekit/physics/2d"
 import { Body, Body3D, Joint, Shape } from "arcadekit/physics/3d"
 import { Sight2D, Spatial2D } from "arcadekit/spatial"
+import { Timeline } from "arcadekit/timeline"
+import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
 import { hills } from "./scene.ts"
 import { weightless } from "./solids.ts"
 
 const key = "~arcadekit/Geometry"
-const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A>
+const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide([Jolt2D.layer, Jolt3D.layer])) as Effect.Effect<A>
 const sum = (all: readonly number[]) => all.reduce((sum, one) => sum + one, 0)
 const orUnknown = <A, R>(value: Effect.Effect<A, Known.Unknown, R>): Effect.Effect<A | "?", never, R> => Effect.catchTag(value, "Unknown", () => Effect.succeed("?" as const))
 /** All that the root of a match gives, in one view, as a page draws it or as it confirms it. What the view does not know is "?". */
@@ -278,6 +282,8 @@ it.effect("forgets geometry when it has much of it, and gets it again when it co
 interface Moment {
   /** The tick that the page was told of last. */
   readonly told: number
+  /** What the room had in that tick. */
+  readonly may: any
   readonly sure: any
   readonly drawn: any
   readonly ahead: any
@@ -285,8 +291,9 @@ interface Moment {
   readonly heard: readonly number[]
 }
 /**
- * A page that runs six ticks ahead of this game on a slow link, in each tick of a while. In the end it has all of the room,
- * but for joints: those name a body by its number in the room, and that is no number of the page.
+ * A page that runs six ticks ahead of this game on a slow link, in each tick of a while. It never confirms what the room did
+ * not have. In the end it has all of the room, but for joints: those name a body by its number in the room, and that is no
+ * number of the page.
  */
 const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125_000, most, joints = false }: { readonly rate?: number; readonly most?: number; readonly joints?: boolean } = {}) => Effect.gen(function*() {
   const match = hosted(game, yield* Effect.context<never>(), ["0"], {}, () => ({}))
@@ -296,8 +303,9 @@ const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125
     page.take()
     if (!page.showing.any) continue
     page.ahead(6)
-    const { sure, view, echoes } = page.showing.eye(["0"])!.sees()
-    moments.push({ told: page.showing.tick, sure: all(sure, true), drawn: all(sure), ahead: all(view), room: all(match.state.game), heard: echoes.map(({ tick }) => tick) })
+    const { sure, view, echoes } = page.showing.eye(["0"])!.sees(), confirmed = all(sure, true), may = all(page.may)
+    for (const name of Object.keys(may)) if (confirmed[name] !== "?") expect(confirmed[name], `${name} in tick ${page.showing.tick}`).toEqual(may[name])
+    moments.push({ told: page.showing.tick, may, sure: confirmed, drawn: all(sure), ahead: all(view), room: all(match.state.game), heard: echoes.map(({ tick }) => tick) })
   }
   if (!joints) expect(page.differs()).toBeUndefined()
   return moments
@@ -527,6 +535,240 @@ describe("a node that is held back until its mesh is there", () => {
     // The link is so fast that the packet of that tick comes alone.
     const waits = (yield* watched(Node.simulation(Path, { authority: "server" }), 200, { rate: 2e6 })).filter(({ sure }) => sure.posts === "?")
     expect(waits[0]).toMatchObject({ told: 30, drawn: { alone: 30 }, ahead: { alone: 30 } })
+  })))
+
+  it.effect("waits for a mesh in its states too, so nobody sees what `make` put there beside what is newer", () => run(Effect.gen(function*() {
+    class Sheet extends Node.Service<Sheet>()("Sheet", {
+      make: () => Effect.gen(function*() {
+        const mesh = yield* Node.state<Shape.Mesh | null>(null), ready = yield* Node.state(false)
+        return {
+          fill: Effect.andThen(mesh.set(shape), ready.set(true)),
+          // In the room it has a mesh whenever it is ready.
+          size: Effect.map(Effect.all([mesh.get, ready.get]), ([mesh, ready]) => ready ? Shape.read(mesh!).triangles.length : 0)
+        }
+      })
+    }) {}
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: () => Effect.gen(function*() {
+        const sheets = yield* Node.group("Sheets", Sheet)
+        yield* hidden(tick => tick === 30 ? Effect.flatMap(sheets.spawn(), ({ fill }) => fill) : Effect.void)
+        return { sizes: Effect.flatMap(sheets.all, all => Effect.all(all.map(({ size }) => size))) }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Desk, { authority: "server" }), 200), size = Shape.read(shape).triangles.length
+    expect(said(moments, ({ drawn }) => drawn.sizes)).toEqual([[], [size]])
+    expect(said(moments, ({ sure }) => sure.sizes)).toEqual([[], "?", [size]])
+  })))
+
+  it.effect("does not wait for a mesh that its player may not know, or for the ground of its land", () => run(Effect.gen(function*() {
+    class Vault extends Node.Service<Vault>()("Vault", {
+      make: () => Node.state<Shape.Mesh | null>(null, { known: Effect.succeed(new Set([Player.Id.make("1")])) })
+    }) {}
+    class Plot extends Node.Service<Plot>()("Plot", { make: () => Effect.asVoid(Land.add("Land", Land.make({ width: 64, depth: 64, height: () => 0 }))) }) {}
+    class Estate extends Node.Service<Estate>()("Estate", {
+      make: () => Effect.gen(function*() {
+        const vaults = yield* Node.group("Vaults", Vault), plots = yield* Node.group("Plots", Plot)
+        yield* hidden(tick => Effect.gen(function*() {
+          if (tick !== 30) return
+          yield* (yield* vaults.spawn()).set(shape)
+          yield* plots.spawn()
+          yield* Land.change({ x: 0, z: 0, radius: 30 }, (_, { x, z }) => Noise.simplex(7, { size: 3 }, x, z))
+        }))
+        return { vaults: Effect.map(vaults.all, all => all.length), plots: Effect.map(plots.all, all => all.length), ground: Effect.map(Land.at(0, 0), ({ _tag }) => _tag) }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Estate, { authority: "server" }), 200, { rate: 5000 })
+    expect(moments.find(({ told }) => told >= 30)!.sure).toEqual({ vaults: 1, plots: 1, ground: "?" })
+  })))
+
+  it.effect("is missed by whoever takes the first of its class, also when another one is here, or those that are known", () => run(Effect.gen(function*() {
+    const rock = ({ name }: { readonly name: string; readonly shape: Shape.Mesh | null }) => Effect.succeed({ name })
+    class Rock extends Node.Service<Rock>()("Rock", { make: rock }) {}
+    class Gem extends Node.Service<Gem>()("Gem", { make: (props: Parameters<typeof rock>[0]) => Effect.andThen(Known.only(Known.everybody), rock(props)) }) {}
+    const nameOf = Option.match({ onNone: () => "none", onSome: ({ name }: { readonly name: string }) => name }), namesOf = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name)
+    class Quarry extends Node.Service<Quarry>()("Quarry", {
+      make: () => Effect.gen(function*() {
+        const rocks = yield* Node.group("Rocks", Rock), gems = yield* Node.group("Gems", Gem), unsure = yield* Node.state(0)
+        yield* hidden(tick => {
+          const next = tick === 30 ? { name: "first", shape } : tick === 31 ? { name: "second", shape: null } : undefined
+          return next ? Effect.andThen(rocks.spawn(next), gems.spawn(next)) : Effect.void
+        })
+        const rock = Effect.map(rocks.find(() => true), nameOf), gem = Effect.map(gems.find(() => true), nameOf)
+        const asks = { rock, gem: orUnknown(gem), gems: Effect.map(gems.known, namesOf), rocks: Effect.map(Node.known(Rock), namesOf) }
+        // What the types of a rule show can be answered by it, and nothing else.
+        yield* Node.process(Effect.catchTag(gem, "Unknown", () => unsure.update(n => n + 1)))
+        const notes = yield* Effect.forEach(Object.entries(asks), ([name, ask]) => Effect.gen(function*() {
+          const note = yield* Node.state<unknown>("none")
+          yield* Node.process(Effect.flatMap(ask, note.set))
+          return [`${name} by a rule`, note.get] as const
+        }))
+        return { ...asks, ...Object.fromEntries(notes), unsure: unsure.get }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Quarry, { authority: "server" }), 250), waits = moments.filter(({ told, drawn }) => told > 31 && drawn.rocks.length === 1)
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { may, sure, drawn, ahead } of waits) {
+      expect(sure).toMatchObject({ rock: "?", gem: "?", gems: "?", rocks: "?" })
+      // Whoever draws gets what is here.
+      expect(drawn).toMatchObject({ rock: "second", gem: "second", gems: ["second"], rocks: ["second"] })
+      for (const name of ["rock", "gems", "rocks"]) expect(ahead[`${name} by a rule`]).toEqual(may[name])
+      expect([ahead["gem by a rule"], ahead.unsure]).toEqual(["?", drawn.unsure + 6])
+    }
+    expect(moments.at(-1)!.room).toMatchObject({ rock: "first", gem: "first", gems: ["first", "second"], rocks: ["first", "second"], unsure: 0 })
+  })))
+
+  it.effect("is not gone for whoever has a reference to it", () => run(Effect.gen(function*() {
+    class Buoy extends Node.Service<Buoy>()("Buoy", { make: () => Node.self }) {}
+    class Health extends Node.Service<Health>()("Health", { make: () => Effect.succeed({ left: 3 }) }) {}
+    class Ship extends Node.Service<Ship>()("Ship", {
+      make: (_: { readonly shape: Shape.Mesh | null }) => Effect.gen(function*() {
+        yield* Node2D.place({ x: 4, y: 0 })
+        yield* Health.add("Health")
+        return { self: yield* Node.self }
+      })
+    }) {}
+    class Sea extends Node.Service<Sea>()("Sea", {
+      make: () => Effect.gen(function*() {
+        const ships = yield* Node.group("Ships", Ship), target = yield* Node.state<Node.Ref | null>(null), lost = yield* Node.state<Readonly<Record<string, number>>>({})
+        const buoys = yield* Node.group("Buoys", Buoy), last = yield* Node.state(yield* buoys.spawn()), sunk = yield* Node.state(0)
+        yield* hidden(tick => tick === 20 ? buoys.free() : tick === 30 ? Effect.flatMap(ships.spawn({ shape }), ({ self }) => target.set(self)) : Effect.void)
+        const there = <A>(ask: (ref: Node.Ref) => Effect.Effect<A, never, Node.Current>, is: (answer: A) => boolean) =>
+          Effect.flatMap(target.get, ref => ref === null ? Effect.succeed("no target") : Effect.map(ask(ref), answer => is(answer) ? "there" : "gone"))
+        const asks = {
+          ship: there(ref => Node.part(ref, Ship), Option.isSome), health: there(ref => Node.part(ref, Health), Option.isSome), pose: there(ref => Node2D.poseOf(ref), at => at !== undefined)
+        }
+        for (const [name, ask] of Object.entries(asks)) {
+          yield* Node.process(Effect.flatMap(ask, there => there === "gone" ? lost.update(all => ({ ...all, [name]: (all[name] ?? 0) + 1 })) : Effect.void))
+        }
+        // No buoy is held back, so one that is not here has ended.
+        const gone = Effect.flatMap(last.get, ref => Effect.map(Node.part(ref, Buoy), Option.isNone))
+        yield* Node.process(Effect.flatMap(gone, gone => gone ? sunk.update(n => n + 1) : Effect.void))
+        return { ...asks, gone, sunk: sunk.get, lost: lost.get, ships: orUnknown(Effect.map(ships.all, all => all.length)) }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Sea, { authority: "server" }), 250), waits = moments.filter(({ sure }) => sure.ships === "?")
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { sure, drawn, ahead } of waits) {
+      expect(sure).toMatchObject({ ship: "?", health: "?", pose: "?", gone: true })
+      expect(drawn).toMatchObject({ ship: "gone", health: "gone", pose: "gone" })
+      expect(ahead.sunk).toBe(drawn.sunk + 6)
+    }
+    expect(said(moments, ({ ahead }) => ahead.lost)).toEqual([{}])
+    expect(moments.at(-1)!.ahead).toMatchObject({ ship: "there", health: "there", pose: "there" })
+  })))
+
+  it.effect("is the cast or the mode of its holder, which is not without one", () => run(Effect.gen(function*() {
+    class Shield extends Node.Service<Shield>()("Shield", { make: () => Effect.void }) {}
+    class Builder extends Node.Service<Builder>()("Builder", {
+      make: () => Effect.gen(function*() {
+        const kit = yield* Ability.make<{ Build: { readonly shape: Shape.Mesh }; Jump: void }>()("Kit", { pools: { mana: { max: 9 } } }, () => ({
+          Build: { cost: { mana: 1 }, cast: () => Timeline.wait("2 seconds") }, Jump: { cost: { mana: 1 }, cast: Timeline.wait("1 second") }
+        }))
+        const mood = yield* Mode.make<{ Calm: void; Guard: { readonly shape: Shape.Mesh } }>()("Mood", "Calm", () => ({ Calm: Effect.void, Guard: () => Shield.add("Shield") }))
+        const self = yield* Node.self, idle = yield* Node.state(0), jumps = yield* Node.state(0), bare = yield* Node.state(0)
+        yield* hidden(tick => tick === 30 ? Effect.andThen(Effect.orDie(kit.cast("Build", { shape })), mood.go("Guard", { shape })) : Effect.void)
+        yield* Node.process(Effect.flatMap(kit.casting, cast => cast ? Effect.void : idle.update(n => n + 1)))
+        // It jumps whenever it can after it began to build.
+        yield* Node.process(Effect.gen(function*() {
+          if ((yield* Node.tick) <= 30 || (yield* kit.refusal("Jump"))) return
+          yield* Effect.orDie(kit.cast("Jump"))
+          yield* jumps.update(n => n + 1)
+        }))
+        const shield = Effect.map(Node.part(self, Shield), Option.isSome)
+        yield* Node.process(Effect.flatMap(shield, shield => shield ? Effect.void : bare.update(n => n + 1)))
+        return {
+          casting: Effect.map(kit.casting, cast => cast?.ability ?? "nothing"), refusal: Effect.map(kit.refusal("Jump"), no => no?._tag ?? "none"),
+          mood: mood.now, mana: kit.pools.mana.get, shield, idle: idle.get, jumps: jumps.get, bare: bare.get
+        }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Builder, { authority: "server" }), 250), waits = moments.filter(({ told, sure }) => told >= 30 && sure.casting === "?")
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { sure, drawn, ahead } of waits) {
+      expect(sure).toMatchObject({ casting: "?", refusal: "?", shield: "?", mood: "Guard", mana: 8 })
+      expect(drawn).toMatchObject({ casting: "nothing", refusal: "none", shield: false, mood: "Guard" })
+      expect([ahead.idle, ahead.jumps, ahead.bare, ahead.mana]).toEqual([drawn.idle, 0, drawn.bare, 8])
+    }
+    expect(said(moments, ({ sure }) => sure.casting).slice(0, 3)).toEqual(["nothing", "?", "Build"])
+    expect(moments.at(-1)!.room).toMatchObject({ idle: 30, jumps: 1, bare: 29, shield: true })
+  })))
+
+  it.effect("is missed in the plane by every rule that asks for its body there, and by a ball", () => run(Effect.gen(function*() {
+    const crate = Outline.box(2, 8)
+    /** In space, it stands where the questions of the plane are. */
+    class Shed extends Node.Service<Shed>()("Shed", {
+      make: (_: { readonly shape: Shape.Mesh }) => Effect.asVoid(Body3D.make(Body.fixed({ shape: Shape.box(4, 4, 4) }), { x: 50, y: 0, z: 0 }))
+    }) {}
+    class Wall extends Node.Service<Wall>()("Wall", {
+      make: (_: { readonly shape: Shape.Mesh }) => Effect.asVoid(Body2D.make(Flat.fixed({ shape: crate }), { x: 0, y: 0 }))
+    }) {}
+    class Ball extends Node.Service<Ball>()("Ball", { make: () => Body2D.make(Flat.dynamic({ shape: Outline.circle(0.5) }), { x: -20, y: 0, vx: 20 }) }) {}
+    class Walker extends Node.Service<Walker>()("Walker", {
+      make: () => Effect.gen(function*() {
+        const body = yield* Body2D.make(Flat.kinematic({ shape: Outline.capsule(1, 0.3) }), { x: -5, y: 2 }), walks = yield* Node.state(0)
+        yield* Node.process(Effect.gen(function*() {
+          const { velocity } = yield* body.slide({ x: 2, y: 0 }, { step: { height: 0.2, width: 0.1 } }), delta = yield* Node.delta
+          yield* body.pose.update(at => ({ ...at, x: at.x + velocity.x * delta }))
+          yield* walks.update(n => n + 1)
+        }))
+        return { x: Effect.map(body.pose.get, ({ x }) => x), walks: walks.get }
+      })
+    }) {}
+    class Pad extends Node.Service<Pad>()("Pad", { make: () => Body2D.area({ shape: Outline.polygon([{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 0, y: 2 }]) }, { x: -1.5, y: -2 }) }) {}
+    class Guard extends Node.Service<Guard>()("Guard", { make: () => Effect.andThen(Node2D.place({ x: 20, y: 0 }), Sight2D.eye({ range: 60, for: Known.everybody })) }) {}
+    class Thief extends Node.Service<Thief>()("Thief", {
+      make: () => Effect.gen(function*() {
+        yield* Node2D.place({ x: -12, y: 0 })
+        const who = Effect.map(Sight2D.seen({ past: Groups.all }), who => who === "everybody"), seen = yield* Node.state(0)
+        yield* Node.process(Effect.flatMap(who, who => who ? seen.update(n => n + 1) : Effect.void))
+        return { who, seen: seen.get }
+      })
+    }) {}
+    class Yard extends Node.Service<Yard>()("Yard", {
+      make: () => Effect.gen(function*() {
+        yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+        const walls = yield* Node.group("Walls", Wall), sheds = yield* Node.group("Sheds", Shed), pad = yield* Pad.add("Pad")
+        yield* Guard.add("Guard")
+        const thief = yield* Thief.add("Thief"), ball = yield* Ball.add("Ball"), walker = yield* Walker.add("Walker")
+        yield* hidden(tick => tick === 30 ? Effect.andThen(walls.spawn({ shape }), sheds.spawn({ shape })) : Effect.void)
+        const right = { x: 1, y: 0 }, size = Effect.map((all: readonly unknown[]) => all.length)
+        const asks: Record<string, Effect.Effect<unknown, never, Node.Current>> = {
+          ray: Effect.map(Body2D.raycast({ x: -4, y: 3 }, right, 9), Option.isSome), cast: Effect.map(Body2D.castShape(Outline.circle(0.2), { x: -4, y: 3, angle: 0 }, right, 9), Option.isSome),
+          overlap: size(Body2D.overlap(Outline.box(1, 1), { x: 1.2, y: 3, angle: 0.5 })), point: size(Body2D.point({ x: 0.5, y: 3.5 })), touching: size(pad.touching)
+        }
+        const notes = yield* Effect.forEach(Object.entries(asks), ([name, ask]) => Effect.gen(function*() {
+          const none = yield* Node.state(0)
+          yield* Node.process(Effect.flatMap(ask, found => found ? Effect.void : none.update(n => n + 1)))
+          return [`no ${name}`, none.get] as const
+        }))
+        // These ask where nothing is missing. In the plane that is also where the shed stands in space, and the other way round.
+        const beside = yield* Node.state(0)
+        yield* Node.process(Effect.gen(function*() {
+          yield* Body2D.raycast({ x: 45, y: 0 }, right, 9)
+          yield* Body2D.point({ x: 0, y: 9 })
+          yield* Body3D.raycast({ x: -4, y: 3, z: 0 }, { x: 1, y: 0, z: 0 }, 9)
+          yield* beside.update(n => n + 1)
+        }))
+        return {
+          walls: orUnknown(Effect.map(walls.all, all => all.length)), ...asks, ...Object.fromEntries(notes), beside: beside.get,
+          sees: thief.who, seen: thief.seen, ball: Effect.map(ball.pose.get, ({ x }) => x), walker: walker.x, walks: walker.walks
+        }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Yard, { authority: "server" }), 250), waits = moments.filter(({ sure }) => sure.walls === "?")
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { may, sure, drawn, ahead } of waits) {
+      for (const name of ["ray", "cast", "overlap", "point", "touching", "sees"]) expect([name, sure[name]]).toEqual([name, "?"])
+      for (const name of ["ray", "cast", "overlap", "point", "touching"]) expect(ahead[`no ${name}`]).toBe(may[`no ${name}`])
+      expect([ahead.seen, ahead.beside]).toEqual([may.seen, may.beside + 6])
+      if (drawn.ball > -2.5) expect(ahead.ball).toBe(drawn.ball)
+      if (drawn.walker > -1.9) expect(ahead.walker).toBe(drawn.walker)
+    }
+    // Both stop at the wall. Those who ask again when it is there get the answer of the room.
+    const { room, sure } = moments.at(-1)!
+    expect([room.ball < -1, room.walker < -1, waits.some(({ drawn }) => drawn.walker > -1.9), waits.some(({ drawn }) => drawn.ball > -2.5)]).toEqual([true, true, true, true])
+    expect(sure).toMatchObject({ ray: true, cast: true, overlap: 1, point: 1, touching: 1, sees: false })
+    expect(moments.at(-1)!.ahead).toMatchObject({ "no ray": room["no ray"], seen: room.seen })
   })))
 
   it.effect("says nothing to a player of what is hidden in it, or of a mesh that is hidden", () => run(Effect.gen(function*() {
