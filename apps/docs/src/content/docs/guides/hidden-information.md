@@ -167,7 +167,7 @@ Outside of the branches everybody looks at the same picture, so it shows only wh
 - `match.read`, `match.predicted` and `match.model` give nothing when what they ask for is unknown. Catch `Unknown` inside of them to show something else.
 - `Node.follow(Monster, MonsterView, { in: match })` in the branch of a seat makes a node for each monster that this player knows. It ends when the monster goes out of sight.
 - A signal of a hidden node and a message that is for others are not heard.
-- A `Node.Ref` to a hidden node says nothing of which one it is. A ray and `touching` pass over hidden bodies.
+- A `Node.Ref` to a hidden node says nothing of which one it is, and neither does a joint to a hidden body. A ray and `touching` pass over hidden bodies.
 
 ## Play it in a room
 
@@ -203,7 +203,7 @@ Most rules need nothing for that. A few do something else on a page:
 - **A rule that fails does nothing there either.** A page can be in a state that the room never has. The room fails in the same way when the rule itself is wrong.
 - **A bot that asks for a random number** makes all input of its player wait, because the page cannot tell what they do together. Draw it in a rule and keep it in a state that the bot reads.
 
-A page can be wrong. A ray passes over a body that it does not know, and a hero that the page thinks is dead may have been healed by somebody out of sight. Put what must not be taken back in `Known.server`, such as a death or the end of a round.
+A page can be wrong. A ray passes over a body that it does not know, a body with a joint to one falls, and a hero that the page thinks is dead may have been healed by somebody out of sight. Put what must not be taken back in `Known.server`, such as a death or the end of a round.
 
 ### While geometry is on its way
 
