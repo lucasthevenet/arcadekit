@@ -2,7 +2,7 @@
 import * as Equal from "effect/Equal"
 import { equal } from "../internal/kernel/bytes.js"
 import { unseen } from "../internal/node/known.js"
-import { worldKey } from "../internal/node/look.js"
+import { isWorld } from "../internal/node/look.js"
 import type { Area } from "../internal/node/missing.js"
 import { differing, Value } from "../land/value.js"
 import type { Image, Owner, Saved, Tree, View } from "../internal/node/tree.js"
@@ -52,9 +52,11 @@ function sameNode(tree: Tree, told: Saved, guessed: Saved): boolean {
     told.cells.length === guessed.cells.length && told.children.length === guessed.children.length &&
     alike(told.props, guessed.props) && told.cells.every((cell, at) => {
       const other = guessed.cells[at]
-      if (told.type !== worldKey || cell === other) return alike(cell, other)
+      if (cell === other) return true
+      const node = tree.holding(told.id)!
+      if (!isWorld(node)) return alike(cell, other)
       // A world has an order of its own, so what counts is how it is written.
-      const { encode } = tree.holding(told.id)!.codecs[at]!
+      const { encode } = node.codecs[at]!
       return equal(encode(cell), encode(other))
     }) && told.children.every((child, at) => sameNode(tree, child, guessed.children[at]!))
   if (same) proven.set(told, guessed)

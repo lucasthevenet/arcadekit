@@ -17,7 +17,10 @@ export interface Inside {
   readonly plan: Plan
   readonly view: unknown
 }
+/** What the key of such a node is. A class of a game can have the same one, so {@link isWorld} tells them apart. */
 export const worldKey = "World"
+/** Whether a node is one of `World.add`, which keeps its world in its only cell. */
+export const isWorld = (node: Live) => node.parts.has(worldKey)
 export function worldOf(node: Live): Inside | undefined {
   const plan = node.parts.get(worldKey) as Plan | undefined
   return plan && { plan, view: node.cells[0] }

@@ -42,7 +42,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import { type Hidden, noted, unseen } from "./known.js"
-import { namesOf, worldKey } from "./look.js"
+import { isWorld, namesOf } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
 import type { Area } from "./missing.js"
@@ -1374,7 +1374,7 @@ export class Tree {
     const whose = (node: Live | undefined): string | undefined => node && (node.owner?.id ?? whose(node.parent))
     for (const node of asked.by) if (node.freed) asked.by.delete(node)
     const by = [...asked.by]
-    return by.length > 0 && by.every(node => node.kind.key === worldKey || whose(node) === player)
+    return by.length > 0 && by.every(node => isWorld(node) || whose(node) === player)
       ? { by: by.map(({ id }) => id), heard: asked.heard } : undefined
   }
 

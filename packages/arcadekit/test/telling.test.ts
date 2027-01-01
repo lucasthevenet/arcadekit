@@ -235,6 +235,31 @@ describe("a page that is told of a game with server authority", () => {
     expect(packets[0]!.all).toEqual(packets[1]!.all)
   }))
 
+  // A game can name a class like the node that holds an ECS world.
+  it.effect.each(["Table", "World"])("keeps what a node hides, and what its state refers to, when its class is called %s", name => Effect.sync(() => {
+    class Mole extends Node.Service<Mole>()("Mole", { make: Effect.andThen(Known.only(Known.nobody), Node.self) }) {}
+    class Board extends Node.Service<Board>()(name, {
+      make: Effect.gen(function*() {
+        const deck = yield* Node.state("the-hidden-deck", { known: Known.nobody }), turn = yield* Node.state(0)
+        const moles = yield* Node.group("Moles", Mole), mole = yield* Node.state<Node.Ref | null>(null)
+        yield* Node.connect(Player.joined, () => Effect.flatMap(moles.spawn(), mole.set))
+        yield* Node.process(turn.update(n => n + 1))
+        return { deck: deck.get, turn: turn.get, mole: mole.get }
+      })
+    }) {}
+    class Hall extends Node.Service<Hall>()("Hall", { make: Board.add("Board") }) {}
+    const match = hosted(Node.simulation(Hall, { authority: "server" }), Context.empty(), ["0"], {}, () => ({})), page = match.page(["0"])
+    for (let tick = 1; tick <= 5; tick++) {
+      match.tick()
+      expect(Buffer.from(page.take()!).toString("latin1")).not.toContain("the-hidden-deck")
+      const { view } = page.showing.eye(["0"])!
+      const read = (what: "deck" | "turn" | "mole") => view.read(board => Effect.catch(
+        (board as Record<typeof what, Effect.Effect<unknown, Known.Unknown>>)[what], () => Effect.succeed("unknown")) as Effect.Effect<unknown>)
+      expect([read("deck"), read("turn"), read("mole")]).toEqual(["unknown", tick, { node: 0 }])
+      expect(page.differs()).toBeUndefined()
+    }
+  }))
+
   it.effect("knows its own part when the game fills one set again for each answer", () => Effect.gen(function*() {
     const those = new Set<Player.Id>()
     const only = (slot: number) => Effect.map(Player.all, all => {
