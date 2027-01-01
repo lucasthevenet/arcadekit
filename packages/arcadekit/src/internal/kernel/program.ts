@@ -10,8 +10,9 @@ import { type Geometry, refuse, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
+import { Askers } from "../node/askers.js"
 import { counted } from "../node/source.js"
-import { type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
+import { type Beat, type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { unguessable } from "../node/unguessable.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
@@ -44,6 +45,8 @@ export interface Ahead {
   readonly frames: Readonly<Record<string, Frame>>
   /** Whether the controls of this player are worked on this machine. */
   readonly works: (player: string) => boolean
+  /** What this machine remembers of the bots whose buttons it is not told. */
+  readonly downs: Beat["downs"]
 }
 
 /** Go to the tree of a commit, to take it one tick on. Nothing is saved until that tick is over. */
@@ -60,6 +63,8 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
   const compiled: Compiled = compiledOf(game)
   const { authority, kind, actions, plays, globals, emits, accepts, shows, shares } = compiled, solo = compiled.players === 1
   const sharing: ReadonlySet<string> = new Set(shares.map(({ id }) => id))
+  /** Who asks how players steer, for each tree that runs the whole game. */
+  const askers = new WeakMap<Tree, Askers>()
   const fits = shows && checkOf(shows.model)
 
   /** What the game shows at a commit. It is held to its schema, because a machine that does not run the game trusts it. */
@@ -105,7 +110,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
    */
   const steering = (tree: Tree, players: readonly Placed[], frames: Input["frames"], last: State["held"]): NonNullable<State["held"]> =>
     new Map(players.flatMap(({ id }) => {
-      const asked = tree.askers(id)
+      const asked = askers.get(tree)?.of(id)
       return asked ? [[id, Object.freeze({
         by: asked.by, now: Object.freeze(shares.map((action, at) => {
           const hears = asked.heard.get(action.id)
@@ -139,7 +144,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     /** The commit before the first tick. Whoever is there at the start joins the tree in that tick. */
     start(players: readonly Member[], seed: Seed = 1): State {
       crowd(game, players.length)
-      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, shares: sharing, tick: 0, ...luck(seed) })
+      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, tick: 0, ...luck(seed) })
       return commit(tree, place([], players), seed)
     },
     /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
@@ -157,11 +162,16 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         const read = message && attempt(() => freeze(jsonOf(message, "ignore").decode(body)))
         if (message && read) told.push(Effect.suspend(() => tree.channel(`told/${message.tag}`).tell(read.of)))
       }
-      const said: Fact[] = []
+      const said: Fact[] = [], asking = sharing.size > 0 ? askers.get(tree) ?? new Askers(sharing) : undefined
+      if (asking) {
+        askers.set(tree, asking)
+        asking.begin(players)
+      }
       // Bots work the controls too, so what counts is what was read last.
       let done = frames
       tree.run({
         tick: state.tick + 1, players, frames, timer: probe.timing,
+        asked: asking && ((node, player, action, hears) => asking.ask(node, player, action, hears)),
         read(frames) {
           done = frames
           return {
@@ -192,10 +202,10 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
      * The tick after a commit of a part of the game, as a page thinks it goes. What asks for something that the page does
      * not know is left to the room.
      */
-    ahead(view: View<unknown>, { players, frames, works }: Ahead): View<unknown> {
+    ahead(view: View<unknown>, { players, frames, works, downs }: Ahead): View<unknown> {
       const tree = forward(view)
       tree.run({
-        tick: tree.tick + 1, players, frames, works,
+        tick: tree.tick + 1, players, frames, works, downs,
         read: frames => ({
           events: eventsOf(players, frames),
           level(player, action) {
@@ -218,7 +228,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       stepOf(game, tree.dt)
       shelf?.equip(root.props, root.name)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
-        dt: tree.dt, globals, actions, plays, solo, again: true, shares: sharing, ...luck(seed), ...root.born!
+        dt: tree.dt, globals, actions, plays, solo, again: true, ...luck(seed), ...root.born!
       })
       live.restore(tree, true, shelf)
       return commit(live, freeze([...players]), seed)

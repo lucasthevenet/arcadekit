@@ -41,7 +41,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import { type Hidden, noted, unseen } from "./known.js"
-import { isWorld, namesOf } from "./look.js"
+import { namesOf } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
@@ -734,8 +734,6 @@ export interface Start extends Born {
   /** Set for the one of those that runs what the page thinks comes next. The others run nothing, and are only read. */
   readonly ahead?: boolean | undefined
   readonly hides?: Map<string, boolean> | undefined
-  /** The actions of which a room tells how others hold them, for the tree that runs all of the game. */
-  readonly shares?: Names | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -765,6 +763,16 @@ export interface Beat {
   readonly announce: (message: { readonly _tag: string }, from?: Speaking) => void
   /** Told what the players and the bots do, before anything hears of it. */
   readonly done?: ((done: Done) => void) | undefined
+  /** Told when a node asks where an action of a player stands. `hears` says whether the action reaches that node. */
+  readonly asked?: ((node: Live, player: string, action: string, hears: boolean) => void) | undefined
+  /**
+   * On a page that runs ahead of its room: keeps the buttons that a bot held down in each tick, by the id of its node. The
+   * room never tells of them.
+   */
+  readonly downs?: {
+    readonly at: (bot: number, tick: number) => readonly string[] | undefined
+    readonly keep: (bot: number, tick: number, down: readonly string[]) => void
+  } | undefined
   /** Measures the tick for a tool. */
   readonly timer?: SystemClock | undefined
 }
@@ -849,9 +857,6 @@ export class Tree {
   readonly actions: Start["actions"]
   readonly plays: Tags
   readonly solo: boolean
-  private readonly shares: Names
-  /** Who asked how a player holds what the game shares, and for each action that was asked for in this tick whether it was heard. */
-  private readonly asked = new Map<string, { readonly by: Set<Live>; readonly heard: Map<string, boolean> }>()
   private readonly sourceOf: Start["sourceOf"]
   private readonly source: Source
   readonly secret: Source["secret"]
@@ -905,8 +910,6 @@ export class Tree {
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
-  /** The buttons that a bot held down in the last ticks, by its id, on a page that is not told of them. */
-  private readonly worked = new Map<number, Map<number, readonly string[]>>()
   /** What takes back the changes of this tick, the last one last. Only a page that runs ahead of its room has it. */
   journal: (() => void)[] | undefined
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
@@ -926,7 +929,6 @@ export class Tree {
     this.actions = options.actions
     this.plays = options.plays ?? new Set<string>()
     this.solo = options.solo ?? false
-    this.shares = options.shares ?? new Set<string>()
     this.sourceOf = options.sourceOf
     this.source = options.sourceOf(this)
     this.secret = this.source.secret
@@ -1285,7 +1287,7 @@ export class Tree {
    * Let the bots do what they do in this tick. They see the match as the last tick left it, with who is here now, and
    * `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
    */
-  private think(sent: Readonly<Record<string, Frame>>, { works, read }: Beat): Run<{ readonly frames: Readonly<Record<string, Frame>>; readonly done: Done }> {
+  private think(sent: Readonly<Record<string, Frame>>, { works, read, downs }: Beat): Run<{ readonly frames: Readonly<Record<string, Frame>>; readonly done: Done }> {
     return Effect.gen({ self: this }, function*() {
       const said = [], lost = new Set<string>()
       for (const { node, down, think, player = this.players[0]?.id } of this.bots()) {
@@ -1301,24 +1303,17 @@ export class Tree {
         const doing = (thought ?? undefined)?.of
         // Nobody is told which buttons a bot held. A page knows it of the ticks that it ran, and before those it takes none
         // for a press.
-        const was = cell !== unseen ? cell as readonly string[] : this.worked.get(node.id)?.get(this.tick - 1) ?? Object.keys(doing ?? {})
+        const was = cell !== unseen ? cell as readonly string[] : downs?.at(node.id, this.tick - 1) ?? Object.keys(doing ?? {})
         said.push({ node, down, player, was, doing, hidden: cell === unseen })
       }
       const { frames, down } = driven(sent, said)
       for (const [i, { node, down: cell, was, hidden }] of said.entries()) {
         const now = down[i]!
         if (hidden) {
-          const held = this.worked.get(node.id) ?? new Map<number, readonly string[]>()
-          this.worked.set(node.id, held.set(this.tick, now))
+          downs?.keep(node.id, this.tick, now)
           continue
         }
         if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
-      }
-      if (this.tick % remembered === 0) {
-        for (const [id, held] of this.worked) {
-          for (const tick of held.keys()) if (tick < this.tick - remembered) held.delete(tick)
-          if (held.size === 0) this.worked.delete(id)
-        }
       }
       if (lost.size === 0) return { frames, done: read(frames) }
       const left = Object.fromEntries(Object.entries(frames).filter(([player]) => !lost.has(player))), done = read(left)
@@ -1339,27 +1334,8 @@ export class Tree {
   /** Where an action of a player stands for a node on this tick. */
   level(node: Live, player: string, action: string) {
     const hears = this.hears(node, player, action)
-    if (this.shares.has(action)) {
-      const asked = this.asked.get(player) ?? { by: new Set(), heard: new Map() }
-      this.asked.set(player, asked)
-      asked.by.add(node)
-      asked.heard.set(action, hears || asked.heard.get(action) === true)
-    }
+    this.beat?.asked?.(node, player, action, hears)
     return hears ? this.beat!.level(player, action) : 0
-  }
-
-  /**
-   * Which nodes ask how a player steers. It is nothing when some of them are not the player's own, because then nobody can
-   * tell whom else that moves. A world is different: all that its systems do is in the world.
-   */
-  askers(player: string): { readonly by: readonly number[]; readonly heard: ReadonlyMap<string, boolean> } | undefined {
-    const asked = this.asked.get(player)
-    if (!asked) return undefined
-    const whose = (node: Live | undefined): string | undefined => node && (node.owner?.id ?? whose(node.parent))
-    for (const node of asked.by) if (node.freed) asked.by.delete(node)
-    const by = [...asked.by]
-    return by.length > 0 && by.every(node => isWorld(node) || whose(node) === player)
-      ? { by: by.map(({ id }) => id), heard: asked.heard } : undefined
   }
 
   /** Whether an action of a player reaches a node on this tick. */
@@ -1394,10 +1370,6 @@ export class Tree {
     this.ended.clear()
     const { players, timer } = beat, before = this.players
     this.players = players
-    for (const [player, { heard }] of this.asked) {
-      heard.clear()
-      if (!players.some(({ id }) => id === player)) this.asked.delete(player)
-    }
     const missing = (all: readonly Placed[], from: readonly Placed[]) =>
       from === all ? [] : all.filter(({ id }) => !from.some(other => other.id === id)).map(({ id, slot }) => Object.freeze({ id, slot }))
     const gone = missing(before, players), came = missing(players, before)
@@ -1848,8 +1820,6 @@ export class Tree {
 const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
 const nowhere: readonly Area[] = []
-/** For how many ticks at least a page remembers what its bots held. It never runs further ahead than that. */
-const remembered = 600
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */

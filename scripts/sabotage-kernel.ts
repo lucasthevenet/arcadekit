@@ -10,6 +10,7 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 
 const tree = "internal/node/tree.ts"
 const source = "internal/node/source.ts", unguessable = "internal/node/unguessable.ts"
+const askers = "internal/node/askers.ts", downs = "server/downs.ts"
 const known = "Known.ts", hides = "internal/node/known.ts", sight = "spatial/Sight2D.ts"
 const part = "internal/node/part.ts", twins = "testing/twins.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
@@ -560,7 +561,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a mode is entered again by a rollback", breaks: goes, file: "Mode.ts",
     edits: [["node.tree.restoring ? Effect.void : node", "node"]] },
   { rule: "the first mode of the root is entered again by a load", breaks: "enters its first mode once for a match, a load", file: program,
-    edits: [["solo, again: true, shares: sharing", "solo, shares: sharing"]] },
+    edits: [["solo, again: true, ...luck(seed)", "solo, ...luck(seed)"]] },
   { rule: "the first mode of the root is entered again by a second tree", breaks: "enters its first mode once for a match, a load", file: tree,
     edits: [["copy: true, again: true, part", "copy: true, part"]] },
   { rule: "the first mode of the root is entered again by a page", breaks: "enters its first mode once for a match and its pages", file: program,
@@ -1243,7 +1244,7 @@ const rules: readonly Sabotage[] = [
     edits: [["players.every(id => apart.names.has(id)) ? see() :", "players.every(id => apart.names.has(id)) && !players ? see() :"]] },
   { rule: "an eye that reaches much further than the others sees nothing", breaks: "sees with an eye that reaches much further than the others", file: "spatial/search.ts",
     edits: [["return large.length === 0 ? here : here.concat(large)", "return large.length >= 0 ? here : here.concat(large)"]] },
-  { rule: "a room tells how somebody steers what is not theirs", breaks: "does not tell how somebody steers what is out of sight, or what is not theirs", file: tree,
+  { rule: "a room tells how somebody steers what is not theirs", breaks: "does not tell how somebody steers what is out of sight, or what is not theirs", file: askers,
     edits: [["isWorld(node) || whose(node) === player)", "isWorld(node) || whose(node) !== undefined || !node.freed)"]] },
   { rule: "a room tells what a menu holds back", breaks: "tells of nothing that a menu holds back", file: program,
     edits: [["hears ? holds(frames[id], action.id) : 0", "hears || !hears ? holds(frames[id], action.id) : 0"]] },
@@ -1263,8 +1264,8 @@ const rules: readonly Sabotage[] = [
     edits: [["Math.min(most, least * Math.max(1, Math.abs(a)))", "Math.max(most, least * Math.max(1, Math.abs(a)))"]] },
   { rule: "a world keeps the change of a rule that was taken back", breaks: "leaves a tick of a world to the room", file: world,
     edits: [["      if (undone) throw unknown\n", "      if (undone && !undone) throw unknown\n"]] },
-  { rule: "a page remembers all bots there ever were", breaks: "forgets the bots that are gone", file: tree,
-    edits: [["if (held.size === 0) this.worked.delete(id)", "if (held.size < 0) this.worked.delete(id)"]] },
+  { rule: "a page remembers all bots there ever were", breaks: "forgets the bots that are gone", file: downs,
+    edits: [["if (held.size === 0) this.all.delete(bot)", "if (held.size < 0) this.all.delete(bot)"]] },
   { rule: "a hidden page keeps its keys down in the room", breaks: "holds nothing down in the room while it is hidden", file: attend,
     edits: [["Effect.andThen(beat([]), ", "Effect.andThen(settle, "]] },
   { rule: "a hidden page keeps all that was said", breaks: "holds nothing down in the room while it is hidden", file: attend,

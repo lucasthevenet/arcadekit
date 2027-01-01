@@ -422,7 +422,7 @@ describe("a page that is wrong, or that knows too little", () => {
     const it = late(simple(Effect.as(Player.each("Mines", Mine), { all: Effect.void })), 3, never), kept: number[] = []
     for (const ticks of [1300, 1200]) {
       it.run(ticks)
-      kept.push((it.eye().view.tree as unknown as { readonly worked: ReadonlyMap<number, unknown> }).worked.size)
+      kept.push((it.eye() as unknown as { readonly downs: { readonly all: ReadonlyMap<number, unknown> } }).downs.all.size)
     }
     expect(kept[0]).toBeGreaterThan(0)
     expect(kept[1]).toBe(kept[0])
