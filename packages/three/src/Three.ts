@@ -108,7 +108,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
-  | { readonly _tag: "Land"; readonly props: LandLook; readonly land: Land.Land; readonly material: T.Material }
+  | { readonly _tag: "Land"; readonly props: LandLook; readonly land: Land.Land | Land.Shown; readonly material: T.Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
   | { readonly _tag: "Billboards"; readonly props: Transform & BillboardProps; readonly count: number; readonly write: Face }
@@ -139,7 +139,7 @@ export interface Draw {
   readonly plane: (key: string, props?: Shape) => Node
   readonly mesh: (key: string, geometry: T.BufferGeometry, material: Material, props?: Transform) => Node
   /** A land where it lies in the world, near the camera. */
-  readonly land: (key: string, land: Land.Land, material: T.Material, props?: LandLook) => Node
+  readonly land: (key: string, land: Land.Land | Land.Shown, material: T.Material, props?: LandLook) => Node
   readonly model: {
     (key: string, model: Model, props?: ModelProps): Node
     /** A model with its joints where `joints` put them. */

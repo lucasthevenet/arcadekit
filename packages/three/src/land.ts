@@ -96,7 +96,7 @@ class Around extends T.LOD {
 
 export function landOf() {
   const parts = new Map<string, Part>(), at = new T.Vector3()
-  let shown: { readonly land: Land.Land; readonly corners: LandCorners; readonly material: T.Material; readonly look: LandLook } | undefined
+  let shown: { readonly land: Land.Land | Land.Shown; readonly corners: LandCorners; readonly material: T.Material; readonly look: LandLook } | undefined
   let looked = false
   const drop = (key: string, { mesh }: Part) => {
     parts.delete(key)
@@ -143,7 +143,7 @@ export function landOf() {
   return {
     object,
     /** Asked for once for each picture, before it is drawn. */
-    update(land: Land.Land, material: T.Material, look: LandLook) {
+    update(land: Land.Land | Land.Shown, material: T.Material, look: LandLook) {
       const { reach } = look
       if (reach !== undefined && !(reach > 0 && reach < Infinity)) throw new RangeError(`Invalid reach ${reach}`)
       // Without a camera that looked, such as while it is hidden, nobody went away from it.

@@ -42,7 +42,7 @@ class Section extends Node.Service<Section>()("Section", {
 /** A land that is always there, and one beside it that comes and goes. */
 class Field extends Node.Service<Field>()("Field", {
   make: Effect.fnUntraced(function*({ crates = [], shell: y = 1e6 }: { readonly crates?: readonly (readonly [x: number, z: number])[]; readonly shell?: number }) {
-    const west = yield* Land.add("West", Land.make({ width: 128, depth: 128, at: { x: -64, z: 0 }, height }))
+    yield* Land.add("West", Land.make({ width: 128, depth: 128, at: { x: -64, z: 0 }, height }))
     const sections = yield* Node.group("Sections", Section), all = yield* Node.group("Crates", Crate), shell = yield* Shell.add("Shell", { y })
     const hits = yield* Node.state(0), seen = yield* Node.state<readonly number[]>([])
     yield* sections.spawn()
@@ -65,7 +65,7 @@ class Field extends Node.Service<Field>()("Field", {
       if (count === 3) yield* sections.free()
     }))
     return {
-      hits: hits.get, seen: seen.get, west: west.now, sections: Effect.map(sections.all, all => all.map(({ now }) => now)),
+      hits: hits.get, seen: seen.get,
       crates: Effect.flatMap(all.all, all => Effect.forEach(all, ({ pose }) => pose.get))
     }
   })
@@ -271,7 +271,7 @@ it("rolls back a crater that was only guessed, and has the ground of before", ()
           if (Fire && (yield* Node.tick) % 4 === 0) yield* dig({ x: Aim * 20, z: 0, radius: 5, depth: 0.5 })
         })), {})
       }))
-      return { land: land.now }
+      return { land }
     })
   }) {}
   const open = shared(many(Node.simulation(Range, { input: [Guns] }), { room: "range", seats: 1 })), clean = yield* open, late = yield* open
@@ -281,7 +281,9 @@ it("rolls back a crater that was only guessed, and has the ground of before", ()
     const now = tick % 40, held = now >= 5 && now < 12
     return { actions: { [Guns.Fire.id]: { held, pressed: now === 5 }, [Guns.Aim.id]: tick > 80 ? 0.5 : 0.1, [Guns.Look.id]: tick % 10 / 10 }, groups: [] }
   }
-  let undone = 0, kept = 0, known = late.read(range => range.land)
+  // The land in the state of a match, which only a renderer gets.
+  const landIn = (machine: typeof late) => machine.read(range => range.land.shown) as unknown as Land.Land
+  let undone = 0, kept = 0, known = landIn(late)
   for (let tick = 1; tick <= 160; tick++) {
     clean.line.enroll(tick, present([gunner]))
     clean.line.submit(tick, gunner, frame(tick))
@@ -290,11 +292,11 @@ it("rolls back a crater that was only guessed, and has the ground of before", ()
     late.line.enroll(tick, present([gunner]))
     late.line.advance()
     if (tick % 5) continue
-    const before = known, guessed = late.read(range => range.land)
+    const before = known, guessed = landIn(late)
     for (let at = tick - 4; at <= tick; at++) late.line.submit(at, gunner, frame(at))
     yield* late.confirm(tick)
-    known = late.read(range => range.land)
-    expect(known.name).toBe(clean.read(range => range.land).name)
+    known = landIn(late)
+    expect(known.name).toBe(landIn(clean).name)
     expect(late.checkpoint(), `tick ${tick}`).toBe(clean.checkpoint())
     // A crater that the late machine alone had is gone, and the land is the one of before and not another like it.
     if (guessed !== before && known === before) undone++
@@ -372,6 +374,71 @@ it("looks at the tiles of a crater and at no other, however large the land is", 
   // It lies in one of 1,089 tiles: that of `make`, and one after each crater.
   expect(asked.size).toBe(4)
 })))
+
+describe("a node on the ground that it was spawned on", () => {
+  const Guns = Input.actions("Digger", { Fire: Input.button(), Look: Input.axis({ steps: 10 }) }), digger = Player.Id.make("digger")
+  /** It adds up its height in each tick, so two machines with another height are out of sync. */
+  class Tree extends Node.Service<Tree>()("Tree", {
+    make: ({ y }: { readonly y: number }) => Effect.gen(function*() {
+      const sum = yield* Node.state(0)
+      yield* Node.process(sum.update(all => all + y))
+      return { y, sum: sum.get }
+    })
+  }) {}
+  /** A tree at tick 5 and one at tick 15, where craters are dug at ticks 10 and 18. */
+  class Hill extends Node.Service<Hill>()("Hill", {
+    make: Effect.gen(function*() {
+      yield* Land.add("Land", Land.make({ width: 64, depth: 64, height: () => 10 }))
+      const trees = yield* Node.group("Trees", Tree)
+      yield* Player.each("Diggers", Node.implement(Node.Contract<{ readonly Digger: true }, {}>()("Digger"), {
+        make: () => Effect.as(Node.process(Effect.gen(function*() {
+          if ((yield* Input.read(Guns)).Fire) yield* dig({ x: 0, z: 0, radius: 5, depth: 4 })
+        })), {})
+      }))
+      yield* Node.process(Effect.gen(function*() {
+        const tick = yield* Node.tick
+        if (tick === 5 || tick === 15) yield* trees.spawn({ y: yield* heightAt(0, 0) })
+      }))
+      return { trees: Effect.map(trees.all, all => all.map(({ y }) => y)) }
+    })
+  }) {}
+  const Game = Node.simulation(Hill, { input: [Guns] })
+  const frame = (tick: number): Input.Frame => {
+    const held = tick === 10 || tick === 18
+    return { actions: { [Guns.Fire.id]: { held, pressed: held }, [Guns.Look.id]: tick % 10 / 10 }, groups: [] }
+  }
+
+  it("has the same height for whoever loads the match after a crater, and after a rollback over one", () => run(Effect.gen(function*() {
+    const match = many(Game, { room: "hill", seats: 1 }), clean = yield* shared(match), late = yield* shared(match)
+    const treesOf = (machine: typeof clean) => machine.read(hill => hill.trees)
+    const step = (machine: typeof clean, tick: number) => Effect.suspend(() => {
+      machine.line.enroll(tick, present([digger]))
+      machine.line.submit(tick, digger, frame(tick))
+      machine.line.advance()
+      return machine.confirm(tick)
+    })
+    const joined: (typeof clean)[] = []
+    let guessed: readonly number[] = []
+    for (let tick = 1; tick <= 40; tick++) {
+      for (const machine of [clean, ...joined]) yield* step(machine, tick)
+      // Between the first tree and its crater, after that crater, and after both.
+      if (tick === 7 || tick === 12 || tick === 20) joined.push(yield* shared(match, { checkpoint: clean.checkpoint() }))
+      // This one hears of a crater up to seven ticks later, and has spawned a tree on the ground of before by then.
+      late.line.enroll(tick, present([digger]))
+      late.line.advance()
+      if (tick === 15) guessed = treesOf(late)
+      if (tick % 8) continue
+      for (let at = tick - 7; at <= tick; at++) late.line.submit(at, digger, frame(at))
+      yield* late.confirm(tick)
+      expect(late.checkpoint(), `tick ${tick}`).toBe(clean.checkpoint())
+    }
+    expect(guessed).toEqual([10, 10])
+    for (const machine of [clean, late, ...joined]) {
+      expect(treesOf(machine)).toEqual([10, 6])
+      expect(machine.checkpoint()).toBe(clean.checkpoint())
+    }
+  })))
+})
 
 it("says what is wrong", () => run(Effect.gen(function*() {
   const circle = { x: 0, z: 0, radius: 3 }, flat = Land.make({ width: 32, depth: 32, height: () => 0 })
