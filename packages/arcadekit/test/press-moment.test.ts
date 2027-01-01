@@ -297,11 +297,11 @@ describe("a room", () => {
     }
     for (let i = 0; i < 40; i++) yield* beat
     const told = theirs()
-    // Two presses around a skipped tick are one, so look the moments up instead of counting them.
-    const missing = told.filter(({ at }) => !saw.some(tick => Math.abs(at * 60 - 1 - tick) < 1e-6))
     expect(ran[0]).toBeGreaterThan(5)
     expect(ran[2]).toBeGreaterThan(5)
-    expect(missing).toEqual([])
+    // Two presses around a skipped tick are in two ticks, and each has its own moment.
+    expect(told.length).toBe(saw.length)
+    expect(told.filter(({ at }, i) => Math.abs(at * 60 - 1 - saw[i]!) > 1e-6)).toEqual([])
   })))
 
   it("takes no more from a machine that lies than a page could say", live(Effect.gen(function*() {
