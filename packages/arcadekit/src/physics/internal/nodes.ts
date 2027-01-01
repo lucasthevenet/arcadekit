@@ -193,7 +193,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     ({ count: rows.length, forEach: (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) } })
 
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
-    const { frame, step, without, load, groundOf } = definitionOf(settings)
+    const { frame, step, without, load, groundOf, bodiesIn } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
@@ -220,7 +220,8 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       step: Effect.suspend(() => {
         const { nodes, rows } = bodiesOf(tree, tree.lacks)
         const before = server.value as Frame, ground = lands?.of(tree)
-        if (rows.length === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
+        // The bodies of the last tick still answer questions, so the step after the last one was freed has to be taken.
+        if (rows.length === 0 && bodiesIn(before) === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
         const now = step(system, before, each(rows), tree.dt, ground)
         server.value = now
         const put = (node: Live, at: number, value: object) => {

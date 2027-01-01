@@ -147,6 +147,8 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     load,
     /** What the bodies stood on in this frame. */
     groundOf: (frame: Frame) => steppedOf(frame)?.snapshot.ground,
+    /** How many bodies there were in this frame. */
+    bodiesIn: (frame: Frame) => steppedOf(frame)?.snapshot.links.length ?? 0,
     /** The same frame for whoever may not know of these entities, so that nothing meets them. */
     without(frame: Frame, entities: readonly Entity.Ref[]): Frame {
       const gone = new Set(entities.map(({ index }) => index))
