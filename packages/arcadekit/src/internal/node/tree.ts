@@ -1058,7 +1058,7 @@ export class Tree {
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
-      const id = this.identify(parent), { maker } = this
+      const id = this.identify(parent), { maker, making } = this, waiting = this.waiting.length
       const node = new Live(
         this, kind, name, this.page || !saved ? props : freeze(props), parent, id, this.next++,
         saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services,
@@ -1081,7 +1081,16 @@ export class Tree {
       const make = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
       // A mode is written inside a node, whose state has moved on when the mode is made again.
       const made = kind.mode ? this.connecting(node, make) : make
-      return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
+      const failed = (cause: Cause.Cause<never>) => {
+        // Whoever spawned it can go on, and then the game is as if nobody had.
+        this.end(node, true)
+        if (parent?.made) parent.made = parent.made.filter(it => it !== id)
+        this.waiting.length = waiting
+        this.making = making
+        this.maker = maker
+        return blame(node, cause)
+      }
+      return Effect.flatMap(Effect.catchCause(made, failed), shape => {
         node.shape = { of: shape }
         this.maker = maker
         if (this.secret && parent?.join) noted(node)
@@ -1138,7 +1147,8 @@ export class Tree {
   free(node: Live) {
     if (node.freed) return
     if (!node.parent) throw new TypeError(`${pathOf(node)} is the root of the game, and a game without it is over`)
-    touch(node.parent)
+    // A node can end in its own `make`, which may not change its group. That was touched when the node joined it.
+    if (this.making === 0 || this.maker !== node.id || this.wiring !== undefined) touch(node.parent)
     this.order = undefined
     const part = (at: Live) => {
       if (at.freed) return
