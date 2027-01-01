@@ -4,7 +4,7 @@
 const remembered = 600
 
 export class Downs {
-  /** By the name of the bot, and then by tick. */
+  /** By the bot, as `botOf` in the tree names it, and then by tick. */
   private readonly all = new Map<string, Map<number, readonly string[]>>()
 
   at(bot: string, tick: number): readonly string[] | undefined {

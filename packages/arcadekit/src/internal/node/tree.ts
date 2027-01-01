@@ -725,9 +725,9 @@ export interface Start extends Born {
   readonly copy?: boolean | undefined
   /** Set when the game has begun already, so that its root is only made again. What it does once, when it is new, has happened. */
   readonly again?: boolean | undefined
-  /** Set for a tree that can lack something that the game has. Then what asks for all of it can fail with `unknown`. */
+  /** Set for a tree that can lack something that the game has. Then a read can fail with `unknown`. */
   readonly part?: boolean | undefined
-  /** `false` for a tree that is only told what its nodes hold. Nobody took a step in it, so its servers have nothing to say. */
+  /** `false` for a tree that is only told what its nodes hold. No server took a step for it, so its servers have nothing to say. */
   readonly steps?: boolean | undefined
   /** Given to each tree of a game that can keep something from a player. */
   readonly hides?: Map<string, boolean> | undefined
@@ -759,8 +759,8 @@ export interface Beat {
   /** `from` says who said it and who may hear it. */
   readonly announce: (message: { readonly _tag: string }, from: Speaking) => void
   /**
-   * Set when this tick is a guess. Each rule is taken back as a whole when it asks for what is not known here, and nothing is
-   * revealed.
+   * Set for a tick that runs on only a part of the game. A rule that fails in it, or that asks for what is not known here,
+   * is taken back as a whole. What nodes revealed stays as it was, and only a new node works it out.
    */
   readonly undoes?: boolean | undefined
   /** Told what the players and the bots do, before anything hears of it. */
@@ -848,12 +848,12 @@ export class Tree {
   readonly page: Page | undefined
   readonly copy: boolean
   readonly part: boolean
-  /** Whether the servers of this tree take its steps, so that what they hold goes with its nodes. */
+  /** Whether what the servers of this tree hold goes with its nodes. It does when they took each step, here or in the tree that this one copies. */
   readonly steps: boolean
   /**
-   * For each class with a node here, whether its nodes say `Known.only`. Only `make` tells. A tree that has only a part of
-   * the game knows that of what it had, and so it gives away nothing about the rest. A game that keeps nothing from anybody
-   * has none of this.
+   * For each class that had a member of a group here, whether its nodes say `Known.only`. Only `make` tells. A tree that has
+   * only a part of the game knows that of what it had, and so it gives away nothing about the rest. A game that cannot keep
+   * anything from a player has none of this.
    */
   readonly hides: Map<string, boolean> | undefined
   readonly globals: ReadonlySet<string>
@@ -912,7 +912,7 @@ export class Tree {
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
-  /** What takes back the changes of this tick, the last one last. Only a page that runs ahead of its room has it. */
+  /** What takes back the changes of this tick, the last one last. Only a tick that `undoes` has it. */
   journal: (() => void)[] | undefined
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
@@ -977,12 +977,15 @@ export class Tree {
     return this.source.stream(node, key)
   }
 
-  /** Whether a node that was made later has a greater id. */
+  /** Whether a node that joined later has a greater id. */
   get ordered(): boolean { return this.source.ordered }
-  /** Which of several nodes goes first, as a number that everybody may know. */
-  rank(node: Live, key: string): number { return this.source.rank(node, key) }
+  /** Which of several nodes goes first: the one with the lowest number. Everybody may know it. It can change with each tick, so ask in `make` and keep it. */
+  rank(node: Live, key: string): number {
+    this.gamble()
+    return this.source.rank(node, key)
+  }
 
-  /** What takes back something that was just done, for when the rule that did it is taken back. */
+  /** Run `back` if the rule that runs now is taken back. Where no rule ever is, this does nothing. */
   undoing(back: () => void) {
     this.journal?.push(back)
   }
@@ -1434,7 +1437,7 @@ export class Tree {
           timer?.system(name, "after", started!, timer.now())
         }
         for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)
-        // What is revealed can come from what is not known here, or not all of. So it is worked out where the tick is final.
+        // What is revealed can come from what is not known here, or not all of. So a tick on a part of the game leaves it as it was.
         if (!this.journal) for (const node of this.revealers()) for (const reveal of node.reveals) yield* within(node, () => reveal)
       }))
       this.bury()
@@ -1801,7 +1804,7 @@ export class Tree {
     return other
   }
 
-  /** Another tree of this game, for its commits or for parts of them. */
+  /** Another tree of this game, for its commits, for parts of them or to go on from one. */
   second({ dt, root }: Image, part: boolean, steps = this.steps): Tree {
     return opened(this.root.kind, this.root.props, this.given, {
       dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true, part, steps,

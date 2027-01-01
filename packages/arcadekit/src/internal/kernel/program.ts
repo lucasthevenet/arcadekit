@@ -131,7 +131,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
 
   /** What the trees of a game that can keep something from a player are given. */
   const secretly = (seed: Seed) => ({ random: 0, sourceOf: unguessable(secretOf(game.name, seed)), hides: new Map<string, boolean>() })
-  /** What the tree of a match is given for its random numbers and the ids of its nodes. */
+  /** What the tree of a match is given by its seed. */
   function luck(seed: Seed) {
     if (authority) return secretly(seed)
     if (typeof seed === "string") throw new TypeError(`${game.name} is a game without \`authority: "server"\`, so its seed is a number`)

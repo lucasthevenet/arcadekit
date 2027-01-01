@@ -19,7 +19,7 @@ export const unguessable = (secret: Secret) => (tree: Tree): Source => {
   const stream: Source["stream"] = (node, key) => secret.draws(Use.world, [node.id, tree.tick], key)
   return {
     ordered: false,
-    // The id says nothing of when the node was made, but it is a name for the node. So it is drawn who goes first.
+    // Players are told the rank. The id would be a name for the node, which nobody is told. So the rank is drawn.
     rank: (node, key) => Math.floor(stream(node, key)() * 2 ** 32),
     identify(parent, known) {
       // Everybody knows the root.

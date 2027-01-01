@@ -85,7 +85,7 @@ export function hold<V, W>(
             input[action] = tree.level(node, player, action)
           } catch (cause) {
             if (cause !== unknown) throw cause
-            // What another player does may be unknown, and that matters only in a tick in which a system reads it.
+            // What a player does can be unknown here. That matters only in a tick in which a system runs that lists the action.
             Object.defineProperty(input, action, { enumerable: true, get: () => { throw unknown } })
           }
         }

@@ -95,7 +95,7 @@ interface Row<B> extends Physics.Paced {
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
   readonly impulse: Record<string, number>
-  /** Set when the number of a node does not say when it joined. The rows are always in that order. */
+  /** Set when the number of a node does not say when it joined, so that only the order of the rows does. */
   readonly inTurn: boolean
 }
 

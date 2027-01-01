@@ -49,11 +49,11 @@ export const some = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Opti
 export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   node.tree.part ? Effect.suspend(() => node.cells[at] === unseen ? Effect.fail(unknown) : get) : get
 
-/** Keeps something from every player, in a game that can. In another one everybody has all there is. */
+/** The options for what no player may know. In a game that cannot keep anything from a player there are none. */
 export const withheld = (node: Live): { readonly known: typeof nobody } | undefined => node.tree.hides && { known: nobody }
-/** Whether some of a tree can be from an earlier tick than the rest. */
+/** Whether some of a tree can be from an earlier tick than the rest, because a room tells of it bit by bit. */
 export const patchy = (tree: Tree): boolean => tree.part
-/** Among the services of a page that is told of a game, which runs in its room. */
+/** Among the services of a tree that holds what a room tells of a game. The game itself runs in that room. */
 export class Elsewhere extends Context.Service<Elsewhere, true>()("arcadekit/Known/Elsewhere") {}
 /** Runs a rule where the game runs, and not on a page that is told of it. */
 export const whereItRuns = (node: Live, rule: Effect.Effect<unknown, any, any>): Effect.Effect<void, any, any> =>
