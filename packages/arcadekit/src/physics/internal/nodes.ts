@@ -193,7 +193,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     ({ count: rows.length, forEach: (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) } })
 
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
-    const { frame, step, without, load, groundOf, bodiesIn } = definitionOf(settings)
+    const { frame, step, without, after, load, groundOf, bodiesIn } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
@@ -216,7 +216,11 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       } satisfies Codec,
       without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
-      proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
+      proceed(guessed, had) {
+        // A body that the page still had, and the room has not. One that both freed during their step is found until the next.
+        const gone = ({ index }: Entity.Ref) => tree.byId.get(index)?.freed !== false && had(index)
+        server.value = guessed ? after(guessed as Frame, gone) : standing(tree, settings)
+      },
       step: Effect.suspend(() => {
         const { nodes, rows } = bodiesOf(tree, tree.lacks)
         const before = server.value as Frame, ground = lands?.of(tree)

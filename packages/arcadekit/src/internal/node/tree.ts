@@ -439,8 +439,8 @@ export interface Server {
   readonly step: Run
   /** The same without these nodes, for a page that may not know of them. It only answers questions. */
   readonly without?: (value: unknown, nodes: readonly number[]) => unknown
-  /** Take the value that goes with the nodes as they stand, from one that a page guessed or without any. */
-  readonly proceed?: (guessed: unknown) => void
+  /** Take the value that goes with the nodes as they stand, from one that a page guessed or without any. `had` says which nodes lived in that guess. */
+  readonly proceed?: (guessed: unknown, had: (node: number) => boolean) => void
 }
 
 /** The node whose code is running. */
@@ -1825,7 +1825,9 @@ export class Tree {
   proceed(told: Image, guessed: Image | undefined, knows: boolean): View<unknown> {
     this.at = undefined
     this.restore(told)
-    for (const [name, server] of this.servers) server.proceed?.(knows ? guessed?.servers[name] : undefined)
+    let lived: ReadonlySet<number> | undefined
+    const had = (node: number) => (lived ??= new Set(guessed ? livingIn(guessed.root) : [])).has(node)
+    for (const [name, server] of this.servers) server.proceed?.(knows ? guessed?.servers[name] : undefined, had)
     this.spent = guessed?.spent ?? nobody
     return this.at = new View<unknown>(this, this.save())
   }
@@ -1899,6 +1901,8 @@ const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
 /** What names a bot for as long as its node lives. A node can have more than one. */
 const botOf = (node: Live, down: Drive["down"]) => `${node.id} ${down.at}`
+/** The ids of the nodes that lived in a commit. */
+const livingIn = (saved: Saved): readonly number[] => saved.freed ? [] : [saved.id, ...saved.children.flatMap(livingIn)]
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */

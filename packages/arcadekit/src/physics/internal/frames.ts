@@ -141,6 +141,21 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     }
   }
 
+  /** A frame whose answers leave out the bodies of some entities. */
+  function past(frame: Frame, which: (entity: Entity.Ref) => boolean): Frame {
+    const bodies = (steppedOf(frame)?.snapshot.links ?? []).flatMap(({ entity }) => which(entity) ? [entity] : [])
+    const leave = <O extends { readonly exclude?: Entity.Ref | readonly Entity.Ref[] }>(options?: O) =>
+      ({ ...options, exclude: [...Arr.ensure(options?.exclude ?? []), ...bodies] })
+    return Object.freeze({
+      ...frame,
+      moveCharacter: (entity, desired, options) => frame.moveCharacter(entity, desired, leave(options)),
+      raycast: (origin, direction, distance, filter) => frame.raycast(origin, direction, distance, leave(filter)),
+      castShape: (shape, pose, direction, distance, filter) => frame.castShape(shape, pose, direction, distance, leave(filter)),
+      overlap: (shape, pose, filter) => frame.overlap(shape, pose, leave(filter)),
+      point: (point, filter) => frame.point(point, leave(filter))
+    } satisfies Frame)
+  }
+
   return {
     frame: Object.freeze({ name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load as Load }),
     /** Read a saved frame whose bodies stood on this ground. */
@@ -149,19 +164,17 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     groundOf: (frame: Frame) => steppedOf(frame)?.snapshot.ground,
     /** How many bodies there were in this frame. */
     bodiesIn: (frame: Frame) => steppedOf(frame)?.snapshot.links.length ?? 0,
-    /** The same frame for whoever may not know of these entities, so that nothing meets them. */
+    /** The same frame for whoever may not know of these entities, so that nothing meets them. It only answers questions. */
     without(frame: Frame, entities: readonly Entity.Ref[]): Frame {
       const gone = new Set(entities.map(({ index }) => index))
-      const bodies = (steppedOf(frame)?.snapshot.links ?? []).flatMap(({ entity }) => gone.has(entity.index) ? [entity] : [])
-      const past = <O extends { readonly exclude?: Entity.Ref | readonly Entity.Ref[] }>(options?: O) =>
-        ({ ...options, exclude: [...Arr.ensure(options?.exclude ?? []), ...bodies] })
-      return Object.freeze({
-        ...frame,
-        raycast: (origin, direction, distance, filter) => frame.raycast(origin, direction, distance, past(filter)),
-        castShape: (shape, pose, direction, distance, filter) => frame.castShape(shape, pose, direction, distance, past(filter)),
-        overlap: (shape, pose, filter) => frame.overlap(shape, pose, past(filter)),
-        point: (point, filter) => frame.point(point, past(filter))
-      } satisfies Frame)
+      return past(frame, ({ index }) => gone.has(index))
+    },
+    /** The same frame after these entities have gone. Nothing meets them, and the next step takes them out. */
+    after(frame: Frame, gone: (entity: Entity.Ref) => boolean): Frame {
+      if (!steppedOf(frame)?.snapshot.links.some(({ entity }) => gone(entity))) return frame
+      const left = past(frame, gone)
+      frames.set(left, steppedOf(frame))
+      return left
     },
     /** Step the frame a system received. `system` is what its run function was given. */
     step(system: object, previous: Frame, rows: Rows, dt: number, ground?: Physics.Ground): Frame {
