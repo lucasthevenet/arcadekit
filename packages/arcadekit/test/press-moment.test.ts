@@ -297,11 +297,26 @@ describe("a room", () => {
     }
     for (let i = 0; i < 40; i++) yield* beat
     const told = theirs()
-    // Two presses around a skipped tick are one, so look the moments up instead of counting them.
-    const missing = told.filter(({ at }) => !saw.some(tick => Math.abs(at * 60 - 1 - tick) < 1e-6))
     expect(ran[0]).toBeGreaterThan(5)
     expect(ran[2]).toBeGreaterThan(5)
-    expect(missing).toEqual([])
+    // Two presses around a skipped tick are in two ticks, and each has its own moment.
+    expect(told.length).toBe(saw.length)
+    expect(told.filter(({ at }, i) => Math.abs(at * 60 - 1 - saw[i]!) > 1e-6)).toEqual([])
+  })))
+
+  it("says of each tap while the room stands still that it was then", live(Effect.gen(function*() {
+    const { client, deliver, beat, own, theirs, settle } = yield* room
+    const play = (times: number) => Effect.repeat(client.advance().pipe(Effect.andThen(deliver), Effect.andThen(beat)), { times: times - 1 })
+    yield* play(20)
+    yield* settle
+    for (let i = 0; i < 200; i++) yield* client.advance(i >= 20 && i % 15 === 0 ? pressing() : Input.neutral)
+    const { predicted, rollbacks } = client.session.progress()
+    yield* play(40)
+    yield* client.settle
+    expect(theirs().map(({ tick }) => tick)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => predicted + n))
+    for (const { at } of theirs()) expect(at * 60).toBeCloseTo(predicted + 1, 9)
+    expect(own()).toEqual(theirs())
+    expect(client.session.progress().rollbacks).toBe(rollbacks)
   })))
 
   it("takes no more from a machine that lies than a page could say", live(Effect.gen(function*() {

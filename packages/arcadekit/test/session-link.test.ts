@@ -959,6 +959,54 @@ describe("the authority and a member it stops hearing", () => {
       expect(pressed(host)).toBe(1)
     }))))
 
+  /** The peer goes on by this many ticks of its own while the room stands still, and then both do. */
+  const waiting = (ticks: number, does: (at: number) => Input.Frame) => Effect.gen(function*() {
+    const { client, host } = yield* open
+    const both = Effect.andThen(client.advance(), host.advance({ "1": Input.neutral }))
+    yield* Effect.repeat(both, { times: 19 })
+    // All that the room said is heard before the wait begins.
+    yield* Effect.repeat(Effect.yieldNow, { times: 30 })
+    for (let at = 0; at < ticks; at++) yield* client.advance(does(at))
+    yield* Effect.repeat(both, { times: 59 })
+    yield* client.settle
+    expect(client.session.read(race => race.taps)).toBe(taps(host))
+    return host
+  })
+
+  it("keeps two taps apart while the room stands still", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* waiting(60, at => at === 20 || at === 50 ? tap : Input.neutral)
+      expect(taps(host)).toBe(2)
+    }))))
+
+  it("does eight taps at most after a long wait", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const host = yield* waiting(600, at => at >= 20 && at % 5 === 0 ? tap : Input.neutral)
+      expect(taps(host)).toBe(8)
+    }))))
+
+  it("loses no message and no turn of a wheel that came between two taps", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const waves = (by: number): Input.Frame => Input.raise(Input.neutral, new Wave({ by }))
+      const does: Readonly<Record<number, Input.Frame>> = { 20: tap, 25: notch(), 30: waves(10), 40: tap, 45: notch(), 50: waves(100) }
+      const host = yield* waiting(60, at => does[at] ?? Input.neutral)
+      expect(taps(host)).toBe(112)
+      expect(zoomed(host)).toBe(2)
+    }))))
+
+  it("holds what the player holds now while older taps are still to come", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const zoom = (by: number, frame = Input.neutral): Input.Frame => ({ ...frame, actions: { ...frame.actions, [Pad.Zoom.id]: by } })
+      // The stick is let go after the second tap, and the button with it.
+      const host = yield* waiting(60, at => at < 20 ? Input.neutral : at <= 50 ? zoom(1, at % 10 === 0 ? tap : Input.neutral) : Input.neutral)
+      const frames = host.session.line.confirmedInputs.map(input => input.frames["0"]!).filter(({ actions }) => {
+        const go = actions[Pad.Go.id]
+        return typeof go === "object" && "pressed" in go && go.pressed
+      })
+      expect(frames).toHaveLength(4)
+      for (const { actions } of frames) expect(actions).toMatchObject({ [Pad.Go.id]: { held: false }, [Pad.Zoom.id]: 0 })
+    }))))
+
   it.each([
     ["skips", 2, 1],
     ["doubles", 1, 2]
