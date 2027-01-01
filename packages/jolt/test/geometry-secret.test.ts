@@ -13,8 +13,15 @@ const key = "~arcadekit/Geometry"
 const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A>
 const sum = (all: readonly number[]) => all.reduce((sum, one) => sum + one, 0)
 const orUnknown = <A, R>(value: Effect.Effect<A, Known.Unknown, R>): Effect.Effect<A | "?", never, R> => Effect.catchTag(value, "Unknown", () => Effect.succeed("?" as const))
-/** All that the root of a match gives, in one view. */
-const all = (view: any): any => view.read((root: any) => Effect.all(root))
+/** All that the root of a match gives, in one view. What the view does not know is "?", as a page is told. */
+const all = (view: any): any => Object.fromEntries(Object.keys(view.read((root: any) => root)).map(name => {
+  try {
+    return [name, view.read((root: any) => root[name])]
+  } catch (error) {
+    if ((error as any)._tag === "Unknown" || (error as any).cause?._tag === "Unknown") return [name, "?"]
+    throw error
+  }
+}))
 const nameOf = ({ shape }: Body.Definition) => shape.kind === "mesh" ? shape[key] : undefined
 
 class Rock extends Node.Service<Rock>()("Rock", {
@@ -150,6 +157,34 @@ describe("a mesh that a rule makes while the match runs", () => {
     expect(page.differs()).toBeUndefined()
   })))
 })
+
+it.effect("never confirms a mesh beside a number that the room never had with it", () => run(Effect.gen(function*() {
+  const old = hills(2, 1, 0.1), next = hills(78, 0.1, 0.5)
+  class Map extends Node.Service<Map>()("Map", {
+    make: () => Effect.gen(function*() {
+      const mesh = yield* Node.state<Shape.Mesh>(old), version = yield* Node.state(1)
+      yield* Node.process(Effect.gen(function*() {
+        yield* Random.next
+        if ((yield* Node.tick) !== 30) return
+        yield* mesh.set(next)
+        yield* version.set(2)
+      }))
+      return { mesh: orUnknown(Effect.map(mesh.get, mesh => mesh[key] === old[key] ? "old" : "new")), version: orUnknown(version.get) }
+    })
+  }) {}
+  const match = hosted(Node.simulation(Map, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+  const page = match.page(["0"], { rate: 125_000, trip: 0.1 }), room = new Set<string>(), confirmed = new Set<string>()
+  const pair = (view: unknown) => { const { mesh, version } = all(view); return `${mesh}, ${version}` }
+  for (let tick = 1; tick <= 300; tick++) {
+    match.tick()
+    room.add(pair(match.state.game))
+    page.take()
+    if (page.showing.any) confirmed.add(pair(page.showing.eye(["0"])!.sure))
+  }
+  expect([...room]).toEqual(["old, 1", "new, 2"])
+  expect([...confirmed].filter(pair => !pair.includes("?") && !room.has(pair))).toEqual([])
+  expect(confirmed).toContain("new, 2")
+})))
 
 it.effect("comes for a node that has ended too, because its parent still holds it", () => run(Effect.gen(function*() {
   const charts = [hills(40, 0.1, 0.5), hills(41, 0.1, 0.5), hills(42, 0.1, 0.5)], shape = hills(43, 0.1, 0.5)

@@ -367,4 +367,52 @@ describe("a page that waits for the ground at a place", () => {
     expect(sure.read(() => Land.here(16, 16))).toBe(true)
     expect(page.differs()).toBeUndefined()
   })))
+
+  it.effect("does not say what a body touches there, unless it is what the room says later", () => run(Effect.gen(function*() {
+    const said = { tick: 0, touches: false }
+    class Ball extends Node.Service<Ball>()("Ball", {
+      make: () => Effect.gen(function*() {
+        const body = yield* Body3D.make(Body.dynamic({ shape: unit }), { x: 16, y: 0.5, z: 16 }), last = yield* Node.state(said)
+        yield* Node.process(Effect.gen(function*() {
+          const touches = (yield* body.touching).length > 0
+          yield* last.set({ tick: yield* Node.tick, touches })
+        }))
+        return { last: last.get }
+      })
+    }) {}
+    class Hole extends Node.Service<Hole>()("Hole", {
+      make: () => Effect.gen(function*() {
+        yield* Land.add("Land", Land.make({ width: 1024, depth: 64, height: () => 0 }))
+        const ball = yield* Ball.add("Ball")
+        yield* Player.each("Eyes", Eyes)
+        yield* Node.process(Effect.gen(function*() {
+          yield* Random.next
+          if ((yield* Node.tick) !== 100) return
+          for (const x of [-400, -300, -200]) yield* blast(x, 40)
+          yield* blast(32, 30)
+        }))
+        return ball
+      })
+    }) {}
+    const match = hosted(Node.simulation(Hole, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+    const page = match.page(["0"], { rate: 40_000, trip: 0.1 }), last = (view: any): typeof said => view.read((root: any) => root.last)
+    const room = new Map<number, boolean>(), claims: (typeof said & { readonly waits: boolean })[] = []
+    let waited = 0
+    for (let tick = 1; tick <= 400; tick++) {
+      match.tick()
+      room.set(tick, last(match.state.game).touches)
+      page.take()
+      if (!page.showing.any) continue
+      page.ahead(8)
+      const { sure, view } = page.showing.eye(["0"])! as { sure: any; view: any }, claim = last(view), waits = !sure.read(() => Land.here(16, 16))
+      if (waits) waited++
+      if (claim.tick > page.showing.tick) claims.push({ ...claim, waits })
+    }
+    const wrong = claims.filter(({ tick, touches, waits }) => waits && room.has(tick) && room.get(tick) !== touches)
+    expect(new Set(wrong.map(({ tick, touches }) => `${touches ? "touches" : "is free"} in tick ${tick}`))).toEqual(new Set())
+    expect(waited).toBeGreaterThan(10)
+    // It fell in that time, and the page says what it touches before and after it.
+    expect([...new Set(room.values())]).toHaveLength(2)
+    expect(claims.filter(({ waits }) => !waits).length).toBeGreaterThan(100)
+  })))
 })
