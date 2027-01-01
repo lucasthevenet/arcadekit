@@ -1,10 +1,11 @@
 /**
- * What the types of `Session.add` and `Session.run` refuse. Every case is a compile error, so checking the
+ * What the types of `Session.add`, `Replica.watch` and `Session.run` refuse. Every case is a compile error, so checking the
  * types is the test: a line under `@ts-expect-error` that starts to compile fails it.
  */
 import { type Context, Effect, type Option, Schema, type Scope } from "effect"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { Replica } from "arcadekit/replication"
 
 declare const element: Element
 declare const transport: Context.Service.Shape<typeof Session.Transport>
@@ -27,7 +28,9 @@ class Table extends Node.Service<Table>()("Table", {
     return { stake }
   })
 }) {}
-const Cards = Node.simulation(Table, { input: [Pad], accepts: [Play] })
+const Cards = Node.simulation(Table, { accepts: [Play] })
+const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
+const table = View.project(Cards, { shared: commit => commit.tick, owner: () => [] })
 const props = { stake: 5 }
 
 type Needs<T> = T extends Effect.Effect<any, any, infer R> ? R : never
@@ -40,10 +43,19 @@ lacks<Session.Transport>()(Session.add("Match", Cards, { props }))
 lacks<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.here({ seed: 3 }) }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.room("harbor") }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: place }))
+lacks<Session.Transport>()(Replica.watch("Match", table, { props }))
+has<Session.Transport>()(Replica.watch("Match", table, { props, at: place }))
+has<Session.Transport>()(Replica.watch("Match", View, { at: Session.room("harbor") }))
 export type Both = Needs<ReturnType<typeof Session.room>>
 
 // @ts-expect-error the game needs its props, wherever it runs
 void Session.add("Match", Cards)
+// @ts-expect-error and so does the one behind a view
+void Replica.watch("Match", table)
+// @ts-expect-error a view alone has no rules, so nothing can run at home
+void Replica.watch("Match", View, { at: Session.here() })
+// @ts-expect-error it has to say which room
+void Replica.watch("Match", View)
 // @ts-expect-error a seat is a `Seat.Id`, and not any number
 void Session.add("Match", Cards, { props, playing: Effect.succeed([0]) })
 // @ts-expect-error `playing` says which seats play, and `seats` was how many
@@ -58,16 +70,24 @@ class Fan extends Node.Service<Fan>()("Fan", {
 /** One screen for any place. */
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
-    const match = yield* Session.add("Match", Cards, { props, at })
+    const match = yield* Replica.watch("Match", table, { props, at })
+    // @ts-expect-error nobody can ask the game behind a view
+    void match.read
+    // @ts-expect-error a view of a match has no game nodes to follow
     void Seat.follow(Hand, Fan, { in: match })
+    // @ts-expect-error and neither has a page
+    void Node.follow(Hand, Fan, { in: match })
+    void Seat.follow(Hand, Fan, { in: yield* Session.add("Open", Cards, { props }) })
     yield* Seat.each("Hands", Held, { in: match, props: () => ({ match }) })
-    const stake: Effect.Effect<Option.Option<number>> = match.read(table => table.stake)
-    return { stake }
+    const views: Effect.Effect<readonly Replica.View<number, never, readonly number[]>[]> = match.views
+    // @ts-expect-error whose view it is, only the branch of a player knows
+    const view: Effect.Effect<Option.Option<Replica.View<number, never, readonly number[]>>> = match.view
+    return { views, view }
   })
 }) {}
 class Held extends Node.Service<Held>()("Held", {
-  make: Effect.fnUntraced(function*({ match }: { readonly match: Session.MatchOf<typeof Cards> }) {
-    yield* Node.process(match.read(table => table.stake))
+  make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Watched<number, never, readonly number[]> }) {
+    yield* Node.process(match.view)
     return { seat: (yield* Seat.Me).id }
   })
 }) {}
@@ -75,7 +95,7 @@ const ScreenView = Browser.node(Screen, h => h.p("cards"))
 runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(Effect.provide(Input.layer(PadKeys)), online))
 // @ts-expect-error the place may be a room, so the program provides the way there
 runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(Effect.provide(Input.layer(PadKeys))))
-// @ts-expect-error the page samples nothing that the game lists
+// @ts-expect-error the page samples nothing that the view lists
 runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(online))
 
 const match = Session.run(Cards, { props, people: 2, fill: 3, record: true })

@@ -229,7 +229,7 @@ What follows the game draws what the page predicts. The page around it reads wha
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking and invitations in application code, and open a `Room` for each lobby that starts. `reserve` gives everybody the place they had in the lobby.
 
-Every page runs the whole match, so its player can read all of it. A match cannot hide anything from them, such as a hand of cards.
+Every page runs the whole match, so its player can read all of it. A game with something to hide, such as a hand of cards, has its room [show each page a view](https://arcadekit.dev/guides/replication/) instead, with `arcadekit/replication`.
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 

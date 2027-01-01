@@ -412,7 +412,7 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 - Declare what a player can do as [input](/guides/input/), and [what carries data](/guides/input/#send-what-carries-data) as a `Message.player`. That is all a client can send. It cannot call a method, emit a signal or speak for the authority.
 - Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
-- Every page runs the whole game, so it holds the whole state. Whoever owns the machine can read it, also what no view shows. So a match can hide nothing from its players, such as a hand of cards.
+- Every page runs the whole game, so it holds the whole state. Whoever owns the machine can read it, also what no view shows. To hide something, such as a hand of cards, let the room [show each page a view](/guides/replication/) in place of the match.
 
 ## How input travels
 

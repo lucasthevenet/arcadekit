@@ -23,7 +23,7 @@ Session.room("harbor", { pass: { token } })
 - **`Session.run(Game, { people, fill, seed, resume, policies, record })`** runs a match without a page.
 - The players at one machine use up their pause allowance together.
 
-`Session.local`, `Session.online` and `Session.replica` are gone.
+`Session.local` and `Session.online` are gone, and `Session.replica` is `Replica.watch` of `arcadekit/replication`.
 
 What changed for a page and a host that exist:
 

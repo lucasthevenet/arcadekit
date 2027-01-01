@@ -22,15 +22,15 @@ import { Transport } from "../../Session.js"
 import { Refused, type TickFailed } from "../errors.js"
 import { type Geometry, geometryIn } from "../geometry.js"
 import { written } from "../kernel/checkpoint.js"
-import { compiledOf, encodeProps, type Shape, stepOf } from "../kernel/game.js"
+import { compiledOf, encodeProps, type Game, type Shape, stepOf } from "../kernel/game.js"
 import type { Link, Seat, State } from "../kernel/records.js"
-import { type Child, open, type Running } from "../kernel/session.js"
+import { open, type Plan, type Running } from "../kernel/session.js"
 import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
-import { alone, type Driver, joined } from "./driver.js"
+import { alone, type Driver, joined, type Look } from "./driver.js"
 import { unknownSeat } from "./seats.js"
 import { find } from "./views.js"
 
@@ -98,7 +98,7 @@ export interface Driven<E = never, R = never> {
   readonly node: Live
   readonly name: string
   readonly link: Link
-  /** The simulation this machine runs. A match whose room is silent has none. */
+  /** The simulation this machine runs. A match whose room is silent has none, and neither has one of a room that the page only looks at. */
   readonly running: Running<E, R> | undefined
   /** The messages that the match takes from a player, by tag. */
   readonly accepts: ReadonlyMap<string, Message.FromPlayer>
@@ -119,7 +119,14 @@ export interface Driven<E = never, R = never> {
   /** The earlier commit that is drawn right now, when a development tool asked for one. */
   readonly past: State | undefined
   /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
-  readonly asked: (what: "now" | "confirmed") => Moment | undefined
+  readonly asked: (what: "now" | "confirmed") => Known | undefined
+}
+
+/** A match that a node opens. Without the game it is in a room, and the page knows what the look says of it. */
+export interface Opened {
+  readonly session: Plan
+  readonly game?: Game | undefined
+  readonly look?: Look | undefined
 }
 
 export class Matches<E, R> {
@@ -131,10 +138,14 @@ export class Matches<E, R> {
   }
 }
 
-/** One commit of a session, for whoever draws it. */
-export interface Moment {
+/** What a page knows of one moment of a match. The nodes are not in it when the page only looks at the match. */
+export interface Known {
   readonly tick: number
   readonly model: unknown
+  readonly game?: Nodes<unknown> | undefined
+}
+/** One commit of a session, for whoever draws it. */
+export interface Moment extends Known {
   readonly game: Nodes<unknown>
 }
 /** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
@@ -148,14 +159,15 @@ export interface Shown {
 const nobody: readonly never[] = Object.freeze([])
 
 export function held<E, R>(
-  host: MatchHost<E, R>, node: Live, { game, session: plan }: Child, live: Following<any>
+  host: MatchHost<E, R>, node: Live, { game, session: plan, look: through }: Opened, live: Following<any>
 ): Match {
   const { dt, policies, record: keep, stations, matches } = host
   // What is around the node that holds the match. A game knows no page, so it does not get whose branch of one it is in.
   const services = Context.omit(Me, Here, Plays)(givenTo(node) as Context.Context<any>) as Context.Context<never>
-  const { name } = game, compiled = compiledOf(game)
+  const compiled = game && compiledOf(game)
+  const { name, version, accepts } = through ?? { name: game!.name, version: compiled!.version, accepts: compiled!.plays }
   // A page beats all its sessions at once, so it cannot run one that wants another rate.
-  stepOf(game, dt)
+  if (game) stepOf(game, dt)
   const path = placeOf(node)
   const channels = new Map<string, Channel>()
   const channel = (tag: string) => {
@@ -168,8 +180,9 @@ export function held<E, R>(
   let driver: Driver<E, R> | undefined
   /** Done once the link has ended, which is what leaves the room. */
   const over = Deferred.makeUnsafe<void>()
-  let before: Shown["before"]
-  let latest: Pick<Shown, "now" | "confirmed"> | undefined
+  type Both = { readonly now: Known; readonly confirmed: Known }
+  let before: Both | undefined
+  let latest: Both | undefined
   const { kept } = matches
   matches.kept = undefined
   /** The geometry that this machine has of the match, until that runs. */
@@ -195,8 +208,8 @@ export function held<E, R>(
   }
 
   function look() {
-    const running = driver?.running
-    latest = running && { now: running.state, confirmed: running.confirmed }
+    const { running, sight } = driver ?? {}
+    latest = sight ? { now: sight, confirmed: sight } : running && { now: running.state, confirmed: running.confirmed }
   }
 
   /** The room keeps its answer, so nothing retries by itself. It hears that this peer has gone. */
@@ -221,14 +234,19 @@ export function held<E, R>(
 
   const joinRoom = Effect.scoped(Effect.gen(function*() {
     const transport = yield* Transport
-    const room = plan.room ?? "", connection = yield* transport.connect(room), props = encodeProps(compiled, plan.props)
+    const room = plan.room ?? "", connection = yield* transport.connect(room)
+    const props = compiled ? encodeProps(compiled, plan.props) : {}
     const geometry = [...geometryIn(props), ...had ?? []]
     // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
     yield* connection.send(greeting({
-      room, game: name, rules: compiled.version, props, pass: plan.pass ?? null, seats: playing(),
+      room, game: name, rules: version, props, pass: plan.pass ?? null, seats: playing(),
       holds: geometry.map(({ name }) => name)
     }))
-    const client = yield* joinMatch(game, connection, services, {
+    if (through) {
+      enter(yield* through.join(connection, { match: room, dt }))
+      return yield* Deferred.await(over)
+    }
+    const client = yield* joinMatch(game!, connection, services, {
       ...options, match: room, geometry,
       loading(loading, came) {
         had = [...had ?? [], ...came]
@@ -243,7 +261,7 @@ export function held<E, R>(
   function start(seats: readonly number[]) {
     // A checkpoint may belong to another game. That leaves the match closed and says why, and the page goes on.
     try {
-      enter(alone(open<E, R>({ game, session: { ...plan, stations: seats } }, services, options)))
+      enter(alone(open<E, R>({ game: game!, session: { ...plan, stations: seats } }, services, options), through?.here?.()))
     } catch (cause) {
       if (plan.resume === undefined) throw cause
       ended(Cause.fail(new Refused({ reason: "checkpoint", detail: cause instanceof Error ? cause.message : String(cause) })))
@@ -279,7 +297,7 @@ export function held<E, R>(
   let mine: readonly Playing[] = nobody
   /** A seat plays once its player is in the tick that is shown, because only that tick knows the slot. */
   const whose = () => {
-    const there = (driver?.running?.state.players ?? nobody) as readonly { readonly id: string; readonly slot: number }[]
+    const there = (driver?.sight?.players ?? driver?.running?.state.players ?? nobody) as readonly { readonly id: string; readonly slot: number }[]
     const now = (driver?.mine ?? nobody).flatMap(({ seat, player }) => {
       const found = there.find(({ id }) => id === player)
       return found ? [{ seat: seat as SeatId, player: found }] : []
@@ -296,12 +314,12 @@ export function held<E, R>(
 
   const moment: Driven<E, R>["asked"] = what => {
     const { earlier, agreed } = node.tree
-    return match.past ?? (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
+    return !through && match.past || (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
   const match: Driven<E, R> = {
     node, name,
-    accepts: compiled.plays,
+    accepts,
     given: [],
     get link() { return link },
     get running() { return driver?.running },
@@ -324,9 +342,10 @@ export function held<E, R>(
     },
     get past() { return node.tree.past?.get(path) },
     shown(past = match.past) {
-      if (!latest) return undefined
+      // There is nothing to draw of a match that the page only looks at. Its nodes draw what they know of it.
+      if (!latest || through) return undefined
       const seats = seatsNow()
-      return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before }
+      return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before } as Shown
     }
   }
 
@@ -355,7 +374,7 @@ export function held<E, R>(
     predicted: read("now"),
     model: Effect.sync(() => Option.map(Option.fromUndefinedOr(moment("confirmed")), ({ model }) => model)) as never,
     heard(message) {
-      if (!compiled.emits.has(message.tag)) {
+      if (!compiled?.emits.has(message.tag)) {
         throw new TypeError(`${name} does not list ${message.tag} in emits`)
       }
       return signalOf(channel(message.tag))

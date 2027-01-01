@@ -28,7 +28,7 @@ export const sections = {
     "save", "replay", "worker", "outbox"
   ],
   "Multiplayer": [
-    "multiplayer", "server", "rooms"
+    "multiplayer", "server", "rooms", "replication"
   ],
   "Testing and debugging": [
     "testing", "advanced", "inspector", "agents", "profiling", "validation", "tests"

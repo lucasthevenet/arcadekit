@@ -417,26 +417,23 @@ function stationed(seats: number, fill: number) {
   if (!Number.isSafeInteger(seats) || seats < (fill > 0 ? 0 : 1)) throw new RangeError("Expected at least one seat")
 }
 
-/** Say how a game is to run, on this machine alone or with others. */
-export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"], options: {
-  readonly seats?: number
-  readonly fill?: number
-  readonly seed?: number
-  readonly room?: string
-  readonly pass?: Schema.Json
-  readonly resume?: string
-  readonly props?: unknown
-}): Child<S, R> {
+/** Say how a match is to run, on this machine alone or with others. */
+export function planned(mode: Plan["mode"], options: Partial<Omit<Plan, "mode" | "stations">>): Plan {
   const { seats = 1, fill = 0 } = options
   if (mode === "local") stationed(seats, fill)
   // A room may open its match before anyone has come, and admit every member as they arrive.
   else if (!Number.isSafeInteger(seats) || seats < 0) throw new RangeError("Expected at least one seat")
-  crowd(game, Math.max(seats, fill))
-  return Object.freeze({
-    game,
-    session: freeze({
-      mode, seats, fill, seed: options.seed ?? 1, room: options.room, pass: options.pass,
-      resume: options.resume, props: options.props ?? {}
-    })
+  return freeze({
+    mode, seats, fill, seed: options.seed ?? 1, room: options.room, pass: options.pass,
+    resume: options.resume, props: options.props ?? {}
   })
+}
+
+/** Say the same of a match of this game. */
+export function declare<S extends Shape, R>(
+  game: Game<S, R>, mode: Plan["mode"], options: Parameters<typeof planned>[1]
+): Child<S, R> {
+  const session = planned(mode, options)
+  crowd(game, Math.max(session.seats, session.fill))
+  return Object.freeze({ game, session })
 }

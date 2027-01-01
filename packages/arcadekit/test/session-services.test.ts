@@ -1,9 +1,10 @@
-/** A match gets the services around `Session.add`, at home and in a room, and nothing else of the page. */
-import { Clock, Context, Effect, Layer, Option, Random, type Scope } from "effect"
+/** A match gets the services around `Session.add` and `Replica.watch`, at home and in a room, and nothing else of the page. */
+import { Clock, Context, Effect, Layer, Option, Random, Schema, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Body, Body2D, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -25,6 +26,8 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
+const Told = Replica.define({ name: "Told", version: 1, shared: Schema.Struct({ name: Schema.String, heard: Schema.NullOr(Schema.String) }) })
+const told = Told.project(Game, { shared: commit => commit.read(cave => Effect.map(cave.all, ({ name, heard }) => ({ name, heard }))) })
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -79,6 +82,18 @@ describe.each([
     expect(yield* story.read(page => page.seen)).toMatchObject(Option.some({ name: "cave", heard: "cave" }))
   }).pipe(Effect.scoped, Effect.provide(Rooms), Effect.provideService(Name, "program")))
 })
+
+it.effect("a match that is seen through a view gets them as well", () => Effect.gen(function*() {
+  class Stand extends Node.Service<Stand>()("Stand", {
+    make: Effect.gen(function*() {
+      const match = yield* Effect.provideService(Replica.watch("Match", told), Name, "cave")
+      return { views: match.views }
+    })
+  }) {}
+  const story = yield* Story.run(Browser.node(Stand, h => h.main()))
+  yield* story.tick(2)
+  expect((yield* story.read(stand => stand.views)).map(({ shared }) => shared)).toEqual([{ name: "cave", heard: "cave" }])
+}).pipe(Effect.scoped))
 
 it.effect("a match keeps its own time and chance", () => Effect.gen(function*() {
   class Dice extends Node.Service<Dice>()("Dice", {

@@ -689,7 +689,10 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
-| `Session.add("Match", Session.replica(View, { room, lead }))` | [Nothing](#what-has-no-replacement) |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Replica.watch("Match", View, { at: Session.room(room), lead })` of `arcadekit/replication` |
+| `messages` on `Replica.define`, and `input` for its choices | `accepts`, with each `Message.player` a player may send |
+| `model` of a replicated match | The same, or `view` in the branch of a seat, or `views` for a node that draws the whole screen |
+| `player` of a `Replica.View` as an id | `{ id, slot }` |
 | `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
 | `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
 | `match.players` as a list of ids | A list of `{ id, slot, here }` |
@@ -705,7 +708,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 ## What has no replacement
 
-- `arcadekit/replication`, which sent each page a view of the match in place of the match. Every page of a room now [runs the whole match](/guides/multiplayer/), so it can read all of it. Stay on alpha 2 if your game has to hide something from a player.
+- Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
 - Chords, trigger thresholds and pointer deltas as sources. Read the sampled actions and combine them in a node.
 - Rebinding an axis by listening for a key. A player exchanges [one end of it at a time](/guides/input/#rebind-controls), or takes [a preset](/guides/input/#offer-a-preset).
 - Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.

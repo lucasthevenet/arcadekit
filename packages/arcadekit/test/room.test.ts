@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player, Policy, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
+import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -58,7 +59,11 @@ const settle = Effect.gen(function*() { for (let i = 0; i < 8; i++) yield* Effec
 const { version } = sessionProtocol({ game: "Club" })
 const hello = (said: Said = {}) => greeting(ClubGame, "club", { rules: 3, ...said })
 
-type Settings = Omit<Room.Options, "name" | "policies" | "shows">
+/** What a page may be shown of a club that does not let it play along. */
+const Door = Replica.define({ name: "Club", version: 5, shared: Schema.Int })
+const door = Door.project(ClubGame, { shared: ({ tick }) => tick })
+
+type Settings = Omit<Room.Options, "name" | "policies">
 /** A room, and the machines that come and go. */
 const club = (options: Settings = {}, enter?: { readonly key?: (name: string) => string | undefined }) => Effect.gen(function*() {
   const home = yield* Effect.flatMap(Effect.scope, Scope.fork)
@@ -162,19 +167,28 @@ describe("a machine at the door", () => {
   }))
 
   it.effect("is told why it cannot be in this match, before it has a player there", () => Effect.gen(function*() {
-    const { room } = yield* club()
-    const cases: readonly (readonly [Said, object])[] = [
-      [{ room: "pub" }, { reason: "closed", detail: "This is the room club, not pub" }],
-      [{ game: "Chess" }, { reason: "game", detail: "Expected Club, not Chess" }],
-      [{ rules: 2 }, { reason: "version", detail: "Expected version 3 of Club, not 2" }]
+    const cases: readonly (readonly [Settings, Said, object])[] = [
+      [{}, { room: "pub" }, { reason: "closed", detail: "This is the room club, not pub" }],
+      [{}, { game: "Chess" }, { reason: "game", detail: "Expected Club, not Chess" }],
+      [{}, { game: "view Club", rules: 5 }, { reason: "game", detail: "Expected Club, not view Club" }],
+      [{}, { rules: 2 }, { reason: "version", detail: "Expected version 3 of Club, not 2" }],
+      // A room that only shows its match never lets in who would run it, although both have the same name.
+      [{ shows: door }, {}, { reason: "game", detail: "Expected view Club, not Club" }],
+      [{ shows: door }, { game: "view Club" }, { reason: "version", detail: "Expected version 5 of view Club, not 3" }]
     ]
-    for (const [said, reason] of cases) {
-      const { theirs, ours } = yield* saying(hello(said))
+    for (const [settings, said, reason] of cases) {
+      const { room } = yield* club(settings), { theirs, ours } = yield* saying(hello(said))
       expect(yield* Effect.flip(room.admit(yield* Room.greet(ours), { key: "ada" }))).toMatchObject({ _tag: "Refused", ...reason })
       expect(yield* told(theirs)).toMatchObject(reason)
+      yield* room.advance
+      expect(yield* room.members).toEqual([])
     }
-    yield* room.advance
-    expect(yield* room.members).toEqual([])
+  }))
+
+  it.effect("is refused by a room that would show it another game", () => Effect.gen(function*() {
+    const other = Node.simulation(Club, { input: [Pad], accepts: [Sign, Whistle], emits: [Tenth] })
+    const opened = yield* Effect.exit(Room.open(other, { name: "club", shows: door as never }))
+    expect(Exit.isFailure(opened) && String(opened.cause)).toContain("view Club shows another game than Club")
   }))
 
   it.effect("holds nobody up when it does not take the answer", () => Effect.gen(function*() {

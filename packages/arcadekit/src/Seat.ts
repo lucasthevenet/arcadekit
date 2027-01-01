@@ -159,7 +159,7 @@ type Alone = { readonly in?: never }
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played }
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played & Pick<Match<any>, "read"> }
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Playing<Self, R>, OnPage>> =>
   following(type.key, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
 

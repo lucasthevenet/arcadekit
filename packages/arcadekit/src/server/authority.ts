@@ -31,7 +31,7 @@ import { honest, turnedIn } from "../internal/input.js"
 import { written } from "../internal/kernel/checkpoint.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
-import type { Paused } from "../internal/kernel/records.js"
+import type { Paused, State } from "../internal/kernel/records.js"
 import { type Child, defaultWindow, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
 import { type Ask, maxTold, type Mine, refusal, sessionProtocol } from "../internal/kernel/wire.js"
 import * as Tick from "../Tick.js"
@@ -42,8 +42,9 @@ import { duesOf } from "./dues.js"
 import { Sending } from "./parts.js"
 import { patience } from "./patience.js"
 import { pauses } from "./pause.js"
+import type { Showing, Shows } from "./showing.js"
 
-export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
+export interface Options<E = never, R = never, G = any> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** How many players the match has places for. */
@@ -56,6 +57,8 @@ export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "
   readonly saved: Saved
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match. Without it nobody can. */
   readonly pause?: { readonly seconds: number }
+  /** What every machine gets in place of the match. None of them has the checkpoint, the seed or what the others do then. */
+  readonly shows?: Shows<NoInfer<G>>
 }
 
 export interface Peer {
@@ -151,6 +154,10 @@ interface Attached {
   burst: number
   /** What this peer gets ahead of the start of the match. Nothing any more once that has gone out. */
   parts: Sending | undefined
+  /** What this peer is shown in place of the match. */
+  readonly showing: Showing | undefined
+  /** For how many beats in a row it has not taken what it was shown. */
+  stuck: number
   sent: number
   received: number
   /** The newest tick a frame of this peer arrived for, which is what tells it how much lead to hold. */
@@ -174,14 +181,15 @@ const inputBudget = 32
 
 /** Run a match that several machines share. The caller owns the clock and runs `advance` once per tick. */
 export function authority<E = never, R = never, S extends Shape = Shape, R2 = never>(
-  child: Child<S, R2>, options: Options<E, R>
+  child: Child<S, R2>, options: Options<E, R, Game<S, R2>>
 ): Effect.Effect<Host<E, R, S>, never, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, places, fill, grace, saved, maxPrediction, pause, ...rest } = options
+    const { match, places, fill, grace, saved, maxPrediction, pause, shows, ...rest } = options
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
+    if (shows !== undefined && shows.game !== child.game) throw new TypeError(`${shows.name} shows another game than ${child.game.name}`)
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
-      ...rest, role: "authority", maxTold, ...(maxPrediction !== undefined && { maxPrediction })
+      ...rest, role: "authority", ...(!shows && { maxTold }), ...(maxPrediction !== undefined && { maxPrediction })
     })
     const listed = session.program.compiled.actions
     const wire = sessionProtocol({
@@ -357,6 +365,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         peer.news = true
         return
       }
+      if (peer.showing?.hear(packet)) return
       const got = wire.receiveGot(match, packet)
       // The last answers come after the start has gone out.
       if (got !== undefined) return peer.parts?.hear(got)
@@ -436,11 +445,13 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           return yield* Effect.fail(closed())
         }
         const { key, players, playing, wait } = guest
-        const parts = new Sending(new Set(guest.holds))
+        const showing = shows?.begin(match), parts = showing ? undefined : new Sending(new Set(guest.holds))
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
-          parts, ticks: new Set(), burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
+          parts, showing, stuck: 0, ticks: new Set(), burst: 0, sent: 0, received: 0, heard: 0, live: true,
+          // The start of the match says whom it plays and whether it stands still. Without one, the next beat does.
+          news: showing !== undefined,
           ask: { order: 0, frozen: false, seats: playing }
         }
         // The newest link of a key is the one that counts, and an older one may not know yet that it broke.
@@ -461,7 +472,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           yield* drop(peer, full)
           return yield* Effect.fail(full)
         }
-        yield* load(peer, parts)
+        if (parts) yield* load(peer, parts)
         // A link that breaks and a packet that makes no sense end this peer alone, never the match.
         const guard = (work: Effect.Effect<never, Transport.Failure>) =>
           Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
@@ -520,6 +531,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
         yield* Effect.yieldNow
         beats++
+        // A machine that has not taken its last view yet needs the newest one next, and not every one between.
+        const busy = new Set(shows && attached.filter(({ outbox }) => Queue.sizeUnsafe(outbox) > 0))
         for (const [key, { until }] of [...waiting]) if (beats > until) forsake(key)
         // Whoever left makes a place for somebody who waits for one, so every link is asked in every beat.
         for (const peer of attached) {
@@ -566,6 +579,21 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         }
         const heard = Object.fromEntries(started().flatMap(({ voices, heard }) =>
           voices.map(({ player }) => [player, heard] as const)))
+        if (shows) {
+          for (const peer of attached) {
+            if (!peer.live) continue
+            if (busy.has(peer)) {
+              if (++peer.stuck > lateness) yield* drop(peer)
+              continue
+            }
+            peer.stuck = 0
+            // What cannot be shown ends this link, and never the match.
+            yield* Effect.catchDefect(Effect.suspend(() => Effect.forEach(
+              peer.showing!.due(session.confirmed as State, peer.voices.map(({ player }) => player)), packet => post(peer, packet), { discard: true }
+            )), cause => Effect.andThen(Effect.logError(`${match} could not show a machine what it may know`, cause), drop(peer)))
+          }
+          broadcast = session.confirmed.tick
+        }
         while (broadcast < session.confirmed.tick) {
           broadcast++
           const input = session.line.inputAt(broadcast)

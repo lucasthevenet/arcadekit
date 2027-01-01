@@ -24,13 +24,14 @@ import type { Recording } from "../replay/recording.js"
 import type * as Tick from "../Tick.js"
 import { listen } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
+import type { Shows } from "./showing.js"
 import { authority, type Host, paced, part, type Saved } from "./authority.js"
 
 /** A machine that has said what it wants, and has been promised nothing yet. */
 export interface Caller {
   /** The room it asks for, for a server that has several. */
   readonly room: string
-  /** The game it wants to play, by name. */
+  /** The game it wants to play, by name, or what it wants to be shown of one. */
   readonly game: string
   /** The props it would open the game with. They come from a client, so decode them before you use them. */
   readonly props: Schema.Json
@@ -60,7 +61,7 @@ export interface Admission {
   readonly wait?: boolean
 }
 
-export interface Options<E = never, R = never> {
+export interface Options<E = never, R = never, G = any> {
   /** What callers ask for. A caller that asks for another room is refused. */
   readonly name: string
   readonly seed?: number
@@ -91,6 +92,11 @@ export interface Options<E = never, R = never> {
   readonly policies?: readonly Policy.Authority<E, R>[]
   /** Record every tick, for a replay. */
   readonly record?: boolean
+  /**
+   * Show each machine only this of the match, and give nobody the game itself. `Replica.define` of `arcadekit/replication`
+   * makes one.
+   */
+  readonly shows?: Shows<NoInfer<G>>
 }
 
 /** A player of the match, as the server knows them. */
@@ -239,11 +245,11 @@ function reserved(places: readonly (string | null)[], fill: number): Saved {
  * @since 1.0.0-alpha.3
  */
 export function open<S extends Shape, GR, E = never, R = never>(
-  game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R>
+  game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R, Game<S, GR>>
 ): Effect.Effect<Room<E, R, S>, InvalidCheckpoint, ServicesOf<Game<S, GR>> | Scope.Scope> {
   const {
-    name, props, seed, fill = 0, grace = 0, reserve = [], resume, maxPrediction, confirmationDelay, pause, policies, record
-  } = options as Options<E, R> & { readonly props?: unknown }
+    name, props, seed, fill = 0, grace = 0, reserve = [], resume, maxPrediction, confirmationDelay, pause, policies, record, shows
+  } = options as Options<E, R, Game<S, GR>> & { readonly props?: unknown }
   return overheard(Effect.gen(function*() {
     if (!Number.isSafeInteger(fill) || fill < 0) throw new RangeError("Expected `fill` to be a whole number of players")
     if (!Number.isFinite(grace) || grace < 0) throw new RangeError("Expected `grace` to be a number of seconds")
@@ -260,12 +266,12 @@ export function open<S extends Shape, GR, E = never, R = never>(
         match: name, places: players, fill, grace: Math.ceil(grace * rate), saved: before ?? reserved(reserve, fill),
         ...(maxPrediction !== undefined && { maxPrediction }),
         ...(confirmationDelay !== undefined && { confirmationDelay }), ...(pause && { pause }), ...(policies && { policies }),
-        ...(record !== undefined && { record })
+        ...(record !== undefined && { record }), ...(shows && { shows })
       }
     )
     yield* Effect.addFinalizer(() => host.close)
     yield* registered(host.session, name)
-    return roomOf<E, R, S>(name, host, { name: game.name, version })
+    return roomOf<E, R, S>(name, host, shows ?? { name: game.name, version })
   })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 

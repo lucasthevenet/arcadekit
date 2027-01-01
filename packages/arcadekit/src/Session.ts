@@ -3,10 +3,11 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { InvalidCheckpoint, type Refused } from "./internal/errors.js"
-import { type Args, type Closed, compiledOf, type Game, type ServicesOf, type Shape, type ShapeOf } from "./internal/kernel/game.js"
+import type { Args, Closed, Game, ServicesOf, Shape, ShapeOf } from "./internal/kernel/game.js"
 import * as Kernel from "./internal/kernel/session.js"
-import { adopt, type Current, type Kind, type Live, Making, pageOf } from "./internal/node/tree.js"
+import type { Current, Making } from "./internal/node/tree.js"
 import type { Following, Match } from "./internal/page/match.js"
+import { opening } from "./internal/page/opening.js"
 import { overheard } from "./internal/sources.js"
 import type { Deferred, Listens, OnPage } from "./Node.js"
 import type * as Policy from "./Policy.js"
@@ -124,15 +125,7 @@ export const room = (name: string, options: { readonly pass?: Schema.Json } = {}
   Object.freeze({ _tag: "Room", room: name, ...options })
 
 /** Asks for the way to a room, when the match may be in one. */
-type Way<P> = P extends InRoom ? Transport : never
-
-const session = (node: Live, game: Game, at: Place, { props, playing }: { readonly props?: unknown; readonly playing?: unknown }) => {
-  const { _tag, ...place } = at, { length } = pageOf(node).seats
-  // Not every seat of the page has to fit into the game when `playing` picks some, or when the room does.
-  const chosen = _tag === "Room" || playing !== undefined
-  const seats = chosen ? Math.min(length, compiledOf(game).players ?? length) : length
-  return Kernel.declare(game, _tag === "Here" ? "local" : "online", { ...place, props, seats })
-}
+export type Way<P> = P extends InRoom ? Transport : never
 
 /**
  * Open a match as a child of this node of a page. It advances with the page, and it closes with the node: a match at home
@@ -178,9 +171,8 @@ export const add: {
     name: string, game: Game<S, R> & Closed<R>, ...options: Args<S, Following<R2> & { readonly at?: P }>
   ): Effect.Effect<Match<S>, never,
     Making | Current | OnPage | Samples<S["listens"]> | ServicesOf<Game<S, R>> | Deferred<R2> | Way<P>>
-} = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) => adopt({
-  key: "Session", make: () => Effect.map(Making, node => pageOf(node).hold(node, session(node, game, options.at ?? here(), options), options))
-} satisfies Kind, name, {})) as never
+} = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) =>
+  opening(name, game, { ...options, at: options.at ?? here() })) as never
 
 export interface RunOptions<E = never, R = never> extends Omit<Here, "_tag"> {
   /** How many of the players have a person at the controls. One by default, and none for a match of bots with `fill`. */
