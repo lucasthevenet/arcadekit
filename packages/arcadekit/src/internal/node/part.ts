@@ -162,17 +162,29 @@ const whoKnows = ({ there }: Audience, id: number): Knowers => there.has(id) ? t
 
 /** What `Node.self` of a node that is not known turns into. No node has this number, so it is found nowhere. */
 const nowhere = Object.freeze({ node: 0 })
+/** The same for a solver. */
+const noBody = Object.freeze({ index: nowhere.node, generation: 1 })
 
 /** Whether a value is `Node.self` of a node in a game with `authority: "server"`. A small number is something else of the game. */
 export const isRef = (value: object): value is { readonly node: number } =>
   "node" in value && Number.isSafeInteger(value.node) && value.node as number >= least && Object.keys(value).length === 1
+
+/**
+ * Whether a value is the same for a solver, which `Body2D.entity` and `Body3D.entity` give and a joint holds. An entity of
+ * an ECS world has a small index.
+ */
+export const isBodyRef = (value: object): value is { readonly index: number; readonly generation: 1 } =>
+  "index" in value && Number.isSafeInteger(value.index) && value.index as number >= least && "generation" in value &&
+  value.generation === 1 && Object.keys(value).length === 2
+/** The node that a value is a reference to, in either form. */
+export const nodeIn = (value: object): number | undefined => isRef(value) ? value.node : isBodyRef(value) ? value.index : undefined
 
 const none: readonly number[] = []
 /** Whether a value has nothing but numbers and texts, such as where something is. That is seen faster than looked up. */
 export function isFlat(value: object) {
   for (const key in value) {
     const one: unknown = value[key as never]
-    if (typeof one === "object" && one !== null || key === "node") return false
+    if (typeof one === "object" && one !== null || key === "node" || key === "index") return false
   }
   return true
 }
@@ -185,7 +197,7 @@ export function refsIn(value: unknown): readonly number[] {
   if (known) return known
   // What refers to itself is not searched again.
   refs.set(value, [])
-  const found = isRef(value) ? [value.node] : Object.values(value).flatMap(refsIn)
+  const node = nodeIn(value), found = node !== undefined ? [node] : Object.values(value).flatMap(refsIn)
   refs.set(value, found)
   return found
 }
@@ -196,6 +208,7 @@ const hasRefs = (value: unknown) => typeof value === "object" && value !== null 
 function without<A>(value: A, has: (id: number) => boolean): A {
   if (typeof value !== "object" || value === null || refsIn(value).every(has)) return value
   if (isRef(value)) return nowhere as A
+  if (isBodyRef(value)) return noBody as A
   if (Array.isArray(value)) return Object.freeze(value.map(one => without(one, has))) as A
   return Object.freeze(Object.assign(Object.create(Object.getPrototypeOf(value) as object | null),
     Object.fromEntries(Object.entries(value).map(([key, one]) => [key, without(one, has)])))) as A
@@ -205,6 +218,7 @@ function without<A>(value: A, has: (id: number) => boolean): A {
 export function renumbered<A>(value: A, to: (id: number) => number | undefined): A {
   if (typeof value !== "object" || value === null || refsIn(value).length === 0) return value
   if (isRef(value)) return Object.freeze({ node: to(value.node) ?? nowhere.node }) as A
+  if (isBodyRef(value)) return Object.freeze({ ...noBody, index: to(value.index) ?? noBody.index }) as A
   if (Array.isArray(value)) return Object.freeze(value.map(one => renumbered(one, to))) as A
   return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, one]) => [key, renumbered(one, to)]))) as A
 }
