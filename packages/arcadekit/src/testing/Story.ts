@@ -359,7 +359,7 @@ function use(seat: Receiver, source: ButtonSource | StickSource, down: boolean) 
   }
 }
 
-type Running<V, E, PR> = Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
+type Running<V, E, PR> = Pick<PageOptions<E, PR>, "policies" | "record" | "dt"> & Browser.PropsOf<V>
 
 /**
  * Run a whole page headless, with every session it holds. Its views are not drawn. `paint` draws one of them on request. The

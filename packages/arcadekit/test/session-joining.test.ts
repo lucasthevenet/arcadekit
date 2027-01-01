@@ -8,6 +8,7 @@ import { Deferred, Effect, Layer, Option, Schema, Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { Replica } from "arcadekit/replication"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -22,7 +23,9 @@ class Race extends Node.Service<Race>()("Race", {
   })
 }) {}
 const Races = Node.simulation(Race)
-/** The same match for pages that are told what their players may know. */
+/** The same match for a page that is only shown it. */
+const Board = Replica.define({ name: "Board", version: 1, shared: Schema.String })
+const shown = Board.project(Races, { shared: ({ read }) => read(race => race.course) })
 
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
@@ -36,10 +39,14 @@ class Crowd extends Node.Service<Crowd>()("Crowd", {
   })
 }) {}
 
-/** A table is in one room, where it plays a match. Going on to another room takes a new table. */
+/** A table is in one room, where it plays a match or is only shown it. Going on to another room takes a new table. */
 class Table extends Node.Service<Table>()("Table", {
-  make: Effect.fnUntraced(function*({ room }: { readonly room: string }) {
+  make: Effect.fnUntraced(function*({ room, watches }: { readonly room: string; readonly watches: boolean }) {
     yield* Crowd.add("Crowd")
+    if (watches) {
+      const { link, model } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
+      return { link, course: Effect.map(model, Option.map(board => board.shared)) }
+    }
     const { link, read } = yield* Session.add("Match", Races, asking(room))
     return { link, course: read(race => race.course) }
   })
@@ -47,24 +54,24 @@ class Table extends Node.Service<Table>()("Table", {
 
 /** A page that sits in the room it was last told to go to. */
 class Hall extends Node.Service<Hall>()("Hall", {
-  make: Effect.gen(function*() {
+  make: Effect.fnUntraced(function*({ watches }: { readonly watches: boolean }) {
     const tables = yield* Node.group("Tables", Table)
-    yield* tables.spawn({ room: "harbor" })
+    yield* tables.spawn({ room: "harbor", watches })
     return {
-      move: (room: string) => Effect.andThen(tables.free(), Effect.asVoid(tables.spawn({ room }))),
+      move: (room: string) => Effect.andThen(tables.free(), Effect.asVoid(tables.spawn({ room, watches }))),
       link: Effect.flatMap(tables.all, ([table]) => table!.link),
       course: Effect.flatMap(tables.all, ([table]) => Effect.map(table!.course, Option.getOrUndefined))
     }
   })
 }) {}
-const hall = () =>
-  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall"))), story => ({
+const hall = (watches = false) =>
+  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall")), { props: { watches } }), story => ({
     story, tick: story.tick, move: (room: string) => story.click(Hall, hall => hall.move(room)),
     link: story.read(hall => hall.link), course: story.read(hall => hall.course)
   }))
 
 /** Rooms by name, each with a match of its own on the course it is named after. A room takes a moment to answer. */
-function town(options: { readonly answer?: Effect.Effect<void> } = {}) {
+function town(options: { readonly shows?: boolean; readonly answer?: Effect.Effect<void> } = {}) {
   const hosts = new Map<string, Hosted>()
   const asked: string[] = [], left: string[] = []
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
@@ -73,7 +80,7 @@ function town(options: { readonly answer?: Effect.Effect<void> } = {}) {
       yield* Effect.addFinalizer(() => Effect.sync(() => void left.push(room)))
       yield* options.answer ?? Effect.sleep("1 millis")
       const [here, there] = yield* Transport.pair()
-      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }))
+      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { ...(options.shows && { shows: shown }) })
       yield* host.meet("0", there)
       hosts.set(room, host)
       return here
@@ -95,33 +102,35 @@ const wait = (at: Town) => Effect.gen(function*() {
 })
 
 describe("a page that goes on to another room", () => {
-  it("leaves the old room and joins the new one", () => {
-    const rooms = town()
-    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const page = yield* hall()
-      yield* page.tick()
-      yield* wait(rooms)
-      yield* page.tick(5)
-      expect(yield* page.link).toMatchObject({ room: "harbor", status: "live" })
-      expect(yield* page.course).toBe("harbor")
-      expect(yield* page.story.look(Crowd, crowd => crowd.ticks)).toBe(6)
-      expect(rooms.asked).toEqual(["harbor"])
+  for (const [name, watches] of [["a match it runs", false], ["a match it is shown", true]] as const) {
+    it(`leaves the old room and joins the new one: ${name}`, () => {
+      const rooms = town({ shows: watches })
+      return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+        const page = yield* hall(watches)
+        yield* page.tick()
+        yield* wait(rooms)
+        yield* page.tick(5)
+        expect(yield* page.link).toMatchObject({ room: "harbor", status: "live" })
+        expect(yield* page.course).toBe("harbor")
+        expect(yield* page.story.look(Crowd, crowd => crowd.ticks)).toBe(6)
+        expect(rooms.asked).toEqual(["harbor"])
 
-      yield* page.move("reef/2")
-      yield* page.tick()
-      // The old match is gone at once, and the page says that it waits for the new one.
-      expect(yield* page.link).toMatchObject({ room: "reef/2", status: "connecting" })
-      expect(yield* page.course).toBeUndefined()
-      yield* wait(rooms)
-      yield* page.tick(2)
-      expect(rooms.asked).toEqual(["harbor", "reef/2"])
-      expect(rooms.left).toEqual(["harbor"])
-      expect(yield* page.link).toMatchObject({ room: "reef/2", status: "live" })
-      expect(yield* page.course).toBe("reef/2")
-      // What stood around the old match went with it, although the new match arrived before the next tick.
-      expect(yield* page.story.look(Crowd, crowd => crowd.ticks)).toBeLessThan(6)
-    })).pipe(Effect.provide(rooms.layer)))
-  })
+        yield* page.move("reef/2")
+        yield* page.tick()
+        // The old match is gone at once, and the page says that it waits for the new one.
+        expect(yield* page.link).toMatchObject({ room: "reef/2", status: "connecting" })
+        expect(yield* page.course).toBeUndefined()
+        yield* wait(rooms)
+        yield* page.tick(2)
+        expect(rooms.asked).toEqual(["harbor", "reef/2"])
+        expect(rooms.left).toEqual(["harbor"])
+        expect(yield* page.link).toMatchObject({ room: "reef/2", status: "live" })
+        expect(yield* page.course).toBe("reef/2")
+        // What stood around the old match went with it, although the new match arrived before the next tick.
+        expect(yield* page.story.look(Crowd, crowd => crowd.ticks)).toBeLessThan(6)
+      })).pipe(Effect.provide(rooms.layer)))
+    })
+  }
 
   it("sits in two rooms at once, whatever the rooms are called", () => {
     const rooms = town()
@@ -228,6 +237,11 @@ describe("what a room is told of the session that joins it", () => {
   it("asks for no seat when nobody here plays", async () => {
     const page = holding(Session.add("Match", Races, { ...asking("reef"), playing: Effect.succeed([]) }))
     expect((await ask(Story.run(page))).asked).toEqual([{ room: "reef", game: "Race", props: { course: "?" }, pass: null, seats: 0 }])
+  })
+
+  it("is the view it wants to be shown, and not the game or any props of it", async () => {
+    const page = holding(Replica.watch("Match", Board, { at: Session.room("reef") }))
+    expect((await ask(Story.run(page))).asked).toEqual([{ room: "reef", game: "view Board", props: {}, pass: null, seats: 1 }])
   })
 
   it("is never sent props that do not fit the game, and the link says why", async () => {

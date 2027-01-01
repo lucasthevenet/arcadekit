@@ -22,7 +22,6 @@ import { TickFailed } from "../errors.js"
 import { isPress, isTold, level, momentOf } from "../input.js"
 import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
-import type { Child } from "../kernel/session.js"
 import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
@@ -35,7 +34,7 @@ import { Cursors } from "./cursors.js"
 import { Followers } from "./follow.js"
 import { type Caused, Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
-import { type Driven, held, Matches, type MatchHost, type Shown } from "./match.js"
+import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import { Pointing } from "./pointing.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
@@ -210,7 +209,7 @@ export function page<E = never, R = never>(
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
       return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }
     },
-    hold: (node, session, live) => held(host, node, session as Child, live as never)
+    hold: (node, session, live) => held(host, node, session as Opened, live as never)
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)

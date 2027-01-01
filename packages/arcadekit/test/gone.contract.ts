@@ -28,9 +28,9 @@ const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, 
 void Session.local
 // @ts-expect-error `Session.room`
 void Session.online
-// @ts-expect-error `Session.room`, and the page has the whole game
+// @ts-expect-error `Replica.watch` of `arcadekit/replication`
 void Session.replica
-// @ts-expect-error `Session.add`
+// @ts-expect-error `Replica.watch` of `arcadekit/replication`, because the core knows nothing of views
 void Session.watch
 
 // A room is the only way to run a match for several machines.
