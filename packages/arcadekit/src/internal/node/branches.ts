@@ -16,6 +16,8 @@ export const offered = <Shape>(node: Live) => node.shape!.of as Shape
 export interface Members {
   /** All of them, for an answer. While some are held back, only whoever looks gets those that are here. */
   readonly living: () => readonly Live[]
+  /** The one for which this holds, when it can hold for no other. So one that is here is the answer, whatever is held back. */
+  readonly one: (is: (member: Live) => boolean) => Effect.Effect<Option.Option<any>>
   /** End those that are here and for which this holds. */
   readonly end: (gone: (member: Live) => boolean) => void
 }
@@ -42,6 +44,13 @@ export const gather = <A>(
         tree.needs(kind.key)
         return here()
       },
+      one: is => some(tree, kind.key, Effect.sync(() => {
+        reach(holder)
+        const found = here().find(is)
+        // Of a class that hides, `some` says so.
+        if (!found && !tree.hides?.get(kind.key)) tree.needs(kind.key)
+        return Option.map(Option.fromUndefinedOr(found), offered)
+      })) as Effect.Effect<Option.Option<any>>,
       end: gone => {
         reach(holder, "Changing")
         for (const it of here().filter(gone)) tree.free(it)
@@ -58,7 +67,7 @@ const of = (holder: Live, player: string) => rest(holder).players.find(({ id }) 
 export const kept = (
   name: string, kind: Kind, props: ((player: Owner) => unknown) | undefined,
   wire: ((branch: never, player: Owner) => Run) | undefined
-) => gather(name, `Players/${kind.key}`, kind, wire && (it => wire(offered(it), it.owner!)), (holder, { living, end }, parent) => {
+) => gather(name, `Players/${kind.key}`, kind, wire && (it => wire(offered(it), it.owner!)), (holder, { living, one, end }, parent) => {
   /** Who was given a branch. It says nothing of whether they still have it, because one that ended stays away. */
   const served = cellOf<readonly string[]>(holder, [])
   /** `props` is a handler of the node that keeps the branches. Its answer is saved with the branch. */
@@ -79,8 +88,7 @@ export const kept = (
   const all = inPlace(holder, Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered)))
   return {
     all: every(holder.tree, kind.key, all), known: all,
-    of: (player: string) => some(holder.tree, kind.key, Effect.sync(() =>
-      Option.map(Option.fromUndefinedOr(living().find(it => it.owner!.id === player)), offered))),
+    of: (player: string) => one(it => it.owner!.id === player),
     renew: (player: string): Run => Effect.flatMap(served.get, had => {
       const there = of(holder, player)
       // Somebody new gets the first one when their turn comes, and nobody gets two.

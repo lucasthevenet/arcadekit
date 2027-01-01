@@ -295,8 +295,8 @@ interface Moment {
  * not have. In the end it has all of the room, but for joints: those name a body by its number in the room, and that is no
  * number of the page.
  */
-const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125_000, most, joints = false }: { readonly rate?: number; readonly most?: number; readonly joints?: boolean } = {}) => Effect.gen(function*() {
-  const match = hosted(game, yield* Effect.context<never>(), ["0"], {}, () => ({}))
+const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125_000, most, joints = false, players = ["0"] }: { readonly rate?: number; readonly most?: number; readonly joints?: boolean; readonly players?: readonly string[] } = {}) => Effect.gen(function*() {
+  const match = hosted(game, yield* Effect.context<never>(), players, {}, () => ({}))
   const page = match.page(["0"], { rate, trip: 0.1 }, [], most), moments: Moment[] = []
   for (let tick = 1; tick <= ticks; tick++) {
     match.tick()
@@ -615,6 +615,39 @@ describe("a node that is held back until its mesh is there", () => {
       expect([ahead["gem by a rule"], ahead.unsure]).toEqual(["?", drawn.unsure + 6])
     }
     expect(moments.at(-1)!.room).toMatchObject({ rock: "first", gem: "first", gems: ["first", "second"], rocks: ["first", "second"], unsure: 0 })
+  })))
+
+  it.effect("is not missed by whoever asks for the branch of a player that is here", () => run(Effect.gen(function*() {
+    const hero = (_: { readonly skin: Shape.Mesh | null }) => Effect.gen(function*() {
+      const x = yield* Node.state(0)
+      return { x: x.get, step: x.update(x => x + 1) }
+    })
+    class Hero extends Node.Service<Hero>()("Hero", { make: hero }) {}
+    class Rogue extends Node.Service<Rogue>()("Rogue", { make: (props: Parameters<typeof hero>[0]) => Effect.andThen(Known.only(Known.everybody), hero(props)) }) {}
+    const mine = Player.Id.make("0"), other = Player.Id.make("1"), skins = { props: ({ slot }: { readonly slot: number }) => ({ skin: slot === 1 ? shape : null }) }
+    class Arena extends Node.Service<Arena>()("Arena", {
+      make: () => Effect.gen(function*() {
+        const heroes = yield* Player.each("Heroes", Hero, skins), rogues = yield* Player.each("Rogues", Rogue, skins)
+        const is = Option.match({ onNone: () => "gone", onSome: () => "here" }), missed = yield* Node.state(0)
+        const step = Option.match({ onNone: () => Effect.void, onSome: ({ step }: { readonly step: Effect.Effect<void> }) => step })
+        yield* Node.process(Effect.flatMap(heroes.of(mine), step))
+        const steps = Effect.flatMap(rogues.of(mine), step)
+        yield* Node.process(Effect.catchTag(steps, "Unknown", () => missed.update(n => n + 1)))
+        const x = Option.match({ onNone: () => Effect.succeed(-1), onSome: ({ x }: { readonly x: Effect.Effect<number> }) => x })
+        return {
+          hero: Effect.map(heroes.of(mine), is), rogue: orUnknown(Effect.map(rogues.of(mine), is)), missed: missed.get,
+          hers: Effect.map(heroes.of(other), is), theirs: orUnknown(Effect.map(rogues.of(other), is)),
+          heroAt: Effect.flatMap(heroes.of(mine), x), rogueAt: orUnknown(Effect.flatMap(rogues.of(mine), x))
+        }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Arena, { authority: "server" }), 250, { players: ["0", "1"] }), waits = moments.filter(({ sure }) => sure.hers === "?")
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { sure, drawn, ahead } of waits) {
+      expect(sure).toMatchObject({ hero: "here", rogue: "here", hers: "?", theirs: "?" })
+      expect([ahead.heroAt, ahead.rogueAt, ahead.missed]).toEqual([drawn.heroAt + 6, drawn.rogueAt + 6, 0])
+    }
+    expect(moments.at(-1)!.sure).toMatchObject({ hers: "here", theirs: "here" })
   })))
 
   it.effect("is not gone for whoever has a reference to it", () => run(Effect.gen(function*() {

@@ -75,7 +75,7 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
-import { every as everyOf, guarded, hide, secretive, some } from "./internal/node/known.js"
+import { every as everyOf, first, guarded, hide, secretive } from "./internal/node/known.js"
 import { modeOf } from "./internal/node/mode.js"
 import { named } from "./internal/node/part.js"
 import type { Match } from "./internal/page/match.js"
@@ -719,7 +719,7 @@ export const group: {
       },
       // The types say of a class that hides that these can fail.
       all: everyOf(holder.tree, type.key, all) as typeof all, known: all,
-      find: test => some(holder.tree, type.key, Effect.sync(() =>
+      find: test => first(holder.tree, type.key, Effect.sync(() =>
         Option.map(Option.fromUndefinedOr(known(living().filter(it => test(it.props as Props)))[0]), offered<Shape>))) as Effect.Effect<Option.Option<Shape>>,
       free: (test = () => true) => Effect.sync(() => end(it => test(it.props as Props)))
     }

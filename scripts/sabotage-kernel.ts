@@ -1313,8 +1313,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a page is told since when others wait for a section", breaks: ownMaps, file: sections,
     edits: [["{ schema: Asked, ...hidden }", "{ schema: Asked, ...(hidden && { known: Known.everybody }) }"]] },
   { rule: "a page says that a section it was not told of is not there", breaks: ownMaps, file: sections,
-    edits: [["of: (id: string) => some(tree, type.key, Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered)))",
-      "of: (id: string) => some.length < 0 ? Effect.void : Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))"]] },
+    edits: [["of: (id: string) => one(node => idOf(node) === id)",
+      "of: (id: string) => one.length < 0 ? Effect.void : Effect.sync(() =>\n            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))"]] },
 
   // What a machine that joins lacks, in packets of its own
   { rule: "parts go by their names alone", breaks: nearest, file: sending,

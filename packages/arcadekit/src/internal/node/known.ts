@@ -42,10 +42,12 @@ const mayHide = (tree: Tree, type: string) => tree.hides?.get(type) ?? (tree.pre
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */
 export const every = <A>(tree: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   tree.part ? Effect.suspend(() => mayHide(tree, type) ? Effect.fail(unknown) : get) : get
-/** The same for one of them, which is that one also when others hide. It can be another one when some are held back. */
+/** The same for one of them, which is that one also when others hide. */
 export const some = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Option<A>>): Effect.Effect<Option.Option<A>, typeof unknown> =>
-  tree.part ? Effect.suspend(() => tree.hides?.get(type) && tree.short(type) ? Effect.fail(unknown)
-    : Effect.flatMap(get, found => Option.isNone(found) && mayHide(tree, type) ? Effect.fail(unknown) : Effect.succeed(found))) : get
+  tree.part ? Effect.flatMap(get, found => Option.isNone(found) && mayHide(tree, type) ? Effect.fail(unknown) : Effect.succeed(found)) : get
+/** The same for the first of several. While some are held back, it can be another one than the first that is here. */
+export const first = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Option<A>>): Effect.Effect<Option.Option<A>, typeof unknown> =>
+  tree.part ? Effect.suspend(() => tree.hides?.get(type) && tree.short(type) ? Effect.fail(unknown) : some(tree, type, get)) : get
 /** Reads a cell that may be hidden. Whoever looks can still see it as it was hidden, when what it holds now is late. */
 export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> => {
   const { tree } = node

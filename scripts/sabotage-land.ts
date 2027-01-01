@@ -17,7 +17,7 @@ const guessed = "takes no bytes for a crater that it saw coming", fewTiles = "is
 const waits = "holds bodies and rules there", meshAhead = "goes out beside the ticks", forgets = "forgets geometry when it has much of it"
 const missed = "is missed by every rule that asks for its body", letsGo = "does not let go of what lies on it"
 const inStates = "waits for a mesh in its states too", noLonger = "does not wait for a mesh that its player may not know", first = "is missed by whoever takes the first of its class"
-const gone = "is not gone for whoever has a reference to it", cast = "is the cast or the mode of its holder", inPlane = "is missed in the plane by every rule"
+const gone = "is not gone for whoever has a reference to it", cast = "is the cast or the mode of its holder", inPlane = "is missed in the plane by every rule", branch = "is not missed by whoever asks for the branch of a player"
 const behind = "leaves no names of tiles behind"
 const near = "is missed by whoever looks for one near them", entities = "leaves a world of entities as it was"
 const triangles = "draws the triangles that bodies stand on"
@@ -90,6 +90,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a page is not told what parts a node has that is held back", breaks: near, file: telling, edits: [["[...node.parts.keys()].flatMap(", "[...node.parts.keys()].slice(99).flatMap("]] },
   { rule: "what a mode declares that is held back is a part of the mode", breaks: cast, file: telling, edits: [["ofClass(part, actor(node).kind.key)", "ofClass(part, (actor(node), node).kind.key)"]] },
   { rule: "the members of a group are all there though one is held back", breaks: first, file: "internal/node/branches.ts", edits: [["        tree.needs(kind.key)\n", ""]] },
+  { rule: "a player has no branch when that of another one is held back", breaks: branch, file: "internal/node/branches.ts", edits: [["        const found = here().find(is)\n", "        tree.needs(kind.key)\n        const found = here().find(is)\n"]] },
+  { rule: "a player has no branch while it is held back", breaks: branch, file: "internal/node/branches.ts", edits: [["if (!found && !tree.hides?.get(kind.key)) tree", "if (found && !tree.hides?.get(kind.key)) tree"]] },
+  { rule: "a branch of a class that hides is missed also when it is here", breaks: branch, file: "internal/node/known.ts", edits: [["Option.isNone(found) && mayHide(tree, type)", "(Option.isNone(found) || tree.short(type)) && mayHide(tree, type)"]] },
   { rule: "`Node.known` is about what is late too", breaks: first, file: "Node.ts", edits: [["  tree.needs(type.key)\n", ""]] },
   { rule: "the first of a class that hides is the first that is here", breaks: first, file: "internal/node/known.ts", edits: [["tree.hides?.get(type) && tree.short(type) ?", "tree.hides?.get(type) === null && tree.short(type) ?"]] },
   { rule: "a page confirms an answer without the nodes that are held back", breaks: first, file: "internal/node/tree.ts", edits: [["return lacks !== nothing && this.exact && (", "return lacks !== nothing && this.predicting && ("]] },
