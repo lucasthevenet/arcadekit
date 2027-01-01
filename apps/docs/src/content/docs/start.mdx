@@ -44,7 +44,7 @@ Create `src/game.ts` with the same code the preview uses.
 
 <Code code={game} lang="ts" title="src/game.ts" />
 
-`make` sets the node up, once. It declares two pieces of state, says what a press of the button does and says what happens on every tick. What it returns is what the page and a test can read.
+`make` sets the node up. It declares two pieces of state, says what a press of the button does and says what happens on every tick. What it returns is what the page and a test can read.
 
 The code uses [Effect](https://effect.website/). `Effect.gen(function*() { ... })` lists things to do in order, and `yield*` does one of them and gives you its result. [A first node](/guides/first-node/) goes through each part.
 

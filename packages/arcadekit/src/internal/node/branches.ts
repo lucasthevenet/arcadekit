@@ -6,7 +6,7 @@ import type { Placed } from "../kernel/players.js"
 import { cellOf } from "./cell.js"
 import { every, some } from "./known.js"
 import {
-  adopt, Current, givenTo, type Kind, type Live, Making, type Owner, reach, rest, type Run, within, Wiring
+  adopt, Current, givenTo, inPlace, type Kind, type Live, Making, type Owner, reach, rest, type Run, within, Wiring
 } from "./tree.js"
 
 /** The member a node was made as, for whoever has the group. */
@@ -64,7 +64,7 @@ export const kept = (
     return Effect.andThen(served.set(players.map(({ id }) => id)),
       Effect.forEach(players.filter(({ id }) => !had.includes(id)), give, { discard: true }))
   })
-  const all = Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered))
+  const all = inPlace(holder, Effect.sync(() => living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered)))
   return {
     all: every(holder.tree, kind.key, all), known: all,
     of: (player: string) => some(holder.tree, kind.key, Effect.sync(() =>
@@ -85,7 +85,7 @@ export const picked = (name: string, kind: Kind) =>
     holder.tend = players => Effect.sync(() => {
       for (const it of living()) if (!players.some(({ id }) => id === it.owner!.id)) holder.tree.free(it)
     })
-    const all = Effect.sync(() => living().map(offered))
+    const all = inPlace(holder, Effect.sync(() => living().map(offered)))
     return {
       all: every(holder.tree, kind.key, all), known: all,
       spawn: (player: string, props: unknown = {}): Run => Effect.suspend(() => {
@@ -93,6 +93,7 @@ export const picked = (name: string, kind: Kind) =>
         return there ? Effect.asVoid(holder.join!(props, ownerOf(there))) : Effect.void
       }),
       free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => {
+        reach(holder, "Changing")
         for (const it of living()) if (where(offered(it))) holder.tree.free(it)
       })
     }

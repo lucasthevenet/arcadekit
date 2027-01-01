@@ -11,7 +11,7 @@ This guide builds a match between cars that shoot at each other. Read [A first n
 
 ## Write a node
 
-`make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use. Write it as `Effect.gen(function*() { ... })`, or as `Effect.fn(function*(props) { ... })` when the node has props.
+`make` is an Effect that runs when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use. Write it as `Effect.gen(function*() { ... })`, or as `Effect.fn(function*(props) { ... })` when the node has props.
 
 ```ts
 import { Effect } from "effect"
@@ -177,6 +177,56 @@ What `spawn` gives you is good for as long as the member lives. Use it on the sp
 
 The function you give to `Node.group` runs again when an online match goes back to an earlier tick or a save is loaded. So it can only connect to signals. It fails when it reads or changes the rest of the game. Do that in the handler, or after `spawn`.
 
+### Know what `make` may read
+
+`make` runs again for a node that is there already when a save is loaded, when a player joins and when a match goes back to an earlier tick. Its state then gets back what was saved, but the rest of the game has moved on. So `make` cannot read the state of a node that it did not make itself. It fails at that line, and the error names both nodes:
+
+```
+NodeStateError: Cannot read external state during make.
+
+  Node:       Match/Shells/# (Shell)
+  Reading:    power of Match/Gun (Gun)
+```
+
+What to do instead depends on which value you want:
+
+```ts
+class Gun extends Node.Service<Gun>()("Gun", {
+  make: Effect.gen(function*() {
+    const power = yield* Node.state(3)
+    return { power: power.get }
+  })
+}) {}
+
+class Shell extends Node.Service<Shell>()("Shell", {
+  make: Effect.fn(function*({ power }: { readonly power: number }) {
+    const worth = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      // `power` is what it was at the shot, and `gun.power` what it is now.
+      const gun = yield* Gun
+      yield* worth.set(power + (yield* gun.power))
+    }))
+    return { worth: worth.get }
+  })
+}) {}
+
+class Match extends Node.Service<Match>()("Match", {
+  make: Effect.gen(function*() {
+    const gun = yield* Gun.add("Gun")
+    const shells = yield* Node.group("Shells", Shell).pipe(Effect.provideService(Gun, gun))
+    const fire = Effect.gen(function*() {
+      yield* shells.spawn({ power: yield* gun.power })
+    })
+    return { fire }
+  })
+}) {}
+```
+
+- **The value at the spawn is a prop.** The handler that spawns reads it, as `fire` does. Props are saved with the node, so they never change. Everybody who may know the node receives them, so [hide the whole node](/guides/hidden-information/#hide-a-node) when one of them is a secret.
+- **The value of now is read in a handler**, such as `Node.process`.
+
+`make` may read its own state, its children, and the members that it spawns itself. It can change no more than that either. Change another node in the handler that spawns, or in a handler of the new node.
+
 ## Give each player a branch
 
 `Player.each("Cars", Car)` keeps one car for each player. It adds one when a player joins and ends it when they leave. The car, and every node below it, is the **branch** of that player.
@@ -318,7 +368,7 @@ PixiJS and WebGPU draw the same shapes with another layer. In three.js, shapes o
 
 - **A node cannot wait.** A tick has to end, and a rollback cannot save something that waits. `Effect.sleep` and promises fail with an error that names the node. Use `Node.after`, `Node.every` or `Node.timer`.
 - **Chance and time are those of the match.** `Random` and `Clock` from Effect give the same values on every machine. `Math.random` and `Date.now` do not.
-- **`make` cannot look around.** After a rollback a node may be made again, and by then the rest of the game has moved on. Pass what it needs as props, or ask in a handler.
+- **`make` cannot look around.** After a rollback a node may be made again, and by then the rest of the game has moved on. Pass what it needs as props, or ask in a handler. [Know what `make` may read](#know-what-make-may-read) shows both.
 - **`make` declares, handlers act.** State, signals, timers and children are declared in `make` and nowhere else. A node that comes later goes into a `Node.group`.
 - **State is plain data.** To remember a target, store its `Node.self`, not the node. Give `Node.state` a `schema` for a value JSON does not hold, such as an `Option`. The props of a node in a group are saved too, and `Node.Service` takes a schema for them as `props`.
 - **The root stays.** `Node.free` ends every node but the root of the game. End the match by announcing it, and let the page close it.

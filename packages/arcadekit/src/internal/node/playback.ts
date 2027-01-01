@@ -9,7 +9,7 @@ import * as Scalar from "../../math/Scalar.js"
 import { jsonOf } from "../json.js"
 import { cellOf } from "./cell.js"
 import { exact, inTime, Ticks, ticksIn, timeIn } from "./time.js"
-import { type Beat, type Live, recall, type Run, type Tree, within } from "./tree.js"
+import { type Beat, type Live, reach, recall, type Run, type Tree, within } from "./tree.js"
 
 /** One part of a timeline, as it was written. */
 export type Step =
@@ -220,6 +220,7 @@ export function playbackOf(node: Live, spec: Spec, finished: Run): { readonly pl
       since: now.since === null || now.over ? null : clock.now, over: false
     })),
     skip: Effect.suspend(() => {
+      reach(node, "Changing")
       const now = cursor(), from = reached(now)
       if (now.over) return Effect.void
       return end(last, null, calls.filter(it => it.onSkip && it.at > from)) as Effect.Effect<void>

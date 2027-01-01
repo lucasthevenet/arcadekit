@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
 import { freeze, freezeState } from "../data.js"
-import { type Channel, type Codec, type Listener, type Live, mark, pathOf, reach, recall, touch, valueOf, write } from "./tree.js"
+import { type Channel, type Codec, type Listener, inPlace, type Live, mark, pathOf, reach, recall, touch, valueOf, write } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -19,6 +19,8 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
   mark(node, at)
   node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
   const put = (value: A, guess = node.tree.guess) => {
+    // Also for the value that it has already, or a `make` would fail or not by what it finds.
+    if (node.tree.making > 0) reach(node, "Changing", node.reads[at])
     // A guess that says what was known already changes nothing, and a fact that says what was guessed confirms it.
     if (Object.is(value, node.cells[at])) {
       if (!guess) mark(node, at, guess)
@@ -30,17 +32,24 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
     mark(node, at, guess)
   }
   const now = () => {
-    reach(node)
+    reach(node, "Reading", node.reads[at])
     recall(node, at)
     return valueOf(node, at) as A
   }
-  const get = Effect.sync(now)
+  const get = inPlace(node, Effect.sync(now))
+  const changing = (change: () => void) => {
+    const effect = Effect.sync(change)
+    return node.tree.making > 0 ? inPlace(node, effect, "Changing", node.reads[at]) : effect
+  }
   node.reads[at] = get
   return {
     at,
     get,
-    set: value => Effect.sync(() => put(value)),
-    update: change => Effect.sync(() => put(change(now()), node.tree.guess || node.guesses?.has(at)))
+    set: value => changing(() => put(value)),
+    update: change => changing(() => {
+      if (node.tree.making > 0) reach(node, "Changing", node.reads[at])
+      put(change(now()), node.tree.guess || node.guesses?.has(at))
+    })
   }
 }
 
