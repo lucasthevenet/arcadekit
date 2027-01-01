@@ -19,7 +19,7 @@ import { Tile } from "../land/tile.js"
 import { faultOf } from "../physics/internal/mesh.js"
 import { isSealed } from "./data.js"
 import { InvalidCheckpoint, NodeFailed } from "./errors.js"
-import { nameOf, textOf } from "./secret.js"
+import { nameOf, textOf } from "./sha256.js"
 
 export const key = "~arcadekit/Geometry"
 const slot = Symbol.for(key)
@@ -33,10 +33,6 @@ const tiled = "t:"
 export const isTile = (name: string) => name.startsWith(tiled)
 const nameFor = (content: Content) => content instanceof Tile ? tiled + textOf(content.digest) : nameOf(content)
 
-/** Most games have no mesh, and then nobody has to look for one. */
-let meshes = false
-export const anyMesh = () => meshes
-
 /** What hangs on a value. Without content, somebody read its name and the numbers are not found yet. */
 export class Geometry implements Equal.Equal {
   // Private, because whatever walks through a value refuses a typed array that it can reach.
@@ -44,7 +40,6 @@ export class Geometry implements Equal.Equal {
   #bytes: Uint8Array | undefined
   constructor(readonly name: string, content?: Content) {
     this.#content = content
-    if (!isTile(name)) meshes = true
   }
   get found() { return this.#content !== undefined }
   /** The numbers, if it is a mesh that is found. */
@@ -91,7 +86,7 @@ export function namingTiles(all: readonly Tile[]): Named<readonly string[]> {
 }
 
 /** Whether a value names geometry, as somebody says who may be wrong. */
-export const isNamed = (value: object): value is Holding => key in value && typeof value[key] === "string"
+const isNamed = (value: object): value is Holding => key in value && typeof value[key] === "string"
 /** The same for one that may name a list. */
 const names = (value: object): value is Holding<Names> =>
   isNamed(value) || key in value && Array.isArray(value[key]) && value[key].every(name => typeof name === "string")
@@ -117,24 +112,6 @@ export function equipped(json: object, find: (name: string) => Geometry): object
   if (!names(json)) throw new TypeError("Expected a value that names geometry")
   return hang(json, typeof json[key] === "string" ? find(json[key]) : json[key].map(find))
 }
-/** The JSON of a land that a match has changed: the one it was made from, and the numbers and the names of its other tiles. */
-export interface Tiles extends Named<readonly string[]> {
-  readonly from: string
-  readonly at: readonly number[]
-}
-export const listsTiles = (value: object): value is Tiles =>
-  "from" in value && typeof value.from === "string" && "at" in value && Array.isArray(value.at) && names(value) && value.at.length === value[key].length
-/** JSON that lists tiles, as far as those are here, and the numbers of the others. */
-export function divided(json: Tiles): { readonly here: Tiles; readonly late: readonly number[] } {
-  const all = eachIn(json).map(([name, geometry], i) => ({ name, geometry, at: json.at[i]! })), here = all.filter(({ geometry }) => geometry?.found)
-  return {
-    here: hang({ from: json.from, at: here.map(({ at }) => at), [key]: here.map(({ name }) => name) }, here.map(({ geometry }) => geometry!)),
-    late: all.flatMap(({ geometry, at }) => geometry?.found ? [] : [at])
-  }
-}
-/** Whether a value names geometry, and has all of it. */
-export const isWhole = (value: object): boolean => names(value) && eachIn(value).every(([, geometry]) => geometry?.found)
-
 /** All that names geometry in a value. */
 export function* namedIn(value: unknown): Generator<Named<Names>> {
   // A set goes on with what is added to it, and has each object once.
@@ -150,8 +127,6 @@ export function* namedIn(value: unknown): Generator<Named<Names>> {
 export const geometryIn = (value: unknown): readonly Geometry[] =>
   [...new Map(Array.from(namedIn(value), eachIn).flat().flatMap(([name, one]) => one ? [[name, one] as const] : [])).values()]
 
-/** Whether all geometry is here that a value names. */
-export const isHere = (value: unknown): boolean => geometryIn(value).every(({ found }) => found)
 /** JSON that is of no use before all of its geometry is here, so nobody sends it earlier. */
 export function here<A>(json: A): A {
   const late = geometryIn(json).find(({ found }) => !found)

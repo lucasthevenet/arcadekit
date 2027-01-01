@@ -115,15 +115,10 @@ describe("a session over the wire", () => {
 
   it("rejects a packet of the old protocol and of another match", () => {
     const packet = wire.input(match, 1, { "0": Input.neutral })
-    expect(JSON.parse(packet).version).toBe(24)
+    expect(JSON.parse(packet).version).toBe(25)
     expect(() => wire.receiveInput("other", packet)).toThrow(/for another match/)
     const old = JSON.stringify({ ...JSON.parse(packet), version: 15 })
     expect(() => wire.receiveInput(match, old)).toThrow(/version/)
-    // The tiles of a land that a page has made have names of their own kind, and an input brings few of them.
-    const tile = `t:${"a".repeat(22)}`, naming = (made: readonly unknown[]) => () => wire.receiveInput(match, wire.input(match, 1, { "0": Input.neutral }, made as never)).made
-    expect(naming([tile])()).toEqual([tile])
-    expect(naming(Array(64).fill(tile))()).toHaveLength(64)
-    for (const wrong of [Array(65).fill(tile), [tile.slice(2)], [`${tile}a`], [`t:${"a".repeat(21)}!`], [1], [null]]) expect(naming(wrong)).toThrow()
   })
 
   it("carries what the authority says in the commit of its tick, and nothing where it is silent", () => {

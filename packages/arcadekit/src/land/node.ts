@@ -8,7 +8,7 @@ import * as Body3D from "../physics/3d/Body3D.js"
 import type * as Physics3D from "../physics/3d/Physics3D.js"
 import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
-import { groundIn, inTiles, isMissing, landsIn, type Part, part } from "./ground.js"
+import { groundOf, inTiles, landsOf, type Part, part } from "./ground.js"
 import { read, write } from "./text.js"
 import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf, type Shown } from "./value.js"
 
@@ -101,25 +101,9 @@ function running(node: Live, what: string, instead: string): Tree {
  */
 export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node => {
   const tree = running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`")
-  return groundIn(tree, { x, z, radius: 0 })?.place(x, z) ?? outside
+  return groundOf(tree)?.place(x, z) ?? outside
 })
 
-/**
- * Whether this machine has the ground at a place as the room said last. It is false only on the page of a game with
- * `authority: "server"`, while the page waits for that part of the land. A page draws the ground that it had there until then.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Land } from "arcadekit/land"
- *
- * export const cursor = (x: number, z: number) => Effect.map(Land.here(x, z), here => here ? "crosshair" : "wait")
- * ```
- *
- * @since 1.0.0-alpha.3
- */
-export const here = (x: number, z: number): Effect.Effect<boolean, never, Current | InMatch | InTick> => Effect.map(Current, node =>
-  !isMissing(running(node, "Land.here asks", "Ask it after `spawn`").missing, { x, z, radius: 0 }))
 const outside: Outside = Object.freeze({ _tag: "Outside" })
 
 /**
@@ -144,7 +128,7 @@ const outside: Outside = Object.freeze({ _tag: "Outside" })
 export const change = (circle: Circle, height: Height): Effect.Effect<void, never, Current | InMatch | InTick> => Effect.flatMap(Current, node => {
   const tree = running(node, "Land.change changes", "Use `Land.edit` before `Land.add`")
   // All of them are worked out before the first one is written.
-  const lands = landsIn(tree, circle).map(at => {
+  const lands = landsOf(tree).map(at => {
     const { cell } = at.parts.get(part) as Part
     return { cell, now: changed(at.cells[cell.at] as Land, circle, height) }
   })

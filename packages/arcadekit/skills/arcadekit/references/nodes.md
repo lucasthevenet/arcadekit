@@ -212,7 +212,7 @@ A timer counts from the tick after the one that started it, and waits at least o
 - `Effect.sleep`, Promises and fibers in a game. A tick cannot wait.
 - `Math.random`, `Date.now` and module variables. Use `Random` and `Clock` from Effect, and `Node.state`.
 - Looking around in `make`: `yield* Match`, `Player.all`, `Player.here`, `Node.all`, `Node.part`, a pose or a raycast. They work in handlers. Pass what `make` needs as props.
-- Reading or changing the state of another node in `make`, such as the `gun.power` of a node that was provided to it. It fails with `NodeStateError`. For the value at the spawn, read it in the handler that spawns and pass it as a prop: `shells.spawn({ power: yield* gun.power })`. Read the value of now in a handler. With `authority: "server"`, everybody who may know the node receives its props. `make` may read its own state, its children and the members it spawns itself.
+- Reading or changing the state of another node in `make`, such as the `gun.power` of a node that was provided to it. It fails with `NodeStateError`. For the value at the spawn, read it in the handler that spawns and pass it as a prop: `shells.spawn({ power: yield* gun.power })`. Read the value of now in a handler. `make` may read its own state, its children and the members it spawns itself.
 - One node with all the state of the game in it. Split it where the names are.
 - Keeping what another node offers in state. Store its `Node.self`.
 - Importing a renderer into the file of a game node. A [node of the page](./browser.md) draws it.

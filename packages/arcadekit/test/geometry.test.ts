@@ -6,7 +6,7 @@ import { Message, Node, Player, Session } from "arcadekit"
 import { Body, Shape } from "arcadekit/physics/3d"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { nameOf } from "../dist/internal/secret.js"
+import { nameOf } from "../dist/internal/sha256.js"
 import { geometryIn, namingTiles, Shelf } from "../dist/internal/geometry.js"
 import { greeting, receiveGreeting } from "../dist/internal/kernel/wire.js"
 import { Tile } from "../dist/land/tile.js"
@@ -62,9 +62,9 @@ describe("a message that somebody wrote to look like a mesh", () => {
     })
   }) {}
   const wrote = { key: { MARK: "x" }, text: { a: "MARK" }, json: {}, "json that spells it in another way": {} }
-  it.effect.each((Object.keys(wrote) as (keyof typeof wrote)[]).flatMap(where => ([undefined, "server"] as const).map(authority => [where, authority] as const)))(
-    "is ignored, and the match can still be saved: as a %s, authority %s", ([where, authority]) => Effect.gen(function*() {
-      const session = yield* Session.run(Node.simulation(Board, { accepts: [Label], ...(authority && { authority }) })) as any, player = Player.Id.make("0")
+  it.effect.each(Object.keys(wrote) as (keyof typeof wrote)[])(
+    "is ignored, and the match can still be saved: as a %s", where => Effect.gen(function*() {
+      const session = yield* Session.run(Node.simulation(Board, { accepts: [Label] })) as any, player = Player.Id.make("0")
       const say = (mark: string) => {
         const label = new Label({ tags: wrote[where], json: where.startsWith("json") ? { MARK: "x" } : {} })
         const sent = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Label.prototype), "~arcadekit/Message/Player")!.get!.call(label)

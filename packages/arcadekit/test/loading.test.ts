@@ -2,14 +2,13 @@
  * A machine that joins a match with more geometry than fits in the packet that starts it. Real pages sit at one end of slow
  * links and a real room at the other. `parts.test.ts` has the packets by themselves.
  */
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Node3D, Player } from "arcadekit"
 import { Shape } from "arcadekit/physics/3d"
 import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
-import { isParts } from "../dist/server/parts.js"
 import { type Coming, kb, kindOf, type Page, total, type Trip, visits } from "./visits.ts"
 
 const key = "~arcadekit/Geometry"
@@ -69,11 +68,11 @@ class Valley extends Node.Service<Valley>()("Valley", {
   })
 }) {}
 const rules = { input: [Pad], accepts: [Raise, Level, Put], players: 2 } as const
-const ValleyGame = Node.simulation(Valley, rules), ServerValley = Node.simulation(Valley, { ...rules, authority: "server" })
+const ValleyGame = Node.simulation(Valley, rules)
 
 /** A room in a valley, and the pages that come and go. */
-const valley = (options: Partial<Room.Options> = {}, game = ValleyGame) => Effect.gen(function*() {
-  const room = yield* Room.open(game, { name: "valley", seed: 7, ...options }), all = visits(game, room, [own, own])
+const valley = (options: Partial<Room.Options> = {}) => Effect.gen(function*() {
+  const room = yield* Room.open(ValleyGame, { name: "valley", seed: 7, ...options }), all = visits(ValleyGame, room, [own, own])
   const raise = (...all: readonly (readonly [cells: number, seed: number, x?: number])[]) => Effect.gen(function*() {
     for (const [cells, seed, x = seed * 100] of all) yield* room.tell(new Raise({ cells, seed, x }))
     yield* beat(10)
@@ -486,198 +485,3 @@ it.effect("gets what is nearest to its players first, and goes by the names wher
   yield* arrived(page)
   expect(page.trips[0]!.names).toEqual([all[0], all[4], all[3], wide, all[5], all[1], all[2]])
 }))
-
-describe("a page of a game with server authority", () => {
-  const served = valley({ seed: "ab".repeat(16) as never }, ServerValley)
-  /** The names of the hills on a page. It cannot say so before it had one. */
-  const hillsOf = (page: Page) => page.read(root => Effect.catchCause(root.hills as Effect.Effect<readonly string[]>, () => Effect.succeed([])))
-  const liveLoading = (page: Page) => Effect.map(page.link, link => link.status === "live" ? link.loading : undefined)
-
-  it.effect("gets a mesh while it plays, says how far that is, and gets no more than it lacks when it comes back", () => Effect.gen(function*() {
-    const { visit, beat, until, arrived, raise } = yield* served, bo = yield* visit({ name: "bo" }), names = [1, 2, 3].map(seed => nameOf(70, seed))
-    yield* arrived(bo)
-    expect(yield* bo.link).toEqual({ status: "live", room: "valley", member: "0" })
-    const [first] = bo.trips as [Trip], from = yield* bo.tick
-    yield* raise([70, 1], [70, 2], [70, 3])
-    expect((yield* liveLoading(bo))!.of).toBe(3 * bytesOf(70))
-    yield* until(Effect.map(liveLoading(bo), loading => loading!.got >= bytesOf(70)))
-    // The match went on meanwhile. Which hills there are is not confirmed before all of them are here.
-    expect(yield* bo.read(root => root.hills)).toBeUndefined()
-    expect(yield* bo.tick).toBeGreaterThan(from + 10)
-    const had = first.names.slice()
-    yield* bo.cut
-    yield* beat(2)
-    yield* bo.leave
-    yield* bo.come()
-    yield* arrived(bo)
-    yield* until(Effect.map(hillsOf(bo), hills => hills.length === 3))
-    expect(yield* hillsOf(bo)).toEqual(names)
-    const [, second] = bo.trips as [Trip, Trip]
-    expect(second.names.length).toBeLessThan(3)
-    expect(new Set([...had, ...second.names])).toEqual(new Set(names))
-    expect(total(second)).toBe(second.names.length * bytesOf(70))
-    expect(yield* liveLoading(bo)).toBeUndefined()
-  }))
-
-  const sizeOf = (mesh: Shape.Mesh) => Shape.read(mesh).triangles.length
-  /** A mesh that is another one each time, with a number that changes together with it. */
-  class Sheet extends Node.Service<Sheet>()("Sheet", {
-    make: Effect.gen(function*() {
-      const mesh = yield* Node.state(ground(2, 1)), edition = yield* Node.state(1)
-      yield* Node.connect(Node.told(Raise), ({ cells, seed }) => Effect.andThen(mesh.set(ground(cells, seed)), edition.update(n => n + 1)))
-      return { mesh: mesh.get, edition: edition.get }
-    })
-  }) {}
-  class Atlas extends Node.Service<Atlas>()("Atlas", {
-    make: Effect.gen(function*() {
-      const walkers = yield* Player.each("Walkers", Walker), sheets = yield* Node.group("Sheets", Sheet), hills = yield* Node.group("Hills", Hill)
-      yield* sheets.spawn()
-      yield* Node.connect(Node.told(Raise), ({ cells, seed, x }) => Effect.asVoid(hills.spawn({ shape: ground(cells, seed), x })))
-      const none = Effect.succeed([]), sheet = Effect.map(sheets.all, all => all[0]!)
-      return {
-        age: Node.tick, log: none, hills: Effect.map(hills.all, all => all.map(({ name }) => name)), here: Effect.map(walkers.all, all => all.map(({ id }) => id)),
-        sheet: Effect.flatMap(sheet, ({ mesh, edition }) => Effect.all([Effect.map(mesh, sizeOf), edition]))
-      }
-    })
-  }) {}
-  const atlas = valley({}, Node.simulation(Atlas, { ...rules, authority: "server", shows: { model: Schema.Tuple([Schema.Int, Schema.Int]), read: ({ sheet }: any) => sheet } }) as never)
-  /** It reads the triangles itself, as a renderer does: in a process, and when somebody asks. */
-  class SheetView extends Node.Service<SheetView>()("SheetView", {
-    make: ({ mesh, edition }: Node.Observed<typeof Sheet>) => Effect.gen(function*() {
-      const last = yield* Node.state(0), size = Effect.map(mesh, sizeOf)
-      yield* Node.process(Effect.flatMap(size, last.set))
-      return { last: last.get, size, edition, sure: Node.confirmed(Effect.all([size, edition])) }
-    })
-  }) {}
-  class Flag extends Node.Service<Flag>()("Flag", { make: (name: Node.Reading<string>) => Effect.succeed({ name }) }) {}
-  class AtlasView extends Node.Service<AtlasView>()("AtlasView", {
-    make: ({ hills }: Node.Observed<typeof Atlas>) => Effect.as(Node.each("Flags", Flag, hills, name => name), { flags: Effect.map(Node.all(Flag), all => all.length) })
-  }) {}
-  const draws = (match: any) => Effect.gen(function*() {
-    yield* Node.follow(Sheet, SheetView, { in: match })
-    yield* Node.follow(Atlas, AtlasView, { in: match })
-    return Effect.gen(function*() {
-      const [sheet, atlas] = [(yield* Node.all(SheetView))[0], (yield* Node.all(AtlasView))[0]]
-      return sheet && atlas && { drawn: [yield* sheet.last, yield* sheet.size, yield* sheet.edition], flags: yield* atlas.flags, sure: yield* sheet.sure, model: Option.getOrUndefined(yield* match.model) }
-    })
-  })
-  // Who plays nobody has one picture for what is drawn and for what is confirmed.
-  for (const [who, playing] of [["a player", [0]], ["somebody who only watches", []]] as const) {
-    it.effect(`draws for ${who} what was there while a mesh is on its way, and confirms nothing of it`, () => Effect.gen(function*() {
-      const { visit, beat, until, arrived, raise } = yield* atlas, page = yield* visit({ name: "bo", playing, draws }), seen: unknown[] = []
-      const look = Effect.gen(function*() {
-        const { drawn, flags, sure, model } = yield* page.drawn(what => what), now = { drawn, flags, confirmed: [sure, yield* page.read(root => root.sheet), model] }
-        if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now)
-      })
-      yield* arrived(page)
-      yield* beat(5)
-      yield* look
-      yield* raise([70, 1])
-      yield* until(Effect.andThen(look, Effect.map(liveLoading(page), loading => loading === undefined)))
-      yield* beat(5)
-      yield* look
-      const [small, large] = [sizeOf(ground(2, 1)), sizeOf(ground(70, 1))]
-      expect(seen).toEqual([
-        { drawn: [small, small, 1], flags: 0, confirmed: [[small, 1], [small, 1], [small, 1]] },
-        { drawn: [small, small, 2], flags: 0, confirmed: [undefined, undefined, undefined] },
-        { drawn: [large, large, 2], flags: 1, confirmed: [[large, 2], [large, 2], [large, 2]] }
-      ])
-    }))
-  }
-
-  class Tower extends Node.Service<Tower>()("Tower", {
-    make: (_: { readonly shape: Shape.Mesh }) => Effect.andThen(Node3D.place({ x: 4, y: 0, z: 0 }), Effect.map(Node.self, self => ({ self })))
-  }) {}
-  class Lookout extends Node.Service<Lookout>()("Lookout", {
-    make: Effect.gen(function*() {
-      const walkers = yield* Player.each("Walkers", Walker), towers = yield* Node.group("Towers", Tower), last = yield* Node.state<Node.Ref | null>(null)
-      yield* Node.connect(Node.told(Raise), ({ cells, seed }) => Effect.gen(function*() {
-        yield* last.set((yield* towers.spawn({ shape: ground(cells, seed) })).self)
-      }))
-      const none = Effect.succeed([])
-      return { age: Node.tick, log: none, hills: none, here: Effect.map(walkers.all, all => all.map(({ id }) => id)), last: last.get }
-    })
-  }) {}
-  class LookoutView extends Node.Service<LookoutView>()("LookoutView", {
-    make: ({ last }: Node.Observed<typeof Lookout>) => Effect.gen(function*() {
-      const seen = yield* Node.state<readonly unknown[]>([])
-      const x: Effect.Effect<unknown, never, Node.Current> = Effect.gen(function*() {
-        const ref = yield* last
-        return ref && ((yield* Node3D.poseOf(ref))?.x ?? "gone")
-      })
-      yield* Node.process(Effect.flatMap(Effect.all([x, Node.confirmed(x)]), now =>
-        seen.update(all => JSON.stringify(all.at(-1)) === JSON.stringify(now) ? all : [...all, now])))
-      return { seen: seen.get }
-    })
-  }) {}
-  it.effect("does not confirm that a node is gone which it waits for", () => Effect.gen(function*() {
-    const { visit, beat, until, arrived, raise } = yield* valley({}, Node.simulation(Lookout, { ...rules, authority: "server" }) as never)
-    const page = yield* visit({
-      name: "bo", draws: (match: any) => Effect.as(Node.follow(Lookout, LookoutView, { in: match }), Effect.flatMap(Node.all(LookoutView), ([view]) => view?.seen ?? Effect.succeed([])))
-    })
-    yield* arrived(page)
-    yield* beat(5)
-    yield* raise([70, 1])
-    yield* until(Effect.map(liveLoading(page), loading => loading === undefined))
-    yield* beat(5)
-    // What is drawn, and what is confirmed.
-    expect(yield* page.drawn(seen => seen)).toEqual([[null, null], ["gone", undefined], [4, 4]])
-  }))
-
-  /** A game that names a mesh itself, so a page has nothing to show before it has that. */
-  class Basin extends Node.Service<Basin>()("Basin", {
-    make: Effect.gen(function*() {
-      const walkers = yield* Player.each("Walkers", Walker), floor = yield* Node.state<Shape.Mesh | null>(null)
-      yield* Node.connect(Node.told(Raise), ({ cells, seed }) => floor.set(ground(cells, seed)))
-      const none = Effect.succeed([])
-      return { age: Node.tick, log: none, hills: none, here: Effect.map(walkers.all, all => all.map(({ id }) => id)) }
-    })
-  }) {}
-  const basin = valley({}, Node.simulation(Basin, { ...rules, players: 1, authority: "server" }) as never)
-  /** Somebody who got some of the mesh, and then their link brings nothing any more. */
-  const stuck = Effect.gen(function*() {
-    const all = yield* basin
-    yield* all.raise([260, 1])
-    const bo = yield* all.visit({ name: "bo" })
-    yield* all.halfway(bo)
-    for (let i = 0; i < 3; i++) {
-      yield* TestClock.adjust("9 seconds")
-      yield* all.beat(6)
-    }
-    expect((yield* loadingOf(bo))!.got).toBeGreaterThan(0)
-    bo.trips[0]!.link.partition(true)
-    return { ...all, bo }
-  })
-
-  it.effect("waits ten seconds for geometry without which it has nothing to show, when nothing comes", () => Effect.gen(function*() {
-    const { bo, beat } = yield* stuck
-    yield* beat(3)
-    yield* TestClock.adjust("9 seconds")
-    expect(yield* bo.status).toBe("connecting")
-    const { got } = (yield* loadingOf(bo))!
-    yield* TestClock.adjust("1 second")
-    expect(yield* bo.link).toMatchObject({ status: "refused", reason: "geometry", detail: `${mb(got)} of ${mb(bytesOf(260))} MB arrived` })
-  }))
-
-  it.effect("keeps no place when nothing arrives there for twenty seconds", () => Effect.gen(function*() {
-    const { bo, room, beat, visit, arrived } = yield* stuck, [{ link }] = bo.trips as [Trip]
-    for (let i = 0; i < 1180; i++) yield* room.advance
-    expect(link.closed).toBe(false)
-    yield* beat(30)
-    expect(link.closed).toBe(true)
-    yield* arrived(yield* visit({ name: "cy" }))
-  }))
-
-  it.effect("hears why when a part is damaged, and nobody else does", () => Effect.gen(function*() {
-    let count = 0
-    const spoil = (packet: Transport.Packet) => typeof packet !== "string" && isParts(packet) && ++count === 2 ? packet.with(500, packet[500]! ^ 1) : packet
-    const { visit, beat, arrived, raise, until, list } = yield* served, ada = yield* visit({ name: "ada" }), bo = yield* visit({ name: "bo", spoil })
-    yield* arrived(ada)
-    yield* arrived(bo)
-    yield* raise([70, 1])
-    yield* until(Effect.map(hillsOf(ada), hills => hills.length === 1))
-    yield* beat(10)
-    expect(yield* bo.link).toMatchObject({ status: "refused", reason: "geometry", detail: `The geometry ${nameOf(70, 1)} is damaged` })
-    expect([yield* ada.status, yield* list]).toEqual(["live", ["0:ada"]])
-  }))
-})

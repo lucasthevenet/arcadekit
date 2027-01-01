@@ -118,7 +118,7 @@ function crowdOf(tree: Tree): Crowd {
   // Those that end in this tick are still here, and those that joined in it were not saved yet. A rollback makes some again,
   // which changes their order in the map.
   let way = 0, fastest = 0
-  const members = [...tree.byId.values()].filter(node => node.last && partOf(node)).sort((a, b) => a.seq - b.seq).map((node, i): Member => {
+  const members = [...tree.byId.values()].filter(node => node.last && partOf(node)).sort((a, b) => a.id - b.id).map((node, i): Member => {
     const { radius, groups, at: cell } = partOf(node)!, kept = node.last!.cells[cell] as Kept, { pace } = timeOf(node)
     const { x, y, height } = then(node)
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError(`${pathOf(node)} is at ${x}, ${y}, which is no place`)
@@ -164,9 +164,7 @@ function rides(node: Live, on: Live) {
 
 /** Whoever may matter to a unit, the nearest ones first. Who runs first in a tick does not change the order. */
 function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number): readonly Mover[] {
-  const { tree } = node
-  tree.needs(Key)
-  const { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
+  const { tree } = node, { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
   // From the edge of the other one to the middle of this one. Farther than `touch`, neither gets to the line between them in one tick.
   const touch = (its: number) => radius + 3 * speed * dt + its * tree.dt, sight = radius + speed * Ahead
   const most = Math.max(sight + way, touch(fastest))
@@ -234,10 +232,7 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   const { tree, id } = node, { radius, groups } = checked(options)
   if (tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and Avoidance.unit is for a game`)
   if (node.parts.has(Key)) throw new TypeError(`${pathOf(node)} is a unit already`)
-  // Who joined first goes first. In a game with `authority: "server"` it is drawn who does, because a page is told of this,
-  // and it must not say how many others there are or since when one of them is.
-  const rank = tree.rank(node, Key)
-  const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank }, goal: null })
+  const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank: id }, goal: null })
   node.parts.set(Key, { at: cell.at, radius, groups } satisfies Part)
   const kept = () => node.cells[cell.at] as Kept
   const keep = (value: Kept) => {
@@ -280,7 +275,7 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
     const others = around(node, at, radius, groups, speed, dt).map(other => paced(other, pace))
     const { wanted, left, goal, lost } = plan(at, dt, goal => taken(me, others, goal, speed))
     if (lost || speed === 0) return still
-    const { velocity, turn } = solve(me, others, { wanted, speed, dt, rows, rank: goal ? rank + Later : rank, ...(left !== undefined && { left }) })
+    const { velocity, turn } = solve(me, others, { wanted, speed, dt, rows, rank: goal ? id + Later : id, ...(left !== undefined && { left }) })
     keep({ ...before, steered: tree.tick, turn: Object.freeze({ ...turn, x: turn.x * pace + 0, y: turn.y * pace + 0 }), goal: goal ? Vec2.make(goal.x + 0, goal.y + 0) : null })
     told = { tick: tree.tick, far: magnitude(velocity.x, velocity.y) * dt }
     return Vec2.make(velocity.x, velocity.y)

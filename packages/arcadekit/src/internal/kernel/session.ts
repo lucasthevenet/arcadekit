@@ -9,7 +9,6 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type { Unknown } from "../../Known.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Sent } from "../../Message.js"
 import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
@@ -19,7 +18,6 @@ import { freeze } from "../data.js"
 import { type Geometry, refuse } from "../geometry.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
-import { fresh } from "../secret.js"
 import { join, probeOf, type Watchers } from "../watchers.js"
 import { crowd, encodeProps, type Game, listed, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
@@ -38,8 +36,7 @@ export interface Plan {
   readonly stations?: readonly number[]
   /** Local only: the players there are at least. Nobody is at the controls of those without a station. */
   readonly fill: number
-  /** What the match begins with. Without one it is 1, or a new secret for a game with `authority: "server"`. */
-  readonly seed: number | undefined
+  readonly seed: number
   /** Online only: the room this session joins. */
   readonly room: string | undefined
   /** What the person at this machine shows the room, as JSON. */
@@ -85,8 +82,6 @@ export interface OpenOptions<E = never, R = never> {
    * that one stalled or departed peer cannot freeze the match. Half the prediction window by default.
    */
   readonly confirmationDelay?: number
-  /** Online authority only. Run a tick once it is settled, and not before, for a host that shows nobody what it predicts. */
-  readonly waits?: boolean
   /**
    * How many confirmed ticks of input and how many fingerprints the timeline keeps, so a session of any length
    * holds bounded memory. Ten seconds at 60 Hz by default.
@@ -94,8 +89,6 @@ export interface OpenOptions<E = never, R = never> {
   readonly retain?: number
   /** Seconds one tick stands for. A game that names its `rate` has its own, and refuses another one. */
   readonly dt?: number
-  /** Hears of every confirmed tick once, in order. */
-  readonly onConfirmed?: (state: State, facts: readonly Fact[]) => void
   /** Start from this checkpoint instead of from `init`, which is how a peer joins a match in progress. */
   readonly checkpoint?: string
   /** Geometry that came along with that checkpoint and is not in it. */
@@ -108,7 +101,7 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
   readonly line: Timeline
   /** Ask the root of the game something, as of the predicted commit. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
   /** The predicted commit, which is what the player is shown. */
   readonly state: State<S["root"], S["model"]>
   /** The newest commit whose whole past is known. */
@@ -196,7 +189,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const anchor = options.checkpoint ?? plan.resume
   const opened = seating(plan.stations ?? numbered(plan.seats), plan.fill)
   if (plan.mode === "local") crowd(child.game, opened.players.length)
-  const start = anchor === undefined ? game.start(opened.players, plan.seed ?? (game.compiled.authority ? fresh() : 1)) : load(game, anchor, options.geometry)
+  const start = anchor === undefined ? game.start(opened.players, plan.seed) : load(game, anchor, options.geometry)
   /** Everybody in a local session, and who of them is at which seat. */
   let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
@@ -216,16 +209,13 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const line = sessionTimeline(game, start, {
     watch: () => probeOf(watchers),
     maxPrediction: window,
-    waits: options.waits === true,
     ...(retain !== undefined && { retain }),
-    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none. In a game with
-    // `authority: "server"` no peer has the whole match.
-    hashInterval: plan.mode === "local" && options.role === undefined || game.compiled.authority ? 0 : checkpointInterval,
+    // A fingerprint costs a whole checkpoint, so a session with no peer to compare it with takes none.
+    hashInterval: plan.mode === "local" && options.role === undefined ? 0 : checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
       sure?.push(...confirmed.state.game.echoes)
       tape?.add(confirmed)
-      options.onConfirmed?.(confirmed.state, confirmed.facts)
       if (confirmed.facts.length > 0) confirmations.push({ tick: confirmed.tick, facts: confirmed.facts })
     }
   })
@@ -445,7 +435,7 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   return Object.freeze({
     game,
     session: freeze({
-      mode, seats, fill, seed: options.seed, room: options.room, pass: options.pass,
+      mode, seats, fill, seed: options.seed ?? 1, room: options.room, pass: options.pass,
       resume: options.resume, props: options.props ?? {}
     })
   })

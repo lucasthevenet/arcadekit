@@ -7,7 +7,6 @@ import { textOf } from "../json.js"
 import { Players } from "./players.js"
 import type { Program } from "./program.js"
 import type { State } from "./records.js"
-import { SeedCodec } from "../secret.js"
 
 const envelope = Schema.Struct({
   format: Schema.Literal(checkpointFormat),
@@ -15,7 +14,7 @@ const envelope = Schema.Struct({
   /** The version of the rules. Other rules would go on from here in another way than the match did. */
   version: Schema.Int.check(Schema.isGreaterThan(0)),
   tick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1 })),
-  seed: SeedCodec,
+  seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   /** Whoever is in the match, in slot order. */
   players: Players,
   tree: Schema.Json,

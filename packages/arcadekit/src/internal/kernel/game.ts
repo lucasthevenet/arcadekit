@@ -3,11 +3,10 @@ import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { Group } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
-import type { OnServer } from "../../Node.js"
 import { refuse } from "../geometry.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
-import { type Part, partsOf } from "../parts.js"
+import { partsOf } from "../parts.js"
 import { isFromPlayer } from "../said.js"
 
 /** The types of a game. */
@@ -46,11 +45,8 @@ export interface Game<out S extends Shape = Shape, out R = unknown> {
 
 export type ShapeOf<G> = G extends Game<infer S, unknown> ? S : never
 type RequirementsOf<G> = G extends { readonly "~arcadekit/Requirements"?: (_: never) => infer R } ? R : never
-type Provided<G> = unknown extends RequirementsOf<G> ? never : Exclude<RequirementsOf<G>, { readonly "~arcadekit/InScope": unknown }>
-/** What the program that runs all of a game provides, such as `Physics2D.Engine` for a game with 2D bodies. */
-export type ServicesOf<G> = Provided<G> extends infer R ? R extends OnServer<infer S> ? S : R : never
-/** What a page provides for a game that a room runs: all but what only `Known.server` asks for. */
-export type PageServicesOf<G> = Exclude<Provided<G>, OnServer<unknown>>
+/** What the program that runs a game provides, such as `Physics2D.Engine` for a game with 2D bodies. */
+export type ServicesOf<G> = unknown extends RequirementsOf<G> ? never : Exclude<RequirementsOf<G>, { readonly "~arcadekit/InScope": unknown }>
 
 /** The props of a game, which are optional when all of them are. */
 export type Placement<S extends Shape> = {} extends S["props"] ? { readonly props?: S["props"] }
@@ -79,13 +75,6 @@ export interface Compiled {
   readonly rate: number | undefined
   /** Machines with another one are refused. */
   readonly version: number
-  /**
-   * Who runs all of it. Without one every machine does. With `"server"` a page has only what its players may know, and the
-   * random numbers and the ids of the nodes come from a secret, so that those that a player sees say nothing about the others.
-   */
-  readonly authority: "server" | undefined
-  /** The actions of which everybody who knows a player may know how that player holds them. */
-  readonly shares: readonly Part[]
 }
 
 export interface Options {
@@ -96,8 +85,6 @@ export interface Options {
   readonly players?: number
   readonly rate?: number
   readonly version?: number
-  readonly authority?: "server"
-  readonly shares?: readonly Group[]
 }
 
 const byTag = <M extends Message.Any>(messages: readonly M[], list: string): ReadonlyMap<string, M> => {
@@ -115,25 +102,21 @@ function whole(what: string, value: number, most = Number.MAX_SAFE_INTEGER) {
 }
 
 export function gameOf(
-  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1, authority, shares = [] }: Options
+  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1 }: Options
 ): Game {
   if (players !== undefined) whole("players", players)
   if (rate !== undefined) whole("rate", rate, 1_000_000)
   whole("version", version)
-  if (authority !== undefined && authority !== "server") throw new RangeError(`Expected authority to be "server" or left out, not ${authority}`)
   const own = accepts.find(message => message.source === undefined)
   if (own) throw new TypeError(`${own.tag} is neither a Message.player nor a Message.authority, and nodes tell each other things with signals`)
   byTag(accepts, "accepts")
-  if (shares.length > 0 && !authority) throw new TypeError('Everybody knows all of a game without `authority: "server"`, so there is nothing to share')
-  if (shares.some(group => !input.includes(group))) throw new TypeError("A game shares only groups of actions that it lists in `input`")
   const declared = input.flatMap(group => Object.values(group)), actions = declared.flatMap(partsOf)
   const plays = accepts.filter(isFromPlayer), taken = plays.find(({ tag }) => [...declared, ...actions].some(({ id }) => id === tag))
   if (taken) throw new TypeError(`${taken.tag} is the name of an action and of a message. A frame has one entry for it`)
   return Object.freeze({
     name: kind.key,
     "~arcadekit/Game": Object.freeze({
-      kind, groups: Object.freeze([...input]), shows, players, rate, version, authority,
-      shares: Object.freeze(shares.flatMap(group => Object.values(group).flatMap(partsOf))), emits: byTag(emits, "emits"),
+      kind, groups: Object.freeze([...input]), shows, players, rate, version, emits: byTag(emits, "emits"),
       accepts: byTag(accepts.filter(message => !isFromPlayer(message)), "accepts"),
       plays: byTag(plays, "accepts"),
       actions: new Set(actions.map(({ id }) => id)),

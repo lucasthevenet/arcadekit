@@ -1,14 +1,12 @@
 /** All land of a match as one ground, which bodies stand on and handlers ask. */
 import { geometryFor } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
-import type { Area } from "../internal/node/missing.js"
-import { patchy } from "../internal/node/known.js"
 import { among, type Box, type Pieces } from "../internal/node/pieces.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
-import { type Circle, differing, type Ground as Found, type Hole, type Land, mixed, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
+import { differing, type Ground as Found, type Hole, type Land, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -179,16 +177,10 @@ export class Ground implements Physics.Ground {
 
 /**
  * Refuse land that does not make one ground. The nodes are those of the pieces. `from` is a ground that was fine, so two
- * lands that were in it already are compared only in the tiles that are others now, and without `borders` not at all.
+ * lands that were in it already are compared only in the tiles that are others now.
  */
-function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | undefined, borders: boolean) {
+function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | undefined) {
   const path = (one: Lying) => pathOf(nodes[pieces.indexOf(one)]!), [first] = pieces as [Lying]
-  for (const node of nodes) for (let at: Live | undefined = node; at; at = at.parent) {
-    if (at.hidden.some(it => it.cell === undefined)) {
-      throw new TypeError(`${pathOf(node)} is land that some players may not know, because of the Known.only of ${pathOf(at)}. ` +
-        "Everybody in a match stands on the same land, so add it to a node that everybody knows")
-    }
-  }
   for (const [axis, side] of [["x", "wide"], ["z", "deep"]] as const) {
     const start = (one: Lying) => one.land.min[axis]
     for (const one of pieces) {
@@ -226,7 +218,6 @@ function check({ cell, pieces }: Ground, nodes: readonly Live[], from: Ground | 
         const from = at(left, near), to = at(right, far)
         throw new TypeError(`${path(a)} and ${path(b)} both have land at x ${from.x} to ${to.x}, z ${from.z} to ${to.z}`)
       }
-      if (!borders) continue
       // In order, so that the first corner that does not meet is named, whichever of the two has changed there.
       const parts = [...others.get(a)!, ...others.get(b)!].map(one => (
         { x: Math.max(left, one.x), z: Math.max(near, one.z), right: Math.min(right, one.right), low: Math.min(far, one.low) }
@@ -260,20 +251,10 @@ const made = new WeakMap<Land, Ground[]>()
 const kept = 64
 
 /** The nodes with land. */
-const landsOf = among(node => node.parts.has(part))
-
-/** Whether the ground in a circle, or some of it, is in one of these areas. */
-export const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(area => area.of === "ground" &&
-  x + radius >= area.min.x && x - radius <= area.max.x && z + radius >= area.min.z && z - radius <= area.max.z)
-/** The nodes with land, for whoever asks about or changes the ground in a circle. A rule waits when that is not here. */
-export function landsIn(tree: Tree, circle: Circle): readonly Live[] {
-  if (isMissing(tree.unsure, circle)) tree.lack()
-  return landsOf(tree)
-}
+export const landsOf = among(node => node.parts.has(part))
 
 /**
- * All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. That is for
- * the solver, and whoever asks about the ground says where with {@link groundIn}.
+ * All land of a match, or nothing when it has none. It is the same object for as long as the land is the same.
  */
 export function groundOf(tree: Tree): Ground | undefined {
   const nodes = landsOf(tree)
@@ -287,15 +268,11 @@ export function groundOf(tree: Tree): Ground | undefined {
   // Only what `check` let through is in these two.
   const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
   const ground = found ?? new Ground(pieces)
-  // A page of a game with `authority: "server"` gets some tiles later than others, so a crater can be on one side of a border only.
-  check(ground, nodes, found ?? before, !patchy(tree))
+  check(ground, nodes, found ?? before)
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)
   return ground
 }
-
-/** The ground for a question about a circle of it. */
-export const groundIn = (tree: Tree, circle: Circle): Ground | undefined => landsIn(tree, circle).length > 0 ? groundOf(tree) : undefined
 
 /** Whether two grounds of one match are alike. A machine that loaded a save has other objects than the one that wrote it. */
 export const same = (one: Physics.Ground | undefined, other: Physics.Ground | undefined): boolean => {
@@ -325,10 +302,6 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
   return typeof one === "number" ? found : lying(node, read(one.land, found.first, `node ${node}`), found)
 }))
 
-/** Where nobody can say what the ground is without this part of a land. The ground between two tiles depends on both. */
-const areaWithout = ({ min, max }: ReturnType<typeof squareOf>, cell: number): Area =>
-  ({ of: "ground", min: { x: min.x - cell, z: min.z - cell }, max: { x: max.x + cell, z: max.z + cell } })
-
 /** The box around the ground of a tile. One without ground is at every height. */
 function boxOfTile(land: Land, at: number): Box {
   const { grid, tiles } = partsOf(land), { min, max } = squareOf(grid, at), [low, high] = rangeOf(tiles[at]!)
@@ -336,8 +309,6 @@ function boxOfTile(land: Land, at: number): Box {
   return { min: { x: min.x, y: least, z: min.z }, max: { x: max.x, y: most, z: max.z } }
 }
 
-/** How the land of a node is told: in tiles. */
-export const inTiles = (first: Land): Pieces<Land> => ({
-  first, differing, mixed, box: boxOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!),
-  area: (land, at) => areaWithout(squareOf(partsOf(land).grid, at), land.cell), around: land => areaWithout(land, land.cell)
-})
+/** The land of a node comes in tiles. */
+export const inTiles = (first: Land): Pieces<Land> =>
+  ({ first, differing, box: boxOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!) })

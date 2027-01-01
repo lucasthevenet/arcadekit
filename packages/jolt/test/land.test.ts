@@ -1,7 +1,7 @@
 /** Bodies on land, on the real solver. */
 import { Effect, Layer, Option } from "effect"
 import { expect, it } from "vitest"
-import { Known, Node } from "arcadekit"
+import { Node } from "arcadekit"
 import { Land } from "arcadekit/land"
 import { Body, Body3D, Groups, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
@@ -382,18 +382,10 @@ it("has the ground of either land on their border", () => run(Effect.gen(functio
   expect(Option.isSome(story.read(() => Body3D.raycast({ x: 32, y: 9, z: 4.5 }, down, 20)))).toBe(true)
 })))
 
-it("refuses a wrong surface, and a land that some players may not know", () => run(Effect.gen(function*() {
+it("refuses a wrong surface, and what is no land", () => run(Effect.gen(function*() {
   const fails = (make: Effect.Effect<unknown, never, any>) => Effect.map(Effect.sandbox(simulate(make)).pipe(Effect.flip), cause => String(cause))
   expect(yield* fails(Land.add("Land", level(), { friction: -1 }))).toContain("friction")
   expect(yield* fails(Land.add("Land", {} as never))).toContain("Expected a land")
-  class Cave extends Node.Service<Cave>()("Cave", {
-    make: () => Effect.andThen(Known.only(Known.nobody as never), Land.add("Land", level()))
-  }) {}
-  class Dark extends Node.Service<Dark>()("Dark", {
-    make: () => Effect.flatMap(Node.group("Caves", Cave as never), (caves: any) => caves.spawn())
-  }) {}
-  const cause = yield* Effect.flip(Effect.sandbox(Story.simulate(Node.simulation(Dark as never, { authority: "server" }) as never) as Effect.Effect<Story.Story, never, any>))
-  expect(String(cause)).toContain("Dark/Caves/#/Land is land that some players may not know, because of the Known.only of Dark/Caves/#")
 })))
 
 it("asks the match only when it runs", () => run(Effect.gen(function*() {

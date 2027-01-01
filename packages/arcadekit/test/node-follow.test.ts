@@ -286,11 +286,11 @@ describe("what a page has heard", () => {
   /** A match in which the test says what each beat brings. */
   const listening = () => {
     let now: { sure: Said[]; guessed: Said[] } = { sure: [], guessed: [] }, settled = 0
-    const ears = new Ears({ said: () => ({ ...now, settled }), node: { tree: { guessing: (run: unknown) => run } } } as never)
+    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } }, node: { tree: { guessing: (run: unknown) => run } } } as never)
     const listen = (at = 0) => {
       const heard: string[] = [], sure: string[] = []
       const followed = new Followed({} as never, ears, undefined, { id: 5, type: "Gun" } as never, {} as never, { at: undefined, id: undefined })
-      const signal = ears.listen(followed, "fired", { node: { id: 5, seq: 5, born } as Live, at })
+      const signal = ears.listen(followed, "fired", { node: { id: 5, born } as Live, at })
       const node = { id: 1 } as Live, add = (to: string[]) => ({ node, owner: node, seq: 0, hear: (value: string) => Effect.sync(() => void to.push(value)) })
       // The handler runs in a node of a page, and here nothing but the ledger is asked.
       ;(signal["~arcadekit/Node/Signal"] as any).tell = add(heard).hear

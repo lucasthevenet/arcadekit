@@ -33,13 +33,9 @@ const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
 const header = { version: Schema.Literal(wireFormat), match: Schema.String }
 
-/** How many tiles of a land one packet can say that a machine has made. */
-export const maxMade = 64
 /** The frames that one machine has for one tick, on their way to the authority: one for each player it speaks for. */
 const input = Schema.TaggedStruct("Input", {
   ...header, tick, frames: Schema.Record(Schema.String, FrameCodec),
-  /** The tiles that a machine which runs ahead has made since its last packet, by name. */
-  made: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^t:[\w-]{22}$/))).check(Schema.isMaxLength(maxMade))),
   /**
    * The tick of the packet before this one in which a player of the machine pressed or said something, when one does in this
    * one. Packets can overtake each other, so that is how the authority knows that one is still on its way.
@@ -238,10 +234,9 @@ export function sessionProtocol(options: ProtocolOptions) {
     maxPrediction,
     // A frame holds JSON already, so it needs no codec to be written, as in a recording: a message
     // is encoded when it goes into the frame.
-    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>, made: readonly string[] = [], after?: number) =>
+    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>, after?: number) =>
       JSON.stringify({
-        _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames), ...(made.length > 0 && { made }),
-        ...(after !== undefined && { after })
+        _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames), ...(after !== undefined && { after })
       }),
     /** Read the frames of a machine that speaks for so many players. */
     receiveInput(match: string, packet: string, players = 1) {
@@ -249,7 +244,7 @@ export function sessionProtocol(options: ProtocolOptions) {
       guard(data, match)
       // A packet can be shorter than what it says: `1e20` is written again as twenty-one digits. It is the frame as
       // this end writes it that has to fit in a commit. A peer that wrote its packet with `input` always passes.
-      return freeze({ tick: data.tick, frames: measured(data.frames), ...(data.made && { made: data.made }), ...(data.after !== undefined && { after: data.after }) })
+      return freeze({ tick: data.tick, frames: measured(data.frames), ...(data.after !== undefined && { after: data.after }) })
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({

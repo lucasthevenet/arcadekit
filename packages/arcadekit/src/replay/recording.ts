@@ -10,7 +10,6 @@ import type * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import type { Unknown } from "../Known.js"
 import { Frame as FrameCodec } from "../input/frame.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { load, named, save, written } from "../internal/kernel/checkpoint.js"
@@ -20,7 +19,6 @@ import { type Fact, type Input, Notes, type State } from "../internal/kernel/rec
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
 import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../internal/geometry.js"
-import { SeedCodec } from "../internal/secret.js"
 import { freeze } from "../internal/data.js"
 import * as Snapshot from "./Snapshot.js"
 import * as Values from "./values.js"
@@ -67,7 +65,7 @@ const format = Schema.Struct({
   format: Schema.Literal(replayFormat),
   /** The name of the game that can run it. */
   game: text,
-  seed: SeedCodec,
+  seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   /** The root's props, encoded with their schema. */
   props: Schema.Json,
   /** The tick the first recorded frame advances from. */
@@ -213,7 +211,7 @@ export interface Position<S extends Shape = Shape> {
   readonly tick: number
   readonly state: State<S["root"], S["model"]>
   /** Ask the root of the game something, as of this tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
   readonly checkpoint: string
   readonly hash: string
   /** What the game announced in the last replayed tick. */

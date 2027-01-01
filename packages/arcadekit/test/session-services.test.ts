@@ -25,7 +25,6 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-const Dark = Node.simulation(Cave, { players: 2, authority: "server" })
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -52,7 +51,7 @@ const view = Browser.node(Page, h => h.main())
 const Rooms = Layer.effect(Session.Transport, Effect.map(Effect.scope, scope => Session.Transport.of({
   connect: name => Effect.gen(function*() {
     const [here, there] = yield* Transport.pair({ capacity: 512 })
-    const room = yield* Effect.orDie(Effect.provideService(Room.open(name === "cave" ? Game : Dark, { name }), Name, "hall"))
+    const room = yield* Effect.orDie(Effect.provideService(Room.open(Game, { name }), Name, "hall"))
     yield* Effect.forkIn(Effect.flatMap(Room.greet(there), caller => room.admit(caller, { players: 2 })), scope)
     yield* Effect.forkIn(Effect.forever(Effect.andThen(room.advance, Effect.sleep("5 millis"))), scope)
     return here
@@ -66,16 +65,16 @@ const settle = Effect.fnUntraced(function*(tick: Effect.Effect<void, unknown, Sc
 })
 
 describe.each([
-  ["at home", Session.here(), Game], ["in a room", Session.room("cave"), Game], ["in a room, with server authority", Session.room("dark cave"), Dark]
-] as const)("a match %s", (_, at, game) => {
+  ["at home", Session.here()], ["in a room", Session.room("cave")]
+] as const)("a match %s", (_, at) => {
   it.live("gets a service that is around it, and nothing that belongs to the page", () => Effect.gen(function*() {
-    const story = yield* Story.run(view, { props: { at, game } })
+    const story = yield* Story.run(view, { props: { at, game: Game } })
     yield* settle(story.tick())
     expect(yield* story.read(page => page.seen)).toEqual(Option.some({ name: "cave", heard: "cave", strange: [false, false, false] }))
   }).pipe(Effect.scoped, Effect.provide(Rooms)))
 
   it.live("gets the nearest one, and not that of the program", () => Effect.gen(function*() {
-    const story = yield* Story.run(view, { props: { at, game } })
+    const story = yield* Story.run(view, { props: { at, game: Game } })
     yield* settle(story.tick())
     expect(yield* story.read(page => page.seen)).toMatchObject(Option.some({ name: "cave", heard: "cave" }))
   }).pipe(Effect.scoped, Effect.provide(Rooms), Effect.provideService(Name, "program")))

@@ -4,7 +4,7 @@
  */
 import { Clock, Context, Effect, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Known, Mode, Node, Player } from "arcadekit"
+import { Input, Mode, Node, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
@@ -322,19 +322,16 @@ describe("a member that does not get through its `make`", () => {
     expect(root.children[0].children).toEqual([])
   })
   it("leaves nothing behind when whoever spawns it catches why it failed", () => {
-    let waited = 0
     class Broken extends Node.Service<Broken>()("Broken", {
       make: Effect.gen(function*() {
         const all = yield* Node.group("Inner", Counter)
         yield* all.spawn()
-        yield* Known.reveal(Effect.sync(() => ++waited))
         return yield* Effect.die(new Error("It is broken"))
       })
     }) {}
     const { tree: { root } } = everywhere(game(Broken), inputs)
     expect(root.cells[0]).toEqual([10, 0, 10, 10, 0, 10, 10])
     expect(root.children[0].children).toEqual([])
-    expect(waited).toBe(0)
   })
   it("says nothing of a mode that nobody could enter, when the next node is there", () => {
     class Field extends Node.Service<Field>()("Field", {

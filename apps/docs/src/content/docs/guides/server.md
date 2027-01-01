@@ -102,8 +102,7 @@ Everybody with a key finds their player when they come back within the `grace`. 
 - **`Room.pace(room)`** runs the match at the rate of its game. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or [a test](/guides/multiplayer/#try-a-match-over-a-slow-link), run `yield* room.advance` once per tick instead.
 - **A rule or a policy that fails** ends the match. `pace` logs the cause and fails with it, for a server that opens the match again or reports it elsewhere. Every link is refused as `closed`, and so is everybody who comes later.
 - **Closing the scope** of the room ends the match in the same way.
-- **`confirmationDelay`** is how many ticks the room waits for a frame that is late, half of `maxPrediction` by default, and one in a [game with `authority: "server"`](/guides/hidden-information/#when-many-play). A smaller delay confirms sooner and leaves less time for a slow link.
-- **`packets`** is how many packets a second each page gets, in such a game. [Set it when many play](/guides/hidden-information/#when-many-play). Without it there is one for each tick.
+- **`confirmationDelay`** is how many ticks the room waits for a frame that is late, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
 - **`maxPrediction`** is how far a machine may [run ahead](/guides/multiplayer/#when-the-connection-exceeds-the-prediction-window). The pages learn it from the room.
 - **`pause: { seconds: 30 }`** lets each player [pause the match](/guides/multiplayer/#pause-a-match-together) for 30 seconds in total. Without it nobody can. Keep the clock running during a pause, because the room counts the seconds and starts the match again.
 
@@ -153,8 +152,8 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 
 | Limit | Default | When exceeded |
 | --- | --- | --- |
-| packets of one link | 32 between two ticks, or twice as many as a page can run ahead when that is more: `maxPrediction`, and some with a low `packets` | The sender loses its link. Duplicates and late frames count. |
-| packets waiting for one link | 64 | The slow machine loses its link. In a [game with `authority: "server"`](/guides/hidden-information/) a page that is behind gets what it missed in one packet, and loses its link only when it takes nothing for too long. |
+| packets of one link | 32 between two ticks, or twice as many as a page can run ahead when that is more, which is `maxPrediction` | The sender loses its link. Duplicates and late frames count. |
+| packets waiting for one link | 64 | The slow machine loses its link. |
 | input packet | 65,536 characters, as sent and as the room writes it again | The sender loses its link. `1e20` counts as the 21 digits it stands for. |
 | late frames | one prediction window per player | The presses and messages in later ones are dropped until the room has caught up. |
 | `maxPacketBytes` | 1 MiB, or 256 KiB over WebRTC | Reject an oversized UTF-8 packet. Size this for the initial snapshot too, which is the state of the match in one packet. [Meshes](/guides/physics3d/#use-the-triangles-of-a-level) come ahead of it in packets of 16 KiB. |

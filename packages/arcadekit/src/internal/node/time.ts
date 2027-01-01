@@ -6,7 +6,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { recall } from "./tree.js"
-import type { Countdown, Live, Run, Tree } from "./tree.js"
+import type { Live, Run, Tree } from "./tree.js"
 
 /** A duration in ticks of this tree. Anything that takes time takes one tick or more. */
 export function ticksIn({ dt }: Pick<Tree, "dt">, duration: Duration.Input): number {
@@ -34,8 +34,6 @@ export const Ticks = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 export type Clock = typeof Clock.Type
 export const Clock = Schema.Struct({ at: Ticks, since: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), pace: Ticks })
 
-const match: Clock = Object.freeze({ at: 0, since: 0, pace: 1 })
-
 /** Where a clock is after a tick of the match. The parts are multiplied as whole numbers, so nothing is lost. */
 export const clockAt = ({ at, since, pace }: Clock, tick: number): number =>
   exact(at + Math.round(pace * parts) * (tick - since) / parts)
@@ -56,10 +54,6 @@ export class Time {
   /** It never changes once the nodes above are made. Null is the match. */
   private keeper: Live | null | undefined
   constructor(private readonly node: Live, private readonly around: boolean) {}
-  /** The clock itself. That of the match says nothing of when somebody asks for it. */
-  get line(): Clock {
-    return this.clock() ?? match
-  }
   private clock(): Clock | undefined {
     const { node } = this
     let { keeper } = this
@@ -117,20 +111,4 @@ export function deltaOf(node: Live): number {
 export function paceAt(around: number, scale: number): number {
   if (!(scale >= 0 && scale < Infinity)) throw new RangeError(`Time cannot go at ${scale}. A time scale is 0 or more`)
   return exact(around * scale)
-}
-
-/** What a countdown is after some more ticks at one pace, when nothing starts or stops it. */
-export function later(now: Countdown, pace: number, ticks: number): Countdown {
-  let at = now
-  for (let i = 0; i < ticks && at && pace > 0; i++) {
-    const { left, every }: NonNullable<Countdown> = at
-    if (left > pace) at = { left: exact(left - pace), every }
-    else if (every === 0) at = null
-    else {
-      let ago = exact(pace - left)
-      while (ago >= every) ago = exact(ago - every)
-      at = { left: exact(every - ago), every }
-    }
-  }
-  return at
 }

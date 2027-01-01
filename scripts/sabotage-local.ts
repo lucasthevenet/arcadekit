@@ -44,9 +44,6 @@ const hides = "hides a node with all below it, or lets what is behind them throu
 const layered = "draws a layer over the rest, where the camera does not move it"
 const current = "is the one that was chosen last, and the one before it when that is gone or nowhere"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
-const ownHand = "shows each seat its own hand"
-const outside = "shows outside of the branches what everybody at the screen may know"
-const halves = "shows each half of the screen the hand of its own player"
 const placedOnce = "has one place, and is part of a page"
 
 const rules: readonly Sabotage[] = [
@@ -60,11 +57,11 @@ const rules: readonly Sabotage[] = [
   { rule: "a session is sent messages that it does not accept", breaks: "sends the room the messages that the game accepts",
     file: page, edits: [["(!isTold(entry) || match.accepts.has(action))", "(!isTold(entry) || match.accepts.size >= 0)"]] },
   { rule: "a click in a match is one of the first station", breaks: station, file: page,
-    edits: [["match ? String(match.speaker(id, source)) : whose(node)",
+    edits: [["match ? String(match.speaker(id)) : whose(node)",
       "whose(node)"]] },
   { rule: "a click in the branch of a seat is one of the first seat", breaks: seated, file: page,
-    edits: [["String(match.speaker(id, source)) : whose(node) ?? by",
-      "String(match.speaker(id, source)) : by || whose(node)!"]] },
+    edits: [["String(match.speaker(id)) : whose(node) ?? by",
+      "String(match.speaker(id)) : by || whose(node)!"]] },
   { rule: "a drawn button is used by the first seat whatever branch it is in", breaks: "uses a control in the branch of a seat for that seat", file: "internal/page/hands.ts",
     edits: [["player = seatOf(node)?.toString() ?? this.player", "player = seatOf(node) === -1 ? \"\" : this.player"]] },
 
@@ -139,7 +136,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node that asks for the prediction is told what is confirmed", breaks: both, file: match,
     edits: [["predicted: read(\"now\")", "predicted: read(\"confirmed\")"]] },
   { rule: "a player is shown what a session has confirmed", breaks: beside, file: match,
-    edits: [["latest = { now: running.state, confirmed", "latest = { now: running.confirmed, confirmed"]] },
+    edits: [["{ now: running.state, confirmed", "{ now: running.confirmed, confirmed"]] },
   { rule: "a view takes the prediction of its session for confirmed",
     breaks: "paints a guess before the room answers and then its correction", page: true, file: "internal/page/views.ts",
     edits: [["find(shown.confirmed.game, node)", "find(shown.now.game, node)"]] },
@@ -148,14 +145,14 @@ const rules: readonly Sabotage[] = [
     file: match, edits: [["past ? { seats, now: past, confirmed: past }", "past ? { seats, ...latest }"]] },
   { rule: "a tick without news moves the last step again", breaks: "stands still in a tick it skips for the room",
     file: match,
-    edits: [["    before = latest\n    echoes = undefined\n    const now = driver",
-      "    echoes = undefined\n    const was = latest, now = driver"],
-      ["    look()\n    const beat",
-      "    look()\n    if (latest?.now.tick !== was?.now.tick) before = was\n    const beat"]] },
+    edits: [["    before = latest\n    const now = driver",
+      "    const was = latest, now = driver"],
+      ["    look()\n    return facts",
+      "    look()\n    if (latest?.now.tick !== was?.now.tick) before = was\n    return facts"]] },
   { rule: "what a session confirmed is delivered twice", breaks: "hears each lap of its own player once", file: match,
-    edits: [["=> now.drain().flatMap(", "=> [...now.heard, ...now.drain()].flatMap("]] },
+    edits: [["    now.drain().map(", "    [...now.heard, ...now.drain()].map("]] },
   { rule: "what a session confirmed is never delivered", breaks: "hears each lap of its own player once", file: match,
-    edits: [["=> now.drain().flatMap(", "=> now.drain().slice(0, 0).flatMap("]] },
+    edits: [["    now.drain().map(", "    now.drain().slice(0, 0).map("]] },
 
   // Links
   { rule: "a link never says it is connecting", breaks: "reports connecting, then runs the match", file: match,
@@ -168,8 +165,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a page shows the match of a link that is lost", breaks: "has no game to show once the link is lost", file: match,
     edits: [["    driver = undefined\n    before = undefined\n    latest = undefined\n",
       "    driver = undefined\n    before = undefined\n"],
-      ["    else latest = undefined\n",
-      ""]] },
+      ["latest = running && { now: running.state, confirmed: running.confirmed }",
+      "latest = running ? { now: running.state, confirmed: running.confirmed } : latest"]] },
   { rule: "a message that was confirmed goes with the link that breaks",
     breaks: "hears what the room confirmed right before the link broke", file: match,
     edits: [["const facts = now.running ? heard",
@@ -187,8 +184,8 @@ const rules: readonly Sabotage[] = [
     edits: [["const seatsNow = () => (driver?.mine ?? nobody)",
       "const seatsNow = () => (driver?.running?.confirmed.players.map(({ id }, seat) => ({ seat, player: id })) ?? driver?.mine ?? nobody)"]] },
   { rule: "the first station of a machine speaks for every match", breaks: station, file: match,
-    edits: [["seats[0] ?? stations[0]!).seat",
-      "stations[0]!).seat"]] },
+    edits: [["?? now[0] ?? stations[0]!).seat",
+      "?? stations[0]!).seat"]] },
   { rule: "the policies of a page never reach the sessions it opens",
     breaks: "runs on a confirmed message and submits its result into the simulation", file: match,
     edits: [["...(policies.length > 0 && { policies })", "...(policies.length < 0 && { policies })"]] },
@@ -294,13 +291,13 @@ const rules: readonly Sabotage[] = [
   { rule: "a node is drawn without what carries it", breaks: "draws each part where the game has it", file: poses,
     edits: [["space.compose(carried, own)", "own"]] },
   { rule: "a node is drawn where the tick left it", breaks: "draws in the order the page says it, each node where it is", file: follow,
-    edits: [["space.lerp(shown(then, slips?.before), now, alpha)", "space.lerp(shown(then, slips?.before), now, alpha && 1)"]] },
+    edits: [["then?.type === type ? space.lerp(then.pose, here.pose, alpha)", "then?.type === type ? space.lerp(then.pose, here.pose, alpha && 1)"]] },
   { rule: "a node does not know how large its surface is", breaks: "tells a node how large the surface is", file: "internal/page/surface.ts",
     edits: [["{ alpha, size }, { size,", "{ alpha, size: [0, 0] }, { size,"]] },
 
   // Nodes of a page that follow the nodes of a game
   { rule: "a node of the game is known by its number", breaks: renumbered, file: follow,
-    edits: [["seqOf(a.saved) - seqOf(a.origin.saved) === seqOf(b.saved) - seqOf(b.origin.saved) && same(a.origin, b.origin)",
+    edits: [["a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)",
       "a.saved.id === b.saved.id && same(a.origin, b.origin)"]] },
   { rule: "a node is drawn on its way from the one that had its number", breaks: renumbered, file: follow,
     edits: [["id = this.was.at === at ? this.was.id : this.saved.id", "id = this.saved.id"]] },
@@ -565,7 +562,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what a finger holds goes on behind a menu", breaks: "nothing behind a menu holds an action", page: true,
     file: "internal/page/page.ts", edits: [["      holding.settle()\n", ""]] },
   { rule: "the first seat holds what is in the branch of another", breaks: "a button in the branch of a player holds the action", page: true,
-    file: "internal/page/page.ts", edits: [["player: match ? String(match.speaker(id, source)) :", "player: match ? players[0]! :"]] },
+    file: "internal/page/page.ts", edits: [["player: match ? String(match.speaker(id)) :", "player: match ? players[0]! :"]] },
   { rule: "a page without a picture keeps to itself that nothing hears its pointer", breaks: "a page without a picture says once", page: true,
     file: "browser/Browser.ts", edits: [["if (lost.length === 0) return", "if (lost.length >= 0) return"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true, file: painting,
@@ -593,7 +590,8 @@ const rules: readonly Sabotage[] = [
     edits: [["play: client.play,",
       "play: () => {},"]] },
   { rule: "a click in a match is always one of the first who plays", breaks: "takes a click in the branch of a player for theirs", file: match,
-    edits: [["((at && seats.find(({ player }) => player === at!.owner!.id)) ?? seats.find(", "((at && undefined) ?? seats.find("]] },
+    edits: [["((at && now.find(({ player }) => player === at.owner!.id)) ?? now[0]",
+      "(now[0]"]] },
   { rule: "a room that says no has only lost its link", breaks: "answers with the reason when it does not want this machine", file: match,
     edits: [["link = error instanceof Refused ?",
       "link = error instanceof Refused && error.reason === \"checkpoint\" ?"]] },
@@ -603,7 +601,7 @@ const rules: readonly Sabotage[] = [
       "pass: null"]] },
   { rule: "a page cannot tell how far it predicts",
     breaks: "a page in a room knows how far it predicts", file: match,
-    edits: [["Option.fromUndefinedOr(driver?.running?.progress() ?? driver?.progress?.())",
+    edits: [["Option.fromUndefinedOr(driver?.running?.progress())",
       "Option.none()"]] },
 
   // What a page keeps of a prediction
@@ -913,28 +911,6 @@ const rules: readonly Sabotage[] = [
     edits: [["if (owner && Option.getOrUndefined(Context.getOption(owner.services, Scope.Scope)) === scope) {", "if (owner && scope) {"]] },
   { rule: "a game and a guess get an input", breaks: "a game is refused, and so is a node of the page", file: web, page: true,
     edits: [["      pageOf(owner)\n      if (owner.guessed) throw guessed(owner)\n", "      void [pageOf, guessed]\n"]] },
-
-  // What each seat sees of a game with server authority
-  { rule: "each seat sees no more than all of them may", breaks: ownHand, file: match,
-    edits: [["const several = stations.length > 1", "const several = stations.length > 9"]] },
-  { rule: "what is shown to all is what the first seat knows", breaks: outside, file: match,
-    edits: [["seat === undefined || one.seat === seat ?", "one.seat === (seat ?? 0) ?"]] },
-  { rule: "a page sees all of a game with server authority", breaks: ownHand, file: match,
-    edits: [["if (parts.size === 0) return [match]", "if (parts.size >= 0) return [match]"]] },
-  { rule: "a seat follows its own as everybody sees it", breaks: ownHand, file: match,
-    edits: [["own && several && seat === undefined ?", "own && several && seat === -1 ?"]] },
-  { rule: "what a game shows is read from all of it", breaks: "gives those it knows, and says that all of them are unknown", file: match,
-    edits: [["Option.getOrUndefined(modelOf(part.of(whole)))", "Option.getOrUndefined(modelOf(whole))"]] },
-  { rule: "a message for one seat is heard by the other", breaks: "tells a message only to those who may hear it", file: match,
-    edits: [["tell(said.of, node => sideOf(node) === seat)", "tell(said.of, node => sideOf(node) === seat || several)"]] },
-  { rule: "only the first who asks hears what the signals said", breaks: "hears only what it sees", file: match,
-    edits: [["...(echoes ??= now.echoes())", "...(echoes = echoes ? now.echoes() : now.echoes())"]] },
-  { rule: "a node is another one once more of it is known", breaks: "gives those it knows, and says that all of them are unknown", file: follow,
-    edits: [["a.saved.id >= least || b.saved.id >= least", "a.saved.id >= least * Infinity"]] },
-  { rule: "each half of a screen draws what all may see", breaks: halves, page: true, file: "internal/page/views.ts",
-    edits: [["frame.sources.has(own) ? own : path", "frame.sources.has(path) ? path : own"]] },
-  { rule: "a click in the half of a seat is of the first one", breaks: halves, page: true, file: match,
-    edits: [["sourceOf(path, seat) === source)", "sourceOf(path, seat) === `${source}!`)"]] }
 ]
 
 const suites = [
@@ -955,7 +931,7 @@ const suites = [
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
-  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts", "packages/arcadekit/test/known-seats.test.ts"
+  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts"
 ]
 
 const pages = [
@@ -967,7 +943,7 @@ const pages = [
   "packages/arcadekit/test/browser/audio-position.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
-  "packages/arcadekit/test/browser/confirmed.test.ts", "packages/arcadekit/test/browser/known.test.ts"
+  "packages/arcadekit/test/browser/confirmed.test.ts"
 ]
 
 sabotage({ name: "page", rules, suites, pages })

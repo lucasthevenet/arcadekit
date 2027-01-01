@@ -45,7 +45,7 @@ const ways: Record<string, <A, E, R>(run: Effect.Effect<A, E, R>) => Effect.Effe
 }
 
 /** A game in which a member does this while it is made, in the third tick. */
-const doing = (run: (station: typeof Station.Service) => Effect.Effect<unknown, any, any>, authority?: "server") => {
+const doing = (run: (station: typeof Station.Service) => Effect.Effect<unknown, any, any>) => {
   class Guest extends Node.Service<Guest>()("Guest", {
     make: () => Effect.gen(function*() { yield* run(yield* Station) as Effect.Effect<unknown> })
   }) {}
@@ -59,10 +59,10 @@ const doing = (run: (station: typeof Station.Service) => Effect.Effect<unknown, 
         if (tick === 3) yield* guests.spawn()
       }))
     })
-  }), authority ? { authority } : {})
+  }))
 }
-const ends = (...[run, authority]: Parameters<typeof doing>) => Effect.scoped(Effect.gen(function*() {
-  const live = yield* Session.run(doing(run, authority))
+const ends = (...[run]: Parameters<typeof doing>) => Effect.scoped(Effect.gen(function*() {
+  const live = yield* Session.run(doing(run))
   yield* live.tick()
   yield* live.tick()
   return yield* failure(live.tick())
@@ -87,12 +87,6 @@ describe("a `make` that reads another node", () => {
   To follow the current value:
     Read power inside a handler instead.
 `)
-  }))
-
-  it.effect("says who receives a prop where players know different things", () => Effect.gen(function*() {
-    const of = (authority?: "server") => Effect.map(ends(station => station.power.get, authority), ({ cause }) => (cause as Error).message)
-    expect(yield* of("server")).toContain("spawn({ power }).\n    Everyone who may know the node receives its props.\n")
-    expect(yield* of()).not.toContain("receives its props")
   }))
 
   it.effect("fails at its own line, in one line and then in full", () => Effect.gen(function*() {
