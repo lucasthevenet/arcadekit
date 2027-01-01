@@ -44,6 +44,7 @@ import { closed, listen, type Packet, pressure } from "../transport/connection.j
 import * as Transport from "../transport/Transport.js"
 import { Deeds } from "./deeds.js"
 import { duesOf } from "./dues.js"
+import { beyond } from "./lead.js"
 import { Sending } from "./parts.js"
 import { pauses } from "./pause.js"
 import { type Confirmed, Telling } from "./telling.js"
@@ -230,7 +231,12 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     /** How many ticks there are between two of them at most. */
     const apart = Math.ceil(1 / share - 1e-9)
     const window = maxPrediction ?? defaultWindow
-    const budget = Math.max(inputBudget, window * 2)
+    /**
+     * How far ahead of the match a frame can be. A machine that gets few packets does not see at once that the match stands
+     * still, so it goes on for a while, and what its player does then still counts.
+     */
+    const farthest = window + (tells ? beyond(apart) : 0)
+    const budget = Math.max(inputBudget, farthest * 2)
     const allowance = pause === undefined ? 0 : Math.ceil(pause.seconds * rate)
     if (pause !== undefined && (!Number.isSafeInteger(allowance) || allowance < 1)) {
       throw new RangeError("Expected a pause of a positive number of seconds")
@@ -387,7 +393,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     /**
      * Take the frames of a peer for one tick. A frame submitted for somebody else is dropped: the authority checks last.
      * So is one of a player who has left. So is one for a tick no honest peer has reached, because its prediction stays
-     * within a window of a tick confirmed here, and a frame that was kept would hold memory until the match got there.
+     * within `farthest` of a tick confirmed here, and a frame that was kept would hold memory until the match got there.
      */
     const absorb = (peer: Attached, packet: string) => {
       peer.received++
@@ -406,7 +412,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       if (Math.abs(tick - confirmed.tick) >= lateness || peer.ticks.has(tick)) return
       // It has come, also when it is too early to count, so nothing waits for it.
       peer.ticks.add(tick)
-      if (tick > confirmed.tick + window) return
+      if (tick > confirmed.tick + farthest) return
       const speaking = peer.voices.filter(({ player, since }) => tick > since && Object.hasOwn(frames, player))
       if (speaking.length > 0) peer.heard = Math.max(peer.heard, tick)
       const { telling } = peer
