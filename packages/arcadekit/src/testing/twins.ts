@@ -4,7 +4,7 @@ import { compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
 import type { Fact } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
 import { cellsOf } from "../internal/node/look.js"
-import { isRef, Part } from "../internal/node/part.js"
+import { nodeIn, Part } from "../internal/node/part.js"
 import { type Live, Me, type View } from "../internal/node/tree.js"
 import type { Id } from "../Player.js"
 import type { Story } from "./Story.js"
@@ -86,7 +86,8 @@ export function difference(one: Look, other: Look): Omit<Leak, "tick"> | undefin
   const equal = (a: unknown, b: unknown): boolean => {
     if (Object.is(a, b) || a === b) return true
     if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
-    if (isRef(a) && isRef(b)) return one.places.get(a.node) === other.places.get(b.node)
+    const mine = nodeIn(a), yours = nodeIn(b)
+    if (mine !== undefined && yours !== undefined && "node" in a === "node" in b) return one.places.get(mine) === other.places.get(yours)
     const names = Object.keys(a)
     return Array.isArray(a) === Array.isArray(b) && names.length === Object.keys(b).length &&
       names.every(name => Object.hasOwn(b, name) && equal(a[name as never], b[name as never]))

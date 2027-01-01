@@ -59,6 +59,9 @@ const ownMaps = "gives each machine the maps around its own player"
 const whatever = "knows what its player may know, whatever comes, goes, hides and changes"
 const tanksInFog = "knows of tanks in fog what its player may know"
 const noPlace = "holds no place of a tank that is not seen, no number of a node, and not the secret"
+const swings = "swings on a page as it does in its room"
+const hangs = "says nothing of a hidden one that it hangs on"
+const namesBody = "a message of a player names a body by the number"
 const byDamage = "fails by a packet that was damaged on its way"
 const small = "gets what does not fit in one packet in small ones"
 const endedWorld = "compares its guess of a world that has ended"
@@ -1087,7 +1090,21 @@ const rules: readonly Sabotage[] = [
   { rule: "a page is told of a node that is out of sight", breaks: noPlace, file: part,
     edits: [["child => child.freed ? \"everybody\" : whoKnows(audience, child.id)", "child => child.freed || audience ? \"everybody\" : nobody"]] },
   { rule: "a packet names a node by its own number", breaks: noPlace, file: bytes,
-    edits: [["          if (place) this.spot(place)\n", "          if (place) {\n            this.spot(place)\n            this.whole(value.node)\n          }\n"], ["      case Tag.ref: return { node: this.id(this.spot()) }", "      case Tag.ref: {\n        const ref = { node: this.id(this.spot()) }\n        this.whole()\n        return ref\n      }"]] },
+    edits: [["          if (place) this.spot(place)\n", "          if (place) {\n            this.spot(place)\n            if (known === Tag.ref) this.whole(node)\n          }\n"], ["      case Tag.ref: return { node: this.id(this.spot()) }", "      case Tag.ref: {\n        const ref = { node: this.id(this.spot()) }\n        this.whole()\n        return ref\n      }"]] },
+  { rule: "a packet names the body at the other end of a joint by its own number", breaks: swings, file: bytes,
+    edits: [["const node = nodeIn(value)\n", "const node = \"node\" in value ? nodeIn(value) : undefined\n"]] },
+  { rule: "a joint that comes to another body tells the number of that", breaks: swings, file: bytes,
+    edits: [["nodeIn(was) !== undefined || nodeIn(now) !== undefined", "\"node\" in now && nodeIn(now) !== undefined"]] },
+  { rule: "nobody looks for a node in what a joint names", breaks: hangs, file: part,
+    edits: [["key === \"node\" || key === \"index\"", "key === \"node\""]] },
+  { rule: "a joint says which hidden body it names", breaks: hangs, file: part,
+    edits: [["if (isBodyRef(value)) return noBody as A", "if (isBodyRef(value)) return value"]] },
+  { rule: "a player names a body by the number that it has on the page", breaks: namesBody, file: part,
+    edits: [["index: to(value.index) ?? noBody.index", "index: value.index"]] },
+  { rule: "an entity of an ECS world is taken for a node", breaks: namesBody, file: part,
+    edits: [["value.index as number >= least", "value.index as number >= 0"]] },
+  { rule: "two matches differ in the number of a body that a joint names", breaks: swings, file: twins,
+    edits: [["\"node\" in a === \"node\" in b", "\"node\" in a && \"node\" in b"]] },
   { rule: "a node that is gone stays on the page", breaks: whatever, file: telling,
     edits: [["    left.forEach(goes)\n", "    void goes\n"]] },
   { rule: "a name is used again while something is still about its first node", breaks: whatever, file: telling,
@@ -1432,6 +1449,6 @@ sabotage({
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/node-outside.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
-    "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/last-body.test.ts", "packages/jolt/test/page-bodies.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/arcadekit/test/parts.test.ts", "packages/arcadekit/test/loading.test.ts", "packages/devtools/test/inspect.test.ts"
+    "packages/jolt/test/joint-secret.test.ts", "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/last-body.test.ts", "packages/jolt/test/page-bodies.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/arcadekit/test/parts.test.ts", "packages/arcadekit/test/loading.test.ts", "packages/devtools/test/inspect.test.ts"
   ]
 })

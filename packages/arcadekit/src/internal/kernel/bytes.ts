@@ -9,7 +9,7 @@
  * they were written. A value that names geometry takes only the names. The numbers come by themselves, and can be later.
  */
 import { equipped, Geometry, isWhole, key, listsTiles, type Tiles } from "../geometry.js"
-import { isRef } from "../node/part.js"
+import { nodeIn } from "../node/part.js"
 import { unseen } from "../node/known.js"
 
 const Tag = {
@@ -22,7 +22,9 @@ const Tag = {
   /** An object that names geometry. */
   geometry: 18,
   /** The tiles of a land that are others now, or that are as they were at first again. */
-  tiles: 19
+  tiles: 19,
+  /** A reference to a node in the form that a solver takes, and one to a node that the other end does not know. */
+  body: 20, nobody: 21
 } as const
 /** From here on a tag is a small number by itself. */
 const small = 32
@@ -168,10 +170,11 @@ export class Writer {
           for (const one of value) this.value(one)
           return
         }
-        if (isRef(value)) {
-          const place = this.place(value.node)
+        const node = nodeIn(value)
+        if (node !== undefined) {
+          const place = this.place(node), [known, unknown] = "node" in value ? [Tag.ref, Tag.nowhere] : [Tag.body, Tag.nobody]
           this.bound = true
-          this.byte(place ? Tag.ref : Tag.nowhere)
+          this.byte(place ? known : unknown)
           if (place) this.spot(place)
           return
         }
@@ -194,7 +197,7 @@ export class Writer {
 
   /** What makes the one value of the other. They are not {@link equal}. */
   change(was: unknown, now: unknown): void {
-    if (!isObject(was) || !isObject(now) || was === unseen || now === unseen || isRef(was) || isRef(now)) return this.value(now)
+    if (!isObject(was) || !isObject(now) || was === unseen || now === unseen || nodeIn(was) !== undefined || nodeIn(now) !== undefined) return this.value(now)
     if (Array.isArray(was) && Array.isArray(now)) return this.items(was, now)
     if (listsTiles(was) && listsTiles(now) && was.from === now.from) return this.tiles(was, now)
     if (Array.isArray(was) || Array.isArray(now) || !isPlain(now) || isWhole(now)) return this.value(now)
@@ -348,6 +351,8 @@ export class Reader {
       case Tag.geometry: return equipped(this.object(), this.find)
       case Tag.ref: return { node: this.id(this.spot()) }
       case Tag.nowhere: return { node: 0 }
+      case Tag.body: return { index: this.id(this.spot()), generation: 1 }
+      case Tag.nobody: return { index: 0, generation: 1 }
       case Tag.hidden: return unseen
       case Tag.fields: return this.fields(was, new Set(), [])
       case Tag.keys: return this.fields(was, new Set(this.many(() => this.whole())), this.many(() => [this.name(), this.value()] as const))

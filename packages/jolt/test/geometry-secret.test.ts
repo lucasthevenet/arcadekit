@@ -292,10 +292,9 @@ interface Moment {
 }
 /**
  * A page that runs six ticks ahead of this game on a slow link, in each tick of a while. It never confirms what the room did
- * not have. In the end it has all of the room, but for joints: those name a body by its number in the room, and that is no
- * number of the page.
+ * not have. In the end it has all of the room.
  */
-const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125_000, most, joints = false, players = ["0"] }: { readonly rate?: number; readonly most?: number; readonly joints?: boolean; readonly players?: readonly string[] } = {}) => Effect.gen(function*() {
+const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125_000, most, players = ["0"] }: { readonly rate?: number; readonly most?: number; readonly players?: readonly string[] } = {}) => Effect.gen(function*() {
   const match = hosted(game, yield* Effect.context<never>(), players, {}, () => ({}))
   const page = match.page(["0"], { rate, trip: 0.1 }, [], most), moments: Moment[] = []
   for (let tick = 1; tick <= ticks; tick++) {
@@ -307,7 +306,7 @@ const watched = (game: Parameters<typeof hosted>[0], ticks: number, { rate = 125
     for (const name of Object.keys(may)) if (confirmed[name] !== "?") expect(confirmed[name], `${name} in tick ${page.showing.tick}`).toEqual(may[name])
     moments.push({ told: page.showing.tick, may, sure: confirmed, drawn: all(sure), ahead: all(view), room: all(match.state.game), heard: echoes.map(({ tick }) => tick) })
   }
-  if (!joints) expect(page.differs()).toBeUndefined()
+  expect(page.differs()).toBeUndefined()
   return moments
 })
 /** What is said one after the other. */
@@ -430,7 +429,7 @@ describe("a mesh that a page was told of and waits for", () => {
         return { lamps: Effect.flatMap(lamps.all, all => Effect.all(all.map(({ pose }) => Effect.map(pose.get, ({ y }) => y)))), more: orUnknown(Effect.map(more.all, all => all.length)), beam: Effect.map(beam.definition.get, nameOf) }
       })
     }) {}
-    const moments = yield* watched(Node.simulation(Gate, { authority: "server" }), 300, { joints: true }), waits = [moments.filter(({ sure }) => sure.beam === "?"), moments.filter(({ sure }) => sure.more === "?")]
+    const moments = yield* watched(Node.simulation(Gate, { authority: "server" }), 300), waits = [moments.filter(({ sure }) => sure.beam === "?"), moments.filter(({ sure }) => sure.more === "?")]
     expect(waits.map(({ length }) => length > 50)).toEqual([true, true])
     waits.forEach((those, i) => { for (const { sure, ahead } of those) expect(ahead.lamps[i]).toBe(sure.lamps[i]) })
     expect(said(moments, ({ sure }) => [sure.beam !== "?", sure.more]).at(-1)).toEqual([true, 1])
