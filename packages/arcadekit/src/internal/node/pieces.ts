@@ -4,7 +4,7 @@ import type { Area } from "./missing.js"
 import type { Live, Tree } from "./tree.js"
 
 /**
- * How a value comes apart. Each piece is geometry, which goes out ahead of the value. Everybody may know all of such a
+ * How a value comes apart. Each piece is geometry, which goes out by itself. Everybody may know all of such a
  * value, so nobody is asked who may.
  */
 export interface Pieces<in out A = any> {

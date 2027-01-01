@@ -319,17 +319,11 @@ function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
   return new Value(grid, all)
 }
 
-/** The last lands that were mixed for one. A link that lacks many tiles gets another one in each tick. */
-const mixes = new WeakMap<Land, readonly Land[]>(), keptMixes = 16
-/** A land with these tiles of another one on the same grid. Links that lack the same tiles get the same land. */
+/** A land with these tiles of another one on the same grid. */
 export function mixed(land: Land, other: Land, at: Iterable<number>): Land {
-  const { grid, tiles } = partsOf(land), all = tiles.slice(), others = partsOf(other).tiles, made = mixes.get(land) ?? []
+  const { grid, tiles } = partsOf(land), all = tiles.slice(), others = partsOf(other).tiles
   for (const i of at) all[i] = others[i]!
-  const found = made.find(one => partsOf(one).tiles.every((tile, i) => tile === all[i]))
-  if (found) return found
-  const mix = new Value(grid, all)
-  mixes.set(land, [...made, mix].slice(-keptMixes))
-  return mix
+  return new Value(grid, all)
 }
 
 /**

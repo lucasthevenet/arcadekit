@@ -325,14 +325,8 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
   return typeof one === "number" ? found : lying(node, read(one.land, found.first, `node ${node}`), found)
 }))
 
-/** Where nobody can say what the ground is without a tile. The ground between two tiles depends on both. */
-function areaOfTile(land: Land, at: number): Area {
-  const { min, max } = squareOf(partsOf(land).grid, at), { cell } = land
-  return { min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } }
-}
-
-/** The same without the whole land. */
-const areaOfLand = ({ min, max, cell }: Land): Area =>
+/** Where nobody can say what the ground is without this part of a land. The ground between two tiles depends on both. */
+const areaWithout = ({ min, max }: ReturnType<typeof squareOf>, cell: number): Area =>
   ({ min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } })
 
 /** The box around the ground of a tile. One without ground is at every height. */
@@ -344,5 +338,6 @@ function boxOfTile(land: Land, at: number): Area {
 
 /** How the land of a node is told: in tiles. */
 export const inTiles = (first: Land): Pieces<Land> => ({
-  first, differing, mixed, box: boxOfTile, area: areaOfTile, around: areaOfLand, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!)
+  first, differing, mixed, box: boxOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!),
+  area: (land, at) => areaWithout(squareOf(partsOf(land).grid, at), land.cell), around: land => areaWithout(land, land.cell)
 })
