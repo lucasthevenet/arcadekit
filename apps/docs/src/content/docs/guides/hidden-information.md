@@ -46,7 +46,7 @@ class Table extends Node.Service<Table>()("Table", {
 export const CardGame = Node.simulation(Table, { input: [Moves], authority: "server" })
 ```
 
-Every game that hides something needs `authority: "server"` and does not compile without it. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either.
+Every game that hides something needs `authority: "server"` and does not compile without it. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either. Give a room of such a game no `seed` outside of tests: a player can guess a number, and the room logs a warning.
 
 Give an empty list its type with `as`, as above. In `Node.state<readonly number[]>([], { known })` TypeScript can no longer work out what `known` asks for, so it takes only a name that asks for nothing.
 

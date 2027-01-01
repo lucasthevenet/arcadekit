@@ -65,6 +65,13 @@ export interface Admission {
 export interface Options<E = never, R = never> {
   /** What callers ask for. A caller that asks for another room is refused. */
   readonly name: string
+  /**
+   * What chance follows from, for a match that shall be the same each time, such as in a test. Without it a match of a game
+   * with `authority: "server"` gets a secret that nobody can guess, and another one begins with 1.
+   *
+   * Leave it out where players must not learn what is hidden. All numbers of nodes and all random draws of such a game
+   * come from it, and a page can try a number after the other until one fits what it sees. The room logs a warning then.
+   */
   readonly seed?: number
   /**
    * Keep at least this many players in the match. Nobody is at the controls of those whom nobody has taken, so a bot can
@@ -269,6 +276,10 @@ export function open<S extends Shape, GR, E = never, R = never>(
     if (fill > players) throw new RangeError(`${game.name} is for ${players} players, not ${fill}`)
     if (reserve.length > players) throw new RangeError(`${game.name} is for ${players} players, not ${reserve.length}`)
     const before = resume === undefined ? undefined : saved(resume)
+    if (compiled.authority && seed !== undefined && !before) {
+      yield* Effect.logWarning(`The room ${name} begins with a seed, and players can guess a number. ` +
+        `So they can learn what ${game.name} hides. Leave out \`seed\` outside of tests`)
+    }
     const host = yield* authority<E, R, S, GR>(
       declare(game as Game<S, GR>, "online", {
         room: name, props, seats: 0, ...(seed !== undefined && { seed }),

@@ -1,5 +1,5 @@
 /** A game whose players may not know all of it: its ids, its draws and its saves. */
-import { Context, Effect, Random, Schema } from "effect"
+import { Context, Effect, Logger, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
@@ -332,6 +332,17 @@ describe("a game with server authority", () => {
       expect(() => load(open, saved)).toThrow("Arena is a game without `authority: \"server\"`, so its seed is a number")
     }
     expect(seeds.size).toBe(3)
+  }))
+
+  it.effect("says so when a room begins with a number that players can guess", () => Effect.gen(function*() {
+    const said: unknown[] = [], heard = Logger.make(({ message }) => { said.push(...[message].flat()) })
+    const open = (game: Parameters<typeof Room.open>[0], seed?: number) =>
+      Effect.scoped(Room.open(game as ReturnType<typeof arena>, { name: "arena", ...(seed !== undefined && { seed }) })).pipe(Effect.provide(Logger.layer([heard])))
+    yield* open(served(arena(0)))
+    yield* open(arena(0), 7)
+    expect(said).toEqual([])
+    yield* open(served(arena(0)), 7)
+    expect(said).toEqual([expect.stringContaining("The room arena begins with a seed, and players can guess a number")])
   }))
 
   it.effect("begins a match in a room with a secret of its own", () => Effect.gen(function*() {
