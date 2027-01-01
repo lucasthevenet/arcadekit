@@ -15,7 +15,7 @@ import type * as Policy from "./Policy.js"
 import type { Connection, Failure } from "./transport/connection.js"
 
 export {
-  Desync, InvalidCheckpoint, NodeFailed, PolicyBusy, type Refusal, Refused, TickFailed, WindowExceeded
+  Desync, InvalidCheckpoint, NodeFailed, NodeStateError, PolicyBusy, type Refusal, Refused, TickFailed, WindowExceeded
 } from "./internal/errors.js"
 export type { Fact, Link, Paused, State } from "./internal/kernel/records.js"
 export type { Correction, Progress } from "./internal/kernel/timeline.js"
