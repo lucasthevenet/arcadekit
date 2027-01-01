@@ -41,7 +41,7 @@ const world = "ecs/internal/node.ts", sections = "level/world.ts"
 const secrets = "internal/secret.ts"
 const session = "internal/kernel/session.ts"
 const authority = "server/authority.ts", lead = "server/lead.ts"
-const sending = "server/parts.ts", dues = "server/dues.ts", client = "server/client.ts"
+const sending = "server/parts.ts", dues = "server/dues.ts", client = "server/client.ts", waiting = "server/patience.ts"
 const follow = "math/follow.ts"
 const accelerate = "math/accelerate.ts"
 const body = "navigation/body.ts"
@@ -1126,7 +1126,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a slow link misses what was said meanwhile", breaks: slowTurn, file: authority,
     edits: [["              telling!.hear(now, ", "              if (!waits) telling!.hear(now, "]] },
   { rule: "a link that takes nothing is kept for ever", breaks: slowLink, file: authority,
-    edits: [["if (peer.stuck > lateness) {", "if (peer.stuck > Infinity) {"]] },
+    edits: [["if (peer.stuck > lateness ||", "if (peer.stuck > Infinity ||"]] },
   { rule: "a page that a room lets go of does not hear why", breaks: "tells a page that it has let go why", file: attend,
     edits: [["if (no !== undefined) throw no", "if (no === null) throw no"]] },
   { rule: "what cannot be told to one player ends the match", breaks: "a room ends the link of a player whom it cannot tell", file: authority,
@@ -1240,7 +1240,7 @@ const rules: readonly Sabotage[] = [
   { rule: "an eye that reaches much further than the others sees nothing", breaks: "sees with an eye that reaches much further than the others", file: "spatial/search.ts",
     edits: [["return large.length === 0 ? here : here.concat(large)", "return large.length >= 0 ? here : here.concat(large)"]] },
   { rule: "a room tells how somebody steers what is not theirs", breaks: "does not tell how somebody steers what is out of sight, or what is not theirs", file: tree,
-    edits: [["node.kind.key === worldKey || whose(node) === player)", "node.kind.key === worldKey || whose(node) !== undefined || !node.freed)"]] },
+    edits: [["isWorld(node) || whose(node) === player)", "isWorld(node) || whose(node) !== undefined || !node.freed)"]] },
   { rule: "a room tells what a menu holds back", breaks: "tells of nothing that a menu holds back", file: program,
     edits: [["hears ? holds(frames[id], action.id) : 0", "hears || !hears ? holds(frames[id], action.id) : 0"]] },
   { rule: "somebody in the place of another steers as that one did", breaks: "tells how somebody steers who came back in another place", file: telling,
@@ -1322,10 +1322,10 @@ const rules: readonly Sabotage[] = [
     edits: [["        ...(holding.now && { pause: holding.now })\n", ""]] },
   { rule: "a machine takes a mesh for what its name says", breaks: "hears why when a byte of it is damaged", file: geometry,
     edits: [["|| nameFor(content) !== name) throw", "|| nameFor(content) === \"\") throw"]] },
-  { rule: "a machine waits for ever for a room that sends nothing", breaks: "waits for a link that still moves", file: client,
-    edits: [["const patience = \"10 seconds\"", "const patience = \"10 hours\""]] },
-  { rule: "a machine gives up while a large start is on its way", breaks: "waits for as long as the start takes", file: client,
-    edits: [["yield* got === of ? connection.receive : Effect", "yield* got > of ? connection.receive : Effect"]] },
+  { rule: "a machine waits for ever for a room that sends nothing", breaks: "waits for a link that still moves", file: waiting,
+    edits: [["const silence = \"10 seconds\"", "const silence = \"10 hours\""]] },
+  { rule: "a machine gives up while a large start is on its way", breaks: "waits for as long as the start takes", file: waiting,
+    edits: [["loading.got === loading.of ? receive", "loading.got > loading.of ? receive"]] },
   { rule: "a machine that lacks what the start names has lost its link", breaks: "hears why when the page said that it had it", file: client,
     edits: [["if (!lacking) throw cause", "if (!lacking?.message.startsWith(\"?\")) throw cause"]] },
   { rule: "a page forgets the meshes of a match that ends", breaks: "gets only what it does not have from before", file: matches,
@@ -1348,7 +1348,35 @@ const rules: readonly Sabotage[] = [
   { rule: "a live link says nothing of what is on its way", breaks: "gets a mesh while it plays", file: matches,
     edits: [["...(paused && { paused }), ...(loading && { loading }) }", "...(paused && { paused }) }"]] },
   { rule: "a page gets the meshes of a match with server authority again when it comes back", breaks: "gets a mesh while it plays", file: authority,
-    edits: [["telling?.holds(guest.holds ?? [])", "telling?.holds([])"]] }
+    edits: [["telling?.holds(guest.holds ?? [])", "telling?.holds([])"]] },
+  { rule: "a page waits for ever for geometry without which it has nothing to show", breaks: "waits ten seconds for geometry", file: attend,
+    edits: [["yield* coming(connection, showing.loading)", "yield* coming(connection, undefined)"]] },
+  { rule: "a page that gets nothing of its geometry keeps its place", breaks: "keeps no place when nothing arrives there", file: authority,
+    edits: [["peer.telling!.waited() > patience * rate", "peer.telling!.waited() > Infinity"]] },
+
+  // What a game names as the library does
+  { rule: "a class that is called World is taken for an ECS world", breaks: "keeps what a node hides, and what its state refers to", file: part,
+    edits: [["audience.worlds.has(saved.id) ? saved.cells :", "saved.type === \"World\" ? saved.cells :"]] },
+  { rule: "a player sends the name of geometry as a text", breaks: "is ignored, and the match can still be saved", file: said,
+    edits: [["if (mentions(data)) throw", "if (mentions(0)) throw"]] },
+  { rule: "a player sends what becomes geometry when it is read", breaks: "is ignored, and the match can still be saved", file: said,
+    edits: [["  refuse(message.tag, read)\n", ""]] },
+
+  // What a player does while the room stands still, and what a seed gives away
+  { rule: "a page that gets few packets is taken to be too early", breaks: "loses no wave when the room keeps standing still", file: authority,
+    edits: [["(tells ? beyond(apart) : 0)", "(tells ? 0 : beyond(apart))"]] },
+  { rule: "a room keeps quiet about a secret that is a number", breaks: "says so when a room begins with a number", file: "server/Room.ts",
+    edits: [["compiled.authority && seed !== undefined", "compiled.authority && seed === Infinity"]] },
+
+  // How a `make` can end
+  { rule: "a node cannot end in its own `make`", breaks: "can end itself there", file: tree,
+    edits: [["if (this.making === 0 || this.maker !== node.id || this.wiring !== undefined) touch", "touch"]] },
+  { rule: "a node stays when its `make` failed", breaks: "leaves nothing behind when whoever spawns it catches", file: tree,
+    edits: [["        this.end(node, true)\n        if (parent?.made)", "        if (parent?.made)"]] },
+  { rule: "a node is still being made after its `make` failed", breaks: "leaves nothing behind when whoever spawns it catches", file: tree,
+    edits: [["        this.making = making\n        this.maker = maker\n        return blame", "        this.making = Math.max(making, this.making)\n        return blame"]] },
+  { rule: "what a node began in a `make` that failed still happens", breaks: "says nothing of a mode that nobody could enter", file: tree,
+    edits: [["this.waiting.length = waiting", "this.waiting.length = Math.max(waiting, this.waiting.length)"]] }
 ]
 
 sabotage({
