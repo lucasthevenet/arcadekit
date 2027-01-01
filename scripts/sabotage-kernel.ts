@@ -1263,6 +1263,8 @@ const rules: readonly Sabotage[] = [
     edits: [["Math.min(most, least * Math.max(1, Math.abs(a)))", "Math.max(most, least * Math.max(1, Math.abs(a)))"]] },
   { rule: "a world keeps the change of a rule that was taken back", breaks: "leaves a tick of a world to the room", file: world,
     edits: [["      if (undone) throw unknown\n", "      if (undone && !undone) throw unknown\n"]] },
+  { rule: "a page takes the bots of one node for one", breaks: "tells the bots of one node apart", file: tree,
+    edits: [["`${node.id} ${down.at}`", "`${node.id} ${Math.min(down.at, 0)}`"]] },
   { rule: "a page remembers all bots there ever were", breaks: "forgets the bots that are gone", file: tree,
     edits: [["if (held.size === 0) this.worked.delete(id)", "if (held.size < 0) this.worked.delete(id)"]] },
   { rule: "a hidden page keeps its keys down in the room", breaks: "holds nothing down in the room while it is hidden", file: attend,

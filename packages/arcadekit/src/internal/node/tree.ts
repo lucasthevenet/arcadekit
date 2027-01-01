@@ -905,8 +905,8 @@ export class Tree {
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
-  /** The buttons that a bot held down in the last ticks, by its id, on a page that is not told of them. */
-  private readonly worked = new Map<number, Map<number, readonly string[]>>()
+  /** The buttons that a bot held down in the last ticks, by its node and its cell there, on a page that is not told of them. */
+  private readonly worked = new Map<string, Map<number, readonly string[]>>()
   /** What takes back the changes of this tick, the last one last. Only a page that runs ahead of its room has it. */
   journal: (() => void)[] | undefined
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
@@ -1301,15 +1301,15 @@ export class Tree {
         const doing = (thought ?? undefined)?.of
         // Nobody is told which buttons a bot held. A page knows it of the ticks that it ran, and before those it takes none
         // for a press.
-        const was = cell !== unseen ? cell as readonly string[] : this.worked.get(node.id)?.get(this.tick - 1) ?? Object.keys(doing ?? {})
+        const was = cell !== unseen ? cell as readonly string[] : this.worked.get(botOf(node, down))?.get(this.tick - 1) ?? Object.keys(doing ?? {})
         said.push({ node, down, player, was, doing, hidden: cell === unseen })
       }
       const { frames, down } = driven(sent, said)
       for (const [i, { node, down: cell, was, hidden }] of said.entries()) {
         const now = down[i]!
         if (hidden) {
-          const held = this.worked.get(node.id) ?? new Map<number, readonly string[]>()
-          this.worked.set(node.id, held.set(this.tick, now))
+          const bot = botOf(node, cell), held = this.worked.get(bot) ?? new Map<number, readonly string[]>()
+          this.worked.set(bot, held.set(this.tick, now))
           continue
         }
         if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
@@ -1850,6 +1850,8 @@ const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 const nowhere: readonly Area[] = []
 /** For how many ticks at least a page remembers what its bots held. It never runs further ahead than that. */
 const remembered = 600
+/** What names a bot for as long as its node lives. A node can have more than one. */
+const botOf = (node: Live, down: Drive["down"]) => `${node.id} ${down.at}`
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */
