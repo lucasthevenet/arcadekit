@@ -10,7 +10,9 @@ import { type Geometry, refuse, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
+import { counted } from "../node/source.js"
 import { type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
+import { unguessable } from "../node/unguessable.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
 import type { Frame } from "../../input/frame.js"
@@ -121,11 +123,11 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     })
   }
 
-  /** Where the random numbers of a match come from. */
+  /** Where the random numbers of a match and the ids of its nodes come from. */
   function luck(seed: Seed) {
-    if (authority) return { random: 0, secret: secretOf(game.name, seed) }
+    if (authority) return { random: 0, sourceOf: unguessable(secretOf(game.name, seed)) }
     if (typeof seed === "string") throw new TypeError(`${game.name} is a game without \`authority: "server"\`, so its seed is a number`)
-    return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32) }
+    return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32), sourceOf: counted }
   }
 
   return {
@@ -143,7 +145,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
     part(props: unknown, tick: number): Tree {
       return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), services, {
-        dt, globals, actions, plays, solo, again: true, part: true, told: true, tick, random: 0, secret: secretOf(game.name, fresh())
+        dt, globals, actions, plays, solo, again: true, part: true, told: true, tick, random: 0, sourceOf: unguessable(secretOf(game.name, fresh()))
       })
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {

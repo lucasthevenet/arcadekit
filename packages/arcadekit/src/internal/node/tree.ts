@@ -29,8 +29,7 @@ import { NodeFailed, NodeStateError, unknown } from "../errors.js"
 import { eachIn, type Geometry, namedIn, type Shelf } from "../geometry.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
-import { byText, draw, hash } from "../kernel/records.js"
-import { type Secret, Use } from "../secret.js"
+import { byText } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
@@ -49,6 +48,7 @@ import type { Turn } from "./maps.js"
 import type { Area } from "./missing.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
+import type { Source } from "./source.js"
 import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -711,8 +711,8 @@ type Tags = Names & { readonly keys: () => Iterable<string> }
 /** What a tree starts from. */
 export interface Start extends Born {
   readonly dt: number
-  /** Where a game with `authority: "server"` has its random numbers and the ids of its nodes from. `random` is nothing then. */
-  readonly secret?: Secret | undefined
+  /** Where the tree has the ids of its nodes and its random numbers from. */
+  readonly sourceOf: (tree: Tree) => Source
   /** Buttons that no node may hold back. */
   readonly globals?: ReadonlySet<string> | undefined
   /** The ids of the actions the game lists, for a part that can say early that one is missing. */
@@ -852,13 +852,9 @@ export class Tree {
   private readonly shares: Names
   /** Who asked how a player holds what the game shares, and for each action that was asked for in this tick whether it was heard. */
   private readonly asked = new Map<string, { readonly by: Set<Live>; readonly heard: Map<string, boolean> }>()
-  /** What the random numbers of the game began with. */
-  private readonly seed: number
-  readonly secret: Secret | undefined
-  /** What each node draws in this tick, by its id, in a game with `authority: "server"`. So no draw says how many there were before it. */
-  private readonly drawing = new Map<number, () => number>()
-  /** How many nodes each node added to each group in this tick, for the same reason. */
-  private readonly adding = new Map<Live, Map<number, number>>()
+  private readonly sourceOf: Start["sourceOf"]
+  private readonly source: Source
+  readonly secret: Source["secret"]
   /** The id of the nearest node that is being made and that can be made again alone. */
   maker: number | undefined
   /** The id of the member that is about to be made again. */
@@ -931,8 +927,9 @@ export class Tree {
     this.plays = options.plays ?? new Set<string>()
     this.solo = options.solo ?? false
     this.shares = options.shares ?? new Set<string>()
-    this.seed = options.random
-    this.secret = options.secret
+    this.sourceOf = options.sourceOf
+    this.source = options.sourceOf(this)
+    this.secret = this.source.secret
     this.dice = this.chance()
     this.services = Context.mergeAll(
       given,
@@ -949,10 +946,7 @@ export class Tree {
     const next = () => {
       if (this.reading) throw new TypeError("A view that draws from the match's random numbers would change the match")
       this.gamble()
-      if (this.secret) return this.drawn(this.secret)()
-      const [value, state] = draw(this.random)
-      this.random = state
-      return value
+      return this.source.draw()
     }
     return {
       nextDoubleUnsafe: next,
@@ -975,47 +969,17 @@ export class Tree {
    */
   get unsure(): readonly Area[] { return this.predicting ? this.missing : nowhere }
 
-  /** What runs now, by its id. While a node is made, it is that node, whoever asked for it, so it can be made again. */
-  private get actor() {
-    return this.maker ?? this.running?.id ?? 0
-  }
-
-  private drawn(secret: Secret): () => number {
-    const { actor } = this, found = this.drawing.get(actor) ?? secret.draws(Use.tick, [actor, this.tick])
-    this.drawing.set(actor, found)
-    return found
-  }
-
   /** Draws of their own for a key of a node, which begin anew in each tick. */
   stream(node: Live, key: string): () => number {
     this.gamble()
-    if (this.secret) return this.secret.draws(Use.world, [node.id, this.tick], key)
-    let state = hash(`${this.seed}/${node.id}/${this.tick}/${key}`)
-    return () => {
-      const [value, next] = draw(state)
-      state = next
-      return value
-    }
+    return this.source.stream(node, key)
   }
 
   /** The id of a node that is about to be made. */
   private identify(parent: Live | undefined): number {
-    const { secret, known, actor } = this
-    if (!secret) return this.next
-    // Everybody knows the root.
-    if (!parent) return 1
-    if (!parent.join) return this.unused(turn => secret.number(Use.child, parent.id, parent.children.length, turn))
-    this.known = undefined
-    if (known !== undefined) return known
-    const counts = this.adding.get(parent) ?? new Map<number, number>(), before = counts.get(actor) ?? 0
-    this.adding.set(parent, counts.set(actor, before + 1))
-    return this.unused(turn => secret.number(Use.member, parent.id, this.tick, actor, before, turn))
-  }
-  /** Two nodes have the same number about once in 2 ** 53 times, and one in 2 ** 21 is too small. */
-  private unused(number: (turn: number) => number): number {
-    let turn = 0, id = number(turn)
-    while (id < least || this.byId.has(id)) id = number(++turn)
-    return id
+    const { known } = this
+    if (parent?.join) this.known = undefined
+    return this.source.identify(parent, known)
   }
 
   /** Time as the match counts it. The clock of the machine would differ between two peers. */
@@ -1425,8 +1389,7 @@ export class Tree {
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
-    this.drawing.clear()
-    this.adding.clear()
+    this.source.begin()
     this.echoes = []
     this.ended.clear()
     const { players, timer } = beat, before = this.players
@@ -1598,8 +1561,7 @@ export class Tree {
     this.waiting.length = 0
     this.making = 0
     this.maker = this.known = undefined
-    this.drawing.clear()
-    this.adding.clear()
+    this.source.begin()
     this.wiring = undefined
     this.running = undefined
     this.depth = 0
@@ -1787,8 +1749,7 @@ export class Tree {
     this.random = 0
     this.players = players
     this.order = undefined
-    this.drawing.clear()
-    this.adding.clear()
+    this.source.begin()
   }
 
   /**
@@ -1861,7 +1822,7 @@ export class Tree {
   /** Another tree of this game, for its commits or for parts of them. */
   second({ dt, root }: Image, part: boolean, ahead = this.ahead): Tree {
     return opened(this.root.kind, this.root.props, this.given, {
-      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true, part, told: this.told, ahead, ...(part === this.part && { hides: this.hides }), secret: this.secret,
+      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true, part, told: this.told, ahead, ...(part === this.part && { hides: this.hides }), sourceOf: this.sourceOf,
       ...root.born!
     })
   }

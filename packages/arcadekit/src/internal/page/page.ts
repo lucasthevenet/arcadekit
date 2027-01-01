@@ -26,6 +26,7 @@ import type { Child } from "../kernel/session.js"
 import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
+import { counted } from "../node/source.js"
 import { acting } from "../said.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
@@ -212,7 +213,7 @@ export function page<E = never, R = never>(
     },
     hold: (node, session, live) => held(host, node, session as Child, live as never)
   }
-  const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
+  const start: Start = { dt, globals, page: open, tick: 0, random: 0, sourceOf: counted }
   const tree = new Tree(services, start)
   tree.now(tree.mount(kind, "Page", props, undefined))
   const root = tree.root.children[0]!

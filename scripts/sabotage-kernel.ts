@@ -9,6 +9,7 @@
 import { sabotage, type Sabotage } from "./sabotage.ts"
 
 const tree = "internal/node/tree.ts"
+const source = "internal/node/source.ts", unguessable = "internal/node/unguessable.ts"
 const known = "Known.ts", hides = "internal/node/known.ts", sight = "spatial/Sight2D.ts"
 const part = "internal/node/part.ts", twins = "testing/twins.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
@@ -221,7 +222,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a failed tick is part of the next one", breaks: "fails on signals that answer each other for ever", file: program,
     edits: [["  tree.at = undefined\n", ""]] },
   { rule: "a commit forgets the random numbers that were drawn", breaks: "takes on the random numbers a handler drew",
-    file: tree, edits: [["      this.random = state\n", "      void state\n"]] },
+    file: source, edits: [["      tree.random = state\n", "      void state\n"]] },
   { rule: "going back keeps the random numbers of later", breaks: "takes on the random numbers a handler drew", file: tree,
     edits: [["    this.random = image.random\n", ""]] },
   { rule: "going back makes every value anew", breaks: "keeps the identity of what no handler touched", file: tree,
@@ -675,20 +676,20 @@ const rules: readonly Sabotage[] = [
     edits: [["scalar(Number(level), control.steps)", "control.steps ? Number(level) : scalar(Number(level), control.steps)"]] },
   { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
     edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
-  { rule: "all nodes of a game with server authority draw from one source", breaks: unseen, file: tree,
-    edits: [["const { actor } = this, found = this.drawing.get(actor)", "const actor = 0, found = this.drawing.get(actor)"]] },
-  { rule: "the numbers of a game with server authority are counted", breaks: unseen, file: tree,
-    edits: [["if (!secret) return this.next\n", "if (!secret || this.next > 1) return this.next\n"]] },
-  { rule: "the number of a new member says how many others were added", breaks: unseen, file: tree,
+  { rule: "all nodes of a game with server authority draw from one source", breaks: unseen, file: unguessable,
+    edits: [["const actor = actorOf(), found = drawing.get(actor)", "const actor = 0, found = drawing.get(actor)"]] },
+  { rule: "the numbers of a game with server authority are counted", breaks: unseen, file: unguessable,
+    edits: [["if (!parent) return 1\n", "if (!parent || tree.next > 1) return tree.next\n"]] },
+  { rule: "the number of a new member says how many others were added", breaks: unseen, file: unguessable,
     edits: [["before = counts.get(actor) ?? 0", "before = [...counts.values()].reduce((sum, n) => sum + n, 0)"]] },
-  { rule: "what a world draws for a key says how many nodes there are", breaks: "says nothing of a hidden node in what the systems of a world draw", file: tree,
-    edits: [["if (this.secret) return this.secret.draws(Use.world, [node.id, this.tick], key)", "if (this.secret) return this.secret.draws(Use.world, [node.seq, this.tick], key)"]] },
+  { rule: "what a world draws for a key says how many nodes there are", breaks: "says nothing of a hidden node in what the systems of a world draw", file: unguessable,
+    edits: [["secret.draws(Use.world, [node.id, tree.tick], key)", "secret.draws(Use.world, [node.seq, tree.tick], key)"]] },
   { rule: "a member that is made again gets a new number", breaks: alike, file: tree, edits: [["    this.known = parent && saved.id\n", ""]] },
-  { rule: "what a node adds and draws while it is made is of whoever added it", breaks: alike, file: tree, edits: [["return this.maker ?? this.running?.id ?? 0", "return this.running?.id ?? 0"]] },
+  { rule: "what a node adds and draws while it is made is of whoever added it", breaks: alike, file: unguessable, edits: [["tree.maker ?? tree.running?.id ?? 0", "tree.running?.id ?? 0"]] },
   { rule: "a node keeps the place in the order that it had in another history", breaks: "keeps the numbers of what a player starts in another order after a rollback", file: tree,
     edits: [["    node.seq = seqOf(saved)\n", ""]] },
-  { rule: "two nodes may have one number", breaks: "gives a node another number when somebody has the first one", file: tree,
-    edits: [["while (id < least || this.byId.has(id)) id", "while (id < least) id"]] },
+  { rule: "two nodes may have one number", breaks: "gives a node another number when somebody has the first one", file: unguessable,
+    edits: [["while (id < least || tree.byId.has(id)) id", "while (id < least) id"]] },
   { rule: "listeners hear in the order of their numbers", breaks: joined, file: tree,
     edits: [["a.node.seq - b.node.seq || a.owner.seq - b.owner.seq || a.seq - b.seq", "a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq"]] },
   { rule: "the capture with the highest number is in front", breaks: joined, file: routing,
