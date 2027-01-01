@@ -31,7 +31,7 @@ import type { Live, Making } from "../../internal/node/tree.js"
 import * as Lands from "../../land/ground.js"
 import * as Quat from "../../math/Quat.js"
 import { type At, type Pose, space } from "../../Node3D.js"
-import { meets, wayTo } from "../internal/missing.js"
+import { wayTo } from "../internal/missing.js"
 import * as Nodes from "../internal/nodes.js"
 import * as Body from "./Body.js"
 import * as Physics3D from "./Physics3D.js"
@@ -66,7 +66,7 @@ const kit = Nodes.bodies<
   flat: ({ x, y, z, rotation: q }) => ({ x, y, z, qx: q.x, qy: q.y, qz: q.z, qw: q.w }),
   // The solver's own numbers. Normalizing them again would move a body that sleeps.
   pose: ({ x, y, z, qx, qy, qz, qw }) => ({ x: x!, y: y!, z: z!, rotation: { x: qx!, y: qy!, z: qz!, w: qw! } }),
-  lands: { of: Lands.groundOf, same: Lands.same, save: Lands.save, load: Lands.load }, missing: { meets, wayTo }
+  lands: { of: Lands.groundOf, same: Lands.same, save: Lands.save, load: Lands.load }, wayTo
 })
 
 /**

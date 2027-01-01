@@ -8,7 +8,7 @@ import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
-import { differing, type Ground as Found, type Hole, type Land, mixed, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
+import { type Circle, differing, type Ground as Found, type Hole, type Land, mixed, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -260,9 +260,21 @@ const made = new WeakMap<Land, Ground[]>()
 const kept = 64
 
 /** The nodes with land. */
-export const landsOf = among(node => node.parts.has(part))
+const landsOf = among(node => node.parts.has(part))
 
-/** All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. */
+/** Whether the ground in a circle, or some of it, is in one of these areas. That of a mesh has an end above, and is no ground. */
+export const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(({ min, max }) => min.y === -Infinity &&
+  x + radius >= min.x && x - radius <= max.x && z + radius >= min.z && z - radius <= max.z)
+/** The nodes with land, for whoever asks about or changes the ground in a circle. A rule waits when that is not here. */
+export function landsIn(tree: Tree, circle: Circle): readonly Live[] {
+  if (isMissing(tree.unsure, circle)) tree.lack()
+  return landsOf(tree)
+}
+
+/**
+ * All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. That is for
+ * the solver, and whoever asks about the ground says where with {@link groundIn}.
+ */
 export function groundOf(tree: Tree): Ground | undefined {
   const nodes = landsOf(tree)
   if (nodes.length === 0) return undefined
@@ -281,6 +293,9 @@ export function groundOf(tree: Tree): Ground | undefined {
   last.set(tree, ground)
   return ground
 }
+
+/** The ground for a question about a circle of it. */
+export const groundIn = (tree: Tree, circle: Circle): Ground | undefined => landsIn(tree, circle).length > 0 ? groundOf(tree) : undefined
 
 /** Whether two grounds of one match are alike. A machine that loaded a save has other objects than the one that wrote it. */
 export const same = (one: Physics.Ground | undefined, other: Physics.Ground | undefined): boolean => {

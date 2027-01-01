@@ -21,18 +21,20 @@ export function radiusOf(shape: Shape): number {
 }
 
 const axes = ["x", "y", "z"] as const
-/** A ray, or what a shape does that is cast. */
-export interface Way<V = Vec3> {
-  readonly direction: V
-  readonly distance: number
+/** Where somebody asks the bodies. Without a shape it is a point, and without a way it stays where it is. */
+export interface Region<At = Vec3, V = Vec3, S = Shape> {
+  readonly at: At
+  readonly shape?: S
+  /** For so far, or for so many seconds at this velocity. */
+  readonly way?: { readonly direction: V; readonly distance: number } | { readonly velocity: V; readonly seconds: number }
+  /** How far it also looks on every side of itself. */
+  readonly around?: number
 }
-const nowhere: Way = { direction: { x: 0, y: 0, z: 0 }, distance: 0 }
-/**
- * How far something gets before it touches one of the areas. It is Infinity when it touches none. Without a shape it is a
- * point, and without a way it stays where it is.
- */
-export function wayTo(areas: readonly Area[], from: Vec3, { direction, distance } = nowhere, shape?: Shape): number {
-  const length = magnitude(direction.x, direction.y, direction.z) || 1, radius = shape ? radiusOf(shape) : 0
+/** How far something gets before it touches one of the areas. It is Infinity when it touches none. */
+export function wayTo(areas: readonly Area[], { at: from, shape, way, around = 0 }: Region): number {
+  const direction = !way ? { x: 0, y: 0, z: 0 } : "velocity" in way ? way.velocity : way.direction
+  const speed = magnitude(direction.x, direction.y, direction.z), length = speed || 1, radius = around + (shape ? radiusOf(shape) : 0)
+  const distance = !way ? 0 : "velocity" in way ? speed * way.seconds : way.distance
   return Math.min(...areas.map(({ min, max }) => {
     let enters = 0, leaves = distance
     for (const axis of axes) {
@@ -48,6 +50,3 @@ export function wayTo(areas: readonly Area[], from: Vec3, { direction, distance 
     return enters <= leaves ? enters : Infinity
   }))
 }
-/** Whether a body touches one of the areas while it moves like this for so many seconds. */
-export const meets = (areas: readonly Area[], shape: Shape, at: Vec3, by: Vec3, seconds: number): boolean =>
-  wayTo(areas, at, { direction: by, distance: magnitude(by.x, by.y, by.z) * seconds }, shape) !== Infinity
