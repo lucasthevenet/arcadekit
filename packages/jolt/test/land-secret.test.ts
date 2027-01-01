@@ -1,13 +1,15 @@
 /** Craters in a game with `authority: "server"`: each page has the ground of the room, or knows where it is still missing. */
 import { Effect, Option, Random } from "effect"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect, it, vi } from "@effect/vitest"
 import { Input, Node, Node3D, Player } from "arcadekit"
 import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
+import { Tile } from "../../arcadekit/dist/land/tile.js"
 import { differing, partsOf, squareOf } from "../../arcadekit/dist/land/value.js"
 import { Jolt3D } from "@arcadekit/jolt/3d"
+import { hills } from "./scene.ts"
 
 const Move = Input.actions("Move", { X: Input.axis({ steps: 10 }), Dig: Input.button() })
 const wide = Land.make({ width: 1024, depth: 64, height: x => x / 64 })
@@ -210,6 +212,33 @@ describe("what a page knows of the ground", () => {
     expect(to(120)).toBeGreaterThan(300)
     expect(landIn(page.showing.eye(["0"])!.sure).name).toBe(landIn(match.state.game).name)
     expect(page.showing.progress().mispredicted).toBeGreaterThan(0)
+  })))
+
+  it.effect("is told and compared without a look at all of its tiles", () => run(Effect.gen(function*() {
+    // Once there is a mesh, the room looks for meshes in all that it tells of.
+    hills(2, 1, 0.1)
+    const craters = { 20: [{ x: -340, z: 0, radius: 7 }], 30: [{ x: 200, z: 0, radius: 7 }] }, dug = (tick: number) => ({ [Move.Dig.id]: tick === 40 })
+    const match = hosted(battle(craters), yield* Effect.context<never>(), ["0"], {}, dug), page = match.page(["0"])
+    const to = (last: number) => {
+      while (match.state.tick < last) {
+        match.tick()
+        page.take()
+        if (page.showing.any) page.ahead(4)
+      }
+    }
+    // The name of the first land takes all of its tiles, once.
+    to(10)
+    const { get } = Object.getOwnPropertyDescriptor(Tile.prototype, "digest")!, asked = new Set<Tile>()
+    const digest = vi.spyOn(Tile.prototype, "digest", "get").mockImplementation(function(this: Tile) {
+      asked.add(this)
+      return get!.call(this)
+    })
+    to(60)
+    digest.mockRestore()
+    expect(landIn(page.showing.eye(["0"])!.sure).name).toBe(landIn(match.state.game).name)
+    // Three craters are in a few tiles. Whoever asks a land for its name looks at all 99.
+    expect(asked.size).toBeGreaterThan(3)
+    expect(asked.size).toBeLessThan(99)
   })))
 
   it.effect("comes with the nearest first after 500 craters, and only once", () => run(Effect.gen(function*() {
