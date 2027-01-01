@@ -21,6 +21,7 @@ import type * as Transport from "../transport/Transport.js"
 import { deedsBefore } from "./deeds.js"
 import { pacing } from "./pacing.js"
 import { Taking } from "./parts.js"
+import { coming, without } from "./patience.js"
 import { wishes } from "./pause.js"
 
 export interface Client<E = never, R = never, out S extends Shape = Shape> {
@@ -69,11 +70,6 @@ const heed = (packet: string): Effect.Effect<string, Refused> => Effect.suspend(
 const hear = (connection: Transport.Connection): Effect.Effect<string, Transport.Failure | Refused> =>
   Effect.flatMap(listen(connection), heed)
 
-/** How long a room may send nothing of what it said would come. */
-const patience = "10 seconds"
-const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1)
-const without = (detail: string) => new Refused({ reason: "geometry", detail })
-
 /** Do something with the start of a match. It cannot be done when the start names geometry that this machine does not have. */
 const equipped = <A>(work: () => A): Effect.Effect<A, Refused> => Effect.suspend(() => {
   try {
@@ -109,10 +105,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       geometry.push(...came)
       yield* say(connection, wire.got(match, got))
       loading?.({ got, of }, came)
-      // The start is one packet, however large, and nobody can see how much of that has come.
-      packet = yield* got === of ? connection.receive : Effect.timeoutOrElse(connection.receive, {
-        duration: patience, orElse: () => Effect.fail(without(`${megabytes(got)} of ${megabytes(of)} MB arrived`))
-      })
+      packet = yield* coming(connection, { got, of })
     }
     const first = yield* heed(packet)
     const start = yield* equipped(() => wire.receiveStart(match, first, geometry)), window = start.maxPrediction

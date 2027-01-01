@@ -694,6 +694,12 @@ export class Telling {
   }
   private has(name: string, tick: number) { return this.sending.has(name) || (this.guesses.get(name) ?? -1) >= tick }
 
+  /**
+   * Another beat has gone by. Says for how many the other end has taken nothing of the geometry that it waits for. That is
+   * none once it has something to show, because then it plays.
+   */
+  waited(): number { return this.tick < 0 ? this.sending.waited() : 0 }
+
   /** The tick of the last packet. */
   get last() { return this.tick }
 

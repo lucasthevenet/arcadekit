@@ -46,6 +46,7 @@ import { Deeds } from "./deeds.js"
 import { duesOf } from "./dues.js"
 import { beyond } from "./lead.js"
 import { Sending } from "./parts.js"
+import { patience } from "./patience.js"
 import { pauses } from "./pause.js"
 import { type Confirmed, Telling } from "./telling.js"
 import { naming } from "./units.js"
@@ -184,8 +185,6 @@ type Standing = "coming" | "bot" | "player"
 
 /** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
-/** For how many seconds a machine may take nothing of what it lacks. */
-const patience = 20
 /** Packets that may wait for one peer before the host gives its link up. */
 const sendCapacity = 64
 /** Packets one peer may send between two ticks. An honest one cannot predict past the window, so it never comes near. */
@@ -642,7 +641,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
             const waits = busy.has(peer)
             peer.stuck = waits ? peer.stuck + 1 : 0
             // What was said waits in the memory of this machine, so it does not wait for ever.
-            if (peer.stuck > lateness) {
+            if (peer.stuck > lateness || peer.telling!.waited() > patience * rate) {
               yield* drop(peer)
               continue
             }
