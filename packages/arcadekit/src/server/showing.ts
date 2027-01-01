@@ -64,6 +64,9 @@ interface Late {
 /** How far apart the numbers of two nodes are that joined one after the other, for those that turn out to be between them. */
 const space = 2 ** 20
 
+/** So few names take less room than it takes time to look for them. */
+const few = 64
+
 const readPlayers = Schema.decodeUnknownSync(Players)
 const readSteers = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
 const readHeld = Schema.decodeUnknownSync(Schema.Union([Schema.String, Area]))
@@ -313,6 +316,12 @@ export class Eye {
     })
   }
 
+  /** The names of the geometry that values wait for. */
+  awaited(): readonly string[] {
+    return [...this.late.values()].flatMap(cells => [...cells.values()]).flatMap(({ json }) => geometryIn(json))
+      .flatMap(({ name, found }) => found ? [] : [name])
+  }
+
   /** All geometry in what the room told, which is what it takes to be here. */
   geometry(): readonly Geometry[] {
     return [...this.units.values()].flatMap(({ top, json }) => geometryIn([top.props, json]))
@@ -525,6 +534,8 @@ export class Showing {
   private geometry: Map<string, Geometry>
   /** The names of what it waits for. There are none when no value is late, so that nobody looks for them in all that is told. */
   private readonly unfilled = new Set<string>()
+  /** With no more of them than this, nobody looks which ones a value still has. */
+  private enough = few
   /** The parts of it that are on their way. */
   private readonly taking = new Taking()
   /** The tiles that it made itself, each with the last tick for which the room takes it that they are here. */
@@ -582,6 +593,20 @@ export class Showing {
   }
   private fill() {
     for (const eye of this.eyes) eye.fill()
+  }
+  /**
+   * Drop the names of what never came and what no value waits for any more, as when another crater came before the tiles of
+   * the one before it. To look at all that waits takes longer the more tiles there are, so it is done again only once there
+   * are twice as many.
+   */
+  private drop() {
+    const awaited = new Set(this.eyes.flatMap(eye => eye.awaited()))
+    for (const name of this.unfilled) {
+      if (awaited.has(name)) continue
+      this.unfilled.delete(name)
+      this.geometry.delete(name)
+    }
+    this.enough = Math.max(few, this.unfilled.size * 2)
   }
   /** How much has come of the geometry that is on its way. */
   get loading() {
@@ -687,7 +712,7 @@ export class Showing {
     from.end()
     this.tick = tick
     for (const [name, { until }] of this.made) if (until < tick) this.made.delete(name)
-    if (!this.eyes.some(eye => eye.waits)) this.unfilled.clear()
+    if (this.unfilled.size > (this.eyes.some(eye => eye.waits) ? this.enough : 0)) this.drop()
     if (!(has & Has.forget)) return
     this.taking.forget()
     this.geometry = new Map(this.eyes.flatMap(eye => eye.geometry()).map(one => [one.name, one]))

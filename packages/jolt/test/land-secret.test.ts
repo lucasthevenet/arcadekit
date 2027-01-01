@@ -241,6 +241,31 @@ describe("what a page knows of the ground", () => {
     expect(asked.size).toBeLessThan(99)
   })))
 
+  it.effect("leaves no names of tiles behind that other craters replaced before they came", () => run(Effect.gen(function*() {
+    // Ten tiles change all the time, and the line brings few of them before they do so again.
+    const craters = Object.fromEntries(Array.from({ length: 900 }, (_, i) => [i + 3, [{ x: (i * 37) % 160 - 400, z: 0, radius: 7, depth: 0.1 }]]))
+    const match = hosted(battle(craters), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 6000, trip: 0.1 })
+    /** How many tiles it knows by name and does not have. Nobody can see that but by what it takes. */
+    const names = () => [...(page.showing as any).geometry.values()].filter(({ found }: any) => !found).length
+    let most = 0, waits = 0
+    const to = (last: number) => {
+      while (match.state.tick < last) {
+        match.tick()
+        page.take()
+        if (!page.showing.any) continue
+        page.ahead(4)
+        expect(wrong(page)).toEqual([])
+        most = Math.max(most, names())
+        if (page.showing.eye(["0"])!.sure.tree.missing.length > 0) waits++
+      }
+    }
+    to(900)
+    expect(waits).toBeGreaterThan(800)
+    expect(most).toBeLessThan(150)
+    to(1500)
+    expect([names(), landIn(page.showing.eye(["0"])!.sure).name]).toEqual([0, landIn(match.state.game).name])
+  })))
+
   it.effect("comes with the nearest first after 500 craters, and only once", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), ids = ["0"]
     const craters = { 1: Array.from({ length: 500 }, (_, i) => ({ x: (i * 37) % 1000 - 500, z: (i * 13) % 60 - 30, radius: 7, depth: 0.5 })) }
