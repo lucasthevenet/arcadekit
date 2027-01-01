@@ -264,7 +264,7 @@ The match and the pages still run 60 ticks a second. A page runs the rules on be
 - **Whoever only watches gets every tick**, because their page does not run ahead.
 - **All that was said comes along.** A signal or a message from a tick without a packet is in the next one.
 
-A room of a game with `authority: "server"` waits one tick for a frame that is late, and then goes on without it. So one slow link holds up nobody. A press in a late frame still counts, in the next tick. `confirmationDelay` of the [room](/guides/server/#own-the-clock) makes it wait longer.
+A room of a game with `authority: "server"` waits one tick for a frame that is late, and then goes on without it. So one slow link holds up nobody. A press in a late frame still counts, in the next tick or soon after. `confirmationDelay` of the [room](/guides/server/#own-the-clock) makes it wait longer.
 
 ### What it asks of a game
 

@@ -39,7 +39,12 @@ export const maxMade = 64
 const input = Schema.TaggedStruct("Input", {
   ...header, tick, frames: Schema.Record(Schema.String, FrameCodec),
   /** The tiles that a machine which runs ahead has made since its last packet, by name. */
-  made: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^t:[\w-]{22}$/))).check(Schema.isMaxLength(maxMade)))
+  made: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^t:[\w-]{22}$/))).check(Schema.isMaxLength(maxMade))),
+  /**
+   * The tick of the packet before this one in which a player of the machine pressed or said something, when one does in this
+   * one. Packets can overtake each other, so that is how the authority knows that one is still on its way.
+   */
+  after: Schema.optionalKey(tick)
 })
 /** One confirmed tick, on its way back. Who is in the match rides along only on the ticks it changes. */
 const commit = Schema.TaggedStruct("Commit", {
@@ -140,7 +145,8 @@ export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "ti
 export type Start =
   Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "game" | "maxPrediction" | "rate" | "rules">
 
-const maxInput = 65_536
+/** The longest that one frame may be, as JSON. */
+export const maxInput = 65_536
 /** The room for what a packet says besides its frames. */
 const maxHeader = 4096
 /** What the machine has already takes nothing from the props. The longest name is that of a tile, and takes 27 characters with its quotes and a comma. */
@@ -213,7 +219,7 @@ export interface ProtocolOptions {
 /** The codec of one session. It validates, it does not decide: the timeline decides what to do with a packet. */
 export function sessionProtocol(options: ProtocolOptions) {
   const { game, rules = 1, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
-  // A member's frame of one tick can carry the presses and messages of one that came too late for its own.
+  // A member's frame of one tick can carry the presses and messages of earlier ones, which are no longer than one frame.
   const maxCommit = 2 * maxFrame * maxPlayers + maxTold + 1024
 
   const guard = (data: { readonly match: string }, match: string) => {
@@ -232,15 +238,18 @@ export function sessionProtocol(options: ProtocolOptions) {
     maxPrediction,
     // A frame holds JSON already, so it needs no codec to be written, as in a recording: a message
     // is encoded when it goes into the frame.
-    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>, made: readonly string[] = []) =>
-      JSON.stringify({ _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames), ...(made.length > 0 && { made }) }),
+    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>, made: readonly string[] = [], after?: number) =>
+      JSON.stringify({
+        _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames), ...(made.length > 0 && { made }),
+        ...(after !== undefined && { after })
+      }),
     /** Read the frames of a machine that speaks for so many players. */
     receiveInput(match: string, packet: string, players = 1) {
       const data = readInput(JSON.parse(bounded(packet, maxInput * Math.max(1, players) + maxHeader)))
       guard(data, match)
       // A packet can be shorter than what it says: `1e20` is written again as twenty-one digits. It is the frame as
       // this end writes it that has to fit in a commit. A peer that wrote its packet with `input` always passes.
-      return freeze({ tick: data.tick, frames: measured(data.frames), ...(data.made && { made: data.made }) })
+      return freeze({ tick: data.tick, frames: measured(data.frames), ...(data.made && { made: data.made }), ...(data.after !== undefined && { after: data.after }) })
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({

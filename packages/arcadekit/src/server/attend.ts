@@ -19,6 +19,7 @@ import type { Progress } from "../internal/kernel/timeline.js"
 import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { type Packet, say } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
+import { deedsBefore } from "./deeds.js"
 import { following } from "./lead.js"
 import { pacing } from "./pacing.js"
 import { isParts } from "./parts.js"
@@ -96,7 +97,7 @@ export function attend(
       yield* answer
     }
     showing.correct()
-    const { measure, take: paced, fitted } = pace = pacing(wish, rate, showing.window)
+    const { measure, take: paced, fitted } = pace = pacing(wish, rate, showing.window), before = deedsBefore()
 
     /** What the room has said and this machine has not taken yet, and why the link ended once it has. */
     const inbox: Packet[] = []
@@ -124,7 +125,7 @@ export function attend(
         measure.stepped(showing.head, current())
         // A message can name a node. The room knows it by another number than this machine.
         const named = Object.fromEntries(Array.from(now, ([player, frame]) => [player, naming(frame, id => showing.named(id))]))
-        yield* say(connection, wire.input(match, showing.head, named, showing.guessed()))
+        yield* say(connection, wire.input(match, showing.head, named, showing.guessed(), before(showing.head, named)))
       }
       room.beat()
     })

@@ -18,6 +18,7 @@ import { declare, open, type OpenOptions, type Running } from "../internal/kerne
 import { type Mine, receiveRefusal, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
+import { deedsBefore } from "./deeds.js"
 import { pacing } from "./pacing.js"
 import { Taking } from "./parts.js"
 import { wishes } from "./pause.js"
@@ -128,7 +129,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       }
     ))
     const rate = Math.max(1, Math.round(1 / dt))
-    const pace = pacing(wish, rate, window), { measure } = pace
+    const pace = pacing(wish, rate, window), { measure } = pace, before = deedsBefore()
     let at = session.confirmed.tick
 
     const step = (sending: ReadonlyMap<string, Frame>) =>
@@ -136,7 +137,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
         at++
         const frames = Object.fromEntries(Array.from(pace.fitted(sending), ([player, frame]) => [player, session.outgoing(player, frame)]))
         if (sending.size > 0) {
-          yield* say(connection, wire.input(match, at, frames))
+          yield* say(connection, wire.input(match, at, frames, [], before(at, frames)))
           for (const [player, frame] of Object.entries(frames)) session.line.submit(at, player, frame)
           measure.stepped(at, session.confirmed.tick)
         }
