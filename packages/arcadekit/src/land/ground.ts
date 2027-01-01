@@ -2,6 +2,7 @@
 import { geometryFor } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
 import type { Area } from "../internal/node/missing.js"
+import { patchy } from "../internal/node/known.js"
 import { among, type Pieces } from "../internal/node/pieces.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
@@ -275,7 +276,7 @@ export function groundOf(tree: Tree): Ground | undefined {
   const { land } = pieces[0]!, others = made.get(land) ?? [], found = others.find(one => samePieces(one.pieces, pieces))
   const ground = found ?? new Ground(pieces)
   // A page of a game with `authority: "server"` gets some tiles later than others, so a crater can be on one side of a border only.
-  check(ground, nodes, found ?? before, !tree.part)
+  check(ground, nodes, found ?? before, !patchy(tree))
   if (!others.includes(ground)) made.set(land, [...others, ground].slice(-kept))
   last.set(tree, ground)
   return ground

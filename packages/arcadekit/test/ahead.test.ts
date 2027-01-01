@@ -2,7 +2,7 @@
 import { Context, Effect, Fiber, Layer, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Mode, Node, Node2D, Player, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, System, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Tween } from "arcadekit/timeline"
 import { Jolt2D } from "@arcadekit/jolt/2d"
@@ -412,6 +412,46 @@ describe("a page that is wrong, or that knows too little", () => {
     expect(both(it.page, all)).toEqual([[1, 1], [1, 1]])
   })
 
+  it("runs the systems of a world for as long as none of them reads how others steer", () => {
+    const Far = Component.struct("Far", { far: Field.f32() }), Speed = Component.struct("Speed", { speed: Field.f32() })
+    const Flag = Prefab.make("Flag", { at: Far, by: Speed })
+    const Drift = System.define("Drift", { phase: Phase.motion, query: Query.make({ write: { at: Far } }) })
+      .make(({ rows }) => { rows.forEach(({ at }) => { at.far += 1 }) })
+    const March = System.define("March", {
+      phase: Phase.motion, query: Query.make({ write: { by: Speed } }), actions: { Walk: Go.Walk }, when: ({ tick }) => tick > 30
+    }).make(({ rows, input }) => { rows.forEach(({ by }) => { by.speed = input.Walk }) })
+    const Plain = World.define({ components: [Far, Speed], systems: [Drift, March] })
+    const it = late(simple(Effect.map(
+      World.add("Plain", Plain, world => void world.spawn(Flag, { at: { far: 0 }, by: { speed: 0 } })),
+      ({ view }) => ({ all: Effect.map(view, world => world.rows(Query.make({ read: { at: Far } })).reduce((_, { at }) => at.far, 0)) })
+    )), 3, () => ({ [Go.Walk.id]: 1 }), { players: ["0", "1"] })
+    const ahead = () => {
+      const [now, sure] = both(it.page, all)
+      return now - sure
+    }
+    it.run(20)
+    expect(ahead()).toBe(6)
+    it.run(20)
+    expect(ahead()).toBe(0)
+  })
+
+  it("leaves to the room what is revealed", () => {
+    class Hero extends Node.Service<Hero>()("Hero", {
+      make: Effect.gen(function*() {
+        const steps = yield* Node.state(0, { known: Known.owner }), revealed = yield* Known.reveal(steps.get)
+        yield* Node.process(Known.wait(steps.update(n => n + 1)))
+        return { all: Effect.all([steps.get, revealed]) }
+      })
+    }) {}
+    const it = late(simple(Effect.map(Player.each("Heroes", Hero), heroes => ({
+      all: Effect.flatMap(heroes.all, Effect.forEach(({ all }) => all))
+    }))), 3, never)
+    it.run(20)
+    const [[now], [sure]] = both(it.page, all) as [[number[]], [number[]]]
+    // The page is 6 ticks ahead of what it was told.
+    expect(now).toEqual([sure[0]! + 6, sure[1]])
+  })
+
   it("tells the bots of one node apart", () => {
     const First = Input.actions("First", { A: Input.button() }), Second = Input.actions("Second", { B: Input.button() })
     class Wave extends Message.player("Wave", {}) {}
@@ -449,7 +489,7 @@ describe("a page that is wrong, or that knows too little", () => {
     const it = late(simple(Effect.as(Player.each("Mines", Mine), { all: Effect.void })), 3, never), kept: number[] = []
     for (const ticks of [1300, 1200]) {
       it.run(ticks)
-      kept.push((it.eye().view.tree as unknown as { readonly worked: ReadonlyMap<string, unknown> }).worked.size)
+      kept.push((it.eye() as unknown as { readonly downs: { readonly all: ReadonlyMap<string, unknown> } }).downs.all.size)
     }
     expect(kept[0]).toBeGreaterThan(0)
     expect(kept[1]).toBe(kept[0])

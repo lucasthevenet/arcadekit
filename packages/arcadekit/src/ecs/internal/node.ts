@@ -79,12 +79,17 @@ export function hold<V, W>(
     node.processes.push(paced(node, Effect.sync(() => {
       const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {
-        const level = (action: string) => tree.level(node, player, action)
-        // On a page what another player does may be unknown, and that matters only to a system that asks for it.
-        const own = !tree.told ? Object.fromEntries(actions.map(action => [action, level(action)]))
-          : Object.defineProperties({} as Record<string, number>, Object.fromEntries(actions.map(action =>
-            [action, { enumerable: true, get: () => level(action) }])))
-        return { slot, player: player as Id, input: own }
+        const input: Record<string, number> = {}
+        for (const action of actions) {
+          try {
+            input[action] = tree.level(node, player, action)
+          } catch (cause) {
+            if (cause !== unknown) throw cause
+            // What a player does can be unknown here. That matters only in a tick in which a system runs that lists the action.
+            Object.defineProperty(input, action, { enumerable: true, get: () => { throw unknown } })
+          }
+        }
+        return { slot, player: player as Id, input }
       })
       const dice = tree.dice, frame: Frame = {
         services, tick: tree.tick, dt: deltaOf(node), seats, timer: beat.timer,
@@ -110,7 +115,7 @@ export function hold<V, W>(
         touch(node)
         if (now) {
           edit(now, change)
-          tree.journal?.push(() => { undone = true })
+          tree.undoing(() => { undone = true })
         }
         else write(node, 0, within(tx => edit(tx, change), world.begin(node.cells[0])))
         // A change is only a part of the world, so what was guessed about the rest of it still is.

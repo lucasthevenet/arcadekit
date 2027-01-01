@@ -2,7 +2,7 @@
  * A game as a pure function from one commit and what enters a tick to the next commit. A session, a replay, a host and a
  * test all drive this one function, so none of them can run the game in a way of its own.
  */
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
@@ -10,8 +10,10 @@ import { type Geometry, refuse, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
+import { Askers } from "../node/askers.js"
+import { Elsewhere } from "../node/known.js"
 import { counted } from "../node/source.js"
-import { type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
+import { type Beat, type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { unguessable } from "../node/unguessable.js"
 import { checkOf } from "./checks.js"
 import { type Compiled, compiledOf, crowd, type Game, type Shape, stepOf } from "./game.js"
@@ -44,6 +46,8 @@ export interface Ahead {
   readonly frames: Readonly<Record<string, Frame>>
   /** Whether the controls of this player are worked on this machine. */
   readonly works: (player: string) => boolean
+  /** What this machine remembers of the bots whose buttons it is not told. */
+  readonly downs: Beat["downs"]
 }
 
 /** Go to the tree of a commit, to take it one tick on. Nothing is saved until that tick is over. */
@@ -60,6 +64,8 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
   const compiled: Compiled = compiledOf(game)
   const { authority, kind, actions, plays, globals, emits, accepts, shows, shares } = compiled, solo = compiled.players === 1
   const sharing: ReadonlySet<string> = new Set(shares.map(({ id }) => id))
+  /** Who asks how players steer, for each tree that runs the whole game. */
+  const askers = new WeakMap<Tree, Askers>()
   const fits = shows && checkOf(shows.model)
 
   /** What the game shows at a commit. It is held to its schema, because a machine that does not run the game trusts it. */
@@ -105,7 +111,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
    */
   const steering = (tree: Tree, players: readonly Placed[], frames: Input["frames"], last: State["held"]): NonNullable<State["held"]> =>
     new Map(players.flatMap(({ id }) => {
-      const asked = tree.askers(id)
+      const asked = askers.get(tree)?.of(id)
       return asked ? [[id, Object.freeze({
         by: asked.by, now: Object.freeze(shares.map((action, at) => {
           const hears = asked.heard.get(action.id)
@@ -123,9 +129,11 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     })
   }
 
-  /** Where the random numbers of a match and the ids of its nodes come from. */
+  /** What the trees of a game that can keep something from a player are given. */
+  const secretly = (seed: Seed) => ({ random: 0, sourceOf: unguessable(secretOf(game.name, seed)), hides: new Map<string, boolean>() })
+  /** What the tree of a match is given by its seed. */
   function luck(seed: Seed) {
-    if (authority) return { random: 0, sourceOf: unguessable(secretOf(game.name, seed)) }
+    if (authority) return secretly(seed)
     if (typeof seed === "string") throw new TypeError(`${game.name} is a game without \`authority: "server"\`, so its seed is a number`)
     return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32), sourceOf: counted }
   }
@@ -139,13 +147,13 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     /** The commit before the first tick. Whoever is there at the start joins the tree in that tick. */
     start(players: readonly Member[], seed: Seed = 1): State {
       crowd(game, players.length)
-      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, shares: sharing, tick: 0, ...luck(seed) })
+      const tree = opened(kind, props, services, { dt, globals, actions, plays, solo, tick: 0, ...luck(seed) })
       return commit(tree, place([], players), seed)
     },
     /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
     part(props: unknown, tick: number): Tree {
-      return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), services, {
-        dt, globals, actions, plays, solo, again: true, part: true, told: true, tick, random: 0, sourceOf: unguessable(secretOf(game.name, fresh()))
+      return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), Context.add(services, Elsewhere, true), {
+        dt, globals, actions, plays, solo, again: true, part: true, steps: false, tick, ...secretly(fresh())
       })
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
@@ -157,11 +165,16 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         const read = message && attempt(() => freeze(jsonOf(message, "ignore").decode(body)))
         if (message && read) told.push(Effect.suspend(() => tree.channel(`told/${message.tag}`).tell(read.of)))
       }
-      const said: Fact[] = []
+      const said: Fact[] = [], asking = sharing.size > 0 ? askers.get(tree) ?? new Askers(sharing) : undefined
+      if (asking) {
+        askers.set(tree, asking)
+        asking.begin(players)
+      }
       // Bots work the controls too, so what counts is what was read last.
       let done = frames
       tree.run({
         tick: state.tick + 1, players, frames, timer: probe.timing,
+        asked: asking && ((node, player, action, hears) => asking.ask(node, player, action, hears)),
         read(frames) {
           done = frames
           return {
@@ -175,7 +188,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         announce(message, from) {
           if (!emits.has(message._tag)) throw new TypeError(`${game.name} does not list ${message._tag} in emits`)
           refuse(message._tag, message)
-          said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(from && { from }) }))
+          said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(authority && { from }) }))
         }
       }, Effect.forEach(told, tell => tell, { discard: true }))
       const next = commit(tree, players, state.seed, state, done)
@@ -192,10 +205,10 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
      * The tick after a commit of a part of the game, as a page thinks it goes. What asks for something that the page does
      * not know is left to the room.
      */
-    ahead(view: View<unknown>, { players, frames, works }: Ahead): View<unknown> {
+    ahead(view: View<unknown>, { players, frames, works, downs }: Ahead): View<unknown> {
       const tree = forward(view)
       tree.run({
-        tick: tree.tick + 1, players, frames, works,
+        tick: tree.tick + 1, players, frames, works, downs, undoes: true,
         read: frames => ({
           events: eventsOf(players, frames),
           level(player, action) {
@@ -218,7 +231,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       stepOf(game, tree.dt)
       shelf?.equip(root.props, root.name)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
-        dt: tree.dt, globals, actions, plays, solo, again: true, shares: sharing, ...luck(seed), ...root.born!
+        dt: tree.dt, globals, actions, plays, solo, again: true, ...luck(seed), ...root.born!
       })
       live.restore(tree, true, shelf)
       return commit(live, freeze([...players]), seed)

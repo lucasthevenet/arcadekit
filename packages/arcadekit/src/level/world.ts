@@ -6,7 +6,7 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import { every, some } from "../internal/node/known.js"
+import { every, some, withheld } from "../internal/node/known.js"
 import { type Kind, type Live, Making } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
 import * as Known from "../Known.js"
@@ -196,7 +196,7 @@ export function world<
       }
     })
     // What a game waits for says where its players are. Without it no page works out what is near, so the server does that.
-    const hidden = (yield* Making).tree.secret && { known: Known.nobody }
+    const hidden = withheld(yield* Making)
     // An answer takes as long as it takes, however fast time goes in here.
     const asked = (yield* Node.state([] as typeof Asked.Type, { schema: Asked, ...hidden })) as Node.State<typeof Asked.Type>
     const dt = yield* Node.delta
@@ -219,7 +219,7 @@ export function world<
       const missing = [...wanted].filter(id => !here.includes(id) && !before.some(one => one.id === id)).sort()
       // What was asked for in vain comes last, or a few broken maps would keep all others away.
       const next = [...missing, ...late.map(({ id }) => id)].slice(0, Math.max(0, most - waiting.length))
-      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }), hidden || undefined)
+      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }), hidden)
       if (next.length > 0 || waiting.length + late.length < before.length) {
         yield* asked.set([...waiting, ...late.filter(({ id }) => !next.includes(id)), ...next.map(id => ({ id, at: tick }))])
       }

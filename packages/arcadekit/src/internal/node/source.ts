@@ -3,8 +3,10 @@ import { draw, hash } from "../kernel/records.js"
 import type { Live, Tree } from "./tree.js"
 
 export interface Source {
-  /** Set when nobody can work out its ids and numbers from those that they have seen. */
-  readonly secret?: true | undefined
+  /** Whether a node that joined later has a greater id. */
+  readonly ordered: boolean
+  /** Which of several nodes goes first: the one with the lowest number. Everybody may know it. It can change with each tick, so ask in `make` and keep it. */
+  readonly rank: (node: Live, key: string) => number
   /** The id of a node that is about to be made. `known` is the one it had, if it is a member that is made again. */
   readonly identify: (parent: Live | undefined, known: number | undefined) => number
   /** The next random number, from 0 up to 1. */
@@ -23,6 +25,8 @@ export function counted(tree: Tree): Source {
   /** What the random numbers of the game began with. */
   const seed = tree.random
   return {
+    ordered: true,
+    rank: ({ id }) => id,
     identify: () => tree.next,
     draw() {
       const [value, state] = draw(tree.random)

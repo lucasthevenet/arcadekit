@@ -28,6 +28,7 @@ import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
+import { Downs } from "./downs.js"
 import { foreseen, type Guess, right, type Steers } from "./guess.js"
 import type { Frames } from "./pacing.js"
 import { Taking } from "./parts.js"
@@ -141,6 +142,7 @@ export class Eye {
     return guess !== undefined
   }
   private ahead: Tree | undefined
+  private readonly downs = new Downs()
   private newest() {
     const [last = this.from, next] = this.guesses.slice(-2).map(({ view }) => view)
     return next && last ? { last, next } : undefined
@@ -159,8 +161,9 @@ export class Eye {
       return now ? [[id, this.program.steering(now)] as const] : []
     })
     const view = this.program.ahead(from, {
-      players, frames: Object.fromEntries([...others, ...own]), works: player => ids.includes(player)
+      players, frames: Object.fromEntries([...others, ...own]), works: player => ids.includes(player), downs: this.downs
     })
+    this.downs.forget(view.image.tick)
     this.guesses = [...this.guesses, { view, steers, missing }]
   }
 

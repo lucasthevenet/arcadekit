@@ -773,7 +773,7 @@ export const announce = <T extends string, O extends { readonly known: Who<any> 
 ): Effect.Effect<void, never, Current | EachAnnounces<T> | Told<O>> => Effect.flatMap(Current, node => {
   const { beat } = rest(node), by = node.id
   if (!beat) throw new TypeError("A game announces something only while it ticks")
-  if (!options?.known) return Effect.sync(() => beat.announce(message, node.tree.secret && { by }))
+  if (!options?.known) return Effect.sync(() => beat.announce(message, { by }))
   secretive(node)
   return Effect.map(named(node, options.known), known => beat.announce(message, { by, known }))
 }) as never
