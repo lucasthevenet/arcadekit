@@ -2,9 +2,13 @@
  * Build a game as a tree of nodes. A node is an Effect service that is part of a tree, and a scene is a node that adds
  * other nodes.
  *
- * A class says what the node offers and how it is made. `make` runs once, when the node joins the tree. It declares the
- * node's state, adds its children and connects what it does on each tick and on each signal. What `make` returns is
- * what other nodes can use.
+ * A class says what the node offers and how it is made. `make` runs when the node joins the tree. It declares the node's
+ * state, adds its children and connects what it does on each tick and on each signal. What `make` returns is what other
+ * nodes can use.
+ *
+ * `make` may run again for the same node, when a save is loaded, a player joins or a match goes back to an earlier tick.
+ * So it cannot read or change the state of a node that it did not make itself, and fails with a {@link NodeStateError}.
+ * Pass what was true at the spawn as a prop, and read what is true now in a handler.
  *
  * Inside a handler, `yield*` finds any node above: `yield* Match` in a car is the match the car is in. A game in which a
  * node asks for something that is not above it does not compile, and neither does one that lacks a Layer.
@@ -62,7 +66,7 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, Into, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, inPlace, Into, type Kind, type Live, Making, pathOf, reach, rest,
   Wiring, within
 } from "./internal/node/tree.js"
 import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
@@ -78,7 +82,7 @@ import { following } from "./internal/page/seats.js"
 import type { Unknown, Who } from "./Known.js"
 import type * as Message from "./Message.js"
 
-export { NodeFailed } from "./internal/errors.js"
+export { NodeFailed, NodeStateError } from "./internal/errors.js"
 export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
 export type { View } from "./internal/node/tree.js"
 export {
@@ -428,7 +432,11 @@ export const timeScale = <R = never>(
   node.scaled.scales.push(Effect.isEffect(scale) ? scale as Effect.Effect<number> : Effect.succeed(scale))
   node.shows[node.scaled.cell] = (clock: Clock) => clock.pace
   // A tool names a cell by what the node offers of it.
-  return node.reads[node.scaled.cell] = Effect.sync(() => time.pace)
+  const pace: Effect.Effect<number> = inPlace(node, Effect.sync(() => {
+    reach(node, "Reading", pace)
+    return time.pace
+  }))
+  return node.reads[node.scaled.cell] = pace
 }) as never
 
 /**
@@ -687,14 +695,20 @@ export const group: {
       if (guess) heed(guess)
       return members
     }
-    const all = Effect.sync(() => known(living()).map(offered<Shape>))
+    const all = inPlace(holder, Effect.sync(() => known(living()).map(offered<Shape>)))
     return {
-      spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>),
+      spawn: (...[props]) => {
+        const spawned = Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>)
+        return holder.tree.making > 0 ? inPlace(holder, spawned, "Changing") : spawned
+      },
       // The types say of a class that hides that these can fail.
       all: everyOf(holder.tree, type.key, all) as typeof all, known: all,
       find: test => some(holder.tree, type.key, Effect.sync(() =>
         Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>))) as Effect.Effect<Option.Option<Shape>>,
-      free: (test = () => true) => Effect.sync(() => those(test).forEach(it => holder.tree.free(it)))
+      free: (test = () => true) => Effect.sync(() => {
+        reach(holder, "Changing")
+        those(test).forEach(it => holder.tree.free(it))
+      })
     }
   }) as never
 

@@ -127,6 +127,7 @@ const ends = "ends a node and everything below it at once"
 const member = "is heard by everybody who listens, and ignored from a player who is not in the match"
 const messages = "brings every message of a tick, by slot and then in the order made, without data that does not fit"
 const joins = "gives a player who joins a boat, takes it away with all it has"
+const ownMake = "its own state, what it adds and the members that it spawns"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
 const filled = "belongs to the node that fills it, with its state, its handlers and its end"
@@ -168,7 +169,7 @@ const rules: readonly Sabotage[] = [
     file: tree,
     edits: [["      tree.depth--\n      return Effect.succeed(value)", "      return Effect.succeed(value)"]] },
   { rule: "whoever is above a node that fails is blamed for it", breaks: "names the node that fails", file: tree,
-    edits: [["error instanceof NodeFailed ? error : traced(", "traced("]] },
+    edits: [["error instanceof NodeFailed || error instanceof NodeStateError ? error : traced(", "traced("]] },
   { rule: "a node that fails does not say what it had called", breaks: "says which functions a node had called", file: tree,
     edits: [["Option.isSome(Context.getOption(calls, Cause.StackTrace))", "Option.isNone(Context.getOption(calls, Cause.StackTrace))"]] },
   { rule: "a game has the clock of its machine", breaks: "has the time of the match", file: tree,
@@ -825,11 +826,21 @@ const rules: readonly Sabotage[] = [
   { rule: "a part of a larger array is read whole", breaks: "gives back its numbers, of 32 bits", file: mesh, edits: [["numbers.vertices.set(vertices)", "numbers.vertices.set(vertices instanceof Float32Array ? new Float32Array(vertices.buffer, 0, vertices.length) : vertices)"]] },
   { rule: "a mesh falls when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["if (kind === \"dynamic\") return", "if (kind === \"dynamic\" && sensor) return"]] },
   { rule: "a mesh is a sensor when a save says so", breaks: "is only for a body that stands or is moved", file: "physics/3d/Body.ts", edits: [["return sensor ?", "return sensor && kind !== \"fixed\" ?"]] },
+  // What a `make` may read
+  { rule: "a `make` reads another node", breaks: "cannot read a state", file: tree, edits: [["  if (strays(node)) throw strayed(", "  if (strays(node) && tree.depth < 0) throw strayed("]] },
+  { rule: "a `make` may not read what it adds", breaks: ownMake, file: tree, edits: [["at = at.parent) if (at.id === maker)", "at = undefined) if (at.id === maker)"]] },
+  { rule: "a `make` reads whoever spawns it, while that is made", breaks: "and not that of whoever spawns it", file: tree, edits: [["if (at.id === maker) return false", "if (at.id === maker || !tree.root.shape) return false"]] },
+  { rule: "a `make` sets another node to what it is already", breaks: "cannot change a state to what it is already", file: cell, edits: [["    if (node.tree.making > 0) reach(node, \"Changing\", node.reads[at])\n    // A guess", "    // A guess"]] },
+  { rule: "a change by what a state was is called a read", breaks: "cannot change a state by what it was", file: cell, edits: [["      if (node.tree.making > 0) reach(node, \"Changing\", node.reads[at])\n      put(", "      put("]] },
+  { rule: "a `make` reads how fast the time of another node goes", breaks: "cannot read how fast its time goes", file: "Node.ts", edits: [["    reach(node, \"Reading\", pace)\n", ""]] },
+  { rule: "a `make` ends the members of another node, and it is called a read", breaks: "cannot change a group that loses its members", file: "Node.ts", edits: [["        reach(holder, \"Changing\")\n", ""]] },
+  { rule: "a `make` skips a timeline of another node that is over", breaks: "cannot change a timeline that is over", file: playback, edits: [["      reach(node, \"Changing\")\n", "      if (length < 0) reach(node, \"Changing\")\n"]] },
+  { rule: "the error of a `make` does not name its line", breaks: "fails at its own line", file: tree, edits: [["    if (strays(node)) {\n      try", "    if (node === undefined) {\n      try"]] },
+  { rule: "a tick that failed names a line of the session", breaks: "fails at its own line", file: "internal/errors.ts", edits: [["if (lines >= 0) this.stack", "if (lines >= 1e9) this.stack"]] },
+  { rule: "the error of a `make` says nothing of who receives a prop", breaks: "says who receives a prop where players know different things", file: tree, edits: [["${tree.secret ? `", "${!tree ? `"]] },
   // Meshes by name
   { rule: "a match keeps the numbers of its meshes for itself", breaks: "goes on the same way from every save, which has", file: checkpoint, edits: [["text.includes(key) ? program.geometry(state, commit.tree) : []", "[]"]] },
-  { rule: "a save brings the mesh along that a `make` gives", breaks: "is as large as with a box", file: bodies, edits: [["again: !node.tree.strayed", "again: false"]] },
-  { rule: "a save takes it that a `make` gives the same mesh again, whatever it read", breaks: "brings along a mesh whose `make` read a state", file: bodies, edits: [["again: !node.tree.strayed", "again: true"]] },
-  { rule: "a `make` that read its own state counts as one that read another node", breaks: "brings along a mesh whose `make` read a state", file: tree, edits: [["tree.making > 0 && unitOf(node).id !== tree.maker", "tree.making > 0"]] },
+  { rule: "a save brings the mesh along that a `make` gives", breaks: "is as large as with a box", file: bodies, edits: [["node.gives.push(geometry)", "void geometry"]] },
   { rule: "a save has no mesh of props that a `make` gives too", breaks: "goes on the same way from every save, which has", file: tree, edits: [["return [...early.values(), ", "return [...[...early.values()].filter(({ name }) => !given.has(name)), "]] },
   { rule: "a save loads without a mesh that nobody has", breaks: "fails when it lacks a mesh of a state", file: tree, edits: [["        shelf.whole()\n", ""]] },
   { rule: "a mesh in a save is not held to its name", breaks: "fails when it has another number", file: geometry, edits: [["|| nameFor(content) !== name) throw", "|| nameFor(content) === \"\") throw"]] },
@@ -1336,7 +1347,7 @@ sabotage({
   name: "kernel", builds: ["@arcadekit/jolt..."],
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/node-outside.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/secret.test.ts", "packages/arcadekit/test/secrets.test.ts", "packages/arcadekit/test/known.test.ts", "packages/arcadekit/test/known-seats.test.ts", "packages/arcadekit/test/known-twins.test.ts", "packages/arcadekit/test/telling.test.ts", "packages/arcadekit/test/telling-edges.test.ts", "packages/arcadekit/test/ahead.test.ts", "packages/arcadekit/test/packets.test.ts", "packages/arcadekit/test/known-rooms.test.ts", "packages/arcadekit/test/level-world.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
     "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/ai.test.ts", "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/time-scale.test.ts", "packages/arcadekit/test/follow.test.ts", "packages/arcadekit/test/accelerate.test.ts", "packages/arcadekit/test/navigation.test.ts", "packages/arcadekit/test/avoidance.test.ts", "packages/arcadekit/test/quat.test.ts", "packages/arcadekit/test/noise.test.ts",
     "packages/jolt/test/time-scale2d.test.ts", "packages/jolt/test/slide2d.test.ts", "packages/jolt/test/hero.test.ts", "packages/jolt/test/polygon.test.ts", "packages/jolt/test/hull.test.ts", "packages/jolt/test/adapter.test.ts", "packages/jolt/test/long-match.test.ts", "packages/jolt/test/rollback.test.ts", "packages/jolt/test/slide.test.ts", "packages/jolt/test/time-scale.test.ts", "packages/jolt/test/mesh.test.ts", "packages/jolt/test/geometry.test.ts", "packages/arcadekit/test/physics-shape.test.ts", "packages/arcadekit/test/geometry.test.ts", "packages/arcadekit/test/parts.test.ts", "packages/arcadekit/test/loading.test.ts", "packages/devtools/test/inspect.test.ts"
   ]

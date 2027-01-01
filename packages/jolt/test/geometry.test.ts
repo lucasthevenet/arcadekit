@@ -103,23 +103,23 @@ it.each([true, false])("goes on from a save of a world of entities with meshes, 
   expect(again.checkpoint() === live.checkpoint()).toBe(true)
 })))
 
-it("brings along a mesh whose `make` read a state that can change, and no other", () => run(Effect.gen(function*() {
+it("brings along a mesh that a prop says, which a state said at the spawn, and no other", () => run(Effect.gen(function*() {
   class Storm extends Node.Service<Storm>()("Storm", {
     make: () => Effect.gen(function*() { return { height: yield* Node.state(0.3) } })
   }) {}
   class Dune extends Node.Service<Dune>()("Dune", {
-    make: ({ looks }: { readonly looks: boolean }) => Effect.gen(function*() {
-      const { height } = yield* Storm, own = yield* Node.state(0.4)
-      yield* Body3D.make(Body.fixed({ shape: hills(6, 1, yield* looks ? height.get : own.get) }), { x: looks ? 0 : 10, y: 0, z: 0 })
+    make: ({ ground }: { readonly ground: Shape.Mesh | null }) => Effect.gen(function*() {
+      const own = yield* Node.state(0.4)
+      yield* Body3D.make(Body.fixed({ shape: ground ?? hills(6, 1, yield* own.get) }), { x: ground ? 0 : 10, y: 0, z: 0 })
     })
   }) {}
   const Desert = Node.simulation(Node.Service<{ readonly Desert: true }>()("Desert", {
     make: () => Effect.gen(function*() {
-      const storm = yield* Storm.add("Storm"), dunes = yield* Node.group("Dunes", Dune).pipe(Effect.provideService(Storm, storm))
+      const storm = yield* Storm.add("Storm"), dunes = yield* Node.group("Dunes", Dune)
       yield* Ball.add("Ball")
       yield* Node.process(Effect.gen(function*() {
         const tick = yield* Node.tick
-        if (tick === 5) for (const looks of [false, true]) yield* dunes.spawn({ looks })
+        if (tick === 5) for (const ground of [null, hills(6, 1, yield* storm.height.get)]) yield* dunes.spawn({ ground })
         if (tick === 10) yield* storm.height.set(0.9)
       }))
     })

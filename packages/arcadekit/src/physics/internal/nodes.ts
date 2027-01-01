@@ -302,7 +302,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     if (partOf(node)) throw new TypeError(`${pathOf(node)} has a body already. Add a node for the second one`)
     serverOf(node.tree)
     const geometry = geometryOf(shape)
-    if (geometry) node.gives.push({ geometry, again: !node.tree.strayed })
+    if (geometry) node.gives.push(geometry)
   }
 
   /** Say how the physics of the whole game works. */

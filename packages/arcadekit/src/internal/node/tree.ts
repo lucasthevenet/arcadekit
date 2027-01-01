@@ -1,8 +1,8 @@
 /**
  * The running tree of nodes.
  *
- * Every node is an Effect service. Its `make` runs once, when the node joins the tree: it adds children, declares state
- * and connects handlers. After that only handlers run. The tree owns every cell of state, so a commit is a plain tree of
+ * Every node is an Effect service. Its `make` runs when the node joins the tree: it adds children, declares state and
+ * connects handlers. After that only handlers run. The tree owns every cell of state, so a commit is a plain tree of
  * values, and going back to one is putting those values back.
  *
  * A node has an `id`, which says who it is, and a `seq`, which says when it joined. In most games both are one number
@@ -11,7 +11,8 @@
  *
  * A node that has to be made again runs `make` as it first did: at the same tick, with the same ids and the same random
  * numbers. What was saved is put over it afterwards. So `make` never learns that it is being repeated. What it could
- * learn from the rest of the game is refused, because the rest of the game has moved on.
+ * learn from the rest of the game is refused, because the rest of the game has moved on. That goes for the state of the
+ * nodes above it too: see `NodeStateError`.
  */
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
@@ -24,7 +25,7 @@ import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import type { Unknown } from "../../Known.js"
 import { freeze } from "../data.js"
-import { NodeFailed, unknown } from "../errors.js"
+import { NodeFailed, NodeStateError, unknown } from "../errors.js"
 import { eachIn, type Geometry, namedIn, type Shelf } from "../geometry.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
@@ -41,7 +42,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import { type Hidden, noted, unseen } from "./known.js"
-import { worldKey } from "./look.js"
+import { namesOf, worldKey } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
 import type { Area } from "./missing.js"
@@ -325,8 +326,8 @@ export class Live {
   screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
-  /** Geometry that its `make` gives a server. A checkpoint only names what it gives `again` whenever it runs. */
-  readonly gives: { readonly geometry: Geometry; readonly again: boolean }[] = []
+  /** Geometry that its `make` gives a server. A checkpoint only names it, because `make` gives the same whenever it runs. */
+  readonly gives: Geometry[] = []
   /** The cells that a page has set because of a prediction. */
   guesses: Set<number> | undefined
   /** Whether a page added it because of a prediction. */
@@ -462,19 +463,91 @@ export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.paren
  * Before the state of a node is read or changed. Two things would not have the same answer after a rollback: a node that
  * is gone, and the rest of the game while a node is being connected to it.
  */
-export function reach(node: Live) {
+export function reach(node: Live, doing: Doing = "Reading", read?: unknown) {
   if (node.gone) {
     throw new TypeError(`${pathOf(node)} is gone. What \`spawn\` returned is good for as long as the node lives. ` +
       "Keep its Node.self in a state, and find it with Node.part")
   }
   const { tree } = node, { wiring } = tree
   if (wiring !== undefined && !(wiring && inside(node, wiring))) throw new TypeError(onlyConnects)
-  if (tree.making > 0 && unitOf(node).id !== tree.maker) tree.strayed = true
+  if (strays(node)) throw strayed(node, doing, read)
+}
+
+/** What is done with the state of a node. */
+export type Doing = "Reading" | "Changing"
+
+/**
+ * Whether a node is outside of the one that is being made. What is inside came from that same `make`, so it is the same
+ * again whenever that runs. A page never makes a node a second time.
+ */
+const strays = (node: Live): boolean => {
+  const { tree } = node, { maker } = tree
+  if (tree.making === 0 || tree.page) return false
+  for (let at: Live | undefined = node; at; at = at.parent) if (at.id === maker) return false
+  return true
+}
+
+/** `read` is the Effect that gives the value, by which the other node may have named it. */
+function strayed(node: Live, doing: Doing, read: unknown): NodeStateError {
+  const { tree } = node, maker = tree.byId.get(tree.maker!)!
+  const called = (it: Live) => `${pathOf(it)} (${it.kind.key})`
+  const name = read === undefined ? undefined : namesOf(node).get(read), it = name ?? (node.join ? "them" : "it")
+  const reading = doing === "Reading", what = reading ? "read" : "change"
+  // A holder is no class of the game, so its key would say nothing to whoever wrote that.
+  const other = node.join ? `the members of ${pathOf(node)}` : name === undefined ? called(node) : `${name} of ${called(node)}`
+  // The branch of a player gets its props in another way than a member that a handler spawns.
+  const spawned = maker.owner ? "adds it." : name === undefined ? "spawns it." : `spawns it: spawn({ ${name} }).`
+  return new NodeStateError({
+    node: pathOf(maker), other: pathOf(node),
+    message: `Cannot ${what} external state during make.
+
+  Node:       ${called(maker)}
+  ${`${doing}:`.padEnd(12)}${other}
+
+  make may run again during loading, joining or rollback.
+` + (reading ? `  Reading another node's state here can produce different
+  results each time the node is instantiated.
+
+  To remember the value at spawn:
+    Pass it as a prop when ${maker.parent!.name} ${spawned}${tree.secret ? `
+    Everyone who may know the node receives its props.` : ""}
+
+  To follow the current value:
+    Read ${it} inside a handler instead.
+` : `  Changing another node here would then change it again.
+
+  To change it at spawn:
+    Change ${it} in the handler that spawns ${maker.kind.key}.
+
+  To change it later:
+    Change ${it} inside a handler of ${maker.kind.key}.
+`)
+  })
+}
+
+/**
+ * The same effect, which fails at the line of a `make` that may not run it. `yield*` asks for the iterator at that line.
+ * The effect itself runs later, when nothing knows the line anymore.
+ */
+export function inPlace<E extends Effect.Effect<any, any, any>>(node: Live, effect: E, doing: Doing = "Reading", read: unknown = effect): E {
+  const begin = effect[Symbol.iterator]
+  const start = () => {
+    if (strays(node)) {
+      try {
+        reach(node, doing, read)
+      } catch (error) {
+        ;(Error as { captureStackTrace?: (error: unknown, below: unknown) => void }).captureStackTrace?.(error, start)
+        throw error
+      }
+    }
+    return begin.call(effect)
+  }
+  return Object.defineProperty(effect, Symbol.iterator, { value: start })
 }
 
 /** Say that a node changed. */
 export function touch(node: Live) {
-  reach(node)
+  reach(node, "Changing")
   if (node.tree.reading) throw new TypeError("A view reads the game. Only the game's own handlers can change it")
   for (let at: Live | undefined = node; at && !at.touched; at = at.parent) at.touched = true
 }
@@ -595,7 +668,7 @@ function onlyData(kind: Kind, props: unknown) {
 /** Name the node something went wrong in. The innermost one wins. */
 function blame(node: Live, cause: Cause.Cause<never>) {
   const error = Cause.squash(cause)
-  return Effect.die(error instanceof NodeFailed ? error : traced(new NodeFailed({ node: pathOf(node), cause: error }), cause))
+  return Effect.die(error instanceof NodeFailed || error instanceof NodeStateError ? error : traced(new NodeFailed({ node: pathOf(node), cause: error }), cause))
 }
 
 /** `Effect.fn` writes in the cause which function called which. Only the error goes on from here, so its stack says it. */
@@ -778,8 +851,6 @@ export class Tree {
   private readonly adding = new Map<Live, Map<number, number>>()
   /** The id of the nearest node that is being made and that can be made again alone. */
   maker: number | undefined
-  /** Whether what is being made has read a node that is not made with it. That one can have another state the next time. */
-  strayed = false
   /** The id of the member that is about to be made again. */
   private known: number | undefined
   /** The geometry of a commit, while that is read from JSON. */
@@ -981,6 +1052,7 @@ export class Tree {
       const services = whose ? Context.merge(around, about(whose)) : around
       if (this.reading) throw new TypeError("A view cannot add nodes")
       if (!this.busy) return Effect.sync(() => this.now(this.mount(kind, name, props, parent, whose)))
+      if (parent?.shape) touch(parent)
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
@@ -993,13 +1065,12 @@ export class Tree {
       )
       if (parent) {
         parent.children.push(node)
-        if (parent.shape) touch(parent)
         if (parent.join && maker !== undefined && unitOf(parent).id === maker) (parent.made ??= []).push(id)
       } else this.root = node
       this.byId.set(node.id, node)
       this.order = undefined
       this.journal?.push(() => this.end(node, true))
-      if (this.making++ === 0) this.strayed = false
+      this.making++
       if (saved) this.maker = id
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
@@ -1519,7 +1590,7 @@ export class Tree {
       else this.now(this.again(undefined, this.root, image.root, false))
       if (shelf) {
         // Every node is made by now, and the solver needs all of it.
-        for (const { gives } of held(this.root)) for (const { geometry } of gives) shelf.give(geometry)
+        for (const { gives } of held(this.root)) for (const geometry of gives) shelf.give(geometry)
         for (const [name, value] of Object.entries(image.servers)) shelf.hang(value, name)
         shelf.whole()
       }
@@ -1671,7 +1742,7 @@ export class Tree {
       }
     }
     const visit = (node: Live, saved: Saved) => {
-      for (const { geometry: { name }, again } of node.gives) if (again) given.add(name)
+      for (const { name } of node.gives) given.add(name)
       collect(saved.props, early, pathOf(node))
       collect(saved.cells, late, pathOf(node))
       kept(node).forEach((child, i) => visit(child, saved.children[i]!))

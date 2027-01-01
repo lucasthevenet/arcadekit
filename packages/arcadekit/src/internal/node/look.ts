@@ -74,7 +74,7 @@ export const placeOf = (node: Live): string =>
   `${node.parent ? `${placeOf(node.parent)}/` : ""}${node.name === "#" ? node.id : node.name}`
 
 /** `Node.state` takes no name. A node that offers a state has given it one, whether it offers all of it or `get` alone. */
-export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[] {
+export function namesOf(node: Live): ReadonlyMap<unknown, string> {
   const names = new Map<unknown, string>()
   const offered = node.shape?.of
   if (typeof offered === "object" && offered !== null) {
@@ -83,6 +83,11 @@ export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[]
       if (typeof value === "object" && value !== null && "get" in value) names.set(value.get, name)
     }
   }
+  return names
+}
+
+export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[] {
+  const names = namesOf(node)
   const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
   return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
     name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),

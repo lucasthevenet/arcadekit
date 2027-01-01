@@ -77,7 +77,18 @@ export const unknown = new Unseen()
 export class TickFailed extends Data.TaggedError("TickFailed")<{
   readonly tick: number
   readonly cause: unknown
-}> {}
+}> {
+  constructor(fields: { readonly tick: number; readonly cause: unknown }) {
+    super(fields)
+    // Its own stack would only name the session, and a test runner shows the code that the first line of a stack names.
+    const stack = fields.cause instanceof Error ? fields.cause.stack ?? "" : "", lines = stack.indexOf("\n    at ")
+    if (lines >= 0) this.stack = `${this.name}: ${this.message}${stack.slice(lines)}`
+  }
+  /** One line. The cause says the rest. */
+  override get message() {
+    return `Tick ${this.tick} failed: ${whyOf(this.cause).split("\n", 1)[0]}`
+  }
+}
 
 /** The code of a node failed: its `make`, or something it does on an event. */
 export class NodeFailed extends Data.TaggedError("NodeFailed")<{
@@ -89,3 +100,12 @@ export class NodeFailed extends Data.TaggedError("NodeFailed")<{
     return `${this.node}: ${whyOf(this.cause)}`
   }
 }
+
+/** The `make` of a node read or changed something outside of that node, where it can find something else the next time. */
+export class NodeStateError extends Data.TaggedError("NodeStateError")<{
+  /** Where the node is that was being made. */
+  readonly node: string
+  /** Where the other node is. */
+  readonly other: string
+  readonly message: string
+}> {}

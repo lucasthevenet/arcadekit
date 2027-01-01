@@ -62,7 +62,7 @@ const glide = Effect.gen(function*() {
 console.log(Effect.runSync(glide)) // 162
 ```
 
-- `make` runs once, when a node joins the tree. It declares state, children and handlers. `Node.process` runs every tick, and `Node.connect` when something happens. `Node.delta` is the length of a tick in seconds.
+- `make` runs when a node joins the tree, and again after a load or a rollback. It declares state, children and handlers, and cannot read the state of other nodes. `Node.process` runs every tick, and `Node.connect` when something happens. `Node.delta` is the length of a tick in seconds.
 - What `make` returns is what other nodes may use. A node finds one above it with `yield* Rink`. A game that lacks a node somebody asks for does not compile.
 - `Player.each` keeps a node for each player. In it, and in every node below it, `Input` means the controls of that player.
 - Signals go up and calls go down, so a node never imports its parent.
