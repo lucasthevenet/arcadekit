@@ -50,6 +50,37 @@ it.effect("refuses a mesh in a message, whoever says it", () => Effect.gen(funct
   expect(String((yield* Effect.flip(announcing.tick())).cause)).toContain(`Done ${message}`)
 }))
 
+/** Messages with the name under which a value names its geometry, which no page of this game sends. */
+describe("a message that somebody wrote to look like a mesh", () => {
+  class Label extends Message.player("Label", { tags: Schema.Record(Schema.String, Schema.String), json: Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)) }) {}
+  class Board extends Node.Service<Board>()("Board", {
+    make: Effect.gen(function*() {
+      const tags = yield* Node.state<Readonly<Record<string, string>>>({}), names = yield* Node.state<Readonly<Record<string, string>>>({})
+      yield* Node.connect(Player.anyone.told(Label), ({ data }) => Effect.andThen(
+        tags.set({ ...data.tags, ...data.json }), names.set(Object.fromEntries(Object.values(data.tags).map(name => [name, "red"])))))
+      return { tags: tags.get, names: names.get }
+    })
+  }) {}
+  const wrote = { key: { MARK: "x" }, text: { a: "MARK" }, json: {}, "json that spells it in another way": {} }
+  it.effect.each((Object.keys(wrote) as (keyof typeof wrote)[]).flatMap(where => ([undefined, "server"] as const).map(authority => [where, authority] as const)))(
+    "is ignored, and the match can still be saved: as a %s, authority %s", ([where, authority]) => Effect.gen(function*() {
+      const session = yield* Session.run(Node.simulation(Board, { accepts: [Label], ...(authority && { authority }) })) as any, player = Player.Id.make("0")
+      const say = (mark: string) => {
+        const label = new Label({ tags: wrote[where], json: where.startsWith("json") ? { MARK: "x" } : {} })
+        const sent = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Label.prototype), "~arcadekit/Message/Player")!.get!.call(label)
+        return Object.defineProperty(label, "~arcadekit/Message/Player", { value: JSON.parse(JSON.stringify(sent).replaceAll("MARK", mark)) })
+      }
+      session.tell(player, say("plain"))
+      yield* session.tick()
+      const before = session.read((board: any) => board.names), tags = session.read((board: any) => board.tags)
+      expect(JSON.stringify([before, tags])).toContain("plain")
+      session.tell(player, say(where === "json that spells it in another way" ? "\\\\u007earcadekit/Geometry" : key))
+      yield* session.tick()
+      expect([session.read((board: any) => board.names), session.read((board: any) => board.tags)]).toEqual([before, tags])
+      expect(() => session.checkpoint()).not.toThrow()
+    }) as Effect.Effect<void>)
+})
+
 it.effect("does not save a mesh that is only a copy of the fields, and names the node", () => Effect.gen(function*() {
   const bare: Shape.Mesh = JSON.parse(JSON.stringify(slope(7)))
   class Copy extends Node.Service<Copy>()("Copy", { make: () => Effect.asVoid(Node.state([bare])) }) {}
