@@ -7,6 +7,7 @@
  */
 import * as Effect from "effect/Effect"
 import { cellOf } from "../internal/node/cell.js"
+import { needsAll } from "../internal/node/known.js"
 import { poseOf, stood } from "../internal/node/place.js"
 import { deltaOf, timeOf } from "../internal/node/time.js"
 import { actor, type Live, Making, pathOf, reach, rest, type Saved, touch, type Tree, write } from "../internal/node/tree.js"
@@ -164,7 +165,9 @@ function rides(node: Live, on: Live) {
 
 /** Whoever may matter to a unit, the nearest ones first. Who runs first in a tick does not change the order. */
 function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number): readonly Mover[] {
-  const { tree } = node, { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
+  const { tree } = node
+  needsAll(tree, Key)
+  const { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
   // From the edge of the other one to the middle of this one. Farther than `touch`, neither gets to the line between them in one tick.
   const touch = (its: number) => radius + 3 * speed * dt + its * tree.dt, sight = radius + speed * Ahead
   const most = Math.max(sight + way, touch(fastest))

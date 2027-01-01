@@ -9,8 +9,9 @@
  * - Nothing that says how the match draws its random numbers, how many nodes there are, or since when one of them is. What
  *   a rule itself puts into a state is told as it is.
  *
- * A value that names geometry is told once all of that has gone out on this link. Until then the other end has the value
- * that it was told before, or no such node, and the area where something is missing.
+ * A value is told at once, and of geometry no more than the name. The numbers go out beside that, and until they are there
+ * the other end knows by the name that it lacks them. Only a new node whose props name some is told of later, because its
+ * `make` may read them. In place of it, and of all in it, the other end is told of what class it is and where its bodies are.
  */
 import { NodeFailed } from "../internal/errors.js"
 import { anyMesh, eachIn, type Geometry, geometryIn, type Named, namedIn } from "../internal/geometry.js"
@@ -20,7 +21,7 @@ import type { Compiled } from "../internal/kernel/game.js"
 import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { type Area, numbersOf } from "../internal/node/missing.js"
+import { areaAround, numbersOf } from "../internal/node/missing.js"
 import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
 import { piecesIn, piecesOf } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
@@ -28,6 +29,7 @@ import { later } from "../internal/node/time.js"
 import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
 import type { Vec3 } from "../math/Vec3.js"
 import { space } from "../Node3D.js"
+import { bodyOf, radiusOf } from "../physics/internal/missing.js"
 import { awayFrom, awayFromBox, eyesOf, reachOf } from "./dues.js"
 import { Sending } from "./parts.js"
 import { type Count, countdown, Has, keepOf, nodesOf, paceOf, Tells, together } from "./units.js"
@@ -175,13 +177,11 @@ interface Need {
   readonly piece?: number
   /** How far it is from those who look. */
   readonly away: number
-  /** Where the other end must not take it that there is nothing. */
-  readonly area: Area | undefined
 }
 type Held = (name: string) => boolean
 
-/** What was told last in place of a node, to those who lack something of it. Links that lack the same share how it is written. */
-const instead = new WeakMap<Saved, readonly Saved[]>(), keptInstead = 16
+/** What was told last in place of a node, to those from whom some of its members are held back. Links that lack the same share how it is written. */
+const without = new WeakMap<Saved, readonly Saved[]>(), keptWithout = 16
 const same = (some: readonly unknown[], others: readonly unknown[]) => some.length === others.length && some.every((one, i) => one === others[i])
 
 /** The unit of a node: the node that joined a group, or the root. */
@@ -266,9 +266,11 @@ class Eye {
   private readonly places = new Map<number, { readonly at: Place; readonly unit: Unit }>()
   /** The nodes that they may know, and that wait for the geometry of their unit. */
   private untold: ReadonlySet<number> = new Set()
-  /** What was missing when the other end was told last, and where. */
+  /** What those waited for when the other end was told last, and what it was told in their place. */
   private lacks: readonly Need[] = []
-  private areas: ReadonlyMap<string, readonly number[]> = new Map()
+  private instead: ReadonlyMap<string, string | readonly number[]> = new Map()
+  /** The nodes with a value in pieces of which the other end lacked some. */
+  private patchy: ReadonlySet<number> = new Set()
   private looked: { readonly game: View<unknown>; readonly needs: readonly Need[] } | undefined
   /** Names that were given back. */
   private readonly free: number[] = []
@@ -301,11 +303,12 @@ class Eye {
     let from: readonly Vec3[] | undefined
     const eyes = () => from ??= eyesOf(state, this.ids)
     for (const { node: { id: node, cells }, cell, pieces } of piecesOf(tree)) {
-      const { first } = pieces, now = cells[cell]
-      for (const piece of pieces.differing(now, this.told(node)?.cells[cell] ?? first)) {
+      // What was told says nothing of what is there, while some of it has yet to go out.
+      const { first } = pieces, now = cells[cell], had = this.patchy.has(node) ? first : this.told(node)?.cells[cell] ?? first
+      for (const piece of pieces.differing(now, had)) {
         const geometry = pieces.geometry(now, piece), { name } = geometry
         if (this.kept(name) || name === pieces.geometry(first, piece).name) continue
-        needs.push({ geometry, node, cell, piece, away: awayFromBox(eyes(), pieces.box(now, piece)), area: pieces.area(now, piece) })
+        needs.push({ geometry, node, cell, piece, away: awayFromBox(eyes(), pieces.box(now, piece)) })
       }
     }
     // What has ended belongs to whoever still holds it.
@@ -319,13 +322,8 @@ class Eye {
         if (!geometry || this.kept(name)) continue
         const live = tree.holding(node)!
         if (!mayKnow(live) || cell !== undefined && !known.sees(node, cell)) continue
-        const at = stood(live, space), reach = reachOf(value)
-        needs.push({
-          geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes(), at) - reach) : Infinity,
-          area: at && !live.freed && live.parts.has("Physics3D") ? {
-            min: { x: at.x - reach, y: at.y - reach, z: at.z - reach }, max: { x: at.x + reach, y: at.y + reach, z: at.z + reach }
-          } : undefined
-        })
+        const at = stood(live, space)
+        needs.push({ geometry, node, cell, away: at ? Math.max(0, awayFrom(eyes(), at) - reachOf(value)) : Infinity })
       }
     }
     this.looked = { game, needs }
@@ -336,7 +334,7 @@ class Eye {
     const tree = state.game.tree.lease(state.game)
     return !this.root && this.needs(state).some(({ node, geometry, piece }) => piece === undefined && !has(geometry.name) && !topOf(tree.holding(node)!).parent)
   }
-  /** Whether something has gone out by now that was missing when the other end was told last. */
+  /** Whether something has gone out by now for which a node waited when the other end was told last. */
   eager(has: Held) { return this.lacks.some(({ geometry }) => has(geometry.name)) }
   /** Whether the other end was told of a node. */
   knows(id: number) { return this.places.has(id) }
@@ -357,40 +355,42 @@ class Eye {
     })).map(({ name }) => name)
   }
 
-  /**
-   * What they may know, as far as the other end has the geometry of it. A new unit that lacks a mesh is left out, and a node
-   * that they know keeps the value that they were told last. Of a value in pieces only those that they lack stay as they were.
-   */
-  private able(root: Saved, tree: Tree): Saved {
-    const { lacks } = this, untold = new Set<number>(), on = new Set<number>(), keeps = new Map<number, Need[]>()
+  /** Look what the other end lacks, and hold back each new unit whose props name some of that. It answers with what is told in place of those. */
+  private hold(state: State, there: Held, knows: (id: number) => boolean): Eye["instead"] {
+    const tree = state.game.tree.lease(state.game), needs = this.needs(state).filter(({ geometry }) => !there(geometry.name))
+    const tops = new Set<Live>(), untold = new Set<number>(), told = new Map<string, string | readonly number[]>()
+    this.patchy = new Set(needs.flatMap(({ node, piece }) => piece === undefined ? [] : [node]))
+    this.lacks = needs.filter(({ node, cell }) => {
+      const top = topOf(tree.holding(node)!), waits = cell === undefined && !this.units.has(top.id)
+      if (waits) tops.add(top)
+      return waits
+    })
     this.untold = untold
-    if (lacks.length === 0) return root
-    for (const lack of lacks) {
-      const node = tree.holding(lack.node)!, top = topOf(node), own = keeps.get(node.id) ?? []
-      if (this.units.has(top.id) || lack.piece !== undefined) {
-        // A joiner can lack thousands of pieces of one value.
-        own.push(lack)
-        keeps.set(node.id, own)
-      } else for (const { id } of held(top)) untold.add(id)
-      for (let at: Live | undefined = node; at; at = at.parent) on.add(at.id)
+    for (const top of tops) for (const node of held(top)) {
+      if (untold.has(node.id)) continue
+      untold.add(node.id)
+      // Somebody can know a node and not all that is in it.
+      if (!knows(node.id) || node.freed) continue
+      const body = bodyOf(node), areas = piecesIn(node).map(({ cell, pieces }) => pieces.around(node.cells[cell]))
+      if (body) areas.push(areaAround(stood(node, space)!, radiusOf(body.definition().shape)))
+      for (const name of [node.kind.key, ...node.parts.keys()]) told.set(name, name)
+      for (const area of areas) told.set(numbersOf(area).join(), numbersOf(area))
     }
+    return told
+  }
+
+  /** What they may know without the units that are held back. */
+  private able(root: Saved, tree: Tree): Saved {
+    const { lacks, untold } = this, on = new Set<number>()
+    if (untold.size === 0) return root
+    for (const { node } of lacks) for (let at: Live | undefined = tree.holding(node); at; at = at.parent) on.add(at.id)
     const able = (saved: Saved): Saved => {
       if (!on.has(saved.id)) return saved
-      const cells = [...saved.cells], was = this.told(saved.id), own = keeps.get(saved.id) ?? []
-      let { props } = saved
-      for (const { cell, pieces: { first, mixed } } of piecesIn(tree.holding(saved.id)!)) {
-        const lacking = own.flatMap(need => need.cell === cell ? need.piece ?? [] : [])
-        if (lacking.length > 0) cells[cell] = mixed(cells[cell], was?.cells[cell] ?? first, lacking)
-      }
-      if (was) for (const { cell, piece } of own) {
-        if (cell === undefined) props = was.props
-        else if (piece === undefined) cells[cell] = was.cells[cell]
-      }
-      const children = saved.children.filter(({ id }) => !untold.has(id)).map(able), made = instead.get(saved) ?? []
-      const found = made.find(one => one.props === props && same(one.cells, cells) && same(one.children, children))
+      const children = saved.children.filter(({ id }) => !untold.has(id)).map(able), made = without.get(saved) ?? []
+      const found = made.find(one => same(one.children, children))
       if (found) return found
-      const one = Object.freeze({ ...saved, props, cells: Object.freeze(cells), children: Object.freeze(children) })
-      instead.set(saved, [...made, one].slice(-keptInstead))
+      const one = Object.freeze({ ...saved, children: Object.freeze(children) })
+      without.set(saved, [...made, one].slice(-keptWithout))
       return one
     }
     return able(root)
@@ -409,8 +409,7 @@ class Eye {
   /** Say what they know now. `there` is what the other end has by the time that it reads this. */
   tell(to: Writer, state: State, there: Held) {
     const { tick, players, game, held } = state, known = this.sight.at(game), tree = game.tree.lease(game), before = this.root
-    const waited = this.untold
-    this.lacks = this.needs(state).filter(({ geometry }) => !there(geometry.name))
+    const waited = this.untold, instead = this.hold(state, there, known.has)
     this.looked = undefined
     const root = this.able(known.root(), tree), { untold } = this, has = (id: number) => known.has(id) && !untold.has(id)
     const until: Differences = differences.get(game) ?? new Map()
@@ -507,14 +506,10 @@ class Eye {
       return typeof value !== "object" || value === null || !(isRef(value) && untold.has(value.node)) &&
         !(anyMesh() && geometryIn(value).some(({ name }) => !there(name)))
     })
-    const areas = new Map(this.lacks.flatMap(({ area }) => {
-      const numbers = area && numbersOf(area)
-      return numbers ? [[numbers.join(), numbers] as const] : []
-    }))
-    const over = [...this.areas.keys()].flatMap((area, i) => areas.has(area) ? [] : [i]), more = [...areas].filter(([area]) => !this.areas.has(area))
+    const over = [...this.instead.keys()].flatMap((name, i) => instead.has(name) ? [] : [i]), more = [...instead].filter(([name]) => !this.instead.has(name))
     to.byte((news ? Tells.players : 0) | (gone.length > 0 ? Tells.gone : 0) | (fresh.length > 0 ? Tells.fresh : 0) |
       (changes.length > 0 ? Tells.changes : 0) | (said.length > 0 ? Tells.said : 0) | (others.length + quiet.length > 0 ? Tells.steers : 0) |
-      (over.length + more.length > 0 ? Tells.areas : 0))
+      (over.length + more.length > 0 ? Tells.held : 0))
     if (news) to.value(players)
     if (others.length + quiet.length > 0) {
       // A slot can be given to somebody else, so what is over comes first.
@@ -555,9 +550,9 @@ class Eye {
 
     if (over.length + more.length > 0) {
       to.list(over, i => to.whole(i))
-      to.list(more, ([, area]) => to.value(area))
+      to.list(more, ([, what]) => to.value(what))
       // As the other end has them: those that stay in their order, and then the new ones.
-      this.areas = new Map([...[...this.areas].filter(([area]) => areas.has(area)), ...more])
+      this.instead = new Map([...[...this.instead].filter(([name]) => instead.has(name)), ...more])
     }
 
     // The names that were given back were good until here, because what was said could still be about one of them.
@@ -768,7 +763,8 @@ export class Telling {
       // What a value names that was told stays there like all else.
       for (const { geometry: { name, bytes }, node } of guessed) if (eye.knows(node)) sending.add([name], bytes.length)
     }
-    if (forget) sending.keep(eyes.flatMap(eye => eye.names(state.game.tree.lease(state.game))))
+    // What was named may have yet to go out.
+    if (forget) sending.keep(eyes.flatMap(eye => eye.names(state.game.tree.lease(state.game))).filter(this.kept))
     for (const [name, until] of this.guesses) if (until < state.tick) this.guesses.delete(name)
     this.turned = false
     this.tick = state.tick

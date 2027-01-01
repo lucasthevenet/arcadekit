@@ -8,6 +8,7 @@ import * as Option from "effect/Option"
 import { magnitude } from "../../math/internal.js"
 import { type Box, bvh, type Leaf, type Point, type Search } from "../../spatial/search.js"
 import { type Ref, refOf } from "./cell.js"
+import { needsAll } from "./known.js"
 import { poseOf, stood } from "./place.js"
 import { inside } from "./routing.js"
 import { actor, Current, type Live, Making, pathOf, rest, type Saved, type Space, type Tree } from "./tree.js"
@@ -90,6 +91,7 @@ export function nearby<P>(dimensions: 2 | 3, space: Space<P>, coordinates: (pose
       if (!(within >= 0)) throw new RangeError("Expected a nonnegative distance")
       const tree = rest(asker)
       if (tree.page) throw new TypeError(`${pathOf(asker)} is part of a page, and ${name}.nearest is for a game. Read what a node of the game offers`)
+      needsAll(tree, type.key)
       const crowd = crowdsOf(tree).get(type.key)
       if (!crowd) return Option.none()
       const [x, y, z] = coordinates(poseOf(actor(asker), space))

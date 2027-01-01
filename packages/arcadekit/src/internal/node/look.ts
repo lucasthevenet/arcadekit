@@ -23,7 +23,7 @@ export const worldKey = "World"
 export const isWorld = (node: Live) => node.parts.has(worldKey)
 export function worldOf(node: Live): Inside | undefined {
   const plan = node.parts.get(worldKey) as Plan | undefined
-  return plan && { plan, view: node.cells[0] }
+  return plan && { plan, view: node.tree.whole(node.cells[0]) }
 }
 
 /** What a server lets a tool measure, such as a physics world. */
@@ -92,10 +92,14 @@ export function namesOf(node: Live): ReadonlyMap<unknown, string> {
 export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[] {
   const names = namesOf(node)
   const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
-  return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
-    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
-    value: node.shows[at]?.(value) ?? value, at
-  }])
+  return node.cells.flatMap((now, at) => {
+    if (at === node.place?.cell) return []
+    const value = node.tree.whole(now)
+    return [{
+      name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
+      value: node.shows[at]?.(value) ?? value, at
+    }]
+  })
 }
 
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({

@@ -33,7 +33,7 @@ import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import { ask, Part, type Speaking } from "../node/part.js"
+import { ask, askAgreed, Part, type Speaking, unlessLate } from "../node/part.js"
 import { Channel, Current, type Echo, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
 import { alone, attended, type Driver, joined } from "./driver.js"
 import { seatOf, unknownSeat } from "./seats.js"
@@ -71,12 +71,13 @@ export interface Match<out S extends Shape = Shape> {
   readonly tick: Effect.Effect<number>
   /**
    * Ask the root of the game something. What may not be known where this is asked is nothing, too: in the branch of a seat
-   * by the player of that seat, and elsewhere by any one of those who sit at this machine.
+   * by the player of that seat, and elsewhere by any one of those who sit at this machine. So is what is on its way: a mesh or
+   * ground of which the room has told, and that has yet to get here.
    */
   readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<Option.Option<A>>
   /** The same question about the tick the player is shown, which a rollback may still change. */
   readonly predicted: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<Option.Option<A>>
-  /** What the game `shows`, as far as it may be known where this is asked. */
+  /** What the game `shows`, as far as it may be known where this is asked, and nothing while some of it is on its way. */
   readonly model: Effect.Effect<Option.Option<S["model"]>>
   /** The game announces this. A page hears it once, when it is confirmed. */
   readonly heard: <M extends Message.Any>(message: M & (M["Type"] extends S["sent"] ? unknown : never)) => Signal<M["Type"]>
@@ -357,12 +358,13 @@ export function held<E, R>(
     return match.past ?? (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
-  const { shows } = compiled, models = new WeakMap<Nodes<unknown>, { readonly of: unknown }>()
-  /** What the game shows, read from what may be known of it. */
-  function modelOf(view: Nodes<unknown>) {
-    const known = models.get(view) ?? { of: shows && freeze(view.read(shows.read as never)) }
+  const { shows } = compiled, drawn = new WeakMap<Nodes<unknown>, Option.Option<unknown>>(), agreed: typeof drawn = new WeakMap()
+  /** What the game shows, read from what may be known of it. One commit can be drawn and confirmed, and only what is drawn may be late. */
+  function modelOf(view: Nodes<unknown>, sure = false): Option.Option<unknown> {
+    const models = sure ? agreed : drawn, read = () => Option.some(shows && freeze(view.ask(shows.read as never, sure)))
+    const known = models.get(view) ?? (sure ? unlessLate(read) ?? Option.none() : read())
     models.set(view, known)
-    return known.of
+    return known
   }
 
   /**
@@ -380,13 +382,13 @@ export function held<E, R>(
     const known = <M extends Moment>(all: M | undefined): M | undefined => {
       if (all?.told) {
         const game = eye(all.told)?.[all.sure ? "sure" : "view"]
-        return Object.defineProperty({ ...all, game }, "model", { get: () => game && modelOf(game), enumerable: true })
+        return Object.defineProperty({ ...all, game }, "model", { get: () => game && Option.getOrUndefined(modelOf(game, all.sure)), enumerable: true })
       }
       if (!all?.game) return all
       const { game: whole } = all
       // Most moments are never asked, so the part is made for one that is.
       return Object.defineProperties({ ...all }, {
-        game: { get: () => part.of(whole), enumerable: true }, model: { get: () => modelOf(part.of(whole)), enumerable: true }
+        game: { get: () => part.of(whole), enumerable: true }, model: { get: () => Option.getOrUndefined(modelOf(part.of(whole))), enumerable: true }
       })
     }
     let own: readonly Playing[] = nobody, all = own
@@ -493,13 +495,14 @@ export function held<E, R>(
     if (at === "now") node.tree.suspect()
     if (!asked?.game) return Option.none()
     const tree = asked.game.tree.lease(asked.game)
-    return ask(tree, tree.root, what as never)
+    return asked.sure ? askAgreed(tree, tree.root, what as never) ?? Option.none() : ask(tree, tree.root, what as never)
   }) as never
   return {
     link: Effect.sync(() => link),
     read: read("confirmed"),
     predicted: read("now"),
-    model: Effect.map(here("confirmed"), asked => Option.map(Option.fromUndefinedOr(asked), ({ model }) => model)) as never,
+    model: Effect.map(here("confirmed"), asked => Option.flatMap(Option.fromUndefinedOr(asked), ({ game, sure, model }) =>
+      game && sure ? modelOf(game, sure) : Option.some(model))) as never,
     heard(message) {
       if (!compiled.emits.has(message.tag)) {
         throw new TypeError(`${name} does not list ${message.tag} in emits`)

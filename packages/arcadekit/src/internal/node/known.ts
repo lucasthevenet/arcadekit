@@ -33,21 +33,35 @@ export function secretive(node: Live) {
   }
 }
 
+/** Say that an answer needs all nodes of a class, or all with such a part. Nobody has one while some of them are held back. */
+export function needsAll(tree: Tree, name: string) {
+  if (tree.exact && tree.lacks.classes.has(name)) tree.lack()
+}
 /**
  * Whether there can be nodes of a class that a part of the game lacks. Of a class that it never had a node of nobody can say
  * whether it hides. Whoever looks is shown that there are none, and a rule that runs ahead waits for the room. Both are the
  * same in a match without any, so they give nothing away.
  */
-const mayHide = ({ hides, predicting }: Tree, type: string) => hides?.get(type) ?? predicting
+function mayHide(tree: Tree, type: string) {
+  const hides = tree.hides?.get(type)
+  // Its types do not show that one of a class that does not hide can be missing.
+  if (!hides) needsAll(tree, type)
+  return hides ?? tree.predicting
+}
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */
 export const every = <A>(tree: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   tree.part ? Effect.suspend(() => mayHide(tree, type) ? Effect.fail(unknown) : get) : get
 /** The same for one of them, which is that one also when others hide. */
 export const some = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Option<A>>): Effect.Effect<Option.Option<A>, typeof unknown> =>
   tree.part ? Effect.flatMap(get, found => Option.isNone(found) && mayHide(tree, type) ? Effect.fail(unknown) : Effect.succeed(found)) : get
-/** Reads a cell that may be hidden. */
-export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
-  node.tree.part ? Effect.suspend(() => node.cells[at] === unseen ? Effect.fail(unknown) : get) : get
+/** Reads a cell that may be hidden. Whoever looks can still see it as it was hidden, when what it holds now is late. */
+export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> => {
+  const { tree } = node
+  return tree.part ? Effect.suspend(() => {
+    const now = node.cells[at]
+    return (tree.exact ? now : tree.whole(now)) === unseen ? Effect.fail(unknown) : get
+  }) : get
+}
 
 /** The options for what no player may know. In a game that cannot keep anything from a player there are none. */
 export const withheld = (node: Live): { readonly known: typeof nobody } | undefined => node.tree.hides && { known: nobody }

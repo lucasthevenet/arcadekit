@@ -8,7 +8,7 @@
  * Both ends keep a list of the first field names that were written. So the packets of a link are read in the order in which
  * they were written. A value that names geometry takes only the names. The other end has got the numbers by then.
  */
-import { equipped, type Geometry, isWhole, key, listsTiles, type Tiles } from "../geometry.js"
+import { equipped, Geometry, isWhole, key, listsTiles, type Tiles } from "../geometry.js"
 import { isRef } from "../node/part.js"
 import { unseen } from "../node/known.js"
 
@@ -269,9 +269,9 @@ export class Reader {
   private readonly view: DataView
   /** Gives the number that a node has here. */
   id: (place: Place) => number = () => { throw damaged() }
-  /** `find` gives the geometry with a name that this end has. */
+  /** `find` gives the geometry with a name, without content when this end does not have it. */
   constructor(
-    private readonly bytes: Uint8Array, private readonly names: string[], private readonly find: (name: string) => Geometry | undefined = () => undefined
+    private readonly bytes: Uint8Array, private readonly names: string[], private readonly find: (name: string) => Geometry = name => new Geometry(name)
   ) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   }

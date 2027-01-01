@@ -1,5 +1,6 @@
 /** Bodies and rays near an area where a page lacks something. They take it as larger than it is, and never as smaller. */
 import type { Area } from "../../internal/node/missing.js"
+import type { Live } from "../../internal/node/tree.js"
 import { magnitude } from "../../math/internal.js"
 import type { Vec3 } from "../../math/Vec3.js"
 import type { Shape } from "../3d/Shape.js"
@@ -19,6 +20,14 @@ export function radiusOf(shape: Shape): number {
     default: return shape satisfies never
   }
 }
+
+/** What a node keeps for its body in space. */
+export interface Bodied {
+  readonly definition: () => { readonly shape: Shape }
+  /** The cell that holds the definition, if that can change. */
+  readonly at?: number
+}
+export const bodyOf = (node: Live) => node.parts.get("Physics3D") as Bodied | undefined
 
 const axes = ["x", "y", "z"] as const
 /** Where somebody asks the bodies. Without a shape it is a point, and without a way it stays where it is. */

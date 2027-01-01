@@ -331,6 +331,10 @@ function areaOfTile(land: Land, at: number): Area {
   return { min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } }
 }
 
+/** The same without the whole land. */
+const areaOfLand = ({ min, max, cell }: Land): Area =>
+  ({ min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } })
+
 /** The box around the ground of a tile. One without ground is at every height. */
 function boxOfTile(land: Land, at: number): Area {
   const { grid, tiles } = partsOf(land), { min, max } = squareOf(grid, at), [low, high] = rangeOf(tiles[at]!)
@@ -340,5 +344,5 @@ function boxOfTile(land: Land, at: number): Area {
 
 /** How the land of a node is told: in tiles. */
 export const inTiles = (first: Land): Pieces<Land> => ({
-  first, differing, mixed, box: boxOfTile, area: areaOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!)
+  first, differing, mixed, box: boxOfTile, area: areaOfTile, around: areaOfLand, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!)
 })

@@ -15,8 +15,9 @@ export interface Pieces<in out A = any> {
   readonly geometry: (value: A, piece: number) => Geometry
   /** The box around what is in a piece, wherever its node is. */
   readonly box: (value: A, piece: number) => Area
-  /** Where nobody can say what is there without a piece. */
+  /** Where nobody can say what is there without a piece, and without any of them. */
   readonly area: (value: A, piece: number) => Area
+  readonly around: (value: A) => Area
   /** The value with these pieces of another one. */
   readonly mixed: (value: A, other: A, pieces: Iterable<number>) => A
 }

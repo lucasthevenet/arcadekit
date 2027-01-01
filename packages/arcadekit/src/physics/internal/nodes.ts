@@ -12,7 +12,7 @@ import type * as Entity from "../../ecs/Entity.js"
 import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
-import type { Area as Missed } from "../../internal/node/missing.js"
+import { type Area as Missed, nothing } from "../../internal/node/missing.js"
 import { placeOf, poseOf, stood } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
@@ -99,7 +99,10 @@ interface Row<B> extends Physics.Paced {
 }
 
 interface Part<B, M> {
+  /** What its body is made of. While a new one waits for its mesh, that is the one before it. */
   readonly definition: () => B
+  /** The cell that holds it, if it can change. */
+  readonly at?: number
   readonly velocity: (State<M> & { readonly at: number }) | undefined
   readonly impulse: (State<M> & { readonly at: number }) | undefined
   readonly entered: Channel
@@ -134,7 +137,7 @@ export interface Options<Settings, B extends { readonly shape: object }, V, P, S
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
-export function bodies<Settings, B extends { readonly kind: string; readonly shape: object }, V extends object, P extends object, S, M extends object, F, Id>(
+export function bodies<Settings, B extends { readonly kind: string; readonly shape: object; readonly joints?: readonly { readonly parent: Entity.Ref }[] }, V extends object, P extends object, S, M extends object, F, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
   const { dimension, engine, schema, space, still, flat, pose: posed, lands, wayTo = () => Infinity } = options
@@ -167,15 +170,16 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
 
   /**
    * The nodes with a body, in the order they joined, and what the solver is told of each. One that comes to an area where
-   * something is missing stands still, because nobody can say what it falls on or runs into there.
+   * something is missing stands still, because nobody can say what it falls on or runs into there. So does one with a joint
+   * to a body that is not here, while the room holds some back.
    */
-  function bodiesOf(tree: Tree, areas: readonly Missed[] = []) {
+  function bodiesOf(tree: Tree, { areas, classes } = nothing) {
     const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
     const rows = nodes.map((node): Row<B> => {
       const { definition, velocity, impulse, time } = partOf(node)!, body = definition()
-      const waits = areas.length > 0 && velocity !== undefined && wayTo(areas, {
+      const waits = velocity !== undefined && (areas.length > 0 && wayTo(areas, {
         at: poseOf(node, space), shape: body.shape, way: { velocity: node.cells[velocity.at] as M, seconds: tree.dt }
-      }) !== Infinity, pace = waits ? 0 : time.pace
+      }) !== Infinity || classes.has(key) && body.joints?.some(({ parent }) => !tree.byId.has(parent.index)) === true), pace = waits ? 0 : time.pace
       const at = flat(poseOf(node, space))
       // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
       if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
@@ -216,7 +220,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       measure: () => frame[PhysicsDebug](server.value as Frame),
       proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
       step: Effect.suspend(() => {
-        const { nodes, rows } = bodiesOf(tree, tree.missing)
+        const { nodes, rows } = bodiesOf(tree, tree.lacks)
         const before = server.value as Frame, ground = lands?.of(tree)
         if (rows.length === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
         const now = step(system, before, each(rows), tree.dt, ground)
@@ -332,7 +336,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       const kind = cellOf(node, definition, definitions)
       const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
       node.parts.set(key, {
-        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited, time: timeIn(node)
+        definition: () => node.tree.whole(node.cells[kind.at]) as B, at: kind.at, velocity, impulse, entered, exited, time: timeIn(node)
       } satisfies BodyPart)
       const { tree } = node
       return {
@@ -347,7 +351,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
           const dt = deltaOf(node), { offset = 0.01, snap = 0, step } = options
           const motion = dt === 0 ? undefined : Option.getOrUndefined(asked(tree, {
-            at: poseOf(node, space), shape: (node.cells[kind.at] as B).shape, way: { velocity: wanted, seconds: dt },
+            at: poseOf(node, space), shape: partOf(node)!.definition().shape, way: { velocity: wanted, seconds: dt },
             around: offset + snap + (step ? step.height + step.width : 0)
           }, frame => frame.moveCharacter(entityOf(refOf(node)), scaled(wanted, dt), forSolver(options))))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.

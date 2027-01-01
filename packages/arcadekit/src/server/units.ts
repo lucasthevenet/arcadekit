@@ -20,7 +20,7 @@ export const Has = {
   forget: 4
 } as const
 /** What it tells one eye. */
-export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, steers: 32, areas: 64 } as const
+export const Tells = { players: 1, gone: 2, fresh: 4, changes: 8, said: 16, steers: 32, held: 64 } as const
 
 /** For how many ticks a page keeps the tiles of a land that it made ahead of its room. It is about a second. */
 export const keepOf = (dt: number) => Math.round(1 / dt)

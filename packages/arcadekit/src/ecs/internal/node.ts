@@ -97,7 +97,7 @@ export function hold<V, W>(
       }
       touch(node)
       undone = false
-      write(node, 0, within(tx => tx.execute(frame), world.begin(node.cells[0])))
+      write(node, 0, within(tx => tx.execute(frame), world.begin(tree.answer(node.cells[0]))))
       if (undone) tree.lack()
     })))
 
@@ -113,7 +113,7 @@ export function hold<V, W>(
           edit(now, change)
           tree.undoing(() => { undone = true })
         }
-        else write(node, 0, within(tx => edit(tx, change), world.begin(node.cells[0])))
+        else write(node, 0, within(tx => edit(tx, change), world.begin(tree.answer(node.cells[0]))))
         // A change is only a part of the world, so what was guessed about the rest of it still is.
         if (tree.guess) mark(node, 0)
       }),

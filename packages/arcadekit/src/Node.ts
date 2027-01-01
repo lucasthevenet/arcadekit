@@ -1137,7 +1137,8 @@ export const between: {
  * predicted, which a rollback may still change, so use this for what must not be taken back, such as who has the flag.
  *
  * It gives nothing while the game node is not in that tick. That is so for one that has just come, and for one that is
- * gone for good. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
+ * gone for good. With `authority: "server"` it also gives nothing while the value needs a mesh or ground that is on its way
+ * to this machine. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
  *
  * What the page keeps itself has no confirmed value when it was set because of a prediction: by a handler of `flag.taken`,
  * by a process that reads `flag.owner`, or in anything that follows from them. This fails then and names the node. Set it

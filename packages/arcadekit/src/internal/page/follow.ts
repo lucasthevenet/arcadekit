@@ -10,7 +10,7 @@ import * as Option from "effect/Option"
 import { NodeFailed, unknown } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import { ask } from "../node/part.js"
+import { ask, askAgreed } from "../node/part.js"
 import {
   bornOf, Channel, type Echo, type Follow, least, type Live, type Owner, type Page, pathOf, type Run, type Saved, seqOf, type Space, type View
 } from "../node/tree.js"
@@ -54,8 +54,8 @@ function collect(saved: Saved, type: string, above: Origin | undefined, into: Fo
   for (const child of saved.children) collect(child, type, origin, into, owner)
 }
 
-/** Thrown where a page asks for what every machine agrees on, and the game node is not there. `Node.confirmed` knows it. */
-export const absent = new Error("The game node is not in the confirmed tick")
+/** Thrown where a page asks for what every machine agrees on, and that is not there or comes later. `Node.confirmed` knows it. */
+export const absent = new Error("The game node is not in the confirmed tick, or this machine waits for a part of it")
 /** Whether that is why something failed, however deep in what was asked. */
 export function isAbsent(cause: unknown): boolean {
   return cause === absent || cause instanceof NodeFailed && isAbsent(cause.cause)
@@ -244,7 +244,7 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
 
 function asked(followed: Followed, pick: (shape: never) => unknown) {
   let known: { readonly at: View<unknown>; readonly value: Option.Option<unknown> } | undefined
-  let sure: typeof known
+  let sure: { readonly at: View<unknown>; readonly value: Option.Option<unknown> | undefined } | undefined
   return Effect.suspend(() => {
     const value = answer()
     return Option.isSome(value) ? Effect.succeed(value.value) : Effect.fail(unknown)
@@ -255,8 +255,9 @@ function asked(followed: Followed, pick: (shape: never) => unknown) {
       const at = followed.agreed()
       if (sure?.at !== at) {
         const { tree, live } = find(at, followed.saved.id)!
-        sure = { at, value: ask(tree, live, pick) }
+        sure = { at, value: askAgreed(tree, live, pick) }
       }
+      if (!sure!.value) throw absent
       return sure!.value
     }
     followed.match.node.tree.suspect()
