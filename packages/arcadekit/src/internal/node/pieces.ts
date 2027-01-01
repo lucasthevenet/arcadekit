@@ -1,7 +1,14 @@
 /** Values that come in pieces, such as a land in tiles. A machine can have the newest of some pieces and wait for the rest. */
 import type { Geometry } from "../geometry.js"
+import type { Vec3 } from "../../math/Vec3.js"
 import type { Area } from "./missing.js"
 import type { Live, Tree } from "./tree.js"
+
+/** Everything from one corner to the other. */
+export interface Box {
+  readonly min: Vec3
+  readonly max: Vec3
+}
 
 /**
  * How a value comes apart. Each piece is geometry, which goes out by itself. Everybody may know all of such a
@@ -14,7 +21,7 @@ export interface Pieces<in out A = any> {
   readonly differing: (value: A, other: A) => readonly number[]
   readonly geometry: (value: A, piece: number) => Geometry
   /** The box around what is in a piece, wherever its node is. */
-  readonly box: (value: A, piece: number) => Area
+  readonly box: (value: A, piece: number) => Box
   /** Where nobody can say what is there without a piece, and without any of them. */
   readonly area: (value: A, piece: number) => Area
   readonly around: (value: A) => Area

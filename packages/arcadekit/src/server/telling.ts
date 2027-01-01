@@ -23,7 +23,7 @@ import type { Compiled } from "../internal/kernel/game.js"
 import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { areaAround, numbersOf, ofClass } from "../internal/node/missing.js"
+import { type Area, ofClass } from "../internal/node/missing.js"
 import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
 import { piecesIn, piecesOf } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
@@ -31,7 +31,7 @@ import { later } from "../internal/node/time.js"
 import { actor, type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
 import type { Vec3 } from "../math/Vec3.js"
 import { space } from "../Node3D.js"
-import { bodyOf, radiusOf } from "../physics/internal/missing.js"
+import { areasOf } from "../physics/internal/missing.js"
 import { awayFrom, awayFromBox, eyesOf, reachOf } from "./dues.js"
 import { Sending } from "./parts.js"
 import { type Count, countdown, Has, keepOf, nodesOf, paceOf, Tells, together } from "./units.js"
@@ -270,7 +270,7 @@ class Eye {
   private untold: ReadonlySet<number> = new Set()
   /** What those waited for when the other end was told last, and what it was told in their place. */
   private lacks: readonly Need[] = []
-  private instead: ReadonlyMap<string, string | readonly number[]> = new Map()
+  private instead: ReadonlyMap<string, string | Area> = new Map()
   /** The nodes with a value in pieces of which the other end lacked some. */
   private patchy: ReadonlySet<number> = new Set()
   private looked: { readonly game: View<unknown>; readonly needs: readonly Need[] } | undefined
@@ -360,7 +360,7 @@ class Eye {
   /** Look what the other end lacks, and hold back each new unit that names some of that. It answers with what is told in place of those. */
   private hold(state: State, there: Held, knows: (id: number) => boolean): Eye["instead"] {
     const tree = state.game.tree.lease(state.game), needs = this.needs(state).filter(({ geometry }) => !there(geometry.name))
-    const tops = new Set<Live>(), untold = new Set<number>(), told = new Map<string, string | readonly number[]>()
+    const tops = new Set<Live>(), untold = new Set<number>(), told = new Map<string, string | Area>()
     this.patchy = new Set(needs.flatMap(({ node, piece }) => piece === undefined ? [] : [node]))
     this.lacks = needs.filter(({ node, piece }) => {
       // The root is always there, and tells at once what its states hold.
@@ -374,10 +374,9 @@ class Eye {
       untold.add(node.id)
       // Somebody can know a node and not all that is in it.
       if (!knows(node.id) || node.freed) continue
-      const body = bodyOf(node), areas = piecesIn(node).map(({ cell, pieces }) => pieces.around(node.cells[cell]))
-      if (body) areas.push(areaAround(stood(node, space)!, radiusOf(body.definition().shape)))
+      const areas = [...areasOf(node), ...piecesIn(node).map(({ cell, pieces }) => pieces.around(node.cells[cell]))]
       for (const name of [node.kind.key, ...[...node.parts.keys()].flatMap(part => [part, ofClass(part, actor(node).kind.key)])]) told.set(name, name)
-      for (const area of areas) told.set(numbersOf(area).join(), numbersOf(area))
+      for (const area of areas) told.set(JSON.stringify(area), area)
     }
     return told
   }

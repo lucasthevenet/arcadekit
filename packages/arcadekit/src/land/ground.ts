@@ -3,7 +3,7 @@ import { geometryFor } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
 import type { Area } from "../internal/node/missing.js"
 import { patchy } from "../internal/node/known.js"
-import { among, type Pieces } from "../internal/node/pieces.js"
+import { among, type Box, type Pieces } from "../internal/node/pieces.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
@@ -262,9 +262,9 @@ const kept = 64
 /** The nodes with land. */
 const landsOf = among(node => node.parts.has(part))
 
-/** Whether the ground in a circle, or some of it, is in one of these areas. That of a mesh has an end above, and is no ground. */
-export const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(({ min, max }) => min.y === -Infinity &&
-  x + radius >= min.x && x - radius <= max.x && z + radius >= min.z && z - radius <= max.z)
+/** Whether the ground in a circle, or some of it, is in one of these areas. */
+export const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(area => area.of === "ground" &&
+  x + radius >= area.min.x && x - radius <= area.max.x && z + radius >= area.min.z && z - radius <= area.max.z)
 /** The nodes with land, for whoever asks about or changes the ground in a circle. A rule waits when that is not here. */
 export function landsIn(tree: Tree, circle: Circle): readonly Live[] {
   if (isMissing(tree.unsure, circle)) tree.lack()
@@ -327,10 +327,10 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
 
 /** Where nobody can say what the ground is without this part of a land. The ground between two tiles depends on both. */
 const areaWithout = ({ min, max }: ReturnType<typeof squareOf>, cell: number): Area =>
-  ({ min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } })
+  ({ of: "ground", min: { x: min.x - cell, z: min.z - cell }, max: { x: max.x + cell, z: max.z + cell } })
 
 /** The box around the ground of a tile. One without ground is at every height. */
-function boxOfTile(land: Land, at: number): Area {
+function boxOfTile(land: Land, at: number): Box {
   const { grid, tiles } = partsOf(land), { min, max } = squareOf(grid, at), [low, high] = rangeOf(tiles[at]!)
   const [least, most] = low > high ? [high, low] : [low / fine * grid.cell, high / fine * grid.cell]
   return { min: { x: min.x, y: least, z: min.z }, max: { x: max.x, y: most, z: max.z } }

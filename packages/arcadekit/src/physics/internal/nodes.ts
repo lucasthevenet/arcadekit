@@ -12,7 +12,7 @@ import type * as Entity from "../../ecs/Entity.js"
 import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
-import { type Area as Missed, nothing } from "../../internal/node/missing.js"
+import { nothing } from "../../internal/node/missing.js"
 import { placeOf, poseOf, stood } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
@@ -22,7 +22,7 @@ import {
 import { PhysicsDebug, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
 import { frames } from "./frames.js"
-import type { Region } from "./missing.js"
+import { type Region, type Shape, type Spot, wayTo } from "./missing.js"
 
 /** The solver knows a body by the id of its node. An id is never used again, so there is one generation. */
 export const entityOf = (ref: Ref): Entity.Ref => ({ index: ref.node, generation: 1 })
@@ -119,7 +119,7 @@ export interface Lands<G extends Physics.Ground = any> {
   readonly load: (written: any, now: G | undefined) => Physics.Ground
 }
 
-export interface Options<Settings, B extends { readonly shape: object }, V, P, S, M, F, Id> {
+export interface Options<Settings, B, V, P, S, M, F, Id> {
   readonly dimension: 2 | 3
   readonly engine: Context.Key<Id, Physics.Solver<Settings, B, any, V, F, S>>
   readonly settings: Settings
@@ -132,15 +132,13 @@ export interface Options<Settings, B extends { readonly shape: object }, V, P, S
   readonly pose: (flat: Readonly<Record<string, number>>) => P
   /** Only for bodies in space. */
   readonly lands?: Lands
-  /** How far something gets before it touches an area where a page lacks something, or Infinity. Only for bodies in space. */
-  readonly wayTo?: (areas: readonly Missed[], region: Region<V | P | F, V | M, B["shape"] | S>) => number
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
-export function bodies<Settings, B extends { readonly kind: string; readonly shape: object; readonly joints?: readonly { readonly parent: Entity.Ref }[] }, V extends object, P extends object, S, M extends object, F, Id>(
+export function bodies<Settings, B extends { readonly kind: string; readonly shape: Shape; readonly joints?: readonly { readonly parent: Entity.Ref }[] }, V extends Spot, P extends Spot, S extends Shape, M extends Spot, F extends Spot, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
-  const { dimension, engine, schema, space, still, flat, pose: posed, lands, wayTo = () => Infinity } = options
+  const { dimension, engine, schema, space, still, flat, pose: posed, lands } = options
   const key = `Physics${dimension}D`
   const definitions = jsonOf(schema)
   type BodyPart = Part<B, M>
@@ -177,7 +175,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
     const rows = nodes.map((node): Row<B> => {
       const { definition, velocity, impulse, time } = partOf(node)!, body = definition()
-      const waits = velocity !== undefined && (areas.length > 0 && wayTo(areas, {
+      const waits = velocity !== undefined && (areas.length > 0 && wayTo(areas, dimension, {
         at: poseOf(node, space), shape: body.shape, way: { velocity: node.cells[velocity.at] as M, seconds: tree.dt }
       }) !== Infinity || classes.has(key) && body.joints?.some(({ parent }) => !tree.byId.has(parent.index)) === true), pace = waits ? 0 : time.pace
       const at = flat(poseOf(node, space))
@@ -278,7 +276,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
    * Ask the bodies. Every question of a game goes through here and says where it asks, because something can be missing
    * there, and then a rule waits. `far` is how far away the answer is, for one that counts when it lies before that.
    */
-  function asked<A>(tree: Tree, region: Region<V | P | F, V | M, B["shape"] | S>, ask: (frame: Frame) => A, far: (answer: A) => number = () => Infinity): A {
+  function asked<A>(tree: Tree, region: Region, ask: (frame: Frame) => A, far: (answer: A) => number = () => Infinity): A {
     const { value, settings } = serverOf(tree), { unsure } = tree
     let frame = value as Frame
     if (!tree.steps) {
@@ -288,7 +286,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     }
     const answer = ask(frame)
     if (unsure.length > 0) {
-      const way = wayTo(unsure, region)
+      const way = wayTo(unsure, dimension, region)
       if (way !== Infinity && far(answer) > way) tree.lack()
     }
     return answer

@@ -728,7 +728,7 @@ describe("a node that is held back until its mesh is there", () => {
         return { x: Effect.map(body.pose.get, ({ x }) => x), walks: walks.get }
       })
     }) {}
-    class Pad extends Node.Service<Pad>()("Pad", { make: () => Body2D.area({ shape: Outline.polygon([{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 0, y: 2 }]) }, { x: -1.5, y: -2 }) }) {}
+    class Pad extends Node.Service<Pad>()("Pad", { make: () => Body2D.area({ shape: Outline.polygon([{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 0, y: 2 }]) }, { x: -1.5, y: -3 }) }) {}
     class Guard extends Node.Service<Guard>()("Guard", { make: () => Effect.andThen(Node2D.place({ x: 20, y: 0 }), Sight2D.eye({ range: 60, for: Known.everybody })) }) {}
     class Thief extends Node.Service<Thief>()("Thief", {
       make: () => Effect.gen(function*() {

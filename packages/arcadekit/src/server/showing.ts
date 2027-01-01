@@ -25,14 +25,14 @@ import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
 import type { Correction, Progress } from "../internal/kernel/timeline.js"
 import { unseen } from "../internal/node/known.js"
-import { type Area, areaAround, areaOf, lacking } from "../internal/node/missing.js"
+import { Area, inSpace, lacking } from "../internal/node/missing.js"
 import { piecesOf } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
-import { space as inSpace } from "../Node3D.js"
+import * as Node3D from "../Node3D.js"
 import type { Definition as Body } from "../physics/3d/Body.js"
 import { bodyOf, radiusOf } from "../physics/internal/missing.js"
 import { Downs } from "./downs.js"
@@ -66,7 +66,7 @@ const space = 2 ** 20
 
 const readPlayers = Schema.decodeUnknownSync(Players)
 const readSteers = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
-const readArea = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
+const readHeld = Schema.decodeUnknownSync(Schema.Union([Schema.String, Area]))
 const readOwner = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Tuple([Schema.String, Schema.Int])))
 
 const damaged = (what: string) => new TypeError(`This packet is damaged: ${what}`)
@@ -261,13 +261,7 @@ export class Eye {
     })
     if (tells & Tells.held) {
       const over = new Set(from.many(() => from.whole()))
-      this.held = [...this.held.filter((_, i) => !over.has(i)), ...from.many(() => {
-        const what = from.value()
-        if (typeof what === "string") return what
-        const area = areaOf(readArea(what))
-        if (!area) throw damaged("an area is no box")
-        return area
-      })]
+      this.held = [...this.held.filter((_, i) => !over.has(i)), ...from.many(() => readHeld(from.value()))]
     }
     this.commit(tree)
   }
@@ -289,7 +283,7 @@ export class Eye {
         // Until the new body is here the one before it stands there, and something can be in the way of either.
         else if (bodyOf(node)?.at === cell) {
           const reach = Math.max(radiusOf((last as Body).shape), reachOf((json as Body).shape))
-          areas.push(areaAround(stood(node, inSpace)!, reach))
+          areas.push(inSpace(stood(node, Node3D.space)!, reach))
         }
       }
     }
