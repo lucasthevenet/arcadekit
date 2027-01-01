@@ -2,9 +2,7 @@
 import * as Equal from "effect/Equal"
 import { equal } from "../internal/kernel/bytes.js"
 import { unseen } from "../internal/node/known.js"
-import { isWorld } from "../internal/node/look.js"
 import type { Area } from "../internal/node/missing.js"
-import { differing, Value } from "../land/value.js"
 import type { Image, Owner, Saved, Tree, View } from "../internal/node/tree.js"
 
 /** How others steer whom the room tells of, by their slot: where each of the shared actions stands. */
@@ -36,8 +34,6 @@ function alike(a: unknown, b: unknown, loose = false): boolean {
       (loose || Math.abs(a - b) <= Math.min(most, least * Math.max(1, Math.abs(a))))
   }
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || a === unseen || b === unseen) return false
-  // To compare the names of two lands would take all of their heights.
-  if (a instanceof Value && b instanceof Value) return differing(a, b).length === 0
   if (!isPlain(a) || !isPlain(b)) return Equal.equals(a, b)
   const names = Object.keys(a)
   return Array.isArray(a) === Array.isArray(b) && names.length === Object.keys(b).length &&
@@ -53,11 +49,8 @@ function sameNode(tree: Tree, told: Saved, guessed: Saved): boolean {
     alike(told.props, guessed.props) && told.cells.every((cell, at) => {
       const other = guessed.cells[at]
       if (cell === other) return true
-      const node = tree.holding(told.id)!
-      if (!isWorld(node)) return alike(cell, other)
-      // A world has an order of its own, so what counts is how it is written.
-      const { encode } = node.codecs[at]!
-      return equal(encode(cell), encode(other))
+      const codec = tree.holding(told.id)!.codecs[at]
+      return codec?.store ? equal(codec.encode(cell), codec.encode(other)) : alike(cell, other)
     }) && told.children.every((child, at) => sameNode(tree, child, guessed.children[at]!))
   if (same) proven.set(told, guessed)
   return same

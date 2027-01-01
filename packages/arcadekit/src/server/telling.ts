@@ -13,21 +13,19 @@
  * that it was told before, or no such node, and the area where something is missing.
  */
 import { NodeFailed } from "../internal/errors.js"
-import { anyMesh, eachIn, type Geometry, geometryFor, geometryIn, type Named, namedIn } from "../internal/geometry.js"
+import { anyMesh, eachIn, type Geometry, geometryIn, type Named, namedIn } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Writer } from "../internal/kernel/bytes.js"
 import type { Compiled } from "../internal/kernel/game.js"
 import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { isWorld } from "../internal/node/look.js"
 import { type Area, numbersOf } from "../internal/node/missing.js"
 import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
+import { piecesIn, piecesOf } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
 import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
-import { areaOfTile, boxOfTile, landsOf, part as land, type Part as LandPart } from "../land/ground.js"
-import { differing, type Land, mixed, partsOf, sameAt } from "../land/value.js"
 import type { Vec3 } from "../math/Vec3.js"
 import { space } from "../Node3D.js"
 import { awayFrom, awayFromBox, eyesOf, reachOf } from "./dues.js"
@@ -52,33 +50,38 @@ function jsonIn(codec: Pick<Codec, "encode"> | undefined, value: unknown): unkno
   return known.get(value)
 }
 
-/** A timer of a unit. The other end counts it down by itself, so it is compared also while its node stays the same. */
-interface Timer {
+/** A cell of a unit, by the place of its node in that. */
+interface Spot {
   readonly node: number
   readonly cell: number
 }
-/** The nodes of a unit of the room, and their timers. */
+/** The nodes of a unit of the room. */
 interface Made {
   readonly lives: readonly Live[]
-  readonly timers: readonly Timer[]
+  /** Their timers. The other end counts them down by itself, so they are compared also while their nodes stay the same. */
+  readonly timers: readonly Spot[]
+  readonly stores: readonly Spot[]
 }
 const mades = new WeakMap<Live, Made>()
 /** What a `make` adds is always the same, so each unit is looked through once. */
 function madeOf(top: Live): Made {
   const known = mades.get(top)
   if (known) return known
-  const lives = nodesOf(top), made = { lives, timers: lives.flatMap(({ timers }, node) => timers.map(({ cell }) => ({ node, cell }))) }
+  const lives = nodesOf(top), made = {
+    lives, timers: lives.flatMap(({ timers }, node) => timers.map(({ cell }) => ({ node, cell }))),
+    stores: lives.flatMap(({ codecs }, node) => codecs.flatMap((codec, cell) => codec?.store ? [{ node, cell }] : []))
+  }
   mades.set(top, made)
   return made
 }
 const pacesOf = ({ lives, timers }: Made) => timers.map(({ node, cell }) => paceOf(lives[node]!, cell))
 
-/** A world of a unit. Which nodes a player knows can change while the world stays the same. */
-interface World {
-  readonly node: number
+/** A store of a unit. Which nodes a player knows can change while the store stays the same. */
+interface Store extends Spot {
   /** What the other end has. */
   json: unknown
 }
+const storeAt = ({ stores }: Unit, node: number, cell: number) => stores.find(one => one.node === node && one.cell === cell)
 
 /** A unit as the other end knows it. */
 interface Unit {
@@ -86,10 +89,10 @@ interface Unit {
   /** The number of its first node on this link. The others follow it. */
   number: number
   nodes: readonly Saved[]
-  readonly timers: readonly Timer[]
+  readonly timers: readonly Spot[]
   /** How fast each of its timers went when the other end was told of it last. */
   paces: readonly number[]
-  readonly worlds: readonly World[]
+  readonly stores: readonly Store[]
   /** The tick that it was compared in last. */
   tick: number
 }
@@ -152,8 +155,7 @@ function namingsIn(saved: Saved, tree: Tree): readonly Naming[] {
   }
   const own = [
     ...live.parent && !live.born ? none : within(saved.props),
-    // A world is JSON for whoever does not run its systems. The names of land are its own matter.
-    ...isWorld(live) ? within(jsonAt(live, saved, 0), 0) : live.parts.has(land) ? none : saved.cells.flatMap(within)
+    ...saved.cells.flatMap((value, cell) => within(live.codecs[cell]?.store ? jsonAt(live, saved, cell) : value, cell))
   ]
   const all = saved.children.reduce((all, child) => {
     const below = namingsIn(child, tree)
@@ -169,8 +171,8 @@ interface Need {
   readonly node: number
   /** The cell that names it. Without one it is in the props. */
   readonly cell: number | undefined
-  /** Which tile of a land it is. */
-  readonly tile?: number
+  /** Which piece of the value in that cell it is, if that comes in pieces. */
+  readonly piece?: number
   /** How far it is from those who look. */
   readonly away: number
   /** Where the other end must not take it that there is nothing. */
@@ -209,10 +211,9 @@ function differenceOf({ live: top, nodes: after, since }: Became, before: readon
     if (old === saved) continue
     if (live.join && old.children !== saved.children) groups.push(node)
     if (saved.freed && !old.freed) cellsOf(node)
-    if (isWorld(live)) continue
     const { cells } = saved, had = old.cells
     for (let cell = 0; cell < cells.length; cell++) {
-      if (cells[cell] === had[cell] || live.timers.some(timer => timer.cell === cell)) continue
+      if (cells[cell] === had[cell] || live.codecs[cell]?.store || live.timers.some(timer => timer.cell === cell)) continue
       const was = jsonAt(live, old, cell), now = jsonAt(live, saved, cell)
       if (!equal(was, now)) cellsOf(node).push({ cell, was, now })
     }
@@ -299,14 +300,12 @@ class Eye {
     const needs: Need[] = []
     let from: readonly Vec3[] | undefined
     const eyes = () => from ??= eyesOf(state, this.ids)
-    for (const node of landsOf(tree)) {
-      // Everybody stands on the same land, so there is nobody who may not know it.
-      const { cell: { at: cell }, first } = node.parts.get(land) as LandPart
-      const now = node.cells[cell] as Land, was = this.told(node.id)?.cells[cell] as Land | undefined ?? first
-      for (const tile of differing(now, was)) {
-        const geometry = sameAt(now, first, tile) ? undefined : geometryFor(partsOf(now).tiles[tile]!)
-        if (!geometry || this.kept(geometry.name)) continue
-        needs.push({ geometry, node: node.id, cell, tile, away: awayFromBox(eyes(), boxOfTile(now, tile)), area: areaOfTile(now, tile) })
+    for (const { node: { id: node, cells }, cell, pieces } of piecesOf(tree)) {
+      const { first } = pieces, now = cells[cell]
+      for (const piece of pieces.differing(now, this.told(node)?.cells[cell] ?? first)) {
+        const geometry = pieces.geometry(now, piece), { name } = geometry
+        if (this.kept(name) || name === pieces.geometry(first, piece).name) continue
+        needs.push({ geometry, node, cell, piece, away: awayFromBox(eyes(), pieces.box(now, piece)), area: pieces.area(now, piece) })
       }
     }
     // What has ended belongs to whoever still holds it.
@@ -335,7 +334,7 @@ class Eye {
   /** Whether the other end cannot begin to look yet, because the game itself names what it lacks. */
   waits(state: State, has: Held) {
     const tree = state.game.tree.lease(state.game)
-    return !this.root && this.needs(state).some(({ node, geometry, tile }) => tile === undefined && !has(geometry.name) && !topOf(tree.holding(node)!).parent)
+    return !this.root && this.needs(state).some(({ node, geometry, piece }) => piece === undefined && !has(geometry.name) && !topOf(tree.holding(node)!).parent)
   }
   /** Whether something has gone out by now that was missing when the other end was told last. */
   eager(has: Held) { return this.lacks.some(({ geometry }) => has(geometry.name)) }
@@ -349,15 +348,18 @@ class Eye {
 
   /** The names of all geometry in what the other end was told. */
   names(tree: Tree): readonly string[] {
-    return [...this.units.values()].flatMap(({ nodes, worlds }) => nodes.flatMap((saved, node) => {
-      const live = tree.holding(saved.id)!, world = worlds.find(one => one.node === node)
-      return geometryIn([node === 0 ? saved.props : null, world ? world.json : saved.cells.map((_, cell) => jsonAt(live, saved, cell))])
+    return [...this.units.values()].flatMap(unit => unit.nodes.flatMap((saved, node) => {
+      const live = tree.holding(saved.id)!, json = (cell: number) => {
+        const store = storeAt(unit, node, cell)
+        return store ? store.json : jsonAt(live, saved, cell)
+      }
+      return geometryIn([node === 0 ? saved.props : null, saved.cells.map((_, cell) => json(cell))])
     })).map(({ name }) => name)
   }
 
   /**
    * What they may know, as far as the other end has the geometry of it. A new unit that lacks a mesh is left out, and a node
-   * that they know keeps the value that they were told last. Land keeps the tiles that it had.
+   * that they know keeps the value that they were told last. Of a value in pieces only those that they lack stay as they were.
    */
   private able(root: Saved, tree: Tree): Saved {
     const { lacks } = this, untold = new Set<number>(), on = new Set<number>(), keeps = new Map<number, Need[]>()
@@ -365,8 +367,8 @@ class Eye {
     if (lacks.length === 0) return root
     for (const lack of lacks) {
       const node = tree.holding(lack.node)!, top = topOf(node), own = keeps.get(node.id) ?? []
-      if (this.units.has(top.id) || lack.tile !== undefined) {
-        // A joiner can lack thousands of tiles of one land.
+      if (this.units.has(top.id) || lack.piece !== undefined) {
+        // A joiner can lack thousands of pieces of one value.
         own.push(lack)
         keeps.set(node.id, own)
       } else for (const { id } of held(top)) untold.add(id)
@@ -374,14 +376,15 @@ class Eye {
     }
     const able = (saved: Saved): Saved => {
       if (!on.has(saved.id)) return saved
-      const cells = [...saved.cells], was = this.told(saved.id), own = keeps.get(saved.id) ?? [], tiles = own.flatMap(({ tile }) => tile ?? [])
+      const cells = [...saved.cells], was = this.told(saved.id), own = keeps.get(saved.id) ?? []
       let { props } = saved
-      if (tiles.length > 0) {
-        const { cell: { at }, first } = tree.byId.get(saved.id)!.parts.get(land) as LandPart
-        cells[at] = mixed(cells[at] as Land, was?.cells[at] as Land | undefined ?? first, tiles)
-      } else if (was) for (const { cell } of own) {
+      for (const { cell, pieces: { first, mixed } } of piecesIn(tree.holding(saved.id)!)) {
+        const lacking = own.flatMap(need => need.cell === cell ? need.piece ?? [] : [])
+        if (lacking.length > 0) cells[cell] = mixed(cells[cell], was?.cells[cell] ?? first, lacking)
+      }
+      if (was) for (const { cell, piece } of own) {
         if (cell === undefined) props = was.props
-        else cells[cell] = was.cells[cell]
+        else if (piece === undefined) cells[cell] = was.cells[cell]
       }
       const children = saved.children.filter(({ id }) => !untold.has(id)).map(able), made = instead.get(saved) ?? []
       const found = made.find(one => one.props === props && same(one.cells, cells) && same(one.children, children))
@@ -413,14 +416,14 @@ class Eye {
     const until: Differences = differences.get(game) ?? new Map()
     differences.set(game, until)
     const fresh: Fresh[] = [], gone: Unit[] = [], changes: { readonly unit: Unit; readonly made: Difference }[] = []
-    /** What a world holds now. It is JSON of its own, and only here somebody looks for the nodes in that. */
-    const worldIn = (live: Live, saved: Saved) => this.sight.bare(jsonAt(live, saved, 0), has)
+    /** What a store holds now, for these players. Only here somebody looks for the nodes in that. */
+    const storeIn = (live: Live, saved: Saved, cell: number) => this.sight.bare(jsonAt(live, saved, cell), has)
 
     const come = (saved: Saved, live: Live, group: Fresh["group"]) => {
-      const nodes = nodesOf(saved), all = madeOf(live), { lives, timers } = all, alias = this.free.pop() ?? this.unused++
+      const nodes = nodesOf(saved), all = madeOf(live), { lives, timers, stores } = all, alias = this.free.pop() ?? this.unused++
       const unit: Unit = {
         alias, number: 0, nodes, timers, paces: pacesOf(all), tick,
-        worlds: lives.flatMap((live, node) => isWorld(live) ? [{ node, json: worldIn(live, nodes[node]!) }] : [])
+        stores: stores.map(({ node, cell }) => ({ node, cell, json: storeIn(lives[node]!, nodes[node]!, cell) }))
       }
       this.units.set(saved.id, unit)
       fresh.push({ unit, live, group })
@@ -437,16 +440,17 @@ class Eye {
     const compare = (unit: Unit, top: Saved) => {
       let became = until.get(top)
       if (!became) until.set(top, became = { live: tree.byId.get(top.id)!, nodes: nodesOf(top), since: [] })
-      const { live } = became, { nodes: was, worlds, alias } = unit, now = unit.nodes = became.nodes
+      const { live } = became, { nodes: was, stores, alias } = unit, now = unit.nodes = became.nodes
       let made = differenceOf(became, was, unit.paces, tick - this.tick)
       unit.paces = made.paces
       unit.tick = tick
-      for (const world of worlds) {
-        const { node, json } = world
-        world.json = worldIn(madeOf(live).lives[node]!, now[node]!)
-        // The same world is another one for each player who knows other nodes, so nobody shares what became of it.
-        if (!equal(json, world.json)) {
-          made = { ...made, nodes: new Map(made.nodes).set(node, { freed: now[node]!.freed === true, cells: [{ cell: 0, was: json, now: world.json }] }) }
+      for (const store of stores) {
+        const { node, cell, json } = store
+        store.json = storeIn(madeOf(live).lives[node]!, now[node]!, cell)
+        // The same store is another one for each player who knows other nodes, so nobody shares what became of it.
+        if (!equal(json, store.json)) {
+          const cells = [...made.nodes.get(node)?.cells ?? [], { cell, was: json, now: store.json }]
+          made = { ...made, nodes: new Map(made.nodes).set(node, { freed: now[node]!.freed === true, cells }) }
           made.bytes = null
         }
       }
@@ -466,7 +470,7 @@ class Eye {
       // Those in which nothing changed are not compared above. A timer that stands still does not change here, and the other
       // end may think that it runs.
       for (const unit of this.units.values()) {
-        if (unit.tick !== tick && (unit.worlds.length > 0 || unit.timers.some(({ node, cell }) => unit.nodes[node]!.cells[cell]))) compare(unit, unit.nodes[0]!)
+        if (unit.tick !== tick && (unit.stores.length > 0 || unit.timers.some(({ node, cell }) => unit.nodes[node]!.cells[cell]))) compare(unit, unit.nodes[0]!)
       }
     }
     else come(root, tree.root, undefined)
@@ -477,7 +481,6 @@ class Eye {
       if (isNew.has(unit)) continue
       const nodes = new Map<number, { readonly freed: boolean; readonly cells: readonly Cell[] }>(), names = (value: unknown) => refsIn(value).some(id => came.has(id))
       unit.nodes.forEach((saved, node) => {
-        if (isWorld(tree.holding(saved.id)!)) return
         const cells = saved.cells.flatMap((value, cell) => names(value) ? [{ cell, was: undefined, now: jsonAt(tree.holding(saved.id)!, saved, cell) }] : [])
         if (cells.length > 0) nodes.set(node, { freed: saved.freed === true, cells })
       })
@@ -626,13 +629,13 @@ class Eye {
       to.byte(Number(before !== undefined))
       if (before) to.spot(before)
     })
-    for (const { unit: { nodes, timers, worlds }, live } of fresh) {
-      const { lives } = madeOf(live)
+    for (const { unit, live } of fresh) {
+      const { lives } = madeOf(live), { nodes, timers } = unit
       to.list(nodes, (saved, node) => {
         to.whole(saved.cells.length * 2 + Number(saved.freed === true))
         saved.cells.forEach((_, cell) => {
-          const world = worlds.find(one => one.node === node), timer = timers.some(one => one.node === node && one.cell === cell)
-          to.value(world ? world.json : timer ? countdown(saved.cells[cell]) : jsonAt(lives[node]!, saved, cell))
+          const store = storeAt(unit, node, cell), timer = timers.some(one => one.node === node && one.cell === cell)
+          to.value(store ? store.json : timer ? countdown(saved.cells[cell]) : jsonAt(lives[node]!, saved, cell))
         })
       })
     }

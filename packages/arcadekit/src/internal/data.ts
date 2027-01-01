@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect"
 
 /** Cache branches for shared subtrees and cycles. Flat records need no traversal cache. */
 const frozen = new WeakSet<object>()
+/** What {@link sealed} was called for. */
+const seals = new WeakSet<object>()
 
 /**
  * Recursively freeze records and arrays in place and return the original value.
@@ -23,10 +25,12 @@ export const freeze = <A>(value: A): A => walk(value, false)
 /** Freeze a value that a commit has to hold. What a node offers looks like data, and goes stale as soon as the match goes back. */
 export const freezeState = <A>(value: A): A => walk(value, true)
 
-/** Freeze an object that has nothing to freeze in it, so nobody looks at its fields for that. */
+/** Freeze an object that has nothing in it to freeze, no node and no geometry. So nobody looks through its fields. */
 export function sealed(value: object) {
   frozen.add(Object.freeze(value))
+  seals.add(value)
 }
+export const isSealed = (value: object) => seals.has(value)
 
 function walk<A>(value: A, state: boolean): A {
   if (state && (typeof value === "function" || Effect.isEffect(value))) {

@@ -8,10 +8,9 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { unknown } from "../errors.js"
-import { Value } from "../../land/value.js"
+import { isSealed } from "../data.js"
 import type { State } from "../kernel/records.js"
 import { type Hidden, quickOf, unseen } from "./known.js"
-import { isWorld } from "./look.js"
 import { type Echo, type Image, least, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
 
 /** The players who may know something, by id. */
@@ -92,8 +91,6 @@ interface Audience {
   readonly branches: readonly (readonly [player: string, node: number])[]
   /** Who may know the cells that say so, by the id of their node and by their place in it. */
   readonly cells: ReadonlyMap<number, ReadonlyMap<number, Knowers>>
-  /** The nodes that hold an ECS world, by id. It hides nothing and refers to nothing. */
-  readonly worlds: ReadonlySet<number>
   /** What is in each group, by the id of the group. */
   readonly members: Map<number, Sorted<Saved>>
   /** Of the nodes that hide a part of themselves, who may know each such part, by the id of the node. */
@@ -113,11 +110,10 @@ function audienceOf(view: View<unknown>): Audience {
   const found = audiences.get(view)
   if (found) return found
   const tree = view.tree.lease(view), cells = new Map<number, Map<number, Knowers>>(), veils: Veil[] = []
-  const asks: Run[] = [], there = new Map<number, Veil | undefined>(), freed: number[] = [], worlds = new Set<number>()
+  const asks: Run[] = [], there = new Map<number, Veil | undefined>(), freed: number[] = []
   const branches: (readonly [string, number])[] = []
   const visit = (node: Live, around: Veil | undefined) => {
     let veil = around
-    if (isWorld(node)) worlds.add(node.id)
     for (const { cell, who } of node.hidden) {
       let put: (players: Knowers) => void
       if (cell === undefined) {
@@ -153,7 +149,7 @@ function audienceOf(view: View<unknown>): Audience {
   tree.now(Effect.forEach(asks, ask => ask, { discard: true }))
   // Each is behind the one that it is under.
   for (const veil of veils) veil.all = both(veil.who, veil.above?.all ?? "everybody")
-  const made: Audience = { there, freed, branches, cells, worlds, members: new Map(), apart: new Map() }
+  const made: Audience = { there, freed, branches, cells, members: new Map(), apart: new Map() }
   audiences.set(view, made)
   return made
 }
@@ -184,8 +180,7 @@ export function isFlat(value: object) {
 const refs = new WeakMap<object, readonly number[]>()
 /** The nodes that a value refers to. A value never changes, so it is searched once. */
 export function refsIn(value: unknown): readonly number[] {
-  // A land refers to nothing, and to look through it would take all of its heights.
-  if (typeof value !== "object" || value === null || value instanceof Value || !Array.isArray(value) && isFlat(value)) return none
+  if (typeof value !== "object" || value === null || isSealed(value) || !Array.isArray(value) && isFlat(value)) return none
   const known = refs.get(value)
   if (known) return known
   // What refers to itself is not searched again.
@@ -226,7 +221,7 @@ const openness = new WeakMap<Saved, Openness>()
 function opennessOf(saved: Saved, audience: Audience): Openness {
   const known = openness.get(saved)
   if (known !== undefined) return known
-  let made: Openness = audience.cells.has(saved.id) || hasRefs(saved.props) || !audience.worlds.has(saved.id) && saved.cells.some(hasRefs) ? "apart" : "open"
+  let made: Openness = audience.cells.has(saved.id) || hasRefs(saved.props) || saved.cells.some(hasRefs) ? "apart" : "open"
   const around = saved.children.length > 0 ? audience.there.get(saved.id) : undefined
   for (const child of saved.children) {
     // What nobody knows of is not looked at. In a large game that is most of it.
@@ -279,7 +274,7 @@ function membersOf(saved: Saved, audience: Audience): Sorted<Saved> {
 /** Who may know each cell and reference of a node, and of the nodes below it. */
 function partsOf(saved: Saved, audience: Audience): readonly Knowers[] {
   if (opennessOf(saved, audience) === "open") return []
-  const refs = [...audience.worlds.has(saved.id) ? [] : saved.cells.flatMap(refsIn), ...saved.born ? refsIn(saved.props) : []]
+  const refs = [...saved.cells.flatMap(refsIn), ...saved.born ? refsIn(saved.props) : []]
   return [
     ...audience.cells.get(saved.id)?.values() ?? [], ...refs.map(id => whoKnows(audience, id)),
     ...saved.children.flatMap(child => partsOf(child, audience))
@@ -345,7 +340,7 @@ export class Sight {
     if (how === "open") return saved
     const hidden = audience.cells.get(saved.id)
     const make = (last?: Saved): Saved => {
-      const cells = audience.worlds.has(saved.id) ? saved.cells : saved.cells.map((value, at) =>
+      const cells = saved.cells.map((value, at) =>
         among(players, hidden?.get(at)) ? this.bare(value, has) : unseen)
       const children = (how === "group" ? membersOf(saved, audience).for(players) : saved.children)
         .map(child => this.cut(child, players, audience, has))

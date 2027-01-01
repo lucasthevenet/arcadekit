@@ -59,6 +59,7 @@ const tanksInFog = "knows of tanks in fog what its player may know"
 const noPlace = "holds no place of a tank that is not seen, no number of a node, and not the secret"
 const byDamage = "fails by a packet that was damaged on its way"
 const small = "gets what does not fit in one packet in small ones"
+const endedWorld = "compares its guess of a world that has ended"
 const nearest = "gets what is nearest to its players first"
 const neverSeen = "shows none of a class that it has never seen, and a rule that runs ahead waits"
 const eachHand = "shows each page the hand of its own player"
@@ -1358,7 +1359,15 @@ const rules: readonly Sabotage[] = [
 
   // What a game names as the library does
   { rule: "a class that is called World is taken for an ECS world", breaks: "keeps what a node hides, and what its state refers to", file: part,
-    edits: [["audience.worlds.has(saved.id) ? saved.cells :", "saved.type === \"World\" ? saved.cells :"]] },
+    edits: [["const cells = saved.cells.map((value, at) =>", "const cells = saved.type === \"World\" ? saved.cells : saved.cells.map((value, at) =>"]] },
+
+  // ECS worlds in a game with server authority
+  { rule: "a page is not told what became of an ECS world", breaks: endedWorld, file: telling,
+    edits: [["for (const store of stores) {", "for (const store of stores.slice(99)) {"]] },
+  { rule: "a page takes an ECS world that is written the same for another one", breaks: endedWorld, file: guess,
+    edits: [["codec?.store ? equal(", "codec?.store && at < 0 ? equal("]] },
+  { rule: "two matches with the same ECS world differ", breaks: endedWorld, file: twins,
+    edits: [["codecs[at]?.store ? codecs", "codecs[at]?.store && at < 0 ? codecs"]] },
   { rule: "a player sends the name of geometry as a text", breaks: "is ignored, and the match can still be saved", file: said,
     edits: [["if (mentions(data)) throw", "if (mentions(0)) throw"]] },
   { rule: "a player sends what becomes geometry when it is read", breaks: "is ignored, and the match can still be saved", file: said,

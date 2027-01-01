@@ -75,7 +75,7 @@ export function hold<V, W>(
 
     node.parts.set(worldKey, plan)
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
-    node.codecs.push({ encode: world.encode, decode: world.decode })
+    node.codecs.push({ encode: world.encode, decode: world.decode, store: true })
     node.processes.push(paced(node, Effect.sync(() => {
       const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {

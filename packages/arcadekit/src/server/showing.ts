@@ -23,11 +23,11 @@ import type { Fact } from "../internal/kernel/records.js"
 import type { Correction, Progress } from "../internal/kernel/timeline.js"
 import { unseen } from "../internal/node/known.js"
 import { type Area, areaOf } from "../internal/node/missing.js"
+import { piecesOf } from "../internal/node/pieces.js"
 import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
-import { tilesOver } from "../land/ground.js"
 import { foreseen, type Guess, right, type Steers } from "./guess.js"
 import type { Frames } from "./pacing.js"
 import { Taking } from "./parts.js"
@@ -237,9 +237,13 @@ export class Eye {
     this.sure = tree.at = new View<unknown>(tree, tree.save())
   }
 
-  /** The tiles of land that this machine made in the ticks that the room has not told of. */
+  /** The pieces of values, such as tiles of land, that this machine made in the ticks that the room has not told of. */
   made(): readonly Geometry[] {
-    return this.ahead && this.guesses.length > 0 ? tilesOver(this.ahead, this.sure.tree) : []
+    const { ahead, guesses, sure } = this
+    return !ahead || guesses.length === 0 ? [] : piecesOf(ahead).flatMap(({ node: { id, cells }, cell, pieces: { differing, geometry } }) => {
+      const now = cells[cell], was = sure.tree.byId.get(id)?.cells[cell]
+      return was === undefined || was === now ? [] : differing(now, was).map(piece => geometry(now, piece))
+    })
   }
 
   /** All geometry in what the room told, which is what it takes to be here. */

@@ -17,7 +17,7 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
   const kept = node.tree.page ? (value: A) => value : freezeState
   const at = node.cells.push(kept(initial)) - 1
   mark(node, at)
-  node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
+  node.codecs.push(codec && { ...codec, decode: (json, services) => freeze(codec.decode(json, services)) })
   const put = (value: A, guess = node.tree.guess) => {
     // Also for the value that it has already, or a `make` would fail or not by what it finds.
     if (node.tree.making > 0) reach(node, "Changing", node.reads[at])
