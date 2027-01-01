@@ -15,6 +15,8 @@ const everySave = "goes on the same way from every save"
 const telling = "server/telling.ts", showing = "server/showing.ts"
 const guessed = "takes no bytes for a crater that it saw coming", fewTiles = "is told and compared without a look at all of its tiles"
 const waits = "holds bodies and rules there", meshAhead = "goes out beside the ticks", forgets = "forgets geometry when it has much of it"
+const missed = "is missed by every rule that asks for its body", letsGo = "does not let go of what lies on it"
+const near = "is missed by whoever looks for one near them", entities = "leaves a world of entities as it was"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
 
@@ -66,8 +68,7 @@ const rules: readonly Sabotage[] = [
 
   // A game with server authority
   { rule: "a page compares the borders of two lands", breaks: "comes for one land ahead of the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
-  { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: pieces.area(now, piece) })", "area: piece < 0 ? pieces.area(now, piece) : undefined })"]] },
-  { rule: "each link gets a land of its own while it waits", breaks: "is worked out and written once for all who lack the same part", file: "land/value.ts", edits: [["  if (found) return found\n  const mix", "  if (found && made.length < 0) return found\n  const mix"]] },
+  { rule: "a page does not know where a tile is missing", breaks: "is that of the room, or waits", file: showing, edits: [["areas.push(...tiles.areas)", "areas.push(...tiles.areas.slice(99))"]] },
   { rule: "land comes from far away first", breaks: "comes with the nearest first after 500 craters", file: telling, edits: [["away: awayFromBox(eyes(), pieces.box(now, piece))", "away: -awayFromBox(eyes(), pieces.box(now, piece))"]] },
   { rule: "a page takes the same land for another one", breaks: guessed, file: value, edits: [["sameGrid(this.#grid, that.#grid) && differing(this, that).length === 0", "sameGrid(this.#grid, that.#grid) && this === that"]] },
   { rule: "the room looks for nodes in all heights of a land", breaks: fewTiles, file: "internal/node/part.ts", edits: [["value === null || isSealed(value) ||", "value === null || isSealed({}) ||"]] },
@@ -76,17 +77,36 @@ const rules: readonly Sabotage[] = [
   { rule: "a page names no tile that it made", breaks: guessed, file: "server/attend.ts", edits: [["named, showing.guessed(),", "named, showing.guessed().slice(99),"]], also: { file: showing, edits: [["return names\n  }\n  /** Geometry", "return names.slice(99)\n  }\n  /** Geometry"]] } },
   { rule: "a page does not keep what it made", breaks: guessed, file: showing, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },
   { rule: "the room sends what a page has made", breaks: guessed, file: telling, edits: [["(this.guesses.get(name) ?? -1) >= tick", "(this.guesses.get(name) ?? -1) > tick + 9999"]] },
-  { rule: "a value goes out ahead of its geometry", breaks: meshAhead, file: telling, edits: [["filter(({ geometry }) => !there(geometry.name))", "filter(({ geometry }) => !there(geometry.name) && geometry.name === \"\")"]] },
-  { rule: "a page is not told where something is missing", breaks: meshAhead, file: telling, edits: [["const numbers = area && numbersOf(area)", "const numbers = area && this.tick < -9 ? numbersOf(area) : undefined"]] },
+  { rule: "a new node goes out ahead of the geometry in its props", breaks: meshAhead, file: telling, edits: [["filter(({ geometry }) => !there(geometry.name))", "filter(({ geometry }) => !there(geometry.name) && geometry.name === \"\")"]] },
+  { rule: "a page is not told where a node is that is held back", breaks: missed, file: telling, edits: [["for (const area of areas) told.set(", "for (const area of areas.slice(99)) told.set("]] },
+  { rule: "only the body of the first node counts of those that are held back", breaks: missed, file: telling, edits: [["if (body) areas.push(", "if (body && node === top) areas.push("]] },
+  { rule: "the land of a node that is held back is no ground", breaks: missed, file: telling, edits: [["areas = piecesIn(node).map(", "areas = piecesIn(node).slice(99).map("]] },
+  { rule: "a page is not told of what class a node is that is held back", breaks: missed, file: telling, edits: [["of [node.kind.key, ...node.parts.keys()]) told", "of node.parts.keys()) told"]] },
+  { rule: "a page is not told what parts a node has that is held back", breaks: near, file: telling, edits: [["of [node.kind.key, ...node.parts.keys()]) told", "of [node.kind.key]) told"]] },
+  { rule: "a player is told that something is held back that they may not know", breaks: "says nothing to a player of what is hidden in it", file: telling, edits: [["if (!knows(node.id) || node.freed) continue", "if (!knows(node.id) && node.freed) continue"]] },
+  { rule: "a room that forgets takes it that what it named went out", breaks: "comes also when both ends forget much", file: telling, edits: [[".filter(this.kept))\n", ")\n"]] },
+  { rule: "a rule reads what was there before the mesh that is late", breaks: "has no numbers for a rule", file: "internal/node/tree.ts", edits: [["return this.exact ? this.lack() : lacks.values.get(value)", "return this.exact && !this.predicting ? this.lack() : lacks.values.get(value)"]] },
+  { rule: "a page confirms what was there before the mesh that is late", breaks: "never confirms a mesh beside a number", file: "internal/node/tree.ts", edits: [["return this.exact ? this.lack() : lacks.values.get(value)", "return this.predicting ? this.lack() : lacks.values.get(value)"]] },
+  { rule: "a body falls through one whose mesh is late", breaks: letsGo, file: showing, edits: [["areas.push(areaAround(stood(node, inSpace)!, reach))", "if (reach < 0) areas.push(areaAround(stood(node, inSpace)!, reach))"]] },
+  { rule: "a solver takes a body whose mesh is late", breaks: letsGo, file: bodies, edits: [["node.tree.whole(node.cells[kind.at]) as B", "node.cells[kind.at] as B"]] },
+  { rule: "a solver lets go of what lies on a body that gets its mesh", breaks: letsGo, file: showing, edits: [["      if (was && bodyOf(node)?.at === cell) this.known = false\n", ""]] },
+  { rule: "a body moves that hangs on one that is held back", breaks: "holds what hangs on its body", file: bodies, edits: [["classes.has(key) && body.joints", "classes.has(\"\") && body.joints"]] },
+  { rule: "the nearest one is found though some are held back", breaks: near, file: "internal/node/near.ts", edits: [["needsAll(tree, type.key)", "void needsAll"]] },
+  { rule: "a unit walks as if nobody were held back", breaks: near, file: "navigation/Avoidance.ts", edits: [["needsAll(tree, Key)", "void needsAll"]] },
+  { rule: "nobody sees a node though some eyes are held back", breaks: near, file: "spatial/Sight2D.ts", edits: [["needsAll(tree, name)", "void needsAll"]] },
+  { rule: "the systems of a world go on from what was there before", breaks: entities, file: "ecs/internal/node.ts", edits: [["within(tx => tx.execute(frame), world.begin(tree.answer(", "within(tx => tx.execute(frame), world.begin(tree.whole("]] },
+  { rule: "a value that is late is compared as if it had come", breaks: entities, file: "server/guess.ts", edits: [["if (isLate(cell) || isLate(other)) return false", "if (isLate(cell) && !isLate(cell) && isLate(other)) return false"]] },
+  { rule: "a page waits forever for a tile that it made elsewhere", breaks: "gets it also when it makes the same ground elsewhere", file: showing, edits: [["      if (known) this.give(geometry)\n", ""]] },
+  { rule: "a page keeps what it guessed before it knew that something is missing", breaks: "is missed at once by what the page has run ahead", file: showing, edits: [["view.lacks === sure.lacks)", "view.lacks !== null)"]] },
   { rule: "a reference stays nowhere when its node has come", breaks: meshAhead, file: telling, edits: [["if (came.size > 0) for", "if (came.size > 99) for"]] },
-  { rule: "a body moves where something is missing", breaks: waits, file: bodies, edits: [["const waits = areas.length > 0 &&", "const waits = areas.length > 99 &&"]] },
+  { rule: "a body moves where something is missing", breaks: waits, file: bodies, edits: [["(areas.length > 0 && wayTo(areas", "(areas.length > 99 && wayTo(areas"]] },
   { rule: "a question goes through what is missing", breaks: waits, file: bodies, edits: [["if (way !== Infinity && far(answer) > way) tree.lack()", "if (way < 0 && far(answer) > way) tree.lack()"]] },
   { rule: "a hit in front of what is missing counts for nothing", breaks: waits, file: bodies, edits: [["far(answer) > way) tree.lack()", "far(answer) > -1) tree.lack()"]] },
-  { rule: "a body says what it touches where something is missing", breaks: "does not say what a body touches there", file: bodies, edits: [["return asked(tree, { at: node.last ? stood(node, space)! : poseOf(node, space), shape: partOf(node)!.definition().shape }, frame =>", "return asked(tree, { at: poseOf(node, space), way: { velocity: still, seconds: NaN } }, frame =>"]] },
+  { rule: "a body says what it touches where something is missing", breaks: "does not say what a body touches there", file: bodies, edits: [[".filter(ref => tree.byId.get(ref.node)?.freed === false))", ".filter(ref => tree.byId.get(ref.node)?.freed === false), () => 0)"]] },
   { rule: "a cast is as thin as a ray where something is missing", breaks: waits, file: "physics/internal/missing.ts", edits: [["around + (shape ? radiusOf(shape) : 0)", "around + (shape ? 0 * radiusOf(shape) : 0)"]] },
-  { rule: "`Land.at` tells the old ground where it is missing", breaks: waits, file: ground, edits: [["landsIn(tree, circle).length > 0 ?", "landsOf(tree).length > 0 ?"]] },
+  { rule: "`Land.at` tells the old ground where it is missing", breaks: waits, file: ground, edits: [["landsIn(tree, circle).length > 0 ?", "(circle ? landsOf(tree) : []).length > 0 ?"]] },
   { rule: "a page digs in ground that is missing", breaks: waits, file: node, edits: [["landsIn(tree, circle)", "landsIn(tree, { ...circle, x: Infinity })"]] },
-  { rule: "a view waits for the ground as a rule does", breaks: waits, file: "internal/node/tree.ts", edits: [["this.predicting ? this.missing", "this.missing.length > 0 ? this.missing"]] },
+  { rule: "a view waits for the ground as a rule does", breaks: waits, file: "internal/node/tree.ts", edits: [["return this.exact ? this.missing : nothing.areas", "return this.missing"]] },
   { rule: "a missing tile ends at its border", breaks: waits, file: ground, edits: [["min: { x: min.x - cell, y: -Infinity, z: min.z - cell }", "min: { x: min.x, y: -Infinity, z: min.z }"]] },
   { rule: "only the room forgets", breaks: forgets, file: showing, edits: [["if (!(has & Has.forget)) return", "if (has >= 0) return"]] },
   { rule: "a link never forgets", breaks: forgets, file: telling, edits: [["sending.size > this.most && !sending.amid", "sending.size > this.most * 99 && !sending.amid"]] },

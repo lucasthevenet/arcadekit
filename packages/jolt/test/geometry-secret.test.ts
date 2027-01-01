@@ -1,15 +1,17 @@
 /** Meshes and tiles that a match of a game with `authority: "server"` makes while it runs, on links that take a while to bring them. */
 import { Effect, Exit, Option, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Known, Node, Node3D, Player } from "arcadekit"
+import { Known, Node, Node2D, Node3D, Player } from "arcadekit"
+import { Query, World } from "arcadekit/ecs"
 import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Avoidance } from "arcadekit/navigation"
 import { Body, Body3D, Joint, Shape } from "arcadekit/physics/3d"
-import { Spatial3D } from "arcadekit/spatial"
+import { Sight2D, Spatial2D } from "arcadekit/spatial"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { hosted } from "../../arcadekit/test/hosted.ts"
 import { hills } from "./scene.ts"
+import { weightless } from "./solids.ts"
 
 const key = "~arcadekit/Geometry"
 const run = <A>(effect: Effect.Effect<A, unknown, any>) => effect.pipe(Effect.provide(Jolt3D.layer)) as Effect.Effect<A>
@@ -378,6 +380,26 @@ describe("a mesh that a page was told of and waits for", () => {
     expect(said(moments, ({ drawn }) => drawn.touches)).toEqual([1])
   })))
 
+  it.effect("leaves a world of entities as it was, and none of its systems runs ahead", () => run(Effect.gen(function*() {
+    const bodies = Query.make({ read: Body.parts }), Bodies = World.define(weightless)
+    class Island extends Node.Service<Island>()("Island", {
+      make: () => Effect.gen(function*() {
+        yield* Player.each("Eyes", Eyes)
+        const world = yield* World.add("World", Bodies, world => {
+          world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.sphere(0.4) }), { x: 0, y: 0, z: 0, vx: 1 }))
+        })
+        yield* hidden(tick => tick === 30 ? world.change(world => { world.spawn(Body.prefab, Body.at(Body.fixed({ shape: next }), { x: 50, y: 0, z: 0 })) }) : Effect.void)
+        return { bodies: Effect.map(world.view, world => world.rows(bodies).map(({ pose }) => pose.x)) }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Island, { authority: "server" }), 250), waits = moments.filter(({ sure }) => sure.bodies === "?"), last = moments.at(-1)!
+    expect(waits.length).toBeGreaterThan(50)
+    for (const { drawn, ahead } of waits) expect([ahead.bodies, drawn.bodies]).toEqual([waits[0]!.drawn.bodies, waits[0]!.drawn.bodies])
+    expect(waits[0]!.drawn.bodies).toHaveLength(1)
+    expect(last.sure.bodies).toHaveLength(2)
+    expect(last.ahead.bodies[0]).toBeGreaterThan(last.sure.bodies[0])
+  })))
+
   it.effect("holds what hangs on its body, wherever that is", () => run(Effect.gen(function*() {
     class Beam extends Node.Service<Beam>()("Beam", {
       make: ({ shape, x }: { readonly shape: Shape.Mesh; readonly x: number }) => Effect.gen(function*() {
@@ -449,23 +471,25 @@ describe("a node that is held back until its mesh is there", () => {
     expect(moments.at(-1)!.room).toMatchObject({ clear: 30, none: 29, lost: 0, bare: 29 })
   })))
 
-  it.effect("is missed by whoever looks for one near them, or walks around others", () => run(Effect.gen(function*() {
+  it.effect("is missed by whoever looks for one near them, walks around others or asks who sees them", () => run(Effect.gen(function*() {
     class Post extends Node.Service<Post>()("Post", {
       make: ({ shape }: { readonly shape: Shape.Mesh }) => Effect.gen(function*() {
-        yield* Node3D.place({ x: 0, y: 0, z: 1 })
-        yield* Spatial3D.member()
+        yield* Node2D.place({ x: 0, y: 1 })
+        yield* Spatial2D.member()
+        yield* Sight2D.eye({ range: 100, for: Known.everybody })
         yield* Avoidance.unit({ radius: 1 })
         return { looks: shape[key] }
       })
     }) {}
     class Walker extends Node.Service<Walker>()("Walker", {
       make: () => Effect.gen(function*() {
-        const place = yield* Node3D.place({ x: -30, y: 0, z: 0 }), unit = yield* Avoidance.unit({ radius: 0.5 })
+        const place = yield* Node2D.place({ x: -30, y: 0 }), unit = yield* Avoidance.unit({ radius: 0.5 }), unseen = yield* Node.state(0)
         yield* Node.process(Effect.gen(function*() {
           const velocity = yield* unit.steer({ x: 9, y: 0 }), delta = yield* Node.delta
-          yield* place.update(at => ({ ...at, x: at.x + velocity.x * delta, z: at.z + velocity.y * delta }))
+          yield* place.update(at => ({ ...at, x: at.x + velocity.x * delta, y: at.y + velocity.y * delta }))
         }))
-        return { place: place.get }
+        yield* Node.process(Effect.flatMap(Sight2D.near, those => those === "everybody" ? Effect.void : unseen.update(n => n + 1)))
+        return { place: place.get, unseen: unseen.get }
       })
     }) {}
     class Path extends Node.Service<Path>()("Path", {
@@ -473,16 +497,36 @@ describe("a node that is held back until its mesh is there", () => {
         yield* Player.each("Eyes", Eyes)
         const posts = yield* Node.group("Posts", Post), walker = yield* Walker.add("Walker"), alone = yield* Node.state(0)
         yield* hidden(tick => tick === 30 ? posts.spawn({ shape }) : Effect.void)
-        yield* Node.process(Effect.flatMap(Spatial3D.nearest(Post), near => Option.isNone(near) ? alone.update(n => n + 1) : Effect.void))
-        return { posts: orUnknown(Effect.map(posts.all, all => all.length)), walker: walker.place, alone: alone.get }
+        yield* Node.process(Effect.flatMap(Spatial2D.nearest(Post), near => Option.isNone(near) ? alone.update(n => n + 1) : Effect.void))
+        return { posts: orUnknown(Effect.map(posts.all, all => all.length)), walker: walker.place, unseen: walker.unseen, alone: alone.get }
       })
     }) {}
     const moments = yield* watched(Node.simulation(Path, { authority: "server" }), 280), waits = moments.filter(({ sure }) => sure.posts === "?")
     expect(waits.length).toBeGreaterThan(50)
-    for (const { drawn, ahead } of waits) expect([ahead.walker, ahead.alone]).toEqual([drawn.walker, drawn.alone])
+    for (const { drawn, ahead } of waits) expect([ahead.walker, ahead.alone, ahead.unseen]).toEqual([drawn.walker, drawn.alone, drawn.unseen])
     // It went around the post, and the page runs ahead again.
-    expect(Math.min(...moments.map(({ room }) => room.walker.z))).toBeLessThan(-0.3)
+    expect(Math.min(...moments.map(({ room }) => room.walker.y))).toBeLessThan(-0.3)
+    expect(moments.at(-1)!.room).toMatchObject({ alone: 30, unseen: 29 })
     expect(moments.at(-1)!.ahead.walker.x).toBeGreaterThan(moments.at(-1)!.drawn.walker.x + 0.5)
+  })))
+
+  it.effect("is missed at once by what the page has run ahead by then", () => run(Effect.gen(function*() {
+    class Post extends Node.Service<Post>()("Post", {
+      make: ({ shape }: { readonly shape: Shape.Mesh }) => Effect.as(Effect.andThen(Node2D.place({ x: 0, y: 1 }), Spatial2D.member()), { looks: shape[key] })
+    }) {}
+    class Path extends Node.Service<Path>()("Path", {
+      make: () => Effect.gen(function*() {
+        yield* Player.each("Eyes", Eyes)
+        const posts = yield* Node.group("Posts", Post), alone = yield* Node.state(0)
+        yield* hidden(tick => tick === 30 ? posts.spawn({ shape }) : Effect.void)
+        // The room finds it a tick later, so the tick in which it came is the same with and without it.
+        yield* Node.process(Effect.flatMap(Spatial2D.nearest(Post), near => Option.isNone(near) ? alone.update(n => n + 1) : Effect.void))
+        return { posts: orUnknown(Effect.map(posts.all, all => all.length)), alone: alone.get }
+      })
+    }) {}
+    // The link is so fast that the packet of that tick comes alone.
+    const waits = (yield* watched(Node.simulation(Path, { authority: "server" }), 200, { rate: 2e6 })).filter(({ sure }) => sure.posts === "?")
+    expect(waits[0]).toMatchObject({ told: 30, drawn: { alone: 30 }, ahead: { alone: 30 } })
   })))
 
   it.effect("says nothing to a player of what is hidden in it, or of a mesh that is hidden", () => run(Effect.gen(function*() {
