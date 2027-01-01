@@ -1,3 +1,5 @@
+import * as Equal from "effect/Equal"
+import * as Hash from "effect/Hash"
 import { sealed } from "../internal/data.js"
 import { nameOf } from "../internal/secret.js"
 import { atan2 } from "../math/angles.js"
@@ -59,7 +61,7 @@ function words(...values: number[]) {
   return Int32Array.from({ length: values.length * 2 }, (_, i) => view.getInt32(i * 4))
 }
 
-export class Value implements Land {
+export class Value implements Land, Equal.Equal {
   declare readonly name: string
   readonly min: Flat
   readonly max: Flat
@@ -81,13 +83,22 @@ export class Value implements Land {
     // Whoever walks through its fields asks for the name, and that takes every height.
     sealed(this)
   }
+  // The names would say the same, but a name takes every height.
+  [Equal.symbol](that: unknown) { return that instanceof Value && sameGrid(this.#grid, that.#grid) && differing(this, that).length === 0 }
+  [Hash.symbol]() { return Hash.array(placeOf(this.#grid)) }
   static grid(land: Value) { return land.#grid }
   static tiles(land: Value) { return land.#tiles }
 }
 
+const placeOf = ({ cell, x0, z0, wide, deep }: Grid) => [cell, x0, z0, wide, deep] as const
+const sameGrid = (a: Grid, b: Grid) => {
+  const other = placeOf(b)
+  return placeOf(a).every((one, i) => one === other[i])
+}
+
 /** The name of a land. A tile is worked out once, however many lands share it. */
-function named({ cell, x0, z0, wide, deep }: Grid, tiles: readonly Tile[]) {
-  const place = words(cell, x0, z0, wide, deep), all = new Int32Array(place.length + tiles.length * 4)
+function named(grid: Grid, tiles: readonly Tile[]) {
+  const place = words(...placeOf(grid)), all = new Int32Array(place.length + tiles.length * 4)
   all.set(place)
   tiles.forEach((tile, i) => all.set(tile.digest, place.length + i * 4))
   return nameOf(all)
@@ -98,9 +109,6 @@ export function partsOf(land: Land) {
   if (!(land instanceof Value)) throw new TypeError("Expected a land from `Land.make`, `Land.image`, `Land.edit` or `Land.decode`")
   return { grid: Value.grid(land), tiles: Value.tiles(land) }
 }
-
-/** Whether two lands on one grid are alike in a tile. */
-export const sameAt = (land: Land, other: Land, tile: number) => sameTile(partsOf(land).tiles[tile]!, partsOf(other).tiles[tile]!)
 
 /** What `differing` found, because everybody who follows a crater asks for the same two lands. */
 const asked = new WeakMap<Land, WeakMap<Land, readonly number[]>>()

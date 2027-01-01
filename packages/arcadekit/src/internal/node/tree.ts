@@ -44,6 +44,7 @@ import { type Drive, driven } from "./bots.js"
 import { type Hidden, noted, unseen } from "./known.js"
 import { isWorld, namesOf } from "./look.js"
 import type { Speaking } from "./part.js"
+import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
 import type { Area } from "./missing.js"
 import { canName, unnameable } from "./name.js"
@@ -56,6 +57,13 @@ export type Run<A = void> = Effect.Effect<A, never, any>
 export interface Codec {
   readonly encode: (value: unknown) => unknown
   readonly decode: (json: unknown, services: Context.Context<never>) => unknown
+  /**
+   * Set for a store, such as an ECS world. The value itself has nothing but functions and numbers in it, and only its JSON
+   * says what it holds. So that is what is compared and searched, and each player is told their own.
+   */
+  readonly store?: true
+  /** Set for a value that is told in pieces. */
+  readonly pieces?: Pieces
 }
 
 /** The player a branch of the tree belongs to, which never changes. */

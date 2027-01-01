@@ -13,7 +13,7 @@ const wakes = "wakes what lies on the ground that changes", atOnce = "gives `Lan
 const saves = "goes on the same way from every save, which has the tiles that changed", damaged = "is refused when it has"
 const everySave = "goes on the same way from every save"
 const telling = "server/telling.ts", showing = "server/showing.ts"
-const guessed = "takes no bytes for a crater that it saw coming"
+const guessed = "takes no bytes for a crater that it saw coming", fewTiles = "is told and compared without a look at all of its tiles"
 const waits = "holds bodies and rules there", meshAhead = "goes out beside the ticks", forgets = "forgets geometry when it has much of it"
 const triangles = "draws the triangles that bodies stand on"
 const again = "makes only the meshes again whose heights are others"
@@ -58,7 +58,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a crater asks for the name of all the land", breaks: "looks at the tiles of a crater and at no other", file: value, edits: [["    sealed(this)\n", "    sealed(this)\n    void this.name\n"]] },
 
   // Whoever joins
-  { rule: "tiles go in any order", breaks: "sends the tiles around the player", file: "server/dues.ts", edits: [["if (tiles) {", "if (tiles && eyes.length > 99) {"]] },
+  { rule: "tiles go in any order", breaks: "sends the tiles around the player", file: "server/dues.ts", edits: [["for (const piece of differing(now, first)) reach(", "for (const piece of differing(now, first)) if (eyes.length > 99) reach("]] },
   { rule: "a joiner gets all tiles of the land", breaks: "sends whoever joins the tiles that changed", file: text, edits: [["const at = differing(land, first), { tiles } = partsOf(land)", "const { tiles } = partsOf(land), at = differing(land, first).length === 0 ? [] : tiles.map((_, i) => i)"]] },
   { rule: "whoever comes back gets all changed tiles again", breaks: "goes on with the craters while somebody loads", file: "server/authority.ts", edits: [["new Sending(new Set(guest.holds))", "new Sending(new Set([...guest.holds ?? []].slice(0, 1)))"]] },
   { rule: "the names of tiles do not fit in a greeting", breaks: "has room in a greeting for the names", file: "internal/kernel/wire.ts", edits: [["maxHolds * 27", "maxHolds * 26"]] },
@@ -66,9 +66,12 @@ const rules: readonly Sabotage[] = [
 
   // A game with server authority
   { rule: "a page compares the borders of two lands", breaks: "comes for one land ahead of the next", file: ground, edits: [["if (!borders) continue", "if (!borders && cell < 0) continue"]] },
-  { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: areaOfTile(now, tile) })", "area: tile < 0 ? areaOfTile(now, tile) : undefined })"]] },
+  { rule: "a page is not told where a tile is missing", breaks: "is that of the room, or waits", file: telling, edits: [["area: pieces.area(now, piece) })", "area: piece < 0 ? pieces.area(now, piece) : undefined })"]] },
   { rule: "each link gets a land of its own while it waits", breaks: "is worked out and written once for all who lack the same part", file: "land/value.ts", edits: [["  if (found) return found\n  const mix", "  if (found && made.length < 0) return found\n  const mix"]] },
-  { rule: "land comes from far away first", breaks: "comes with the nearest first after 500 craters", file: telling, edits: [["away: awayFromBox(eyes(), boxOfTile(now, tile))", "away: -awayFromBox(eyes(), boxOfTile(now, tile))"]] },
+  { rule: "land comes from far away first", breaks: "comes with the nearest first after 500 craters", file: telling, edits: [["away: awayFromBox(eyes(), pieces.box(now, piece))", "away: -awayFromBox(eyes(), pieces.box(now, piece))"]] },
+  { rule: "a page takes the same land for another one", breaks: guessed, file: value, edits: [["sameGrid(this.#grid, that.#grid) && differing(this, that).length === 0", "sameGrid(this.#grid, that.#grid) && this === that"]] },
+  { rule: "the room looks for nodes in all heights of a land", breaks: fewTiles, file: "internal/node/part.ts", edits: [["value === null || isSealed(value) ||", "value === null || isSealed({}) ||"]] },
+  { rule: "the room looks for meshes in all heights of a land", breaks: fewTiles, file: geometry, edits: [["one === null || isSealed(one)", "one === null || isSealed({})"]] },
   { rule: "a mesh goes to whoever may not know its node", breaks: "shows in nothing to a player who may not know its node", file: telling, edits: [["if (!mayKnow(live) ||", "if (!mayKnow(live) && cell === -1 ||"]] },
   { rule: "a page names no tile that it made", breaks: guessed, file: "server/attend.ts", edits: [["named, showing.guessed(),", "named, showing.guessed().slice(99),"]], also: { file: showing, edits: [["return names\n  }\n  /** Geometry", "return names.slice(99)\n  }\n  /** Geometry"]] } },
   { rule: "a page does not keep what it made", breaks: guessed, file: showing, edits: [["this.geometry.get(name) ?? this.made.get(name)?.geometry", "this.geometry.get(name)"]] },

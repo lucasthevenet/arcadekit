@@ -10,7 +10,7 @@ import * as Body3D from "../physics/3d/Body3D.js"
 import type * as Physics3D from "../physics/3d/Physics3D.js"
 import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
-import { groundOf, landsOf, type Part, part } from "./ground.js"
+import { groundOf, inTiles, landsOf, type Part, part } from "./ground.js"
 import { read, write } from "./text.js"
 import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf, type Shown } from "./value.js"
 
@@ -40,7 +40,7 @@ const kind: Kind = {
     const { friction = 0.5, restitution = 0, groups = Groups.all } = check(options)
     Body3D.used(node)
     // Whoever loads the match brings the land, so its name is enough.
-    const cell = cellOf<Land>(node, land, { encode: value => write(value as Land, land), decode: json => read(json, land, pathOf(node)) })
+    const cell = cellOf<Land>(node, land, { encode: value => write(value as Land, land), decode: json => read(json, land, pathOf(node)), pieces: inTiles(land) })
     node.parts.set(part, { cell, first: land, friction, restitution, groups } satisfies Part)
     return { node: refOf(node), shown: cell.get as Effect.Effect<unknown> as Effect.Effect<Shown> }
   })

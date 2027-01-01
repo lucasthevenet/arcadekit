@@ -3,9 +3,9 @@ import * as Schema from "effect/Schema"
 import { eachIn, type Geometry, namedIn } from "../internal/geometry.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Area } from "../internal/node/missing.js"
+import { piecesIn } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
 import { held, type View } from "../internal/node/tree.js"
-import { changedIn } from "../land/ground.js"
 import { magnitude } from "../math/internal.js"
 import * as Vec3 from "../math/Vec3.js"
 import { space } from "../Node3D.js"
@@ -45,7 +45,7 @@ export const awayFromBox = (eyes: readonly Vec3.Vec3[], { min, max }: Area) => M
 
 /**
  * This geometry of the match, with its distance to the nearest of these players. Without one all of it is equally far, and so
- * is geometry that no node with a place holds. A tile of a land is as far as the ground in it.
+ * is geometry that no node with a place holds. A piece of a value is as far as what is in it.
  */
 export function duesOf(state: State, players: readonly string[], geometry: Iterable<Geometry>): readonly Due[] {
   const rows = new Map(Array.from(geometry, one => [one.name, one])), away = new Map<string, number>()
@@ -53,13 +53,11 @@ export function duesOf(state: State, players: readonly string[], geometry: Itera
   const eyes = rows.size < 2 ? [] : eyesOf(state, players), { game } = state
   const reach = (name: string, far: number) => away.set(name, Math.max(0, Math.min(far, away.get(name) ?? Infinity)))
   if (eyes.length > 0) for (const node of held(game.tree.lease(game).root)) {
-    const tiles = changedIn(node)
-    if (tiles) {
-      // Land lies where it was made, whatever node has it.
-      for (const { name, ...box } of tiles) reach(name, awayFromBox(eyes, box))
-      continue
-    }
     const { props, cells } = node.last!, at = stood(node, space)
+    for (const { cell, pieces: { first, differing, geometry, box } } of piecesIn(node)) {
+      const now = cells[cell]
+      for (const piece of differing(now, first)) reach(geometry(now, piece).name, awayFromBox(eyes, box(now, piece)))
+    }
     if (at) for (const one of namedIn([props, cells])) for (const [name] of eachIn(one)) reach(name, awayFrom(eyes, at) - reachOf(one))
   }
   return Array.from(rows.values(), ({ name, bytes }) => ({ name, bytes, away: away.get(name) ?? Infinity }))

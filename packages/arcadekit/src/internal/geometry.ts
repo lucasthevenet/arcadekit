@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema"
 import { InvalidLand, packed, unpacked } from "../land/bytes.js"
 import { Tile } from "../land/tile.js"
 import { faultOf } from "../physics/internal/mesh.js"
+import { isSealed } from "./data.js"
 import { InvalidCheckpoint, NodeFailed } from "./errors.js"
 import { nameOf, textOf } from "./secret.js"
 
@@ -136,7 +137,7 @@ export function* namedIn(value: unknown): Generator<Named<Names>> {
   // A set goes on with what is added to it, and has each object once.
   const all = new Set([value])
   for (const one of all) {
-    if (typeof one !== "object" || one === null) continue
+    if (typeof one !== "object" || one === null || isSealed(one)) continue
     if (names(one)) yield one
     else for (const held of Object.values(one)) if (typeof held === "object") all.add(held)
   }
