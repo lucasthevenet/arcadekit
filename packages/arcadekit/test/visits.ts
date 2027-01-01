@@ -21,6 +21,8 @@ export interface Coming {
   readonly network?: TestNetwork.Options
   /** What becomes of a packet of the room on its way. It is lost when this gives nothing. */
   readonly spoil?: (packet: Transport.Packet) => Transport.Packet | undefined
+  /** What the page draws of the match. It may offer something for a test to read. */
+  readonly draws?: (match: any) => Effect.Effect<unknown, never, any>
   /** What the page says of itself in place of the truth. */
   readonly greets?: (greeting: Readonly<Record<string, unknown>>) => unknown
 }
@@ -48,7 +50,7 @@ const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effe
 export const kindOf = (packet: Transport.Packet) =>
   typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : isParts(packet) ? "Parts" : "Tick"
 
-const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, any>, controls: Controls, solver: Layer.Layer<Physics3D.Engine, unknown>, { name, playing = [0], admission, network = {}, spoil = packet => packet, greets = said => said }: Coming) =>
+const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, any>, controls: Controls, solver: Layer.Layer<Physics3D.Engine, unknown>, { name, playing = [0], admission, network = {}, spoil = packet => packet, draws = () => Effect.void, greets = said => said }: Coming) =>
   Effect.gen(function*() {
     const scope = yield* Effect.flatMap(Effect.scope, Scope.fork), trips: Trip[] = [], wishes = { frozen: false }
     const transport = Layer.succeed(Session.Transport)(Session.Transport.of({
@@ -92,8 +94,8 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
         const match = yield* Session.add("Match", game, {
           at: Session.room(room), playing: Effect.succeed(playing.map(seat => Seat.Id.make(seat))), frozen: Effect.sync(frozen)
         })
-        const read = (what: (root: any) => Effect.Effect<unknown>) => match.read(what as never)
-        return { link: match.link, tick: match.tick, mine: match.mine, save: match.checkpoint, read }
+        const read = (what: (root: any) => Effect.Effect<unknown>) => match.read(what as never), drawn = yield* draws(match) as Effect.Effect<unknown>
+        return { link: match.link, tick: match.tick, mine: match.mine, save: match.checkpoint, read, drawn }
       })
     }) {}
     class Screen extends Node.Service<Screen>()("Screen", {
@@ -115,6 +117,8 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
       /** Something in the match, as this page has it. */
       read: (what: (root: any) => Effect.Effect<unknown>) =>
         Effect.map(story.read(screen => Effect.flatMap(screen.now, visit => visit.read(what))) as Effect.Effect<Option.Option<any>>, Option.getOrUndefined),
+      /** Something that what it draws offers. */
+      drawn: (what: (drawn: any) => Effect.Effect<unknown>) => story.read(screen => Effect.flatMap(screen.now, visit => what(visit.drawn))) as Effect.Effect<any>,
       save: Effect.map(story.read(screen => Effect.flatMap(screen.now, visit => visit.save)), Option.getOrUndefined),
       /** The link breaks, as when a phone changes its network. */
       cut: Effect.suspend(() => trips.at(-1)!.link.client.close),

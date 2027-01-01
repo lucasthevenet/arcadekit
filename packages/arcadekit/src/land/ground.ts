@@ -3,12 +3,12 @@ import { geometryFor } from "../internal/geometry.js"
 import type { State } from "../internal/node/cell.js"
 import type { Area } from "../internal/node/missing.js"
 import { patchy } from "../internal/node/known.js"
-import { among, type Pieces } from "../internal/node/pieces.js"
+import { among, type Box, type Pieces } from "../internal/node/pieces.js"
 import { type Live, pathOf, type Tree } from "../internal/node/tree.js"
 import type * as Physics from "../physics/Physics.js"
 import { type Changed, type Complete, read, readAll, write, writeAll } from "./text.js"
 import { fine, hole, size, type Tile } from "./tile.js"
-import { differing, type Ground as Found, type Hole, type Land, mixed, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
+import { type Circle, differing, type Ground as Found, type Hole, type Land, mixed, type Outside, partsOf, placeAt, squareOf, tilesOf } from "./value.js"
 
 /** How the land of one node behaves. */
 export interface Surface {
@@ -260,9 +260,21 @@ const made = new WeakMap<Land, Ground[]>()
 const kept = 64
 
 /** The nodes with land. */
-export const landsOf = among(node => node.parts.has(part))
+const landsOf = among(node => node.parts.has(part))
 
-/** All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. */
+/** Whether the ground in a circle, or some of it, is in one of these areas. */
+export const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(area => area.of === "ground" &&
+  x + radius >= area.min.x && x - radius <= area.max.x && z + radius >= area.min.z && z - radius <= area.max.z)
+/** The nodes with land, for whoever asks about or changes the ground in a circle. A rule waits when that is not here. */
+export function landsIn(tree: Tree, circle: Circle): readonly Live[] {
+  if (isMissing(tree.unsure, circle)) tree.lack()
+  return landsOf(tree)
+}
+
+/**
+ * All land of a match, or nothing when it has none. It is the same object for as long as the land is the same. That is for
+ * the solver, and whoever asks about the ground says where with {@link groundIn}.
+ */
 export function groundOf(tree: Tree): Ground | undefined {
   const nodes = landsOf(tree)
   if (nodes.length === 0) return undefined
@@ -281,6 +293,9 @@ export function groundOf(tree: Tree): Ground | undefined {
   last.set(tree, ground)
   return ground
 }
+
+/** The ground for a question about a circle of it. */
+export const groundIn = (tree: Tree, circle: Circle): Ground | undefined => landsIn(tree, circle).length > 0 ? groundOf(tree) : undefined
 
 /** Whether two grounds of one match are alike. A machine that loaded a save has other objects than the one that wrote it. */
 export const same = (one: Physics.Ground | undefined, other: Physics.Ground | undefined): boolean => {
@@ -310,14 +325,12 @@ export const load = (written: readonly Written[], now: Ground | undefined): Grou
   return typeof one === "number" ? found : lying(node, read(one.land, found.first, `node ${node}`), found)
 }))
 
-/** Where nobody can say what the ground is without a tile. The ground between two tiles depends on both. */
-function areaOfTile(land: Land, at: number): Area {
-  const { min, max } = squareOf(partsOf(land).grid, at), { cell } = land
-  return { min: { x: min.x - cell, y: -Infinity, z: min.z - cell }, max: { x: max.x + cell, y: Infinity, z: max.z + cell } }
-}
+/** Where nobody can say what the ground is without this part of a land. The ground between two tiles depends on both. */
+const areaWithout = ({ min, max }: ReturnType<typeof squareOf>, cell: number): Area =>
+  ({ of: "ground", min: { x: min.x - cell, z: min.z - cell }, max: { x: max.x + cell, z: max.z + cell } })
 
 /** The box around the ground of a tile. One without ground is at every height. */
-function boxOfTile(land: Land, at: number): Area {
+function boxOfTile(land: Land, at: number): Box {
   const { grid, tiles } = partsOf(land), { min, max } = squareOf(grid, at), [low, high] = rangeOf(tiles[at]!)
   const [least, most] = low > high ? [high, low] : [low / fine * grid.cell, high / fine * grid.cell]
   return { min: { x: min.x, y: least, z: min.z }, max: { x: max.x, y: most, z: max.z } }
@@ -325,5 +338,6 @@ function boxOfTile(land: Land, at: number): Area {
 
 /** How the land of a node is told: in tiles. */
 export const inTiles = (first: Land): Pieces<Land> => ({
-  first, differing, mixed, box: boxOfTile, area: areaOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!)
+  first, differing, mixed, box: boxOfTile, geometry: (land, at) => geometryFor(partsOf(land).tiles[at]!),
+  area: (land, at) => areaWithout(squareOf(partsOf(land).grid, at), land.cell), around: land => areaWithout(land, land.cell)
 })

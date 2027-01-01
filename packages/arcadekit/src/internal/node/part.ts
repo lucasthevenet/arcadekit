@@ -11,7 +11,7 @@ import type { unknown } from "../errors.js"
 import { isSealed } from "../data.js"
 import type { State } from "../kernel/records.js"
 import { type Hidden, quickOf, unseen } from "./known.js"
-import { type Echo, type Image, least, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
+import { type Echo, type Image, isUnknown, least, type Live, type Run, type Saved, type Tree, View, within } from "./tree.js"
 
 /** The players who may know something, by id. */
 export type Knowers = "everybody" | ReadonlySet<string>
@@ -253,14 +253,26 @@ function way<A>(of: object, which: string, make: () => A): A {
 // Parts
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Ask a node something. What is not known is nothing. */
-export const ask = <A>(tree: Tree, node: Live, what: (shape: never) => A | Effect.Effect<A, unknown, any>): Option.Option<A> =>
+/** Ask a node something, for who looks at it. What is not known is nothing. */
+export const ask = <A>(tree: Tree, node: Live, what: (shape: never) => A | Effect.Effect<A, unknown, any>, agreed = false): Option.Option<A> =>
   tree.read(node, shape => {
     const made = what(shape)
     if (!Effect.isEffect(made)) return Option.some(made)
     const known = Effect.map(made as Effect.Effect<A, typeof unknown, any>, Option.some)
     return (tree.part ? Effect.catchTag(known, "Unknown", () => Effect.succeedNone) : known) as Run<Option.Option<A>>
-  })
+  }, agreed)
+/** Do this with a confirmed commit, or nothing when it needs something of that which is not here yet. */
+export function unlessLate<A>(read: () => A): A | undefined {
+  try {
+    return read()
+  } catch (cause) {
+    if (isUnknown(cause)) return undefined
+    throw cause
+  }
+}
+/** The same as {@link ask}, for who wants only what every machine agrees on. Without an answer it is not that the node says nothing. */
+export const askAgreed = <A>(tree: Tree, node: Live, what: Parameters<typeof ask<A>>[2]): Option.Option<A> | undefined =>
+  unlessLate(() => ask(tree, node, what, true))
 
 /** The members of a group. What `make` adds is still there when it has ended, and who knows its parent knows that. */
 function membersOf(saved: Saved, audience: Audience): Sorted<Saved> {

@@ -1,5 +1,5 @@
 /**
- * Parts of a match that go to a machine ahead of what names them, such as the triangles of a mesh: in small packets, the
+ * Parts of a match that go to a machine beside what names them, such as the triangles of a mesh: in small packets, the
  * nearest part first.
  *
  * A part is a name and its bytes, and nothing here knows what they are. The same name always stands for the same bytes. A

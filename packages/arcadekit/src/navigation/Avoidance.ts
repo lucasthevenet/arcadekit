@@ -164,7 +164,9 @@ function rides(node: Live, on: Live) {
 
 /** Whoever may matter to a unit, the nearest ones first. Who runs first in a tick does not change the order. */
 function around(node: Live, at: Vec2.Vec2 & { readonly height: number }, radius: number, groups: number, speed: number, dt: number): readonly Mover[] {
-  const { tree } = node, { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
+  const { tree } = node
+  tree.needs(Key)
+  const { search, way, fastest } = crowdOf(tree), close = new Nearest(), others = new Nearest()
   // From the edge of the other one to the middle of this one. Farther than `touch`, neither gets to the line between them in one tick.
   const touch = (its: number) => radius + 3 * speed * dt + its * tree.dt, sight = radius + speed * Ahead
   const most = Math.max(sight + way, touch(fastest))

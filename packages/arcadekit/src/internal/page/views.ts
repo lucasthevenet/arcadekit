@@ -6,7 +6,7 @@ import type { Unknown } from "../../Known.js"
 import type { Id as PlayerId } from "../../Player.js"
 import type { Seat, State } from "../kernel/records.js"
 import { placeOf } from "../node/look.js"
-import { ask } from "../node/part.js"
+import { askAgreed } from "../node/part.js"
 import type { Current, Live, Tree, View } from "../node/tree.js"
 import type { Holding } from "./holding.js"
 import type { Match, Shown } from "./match.js"
@@ -49,7 +49,7 @@ export interface Around<Shape = unknown> {
 /** `confirmed` of one node. */
 export const settledOf = (shown: Shown, node: number): Around["confirmed"] => read => {
   const found = find(shown.confirmed.game, node)
-  return found && Option.getOrUndefined(ask(found.tree, found.live, read as never)) as never
+  return found && Option.getOrUndefined(askAgreed(found.tree, found.live, read as never) ?? Option.none()) as never
 }
 
 /** The commit of each session to show in place of the newest, by the path of its node. */

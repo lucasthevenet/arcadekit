@@ -28,6 +28,14 @@ interface Entered {
   readonly data: unknown
 }
 
+/** The mode of a holder that is on, for an answer that needs the nodes of a class. A holder that is there always has one, so where there is none, that one is held back. */
+export function modeOf(holder: Live, type: string): Live | undefined {
+  const on = last(holder)
+  if (!on && !holder.freed) holder.tree.needs(type)
+  return on
+}
+const last = (holder: Live) => holder.children.find(it => !it.freed)
+
 export type Body = Run<unknown> | ((data: never) => Run<unknown>)
 
 /** Add a holder under a name. `offer` runs in it, and says how each mode is made and what the holder offers. */
@@ -43,14 +51,14 @@ export const hold = <A>(
     const enter = (data: unknown) => Effect.suspend(() => Effect.asVoid(node.join!({ data: freezeState(data) } satisfies Entered) as Effect.Effect<Live>))
     const holder: Holder = {
       node, now: mode.get, changed,
-      on: () => node.children.find(it => !it.freed),
+      on: () => modeOf(node, `${key}/${node.cells[mode.at] as string}`),
       data: () => (holder.on()?.props as Entered | undefined)?.data ?? null,
       go: (to, data = null) => Effect.suspend(() => {
         if (tree.making > 0) throw new TypeError(`${pathOf(node)} changes while a node is made. Go to another mode in a handler or in Mode.enter`)
         if (node.freed) return Effect.void
         if (!kinds.has(to)) throw new TypeError(`${pathOf(node)} has no mode ${JSON.stringify(to)}`)
-        const from = node.cells[mode.at] as string, last = holder.on()
-        if (last) tree.free(last)
+        const from = node.cells[mode.at] as string, before = last(node)
+        if (before) tree.free(before)
         change = { from, to }
         return Effect.andThen(mode.set(to), enter(data))
       })

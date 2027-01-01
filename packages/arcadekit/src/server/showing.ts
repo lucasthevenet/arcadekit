@@ -8,12 +8,15 @@
  * packet takes there and back. The rules run there on what this machine knows, with what its players do. When the room
  * tells of a tick and this machine was right about it, nothing has to be done. Otherwise that tree goes back to what the
  * room said and runs the ticks after it again.
+ *
+ * Geometry takes longer than what names it. A value that names some of it is late until all of that is here: whoever looks
+ * sees the last whole one, and nobody else gets an answer.
  */
 import * as Schema from "effect/Schema"
 import { neutral } from "../input/frame.js"
 import { freeze } from "../internal/data.js"
 import { Refused } from "../internal/errors.js"
-import { type Geometry, geometryIn, lackingIn, read as readGeometry } from "../internal/geometry.js"
+import { divided, Geometry, geometryIn, here, isHere, lackingIn, listsTiles, read as readGeometry, type Tiles } from "../internal/geometry.js"
 import { jsonOf } from "../internal/json.js"
 import { equal, type Place, Reader } from "../internal/kernel/bytes.js"
 import { type Placed, Players } from "../internal/kernel/players.js"
@@ -22,13 +25,18 @@ import type { Program } from "../internal/kernel/program.js"
 import type { Fact } from "../internal/kernel/records.js"
 import type { Correction, Progress } from "../internal/kernel/timeline.js"
 import { unseen } from "../internal/node/known.js"
-import { type Area, areaOf } from "../internal/node/missing.js"
+import { Area, inSpace, lacking } from "../internal/node/missing.js"
 import { piecesOf } from "../internal/node/pieces.js"
+import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
 import {
   bornOf, type Countdown, type Echo, type Image, least, type Live, type Owner, pathOf, touch, type Tree, View
 } from "../internal/node/tree.js"
+import * as Node3D from "../Node3D.js"
+import type { Definition as Body } from "../physics/3d/Body.js"
+import { bodyOf, radiusOf } from "../physics/internal/missing.js"
 import { Downs } from "./downs.js"
+import { reachOf } from "./dues.js"
 import { foreseen, type Guess, right, type Steers } from "./guess.js"
 import type { Frames } from "./pacing.js"
 import { Taking } from "./parts.js"
@@ -43,12 +51,25 @@ interface Unit {
   readonly json: unknown[][]
 }
 
+/** A value that names geometry that is not here. */
+interface Late {
+  /** As the room wrote it. It is read once all of its geometry is here, because whatever reads it may look at that. */
+  readonly json: unknown
+  /** What the cell held last that was whole. Of a land that is each tile. */
+  readonly last: unknown
+  /** The tiles that are not here, and where those are. */
+  readonly tiles?: { readonly count: number; readonly areas: readonly Area[] }
+}
+
 /** How far apart the numbers of two nodes are that joined one after the other, for those that turn out to be between them. */
 const space = 2 ** 20
 
+/** So few names take less room than it takes time to look for them. */
+const few = 64
+
 const readPlayers = Schema.decodeUnknownSync(Players)
 const readSteers = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
-const readArea = Schema.decodeUnknownSync(Schema.Array(Schema.Finite))
+const readHeld = Schema.decodeUnknownSync(Schema.Union([Schema.String, Area]))
 const readOwner = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Tuple([Schema.String, Schema.Int])))
 
 const damaged = (what: string) => new TypeError(`This packet is damaged: ${what}`)
@@ -82,14 +103,19 @@ export class Eye {
   private guesses: readonly Guess[] = []
   /** Where the next guess goes on from. It has the same tick as `sure` when there is no guess, and what only a solver knows. */
   private from: View<unknown> | undefined
-  /** Whether all nodes that came since the last correction were guessed too, so that the solver knows them. */
+  /**
+   * Whether the solver knows all bodies. It does when each node that came since the last correction was guessed too, and when
+   * no body got the mesh that it waited for. A solver that still has the one before would say that what lies on it lets go.
+   */
   private known = true
   /** What this machine guessed of the tick that the room told last, and whether its solver knew all bodies then. */
   private guessed: Image | undefined
   private solved = false
   private steers: Steers = new Map()
-  /** Where the room has something that this machine lacks. */
-  private missing: readonly Area[] = []
+  /** The values that are late, by the id of their node and by their cell. */
+  private readonly late = new Map<number, Map<number, Late>>()
+  /** What the room said of nodes that it holds back: their classes and parts, and where their bodies are. */
+  private held: readonly (string | Area)[] = []
   /** The newest guess of before the last correction, and the one that took its place. */
   private corrected: Corrected | undefined
   /** What they heard since somebody asked last. */
@@ -99,9 +125,14 @@ export class Eye {
   /** The number that each node has on this link, by its id here. */
   private readonly numbers = new Map<number, number>()
 
-  constructor(readonly ids: readonly string[], private readonly program: Program, private readonly count: Count) {}
+  /** `unfilled` are the names of the geometry that this machine was told of and does not have. */
+  constructor(
+    readonly ids: readonly string[], private readonly program: Program, private readonly count: Count, private readonly unfilled: ReadonlySet<string>
+  ) {}
 
   numberOf(id: number) { return this.numbers.get(id) }
+  /** Whether a value is late. */
+  get waits() { return this.late.size > 0 }
 
   /** Forget what nodes said before this tick. */
   forget(tick: number) {
@@ -124,22 +155,24 @@ export class Eye {
   correct(head: number, frames: (tick: number) => Frames): boolean {
     const { sure, guesses } = this, { tick } = sure.image
     if (this.ids.length === 0) return false
-    const at = guesses.findIndex(({ view }) => view.image.tick === tick), guess = guesses[at], later = guesses.slice(at + 1)
-    if (guess && this.known && right(sure, guess.view) && later.every(({ steers, missing }) => steers === this.steers && missing === this.missing)) {
+    const at = guesses.findIndex(({ view }) => view.image.tick === tick), later = guesses.slice(at + 1)
+    // Geometry can come without another tick, and then the guesses already go on from this one.
+    const guess = guesses[at]?.view ?? (this.from?.image.tick === tick ? this.from : undefined)
+    if (guess && this.known && right(sure, guess) && later.every(({ steers, view }) => steers === this.steers && view.lacks === sure.lacks)) {
       this.guesses = later
-      this.from = guess.view
+      this.from = guess
       return false
     }
     const was = this.newest()
     this.guesses = []
     this.from = undefined
-    this.guessed = guess?.view.image
+    this.guessed = guess?.image
     this.solved = this.known
     this.known = true
     for (let next = tick + 1; next <= head; next++) this.run(frames(next))
     const now = this.newest()
     if (was && now && was.next.image.tick === now.next.image.tick) this.corrected = { was, now, depth: head - tick }
-    return guess !== undefined
+    return at >= 0
   }
   private ahead: Tree | undefined
   private readonly downs = new Downs()
@@ -151,9 +184,9 @@ export class Eye {
   /** Run the next tick on what this machine knows. */
   run(frames: Frames) {
     if (this.ids.length === 0) return
-    const { ids, sure, steers, missing } = this, { players } = sure.image
+    const { ids, sure, steers } = this, { players } = sure.image
     this.ahead ??= sure.tree.second(sure.image, true, true)
-    this.ahead.missing = missing
+    this.ahead.lacks = sure.lacks
     const from = this.guesses.at(-1)?.view ?? (this.from ??= this.ahead.proceed(sure.image, this.guessed, this.solved))
     const own = ids.map(id => [id, frames.get(id) ?? neutral] as const)
     const others = players.flatMap(({ id, slot }) => {
@@ -164,7 +197,7 @@ export class Eye {
       players, frames: Object.fromEntries([...others, ...own]), works: player => ids.includes(player), downs: this.downs
     })
     this.downs.forget(view.image.tick)
-    this.guesses = [...this.guesses, { view, steers, missing }]
+    this.guesses = [...this.guesses, { view, steers }]
   }
 
   private unit(alias: number): Unit {
@@ -222,22 +255,56 @@ export class Eye {
       const [ago, signal] = half(from.whole())
       if (signal) {
         const node = at(from.spot()), which = from.whole()
-        this.echoes.push({ tick: tick - ago, by: node.id, born: bornOf(node), at: which, value: freeze(from.value()) })
+        this.echoes.push({ tick: tick - ago, by: node.id, born: bornOf(node), at: which, value: freeze(here(from.value())) })
         return
       }
       const tag = from.text(), declared = this.program.compiled.emits.get(tag)
       if (!declared) throw damaged(`the game has no message ${tag}`)
-      this.facts.push({ tag, message: freeze(jsonOf(declared, "ignore").decode(from.value())) as Fact["message"] })
+      this.facts.push({ tag, message: freeze(jsonOf(declared, "ignore").decode(here(from.value()))) as Fact["message"] })
     })
-    if (tells & Tells.areas) {
+    if (tells & Tells.held) {
       const over = new Set(from.many(() => from.whole()))
-      tree.missing = this.missing = [...this.missing.filter((_, i) => !over.has(i)), ...from.many(() => {
-        const area = areaOf(readArea(from.value()))
-        if (!area) throw damaged("an area is no box")
-        return area
-      })]
+      this.held = [...this.held.filter((_, i) => !over.has(i)), ...from.many(() => readHeld(from.value()))]
     }
-    this.sure = tree.at = new View<unknown>(tree, tree.save())
+    this.commit(tree)
+  }
+
+  /** Here is all that the room told, as far as it has come. */
+  private commit(tree: Tree) {
+    const image = tree.save(), { held } = this
+    const areas = held.filter(what => typeof what !== "string"), values = new Map<unknown, unknown>()
+    for (const [id, cells] of this.late) {
+      const node = tree.holding(id)
+      if (!node || cells.size === 0) {
+        this.late.delete(id)
+        continue
+      }
+      for (const [cell, { json, last, tiles }] of cells) {
+        values.set(node.cells[cell], last)
+        if (node.freed) continue
+        if (tiles) areas.push(...tiles.areas)
+        // Until the new body is here the one before it stands there, and something can be in the way of either.
+        else if (bodyOf(node)?.at === cell) {
+          const reach = Math.max(radiusOf((last as Body).shape), reachOf((json as Body).shape))
+          areas.push(inSpace(stood(node, Node3D.space)!, reach))
+        }
+      }
+    }
+    tree.lacks = lacking(tree.lacks, { areas, classes: new Set(held.filter(what => typeof what === "string")), values })
+    this.sure = tree.at = new View<unknown>(tree, image)
+  }
+
+  /** Read what was late, as far as its geometry has come. */
+  fill() {
+    const { tree, late } = this
+    if (!tree || late.size === 0) return
+    let more = false
+    for (const [id, cells] of late) for (const [cell, { json, tiles }] of [...cells]) {
+      if (tiles ? divided(json as Tiles).late.length === tiles.count : !isHere(json)) continue
+      this.put(tree.holding(id)!, cell, json)
+      more = true
+    }
+    if (more) this.commit(tree)
   }
 
   /** The pieces of values, such as tiles of land, that this machine made in the ticks that the room has not told of. */
@@ -247,6 +314,12 @@ export class Eye {
       const now = cells[cell], was = sure.tree.byId.get(id)?.cells[cell]
       return was === undefined || was === now ? [] : differing(now, was).map(piece => geometry(now, piece))
     })
+  }
+
+  /** The names of the geometry that values wait for. */
+  awaited(): readonly string[] {
+    return [...this.late.values()].flatMap(cells => [...cells.values()]).flatMap(({ json }) => geometryIn(json))
+      .flatMap(({ name, found }) => found ? [] : [name])
   }
 
   /** All geometry in what the room told, which is what it takes to be here. */
@@ -271,9 +344,22 @@ export class Eye {
   }
 
   private put(node: Live, cell: number, json: unknown) {
-    const codec = node.codecs[cell]
+    const codec = node.codecs[cell], { services } = this.tree!, cells = this.late.get(node.id), was = cells?.get(cell)
+    const last = was ? was.last : node.cells[cell]
+    cells?.delete(cell)
     touch(node)
-    node.cells[cell] = json === unseen ? unseen : codec ? codec.decode(json, this.tree!.services) : freeze(json)
+    if (json === unseen || this.unfilled.size === 0 || isHere(json)) {
+      if (was && bodyOf(node)?.at === cell) this.known = false
+      node.cells[cell] = json === unseen ? unseen : codec ? codec.decode(json, services) : freeze(json)
+      return
+    }
+    let late: Late = { json, last }
+    if (codec?.pieces && listsTiles(json as object)) {
+      const { here, late: those } = divided(json as Tiles), land = codec.pieces.mixed(codec.decode(here, services), last, those)
+      late = { json, last: land, tiles: { count: those.length, areas: those.map(tile => codec.pieces!.area(land, tile)) } }
+    }
+    node.cells[cell] = late.tiles ? late.last : freeze(json)
+    this.late.set(node.id, (cells ?? new Map<number, Late>()).set(cell, late))
   }
 
   private change(from: Reader, tree: Tree) {
@@ -281,7 +367,7 @@ export class Eye {
     if (from.byte()) {
       const { top } = this.unit(alias)
       if (!top.parent) throw damaged("the game itself does not change its props")
-      tree.renew(top, decoded(top, from.value()))
+      tree.renew(top, decoded(top, here(from.value())))
     }
     const { nodes, json } = this.unit(alias)
     from.many(() => {
@@ -304,11 +390,11 @@ export class Eye {
       if (this.units.has(alias)) throw damaged("it names two nodes alike")
       let top: Live
       if (!this.tree) {
-        this.tree = this.program.part(from.value(), tick)
+        this.tree = this.program.part(here(from.value()), tick)
         top = this.tree.root
         this.end = this.tree.next
       } else {
-        const group = at(from.spot()), made = from.whole(), type = group.kind.of?.key ?? from.text(), owner = readOwner(from.value()), json = from.value()
+        const group = at(from.spot()), made = from.whole(), type = group.kind.of?.key ?? from.text(), owner = readOwner(from.value()), json = here(from.value())
         if (!group.join) throw damaged("a node joins one that is no group")
         const whose = owner && Object.freeze({ id: owner[0], slot: owner[1] })
         const props = group.kind.of?.props ? jsonOf(group.kind.of.props).decode(json) : freeze(json)
@@ -444,8 +530,13 @@ export interface Beat {
 /** Everything that a room tells this machine. */
 export class Showing {
   private readonly names: string[] = []
-  /** The geometry that this machine has for this link, and the parts of it that are on their way. */
+  /** The geometry of this link by name: what this machine has, and what it was told of and waits for. */
   private geometry: Map<string, Geometry>
+  /** The names of what it waits for. There are none when no value is late, so that nobody looks for them in all that is told. */
+  private readonly unfilled = new Set<string>()
+  /** With no more of them than this, nobody looks which ones a value still has. */
+  private enough = few
+  /** The parts of it that are on their way. */
   private readonly taking = new Taking()
   /** The tiles that it made itself, each with the last tick for which the room takes it that they are here. */
   private readonly made = new Map<string, { readonly geometry: Geometry; readonly until: number }>()
@@ -470,23 +561,52 @@ export class Showing {
   }
 
   /** The geometry that this machine has now, for when it comes back. */
-  get holds(): Iterable<Geometry> { return this.geometry.values() }
+  get holds(): Iterable<Geometry> { return [...this.geometry.values()].filter(({ found }) => found) }
   /** The names of the tiles that this machine has made since it was asked last. They go out with the input of the newest tick. */
   guessed(): readonly string[] {
-    const names: string[] = [], until = this.head + keepOf(this.dt)
+    const names: string[] = [], until = this.head + keepOf(this.dt), waited = this.unfilled.size
     for (const geometry of this.eyes.flatMap(eye => eye.made())) {
-      const { name } = geometry
-      if (names.length === maxMade || this.geometry.has(name) || this.made.has(name)) continue
+      const { name } = geometry, known = this.geometry.get(name)
+      if (known?.found) continue
+      // The room sends nothing that was made here, so this is the only way in which it can come.
+      if (known) this.give(geometry)
+      if (names.length === maxMade || this.made.has(name)) continue
       this.made.set(name, { geometry, until })
       names.push(name)
     }
+    if (this.unfilled.size < waited) this.fill()
     return names
   }
-  /** Geometry that the room takes to be here. What it names once stays, wherever it came from. */
+  /** Geometry that the room names. Once that is so it stays, wherever it came from. */
   private find(name: string) {
-    const found = this.geometry.get(name) ?? this.made.get(name)?.geometry
-    if (found) this.geometry.set(name, found)
+    const found = this.geometry.get(name) ?? this.made.get(name)?.geometry ?? new Geometry(name)
+    this.geometry.set(name, found)
+    if (!found.found) this.unfilled.add(name)
     return found
+  }
+  /** What was told of it already gets its content too. */
+  private give(geometry: Geometry) {
+    const { name } = geometry, known = this.geometry.get(name)
+    if (known) known.fill(geometry)
+    else this.geometry.set(name, geometry)
+    this.unfilled.delete(name)
+  }
+  private fill() {
+    for (const eye of this.eyes) eye.fill()
+  }
+  /**
+   * Drop the names of what never came and what no value waits for any more, as when another crater came before the tiles of
+   * the one before it. To look at all that waits takes longer the more tiles there are, so it is done again only once there
+   * are twice as many.
+   */
+  private drop() {
+    const awaited = new Set(this.eyes.flatMap(eye => eye.awaited()))
+    for (const name of this.unfilled) {
+      if (awaited.has(name)) continue
+      this.unfilled.delete(name)
+      this.geometry.delete(name)
+    }
+    this.enough = Math.max(few, this.unfilled.size * 2)
   }
   /** How much has come of the geometry that is on its way. */
   get loading() {
@@ -555,13 +675,15 @@ export class Showing {
   take(packet: Uint8Array): number {
     try {
       const { got, of, whole } = this.taking.take(packet)
-      for (const { name, bytes } of whole) this.geometry.set(name, readGeometry(name, bytes))
+      for (const { name, bytes } of whole) this.give(readGeometry(name, bytes))
       if (got === of) this.since = got
       this.of = of
-      return this.got = got
+      this.got = got
     } catch (cause) {
       throw refused(cause)
     }
+    this.fill()
+    return this.got
   }
 
   read(packet: Uint8Array) {
@@ -584,12 +706,13 @@ export class Showing {
     }
     this.heard = Math.max(0, tick + this.window - from.whole())
     if (has & Has.eyes) {
-      this.eyes = from.many(() => from.many(() => from.text())).map(ids => this.eye(ids) ?? new Eye(ids, this.program, this.count))
+      this.eyes = from.many(() => from.many(() => from.text())).map(ids => this.eye(ids) ?? new Eye(ids, this.program, this.count, this.unfilled))
     }
     for (const eye of this.eyes) eye.read(from, tick)
     from.end()
     this.tick = tick
     for (const [name, { until }] of this.made) if (until < tick) this.made.delete(name)
+    if (this.unfilled.size > (this.eyes.some(eye => eye.waits) ? this.enough : 0)) this.drop()
     if (!(has & Has.forget)) return
     this.taking.forget()
     this.geometry = new Map(this.eyes.flatMap(eye => eye.geometry()).map(one => [one.name, one]))

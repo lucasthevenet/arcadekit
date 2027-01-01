@@ -45,7 +45,7 @@ import { namesOf } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
-import type { Area } from "./missing.js"
+import { type Area, type Lacks, nothing } from "./missing.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 import type { Source } from "./source.js"
@@ -598,9 +598,9 @@ export function write(node: Live, at: number, value: unknown) {
 }
 /** What a cell holds, or what it held at the last tick when a page is asked for that. */
 export function valueOf(node: Live, at: number): unknown {
-  const { tick, earlier, agreed } = node.tree, before = earlier ? node.before?.get(at) : undefined
+  const { tree } = node, { tick, earlier, agreed } = tree, before = earlier ? node.before?.get(at) : undefined
   // What was only predicted then is not confirmed now.
-  return before?.tick === tick && !(agreed && before.guess) ? before.value : node.cells[at]
+  return tree.answer(before?.tick === tick && !(agreed && before.guess) ? before.value : node.cells[at])
 }
 
 /** The tree, for a question about the rest of the game. `make` gets no answer, because it could not get the same one again. */
@@ -616,7 +616,7 @@ export function rest({ tree }: Live): Tree {
 const MaxDepth = 256
 
 /** Whether something failed because it asked for what this machine may not know, however deep in what it did. */
-const isUnknown = (error: unknown): boolean => error === unknown || error instanceof NodeFailed && isUnknown(error.cause)
+export const isUnknown = (error: unknown): boolean => error === unknown || error instanceof NodeFailed && isUnknown(error.cause)
 
 /**
  * Do all of this, or nothing of it when it asks for what the page may not know. That is for a page that runs ahead of its
@@ -624,7 +624,19 @@ const isUnknown = (error: unknown): boolean => error === unknown || error instan
  */
 export const wholly = <A, E, R>({ tree }: Live, run: Effect.Effect<A, E, R>): Effect.Effect<A | void, E, R> => Effect.suspend(() => {
   const back = tree.mark()
-  return back ? Effect.catchCause(run, cause => isUnknown(Cause.squash(cause)) ? Effect.sync(back) : Effect.failCause(cause)) : run
+  if (!back) return run
+  const { lacked: before } = tree
+  tree.lacked = false
+  // What this lacked is no reason to take back what is around it.
+  const over = () => {
+    const { lacked } = tree
+    tree.lacked = before
+    return lacked
+  }
+  return Effect.matchCauseEffect(run, {
+    onSuccess: (value): Effect.Effect<A | void, E> => over() ? Effect.sync(back) : Effect.succeed(value),
+    onFailure: cause => over() || isUnknown(Cause.squash(cause)) ? Effect.sync(back) : Effect.failCause(cause)
+  })
 })
 
 /**
@@ -634,12 +646,13 @@ export const wholly = <A, E, R>({ tree }: Live, run: Effect.Effect<A, E, R>): Ef
  */
 export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A | void> => Effect.suspend((): Run<A | void> => {
   if (node.freed) return Effect.void
-  const { tree } = node, { running: before, guess } = tree, back = part ? undefined : tree.mark()
+  const { tree } = node, { running: before, guess, lacked: short } = tree, back = part ? undefined : tree.mark()
   // Something that waited changes a page between two ticks. What follows from it is one piece of work all the same.
   if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect, part)))
   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
   tree.running = node
   tree.depth++
+  if (back) tree.lacked = false
   // It has all there is, so it takes the place of what the caller had. Merging the two would cost more than most handlers.
   // Every node runs through here in every tick, so this takes as few steps as it can.
   return Effect.matchCauseEffect(Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>), {
@@ -648,7 +661,12 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       tree.learned = tree.guess
       tree.guess = guess
       tree.depth--
-      return Effect.succeed(value)
+      if (!back) return Effect.succeed(value)
+      const { lacked } = tree
+      tree.lacked = short
+      if (!lacked) return Effect.succeed(value)
+      back()
+      return Effect.void
     },
     onFailure: (cause): Run<A | void> => {
       tree.running = before
@@ -658,7 +676,9 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       // A page can have a state that the room never has, and what fails on that says nothing of the match. A rule that
       // is wrong in itself fails in the room too.
       back()
-      return isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
+      const { lacked } = tree
+      tree.lacked = short
+      return lacked || isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
     }
   })
 })
@@ -739,8 +759,8 @@ export interface Start extends Born {
 export interface Done {
   /** Each press, and each message with its data, by member and then in the order they were made. */
   readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
-  /** Where an action of a member stands, as a number. */
-  readonly level: (player: string, action: string) => number
+  /** Where an action of a member stands, as a number. Nothing when nobody can say that here. */
+  readonly level: (player: string, action: string) => number | undefined
 }
 
 /** What enters one tick of a tree. */
@@ -892,8 +912,8 @@ export class Tree {
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
   focus: Focus | undefined
-  /** Where a page lacks something that the room has. */
-  missing: readonly Area[] = []
+  /** What a page lacks of what its room told it of. */
+  lacks: Lacks = nothing
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */
@@ -914,6 +934,8 @@ export class Tree {
   private doomed: Live[] = []
   /** What takes back the changes of this tick, the last one last. Only a tick that `undoes` has it. */
   journal: (() => void)[] | undefined
+  /** Whether what runs now met something that it {@link lack}s, and so will be taken back. */
+  lacked = false
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
 
@@ -957,19 +979,52 @@ export class Tree {
   }
 
   /**
+   * Give up on something that nobody can say here. It is the only way to do so for what the types do not show. A rule that
+   * runs ahead of its room waits for the room then, whatever its author does with the error. A confirmed read gives nothing.
+   */
+  lack(): never {
+    if (this.journal) this.lacked = true
+    throw unknown
+  }
+
+  /**
    * A page that runs ahead cannot know what its room draws. What a `make` draws is sent later with the state of the node, so
    * there any number will do.
    */
   private gamble() {
-    if (this.journal && this.making === 0) throw unknown
+    if (this.predicting) this.lack()
   }
   /** Whether what asks now is a rule that runs ahead of its room, and not somebody who looks at the page. */
-  get predicting(): boolean { return this.journal !== undefined && this.making === 0 && !this.reading }
+  get predicting(): boolean { return this.journal !== undefined && this.making === 0 }
+  /** Whether what asks now has no use for an answer that is only the best one here: such a rule, or whoever wants what is confirmed. */
+  get exact(): boolean { return this.predicting || this.agreed !== false }
+  /** Where this tree lacks something. */
+  get missing(): readonly Area[] { return this.lacks.areas }
+  /** The same, for a question about a place. Whoever looks at a page takes what is drawn there. */
+  get unsure(): readonly Area[] { return this.exact ? this.missing : nothing.areas }
   /**
-   * Where a rule that runs ahead cannot say what there is, so it fails with `unknown`. Whoever looks at a page takes what is
-   * drawn there.
+   * Whether what asks now has no use for an answer without the nodes of a class, or without those that have a part, while
+   * some of them are held back. Without a name it is about every node.
    */
-  get unsure(): readonly Area[] { return this.predicting ? this.missing : nowhere }
+  short(name?: string): boolean {
+    const { lacks } = this
+    return lacks !== nothing && this.exact && (name === undefined ? lacks.classes.size > 0 : lacks.classes.has(name))
+  }
+  /** Say that an answer needs all of them. That there is none is such an answer as well, and so is which one is the first. */
+  needs(name?: string) {
+    if (this.short(name)) this.lack()
+  }
+  /** A value of a cell, or the last whole one in place of one that is late. */
+  whole(value: unknown): unknown {
+    const { lacks: { values } } = this
+    return values.has(value) ? values.get(value) : value
+  }
+  /** What somebody who asks gets for a value of a cell. Every read of a cell ends here. */
+  answer(value: unknown): unknown {
+    const { lacks } = this
+    if (lacks === nothing || !lacks.values.has(value)) return value
+    return this.exact ? this.lack() : lacks.values.get(value)
+  }
 
   /** Draws of their own for a key of a node, which begin anew in each tick. */
   stream(node: Live, key: string): () => number {
@@ -1196,10 +1251,12 @@ export class Tree {
   has(node: Live): boolean {
     return !node.freed || this.earlier && this.ended.has(node.id)
   }
-  /** The node with this number, if it is there. */
-  find(id: number): Live | undefined {
+  /** The node with this number, if it is there. One that is held back has none here, so what is not found can be any of those, or with a `type` any of that class. */
+  find(id: number, type?: string): Live | undefined {
     const node = this.byId.get(id) ?? this.ended.get(id)
-    return node && this.has(node) ? node : undefined
+    if (node && this.has(node)) return node
+    this.needs(type)
+    return undefined
   }
 
   /** The node with this number in a commit of this tree. One that `make` adds is still there when it has ended. */
@@ -1331,8 +1388,7 @@ export class Tree {
       if (lost.size === 0) return { frames, done: read(frames) }
       const left = Object.fromEntries(Object.entries(frames).filter(([player]) => !lost.has(player))), done = read(left)
       return { frames: left, done: { ...done, level: (player: string, action: string) => {
-        if (lost.has(player)) throw unknown
-        return done.level(player, action)
+        return lost.has(player) ? undefined : done.level(player, action)
       } } }
     })
   }
@@ -1344,11 +1400,15 @@ export class Tree {
     return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 
-  /** Where an action of a player stands for a node on this tick. */
-  level(node: Live, player: string, action: string) {
+  /** Where an action of a player stands for a node on this tick. Nothing when nobody can say that here. */
+  stands(node: Live, player: string, action: string): number | undefined {
     const hears = this.hears(node, player, action)
     this.beat?.asked?.(node, player, action, hears)
     return hears ? this.beat!.level(player, action) : 0
+  }
+  /** The same for a rule that cannot go on without it. */
+  level(node: Live, player: string, action: string): number {
+    return this.stands(node, player, action) ?? this.lack()
   }
 
   /** Whether an action of a player reaches a node on this tick. */
@@ -1396,6 +1456,7 @@ export class Tree {
       if (now && now !== unseen) running.push([node, timer, now as NonNullable<Countdown>])
     }
     this.journal = beat.undoes ? [] : undefined
+    this.lacked = false
     try {
       this.now(Effect.gen({ self: this }, function*() {
         for (const node of clocks) yield* this.wind(node)
@@ -1799,6 +1860,7 @@ export class Tree {
     if (other.at !== view) {
       other.at = undefined
       other.restore(view.image)
+      other.lacks = view.lacks
       other.at = view
     }
     return other
@@ -1813,11 +1875,12 @@ export class Tree {
     })
   }
 
-  /** Read without changing anything. */
-  read<A>(node: Live, effect: (shape: never) => A | Run<A>): A {
-    const before = this.reading
+  /** Read without changing anything. Who wants only what is `agreed` gets no answer to what is late here. */
+  read<A>(node: Live, effect: (shape: never) => A | Run<A>, agreed = this.agreed): A {
+    const { reading: before, agreed: wanted } = this
     this.reading = true
     this.learned = false
+    this.agreed = agreed
     try {
       return this.now(within(node, () => {
         const made = effect(node.shape!.of as never)
@@ -1825,6 +1888,7 @@ export class Tree {
       })) as A
     } finally {
       this.reading = before
+      this.agreed = wanted
       // Whoever asked has the answer.
       if (this.learned) this.suspect()
     }
@@ -1833,7 +1897,6 @@ export class Tree {
 
 const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
-const nowhere: readonly Area[] = []
 /** What names a bot for as long as its node lives. A node can have more than one. */
 const botOf = (node: Live, down: Drive["down"]) => `${node.id} ${down.at}`
 /** The children a commit holds. Members of a group are only there while they live. */
@@ -1876,16 +1939,24 @@ export function opened(
 
 /** The game at one tick, as a view or a test reads it. */
 export class View<out Shape> {
+  /** What its tree lacked then. @internal */
+  readonly lacks: Lacks
   /** @internal */
   constructor(
     readonly tree: Tree, readonly image: Image, readonly part?: Live, readonly echoes: readonly Echo[] = []
-  ) {}
+  ) {
+    this.lacks = tree.lacks
+  }
   /**
    * Read what the root offers, as it was at this tick. Reading cannot change the game.
    */
   read<A>(what: (root: Shape) => A | Effect.Effect<A, Unknown, any>): A {
+    return this.ask(what, false)
+  }
+  /** The same for who wants only what is `agreed`, if it is not for who looks at it. @internal */
+  ask<A>(what: (root: Shape) => A | Effect.Effect<A, Unknown, any>, agreed: boolean): A {
     const tree = this.tree.lease(this)
-    return tree.read(this.part ?? tree.root, what as never)
+    return tree.read(this.part ?? tree.root, what as never, agreed)
   }
 }
 

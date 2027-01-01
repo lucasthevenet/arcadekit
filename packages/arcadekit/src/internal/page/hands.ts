@@ -518,7 +518,7 @@ export class Hands {
     const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run, one.time), { discard: true })
     const { events, players, level } = tree.beat!, { focus } = tree
     this.glide(tree.dt)
-    if (!players.some(({ id }) => level(id, accept) > 0)) this.release()
+    if (!players.some(({ id }) => (level(id, accept) ?? 0) > 0)) this.release()
     return Effect.andThen(clicked, Effect.forEach(events, ({ player, action, data }) => {
       if (!focus || focus.player !== undefined && focus.player !== player) return Effect.void
       if (action !== accept && !ways.has(action) || !tree.hears(focus.node, player, action)) return Effect.void

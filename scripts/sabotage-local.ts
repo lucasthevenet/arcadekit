@@ -924,7 +924,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a seat follows its own as everybody sees it", breaks: ownHand, file: match,
     edits: [["own && several && seat === undefined ?", "own && several && seat === -1 ?"]] },
   { rule: "what a game shows is read from all of it", breaks: "gives those it knows, and says that all of them are unknown", file: match,
-    edits: [["modelOf(part.of(whole)), enumerable", "modelOf(whole), enumerable"]] },
+    edits: [["Option.getOrUndefined(modelOf(part.of(whole)))", "Option.getOrUndefined(modelOf(whole))"]] },
   { rule: "a message for one seat is heard by the other", breaks: "tells a message only to those who may hear it", file: match,
     edits: [["tell(said.of, node => sideOf(node) === seat)", "tell(said.of, node => sideOf(node) === seat || several)"]] },
   { rule: "only the first who asks hears what the signals said", breaks: "hears only what it sees", file: match,

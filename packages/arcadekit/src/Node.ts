@@ -75,7 +75,8 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
-import { every as everyOf, guarded, hide, secretive, some } from "./internal/node/known.js"
+import { every as everyOf, first, guarded, hide, secretive } from "./internal/node/known.js"
+import { modeOf } from "./internal/node/mode.js"
 import { named } from "./internal/node/part.js"
 import type { Match } from "./internal/page/match.js"
 import { following } from "./internal/page/seats.js"
@@ -557,8 +558,20 @@ export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, node
  */
 export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(actor(node)))
 
-/** The children of a node. What is in a box is one of them, because the box belongs to the node. */
-const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.kind.box ? partsOf(it) : [it])
+/** The first child of a node that is of this class. What is in a box is one of them, because the box belongs to the node. */
+function childOf(node: Live, type: string): Live | undefined {
+  for (const it of node.children) {
+    if (!it.kind.box) {
+      if (it.kind.key === type && it.tree.has(it)) return it
+      continue
+    }
+    // One that is in the mode of the node comes before those behind it, also while it is not here.
+    if (it.join) modeOf(it, type)
+    const found = childOf(it, type)
+    if (found) return found
+  }
+  return undefined
+}
 
 /**
  * The part of a node that is of this class: the node itself, or a child of it. This is how a shell finds out whether what
@@ -570,14 +583,16 @@ const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.
 export const part = <Self, Shape>(
   ref: Ref, type: Context.Service<Self, Shape>
 ): Effect.Effect<Option.Option<Shape>, never, Current> => Effect.map(Current, asker => {
-  const tree = rest(asker), node = tree.find(ref.node)
-  const found = node && [node, ...partsOf(node)].find(it => it.kind.key === type.key && tree.has(it))
+  const { key } = type, node = rest(asker).find(ref.node, key), found = node?.kind.key === key ? node : node && childOf(node, key)
   return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
 })
 
 /**
  * Every node of this class that this machine knows of, in tree order. The server knows all of them. A page may miss some
  * of a class with `Known.only`, so what it works out from this can differ until the server has answered.
+ *
+ * That is about who may know a node, and not about what takes longer to arrive. While a page waits for the mesh of one that
+ * its player may know, a rule that runs ahead waits as well, and nothing is confirmed. What is drawn gets those that are here.
  *
  * @category Tree
  * @since 1.0.0-alpha.3
@@ -586,7 +601,9 @@ export const known = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.E
   Effect.map(Current, node => ofClass(node, type))
 
 function ofClass<Self, Shape>(node: Live, type: Context.Service<Self, Shape>): readonly Shape[] {
-  const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
+  const tree = rest(node)
+  tree.needs(type.key)
+  const those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
   const guess = tree.page && those.find(it => it.guessed || followedOf(it))
   if (guess) heed(guess)
   return those.map(it => it.shape!.of as Shape)
@@ -655,7 +672,7 @@ export interface Group<Props, Shape> {
 
 /** Nodes of a class with `Known.only`. A page may know only some of them. */
 export interface HiddenGroup<Props, Shape> extends Omit<Group<Props, Shape>, "all" | "find"> {
-  /** The members that this machine knows of, in the order they joined. On the server that is all of them. */
+  /** The members that this machine knows of, in the order they joined, as {@link known} gives them. On the server that is all of them. */
   readonly known: Effect.Effect<readonly Shape[]>
   /** All of them, which a page cannot say. */
   readonly all: Effect.Effect<readonly Shape[], Unknown>
@@ -687,9 +704,8 @@ export const group: {
   name: string, type: Class<Self, any, Props, R, string, any>, each?: (member: Shape, props: Props) => Effect.Effect<void, never, any>
 ) =>
   gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (
-    holder, living
+    holder, { living, end }
   ): Group<Props, Shape> & Pick<HiddenGroup<Props, Shape>, "known"> => {
-    const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
     const known = (members: readonly Live[]) => {
       const guess = members.find(it => it.guessed)
       if (guess) heed(guess)
@@ -703,12 +719,9 @@ export const group: {
       },
       // The types say of a class that hides that these can fail.
       all: everyOf(holder.tree, type.key, all) as typeof all, known: all,
-      find: test => some(holder.tree, type.key, Effect.sync(() =>
-        Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>))) as Effect.Effect<Option.Option<Shape>>,
-      free: (test = () => true) => Effect.sync(() => {
-        reach(holder, "Changing")
-        those(test).forEach(it => holder.tree.free(it))
-      })
+      find: test => first(holder.tree, type.key, Effect.sync(() =>
+        Option.map(Option.fromUndefinedOr(known(living().filter(it => test(it.props as Props)))[0]), offered<Shape>))) as Effect.Effect<Option.Option<Shape>>,
+      free: (test = () => true) => Effect.sync(() => end(it => test(it.props as Props)))
     }
   }) as never
 
@@ -1137,7 +1150,8 @@ export const between: {
  * predicted, which a rollback may still change, so use this for what must not be taken back, such as who has the flag.
  *
  * It gives nothing while the game node is not in that tick. That is so for one that has just come, and for one that is
- * gone for good. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
+ * gone for good. With `authority: "server"` it also gives nothing while the value needs a mesh or ground that is on its way
+ * to this machine. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
  *
  * What the page keeps itself has no confirmed value when it was set because of a prediction: by a handler of `flag.taken`,
  * by a process that reads `flag.owner`, or in anything that follows from them. This fails then and names the node. Set it

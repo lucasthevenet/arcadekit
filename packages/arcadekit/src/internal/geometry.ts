@@ -44,7 +44,7 @@ export class Geometry implements Equal.Equal {
   #bytes: Uint8Array | undefined
   constructor(readonly name: string, content?: Content) {
     this.#content = content
-    if (!(content instanceof Tile)) meshes = true
+    if (!isTile(name)) meshes = true
   }
   get found() { return this.#content !== undefined }
   /** The numbers, if it is a mesh that is found. */
@@ -112,15 +112,10 @@ export const tilesIn = (value: Named<readonly string[]>, node: string): readonly
 
 /** Hang geometry on JSON that names it. */
 const hang = <A extends Named<Names>>(named: A, geometry: Hung): A => Object.assign(named, { [slot]: geometry })
-/** The same with what a machine has, which `find` gives. Throws for JSON that names none, and when some is not there. */
-export function equipped(json: object, find: (name: string) => Geometry | undefined): object {
+/** The same with what `find` gives, which may be without content. Throws for JSON that names none. */
+export function equipped(json: object, find: (name: string) => Geometry): object {
   if (!names(json)) throw new TypeError("Expected a value that names geometry")
-  const one = (name: string) => {
-    const found = find(name)
-    if (!found) throw new Lacking(`The geometry ${name} is missing. The room took it that this machine has it`)
-    return found
-  }
-  return hang(json, typeof json[key] === "string" ? one(json[key]) : json[key].map(one))
+  return hang(json, typeof json[key] === "string" ? find(json[key]) : json[key].map(find))
 }
 /** The JSON of a land that a match has changed: the one it was made from, and the numbers and the names of its other tiles. */
 export interface Tiles extends Named<readonly string[]> {
@@ -129,6 +124,14 @@ export interface Tiles extends Named<readonly string[]> {
 }
 export const listsTiles = (value: object): value is Tiles =>
   "from" in value && typeof value.from === "string" && "at" in value && Array.isArray(value.at) && names(value) && value.at.length === value[key].length
+/** JSON that lists tiles, as far as those are here, and the numbers of the others. */
+export function divided(json: Tiles): { readonly here: Tiles; readonly late: readonly number[] } {
+  const all = eachIn(json).map(([name, geometry], i) => ({ name, geometry, at: json.at[i]! })), here = all.filter(({ geometry }) => geometry?.found)
+  return {
+    here: hang({ from: json.from, at: here.map(({ at }) => at), [key]: here.map(({ name }) => name) }, here.map(({ geometry }) => geometry!)),
+    late: all.flatMap(({ geometry, at }) => geometry?.found ? [] : [at])
+  }
+}
 /** Whether a value names geometry, and has all of it. */
 export const isWhole = (value: object): boolean => names(value) && eachIn(value).every(([, geometry]) => geometry?.found)
 
@@ -146,6 +149,15 @@ export function* namedIn(value: unknown): Generator<Named<Names>> {
 /** The geometry that a value names, each once. */
 export const geometryIn = (value: unknown): readonly Geometry[] =>
   [...new Map(Array.from(namedIn(value), eachIn).flat().flatMap(([name, one]) => one ? [[name, one] as const] : [])).values()]
+
+/** Whether all geometry is here that a value names. */
+export const isHere = (value: unknown): boolean => geometryIn(value).every(({ found }) => found)
+/** JSON that is of no use before all of its geometry is here, so nobody sends it earlier. */
+export function here<A>(json: A): A {
+  const late = geometryIn(json).find(({ found }) => !found)
+  if (late) throw new Lacking(`The geometry ${late.name} is missing. The room took it that this machine has it`)
+  return json
+}
 
 /** A message goes out by itself, and whoever gets it may not have what it names. */
 export function refuse(tag: string, message: unknown) {

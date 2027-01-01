@@ -6,7 +6,7 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import { every, some, withheld } from "../internal/node/known.js"
+import { every, withheld } from "../internal/node/known.js"
 import { type Kind, type Live, Making } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
 import * as Known from "../Known.js"
@@ -179,19 +179,16 @@ export function world<
   const Arrived = Message.authority(`${name}.Arrived`, props)
 
   const stream = (group: string, type: Kind, { around, props: more = () => ({}) }: Options) => Effect.gen(function*() {
-    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, living) => {
+    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, { living, one, end }) => {
       const idOf = (node: Live) => (node.props as { readonly id: string }).id, { tree } = holder
       const all = Effect.sync(() => living().map(offered))
       return {
         ids: Effect.sync(() => living().map(idOf)),
         add: (props: object) => Effect.suspend(() => holder.join!(props)),
-        free: (gone: (id: string) => boolean) => Effect.sync(() => {
-          for (const node of living()) if (gone(idOf(node))) tree.free(node)
-        }),
+        free: (gone: (id: string) => boolean) => Effect.sync(() => end(node => gone(idOf(node)))),
         offers: {
           all: every(tree, type.key, all), known: all,
-          of: (id: string) => some(tree, type.key, Effect.sync(() =>
-            Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered)))
+          of: (id: string) => one(node => idOf(node) === id)
         }
       }
     })

@@ -1,16 +1,14 @@
 /** Land as a part of a match. */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { unknown } from "../internal/errors.js"
 import { cellOf, type Ref, refOf } from "../internal/node/cell.js"
 import { adopt, Current, type Kind, type Live, Making, pathOf, rest, type Tree } from "../internal/node/tree.js"
-import type { Area } from "../internal/node/missing.js"
 import type { InMatch, InTick } from "../Node.js"
 import * as Body3D from "../physics/3d/Body3D.js"
 import type * as Physics3D from "../physics/3d/Physics3D.js"
 import { surface } from "../physics/internal/definition.js"
 import * as Groups from "../physics/internal/Groups.js"
-import { groundOf, inTiles, landsOf, type Part, part } from "./ground.js"
+import { groundIn, inTiles, isMissing, landsIn, type Part, part } from "./ground.js"
 import { read, write } from "./text.js"
 import { change as changed, type Circle, type Ground, type Height, type Hole, type Land, type Outside, partsOf, type Shown } from "./value.js"
 
@@ -103,12 +101,8 @@ function running(node: Live, what: string, instead: string): Tree {
  */
 export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node => {
   const tree = running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`")
-  if (isMissing(tree.unsure, { x, z, radius: 0 })) throw unknown
-  return groundOf(tree)?.place(x, z) ?? outside
+  return groundIn(tree, { x, z, radius: 0 })?.place(x, z) ?? outside
 })
-/** Whether the ground in a circle, or some of it, is not here. An area of a mesh has an end above, and ground has none. */
-const isMissing = (areas: readonly Area[], { x, z, radius }: Circle) => areas.some(({ min, max }) => min.y === -Infinity &&
-  x + radius >= min.x && x - radius <= max.x && z + radius >= min.z && z - radius <= max.z)
 
 /**
  * Whether this machine has the ground at a place as the room said last. It is false only on the page of a game with
@@ -149,9 +143,8 @@ const outside: Outside = Object.freeze({ _tag: "Outside" })
  */
 export const change = (circle: Circle, height: Height): Effect.Effect<void, never, Current | InMatch | InTick> => Effect.flatMap(Current, node => {
   const tree = running(node, "Land.change changes", "Use `Land.edit` before `Land.add`")
-  if (isMissing(tree.unsure, circle)) throw unknown
   // All of them are worked out before the first one is written.
-  const lands = landsOf(tree).map(at => {
+  const lands = landsIn(tree, circle).map(at => {
     const { cell } = at.parts.get(part) as Part
     return { cell, now: changed(at.cells[cell.at] as Land, circle, height) }
   })

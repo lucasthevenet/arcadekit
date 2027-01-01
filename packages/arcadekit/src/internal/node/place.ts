@@ -72,8 +72,8 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
   poseOf: ref => Effect.map(Current, asker => {
     const tree = rest(asker)
     if (tree.page) return poseFrom(space, asker, ref.node)
-    const node = tree.byId.get(ref.node)
-    return node && !node.freed ? poseOf(node, space) : undefined
+    const node = tree.find(ref.node)
+    return node && poseOf(node, space)
   })
 })
 

@@ -1,7 +1,7 @@
 /** Craters in a game with `authority: "server"`: each page has the ground of the room, or knows where it is still missing. */
 import { Effect, Option, Random } from "effect"
 import { describe, expect, it, vi } from "@effect/vitest"
-import { Input, Node, Node3D, Player } from "arcadekit"
+import { Input, Known, Node, Node3D, Player } from "arcadekit"
 import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
@@ -241,6 +241,31 @@ describe("what a page knows of the ground", () => {
     expect(asked.size).toBeLessThan(99)
   })))
 
+  it.effect("leaves no names of tiles behind that other craters replaced before they came", () => run(Effect.gen(function*() {
+    // Ten tiles change all the time, and the line brings few of them before they do so again.
+    const craters = Object.fromEntries(Array.from({ length: 900 }, (_, i) => [i + 3, [{ x: (i * 37) % 160 - 400, z: 0, radius: 7, depth: 0.1 }]]))
+    const match = hosted(battle(craters), yield* Effect.context<never>(), ["0"], {}, () => ({})), page = match.page(["0"], { rate: 6000, trip: 0.1 })
+    /** How many tiles it knows by name and does not have. Nobody can see that but by what it takes. */
+    const names = () => [...(page.showing as any).geometry.values()].filter(({ found }: any) => !found).length
+    let most = 0, waits = 0
+    const to = (last: number) => {
+      while (match.state.tick < last) {
+        match.tick()
+        page.take()
+        if (!page.showing.any) continue
+        page.ahead(4)
+        expect(wrong(page)).toEqual([])
+        most = Math.max(most, names())
+        if (page.showing.eye(["0"])!.sure.tree.missing.length > 0) waits++
+      }
+    }
+    to(900)
+    expect(waits).toBeGreaterThan(800)
+    expect(most).toBeLessThan(150)
+    to(1500)
+    expect([names(), landIn(page.showing.eye(["0"])!.sure).name]).toEqual([0, landIn(match.state.game).name])
+  })))
+
   it.effect("comes with the nearest first after 500 craters, and only once", () => run(Effect.gen(function*() {
     const services = yield* Effect.context<never>(), ids = ["0"]
     const craters = { 1: Array.from({ length: 500 }, (_, i) => ({ x: (i * 37) % 1000 - 500, z: (i * 13) % 60 - 30, radius: 7, depth: 0.5 })) }
@@ -297,7 +322,13 @@ describe("a page that waits for the ground at a place", () => {
     "Land.at beside it": [Land.at(-2, 16), true],
     "Land.at in it": [Land.at(-0.5, 16), false],
     "Land.change beside it": [Land.change({ x: -30, z: 16, radius: 5 }, same), true],
-    "Land.change over its border": [Land.change({ x: -5, z: 16, radius: 5 }, same), false]
+    "Land.change over its border": [Land.change({ x: -5, z: 16, radius: 5 }, same), false],
+    // A rule cannot answer for what its types do not show.
+    "a ray through it, by a rule that goes on": [Effect.exit(Body3D.raycast({ x: 16, y: 50, z: 16 }, down, 99)), false],
+    "an overlap in it, by a rule that goes on": [Effect.ignoreCause(Body3D.overlap(unit, { x: 16, y: 90, z: 16 })), false],
+    "Land.at in it, by a rule that goes on": [Effect.catchCause(Land.at(-0.5, 16), () => Effect.void), false],
+    "Land.change over its border, by a rule that goes on": [Effect.exit(Land.change({ x: -5, z: 16, radius: 5 }, same)), false],
+    "Land.at in it, by a rule that leaves it out": [Known.wait(Land.at(-0.5, 16)), true]
   }
   class Ask extends Node.Service<Ask>()("Ask", {
     make: ({ ask }: { readonly ask: string }) => Effect.gen(function*() {
@@ -367,4 +398,126 @@ describe("a page that waits for the ground at a place", () => {
     expect(sure.read(() => Land.here(16, 16))).toBe(true)
     expect(page.differs()).toBeUndefined()
   })))
+
+  it.effect("does not say what a body touches there, unless it is what the room says later", () => run(Effect.gen(function*() {
+    const said = { tick: 0, touches: false }
+    class Ball extends Node.Service<Ball>()("Ball", {
+      make: () => Effect.gen(function*() {
+        const body = yield* Body3D.make(Body.dynamic({ shape: unit }), { x: 16, y: 0.5, z: 16 }), last = yield* Node.state(said)
+        yield* Node.process(Effect.gen(function*() {
+          const touches = (yield* body.touching).length > 0
+          yield* last.set({ tick: yield* Node.tick, touches })
+        }))
+        return { last: last.get }
+      })
+    }) {}
+    class Hole extends Node.Service<Hole>()("Hole", {
+      make: () => Effect.gen(function*() {
+        yield* Land.add("Land", Land.make({ width: 1024, depth: 64, height: () => 0 }))
+        const ball = yield* Ball.add("Ball")
+        yield* Player.each("Eyes", Eyes)
+        yield* Node.process(Effect.gen(function*() {
+          yield* Random.next
+          if ((yield* Node.tick) !== 100) return
+          for (const x of [-400, -300, -200]) yield* blast(x, 40)
+          yield* blast(32, 30)
+        }))
+        return ball
+      })
+    }) {}
+    const match = hosted(Node.simulation(Hole, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+    const page = match.page(["0"], { rate: 40_000, trip: 0.1 }), last = (view: any): typeof said => view.read((root: any) => root.last)
+    const room = new Map<number, boolean>(), claims: (typeof said & { readonly waits: boolean })[] = []
+    let waited = 0
+    for (let tick = 1; tick <= 400; tick++) {
+      match.tick()
+      room.set(tick, last(match.state.game).touches)
+      page.take()
+      if (!page.showing.any) continue
+      page.ahead(8)
+      const { sure, view } = page.showing.eye(["0"])! as { sure: any; view: any }, claim = last(view), waits = !sure.read(() => Land.here(16, 16))
+      if (waits) waited++
+      if (claim.tick > page.showing.tick) claims.push({ ...claim, waits })
+    }
+    const wrong = claims.filter(({ tick, touches, waits }) => waits && room.has(tick) && room.get(tick) !== touches)
+    expect(new Set(wrong.map(({ tick, touches }) => `${touches ? "touches" : "is free"} in tick ${tick}`))).toEqual(new Set())
+    expect(waited).toBeGreaterThan(10)
+    // It fell in that time, and the page says what it touches before and after it.
+    expect([...new Set(room.values())]).toHaveLength(2)
+    expect(claims.filter(({ waits }) => !waits).length).toBeGreaterThan(100)
+  })))
+
+  it.effect("lets go of nothing that lies there when it comes", () => run(Effect.gen(function*() {
+    class Ball extends Node.Service<Ball>()("Ball", {
+      make: () => Effect.gen(function*() {
+        const body = yield* Body3D.make(Body.dynamic({ shape: unit }), { x: 16, y: 0.5, z: 16 }), left = yield* Node.state(0)
+        yield* Node.connect(body.exited, () => left.update(n => n + 1))
+        return { left: left.get, touches: Effect.map(body.touching, all => all.length) }
+      })
+    }) {}
+    class Plain extends Node.Service<Plain>()("Plain", {
+      make: () => Effect.gen(function*() {
+        yield* Land.add("Land", Land.make({ width: 1024, depth: 64, height: () => 0 }))
+        const ball = yield* Ball.add("Ball")
+        yield* Player.each("Eyes", Eyes)
+        yield* Node.process(Effect.gen(function*() {
+          yield* Random.next
+          if ((yield* Node.tick) !== 100) return
+          for (const x of [-400, -300, -200]) yield* blast(x, 40)
+          // It is in the tile below the ball, and not below the ball itself.
+          yield* blast(40, 20)
+        }))
+        return ball
+      })
+    }) {}
+    const match = hosted(Node.simulation(Plain, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
+    const page = match.page(["0"], { rate: 40_000, trip: 0.1 }), left = (view: any): number => view.read((root: any) => root.left), seen = new Set<string>()
+    for (let tick = 1; tick <= 400; tick++) {
+      match.tick()
+      page.take()
+      if (!page.showing.any) continue
+      page.ahead(8)
+      const { sure, view } = page.showing.eye(["0"])!
+      seen.add(`${left(sure)} then ${left(view)}, ${sure.read(() => Land.here(16, 16)) ? "here" : "late"}`)
+    }
+    expect([...seen]).toEqual(["0 then 0, here", "0 then 0, late"])
+    expect(left(match.state.game)).toBe(0)
+  })))
+
+  it.effect("gets it also when it makes the same ground elsewhere, and its room does not", () => run(Effect.gen(function*() {
+    // All tiles are alike, so one that somebody digs is the same wherever it is.
+    const dent: Land.Height = (_, { distance }) => distance / 7 - 1
+    for (const press of [50, 60, 70]) {
+      class Field extends Node.Service<Field>()("Field", {
+        make: () => Effect.gen(function*() {
+          const jammed = yield* Node.state(false), land = yield* Land.add("Land", Land.make({ width: 256, depth: 64, height: () => 0 }))
+          yield* Player.each("Eyes", Eyes)
+          yield* Node.connect(Player.anyone.pressed(Move.Dig), () => Effect.flatMap(jammed.get, jammed => jammed ? Effect.void : Land.change({ x: -112, z: 0, radius: 7 }, dent)))
+          yield* Node.process(Effect.gen(function*() {
+            yield* Random.next
+            const tick = yield* Node.tick
+            // The page hears of it too late.
+            if (tick === press - 1) yield* jammed.set(true)
+            if (tick !== 30) return
+            // There is much that is nearer, and goes first.
+            yield* Land.change({ x: 0, z: 0, radius: 90 }, (_, { x, z }) => Noise.simplex(7, { size: 2, octaves: 4 }, x, z) * 9)
+            yield* Land.change({ x: 112, z: 0, radius: 7 }, dent)
+          }))
+          return { land }
+        })
+      }) {}
+      const match = hosted(Node.simulation(Field, { input: [Move], authority: "server" }), yield* Effect.context<never>(), ["0"], {}, tick => ({ [Move.Dig.id]: tick === press }))
+      const page = match.page(["0"], { rate: 20_000, trip: 0.1 })
+      let guessed = false
+      for (let tick = 1; tick <= 900; tick++) {
+        match.tick()
+        page.take()
+        if (!page.showing.any) continue
+        page.ahead(8)
+        guessed ||= page.showing.head >= press && landIn(page.showing.eye(["0"])!.view).name !== landIn(page.showing.eye(["0"])!.sure).name
+      }
+      const { sure } = page.showing.eye(["0"])!
+      expect([guessed, sure.read(() => Land.here(112, 0)), page.differs()]).toEqual([true, true, undefined])
+    }
+  })), 20_000)
 })

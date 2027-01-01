@@ -81,6 +81,7 @@ type Eyes = (place: Pose) => readonly { readonly eye: Looking; readonly distance
 const looking = new WeakMap<View<unknown>, Eyes>()
 /** Every eye of the game. In a commit nothing moves, so each says only once where it is and whose it is. */
 function eyesOf(tree: Tree): Eyes {
+  tree.needs(name)
   const known = tree.at && looking.get(tree.at)
   if (known) return known
   const eyes = tree.nodes().filter(it => it.parts.has(name)).map((from): Looking => {

@@ -8,7 +8,6 @@ import {
 import { worldKey } from "../../internal/node/look.js"
 import { deltaOf, paced } from "../../internal/node/time.js"
 import type { Id } from "../../Player.js"
-import { unknown } from "../../internal/errors.js"
 import type { Frame, Needs, Plan, Transaction } from "../../internal/world.js"
 
 /** What a node offers for the world it holds. */
@@ -81,13 +80,10 @@ export function hold<V, W>(
       const seats = tree.players.map(({ id: player, slot }) => {
         const input: Record<string, number> = {}
         for (const action of actions) {
-          try {
-            input[action] = tree.level(node, player, action)
-          } catch (cause) {
-            if (cause !== unknown) throw cause
-            // What a player does can be unknown here. That matters only in a tick in which a system runs that lists the action.
-            Object.defineProperty(input, action, { enumerable: true, get: () => { throw unknown } })
-          }
+          const level = tree.stands(node, player, action)
+          if (level !== undefined) input[action] = level
+          // What a player does can be unknown here. That matters only in a tick in which a system runs that lists the action.
+          else Object.defineProperty(input, action, { enumerable: true, get: () => tree.lack() })
         }
         return { slot, player: player as Id, input }
       })
@@ -101,8 +97,8 @@ export function hold<V, W>(
       }
       touch(node)
       undone = false
-      write(node, 0, within(tx => tx.execute(frame), world.begin(node.cells[0])))
-      if (undone) throw unknown
+      write(node, 0, within(tx => tx.execute(frame), world.begin(tree.answer(node.cells[0]))))
+      if (undone) tree.lack()
     })))
 
     return {
@@ -117,7 +113,7 @@ export function hold<V, W>(
           edit(now, change)
           tree.undoing(() => { undone = true })
         }
-        else write(node, 0, within(tx => edit(tx, change), world.begin(node.cells[0])))
+        else write(node, 0, within(tx => edit(tx, change), world.begin(tree.answer(node.cells[0]))))
         // A change is only a part of the world, so what was guessed about the rest of it still is.
         if (tree.guess) mark(node, 0)
       }),

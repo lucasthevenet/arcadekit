@@ -2,8 +2,7 @@
 import * as Schema from "effect/Schema"
 import { eachIn, type Geometry, namedIn } from "../internal/geometry.js"
 import type { State } from "../internal/kernel/records.js"
-import type { Area } from "../internal/node/missing.js"
-import { piecesIn } from "../internal/node/pieces.js"
+import { type Box, piecesIn } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
 import { held, type View } from "../internal/node/tree.js"
 import { magnitude } from "../math/internal.js"
@@ -38,7 +37,7 @@ export function eyesOf({ game }: State, players: readonly string[]): readonly Ve
 export const awayFrom = (eyes: readonly Vec3.Vec3[], at: Vec3.Vec3) =>
   Math.min(...eyes.map(eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z)))
 /** The same for the nearest place in a box. */
-export const awayFromBox = (eyes: readonly Vec3.Vec3[], { min, max }: Area) => Math.min(...eyes.map(eye => {
+export const awayFromBox = (eyes: readonly Vec3.Vec3[], { min, max }: Box) => Math.min(...eyes.map(eye => {
   const beside = (axis: "x" | "y" | "z") => Math.max(min[axis] - eye[axis], 0, eye[axis] - max[axis])
   return magnitude(beside("x"), beside("y"), beside("z"))
 }))

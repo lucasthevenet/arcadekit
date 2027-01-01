@@ -5,7 +5,7 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
-import { NodeFailed, unknown } from "../errors.js"
+import { NodeFailed } from "../errors.js"
 import { type Geometry, refuse, type Shelf } from "../geometry.js"
 import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
@@ -212,7 +212,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         read: frames => ({
           events: eventsOf(players, frames),
           level(player, action) {
-            if (!works(player) && !(frames[player] && sharing.has(action))) throw unknown
+            if (!works(player) && !(frames[player] && sharing.has(action))) return undefined
             return actions.has(action) ? level(frames[player]?.actions[action]) : 0
           }
         }),

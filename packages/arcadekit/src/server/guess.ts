@@ -2,7 +2,6 @@
 import * as Equal from "effect/Equal"
 import { equal } from "../internal/kernel/bytes.js"
 import { unseen } from "../internal/node/known.js"
-import type { Area } from "../internal/node/missing.js"
 import type { Image, Owner, Saved, Tree, View } from "../internal/node/tree.js"
 
 /** How others steer whom the room tells of, by their slot: where each of the shared actions stands. */
@@ -13,8 +12,6 @@ export interface Guess {
   readonly view: View<unknown>
   /** What it took the others to do in it. */
   readonly steers: Steers
-  /** Where something was missing. */
-  readonly missing: readonly Area[]
 }
 
 const isPlain = (value: object) => {
@@ -42,23 +39,26 @@ function alike(a: unknown, b: unknown, loose = false): boolean {
 
 /** What was found to be the same before. Most nodes do not change in a tick. */
 const proven = new WeakMap<Saved, Saved>()
-function sameNode(tree: Tree, told: Saved, guessed: Saved): boolean {
+function sameNode(tree: Tree, told: Saved, guessed: Saved, isLate: (cell: unknown) => boolean): boolean {
   if (told === guessed || proven.get(told) === guessed) return true
   const same = told.id === guessed.id && told.type === guessed.type && told.freed === guessed.freed &&
     told.cells.length === guessed.cells.length && told.children.length === guessed.children.length &&
     alike(told.props, guessed.props) && told.cells.every((cell, at) => {
       const other = guessed.cells[at]
       if (cell === other) return true
+      // One that is late is still as the room wrote it, and only the same one is like it.
+      if (isLate(cell) || isLate(other)) return false
       const codec = tree.holding(told.id)!.codecs[at]
       return codec?.store ? equal(codec.encode(cell), codec.encode(other)) : alike(cell, other)
-    }) && told.children.every((child, at) => sameNode(tree, child, guessed.children[at]!))
+    }) && told.children.every((child, at) => sameNode(tree, child, guessed.children[at]!, isLate))
   if (same) proven.set(told, guessed)
   return same
 }
 
 /** Whether the page was right about a tick that the room has told of. */
 export const right = (told: View<unknown>, guessed: View<unknown>) =>
-  equal(told.image.players, guessed.image.players) && sameNode(told.tree, told.image.root, guessed.image.root)
+  equal(told.image.players, guessed.image.players) && sameNode(told.tree, told.image.root, guessed.image.root,
+    cell => told.lacks.values.has(cell) || guessed.lacks.values.has(cell))
 
 const find = (saved: Saved, id: number): Saved | undefined => {
   if (saved.id === id) return saved

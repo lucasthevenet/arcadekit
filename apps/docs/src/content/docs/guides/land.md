@@ -277,7 +277,8 @@ A page knows which part of the land it waits for, and takes none of it for flat 
 
 - Views show the ground that the page had there.
 - A body that touches such a place, or would within the tick, stands still on that page.
-- A rule that asks for the ground there with `Land.at`, `Land.change`, `slide`, a ray or a cast [does nothing on the page](/guides/hidden-information/#what-a-page-does-ahead-of-the-room), and its result comes from the room. A hit in front of the place counts.
+- A rule that asks for the ground there with `Land.at`, `Land.change`, `slide`, `touching`, a ray or a cast [does nothing on the page](/guides/hidden-information/#what-a-page-does-ahead-of-the-room), and its result comes from the room. A hit in front of the place counts.
+- `match.read` and `Node.confirmed` give nothing when they ask for the land itself or for the height there.
 - `Land.here(x, z)` is `false`, and `loading` of `match.link` says [how much is still to come](/guides/multiplayer/#show-how-much-has-loaded).
 
 ```ts
