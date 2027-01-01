@@ -10,8 +10,10 @@
  *   a rule itself puts into a state is told as it is.
  *
  * A value is told at once, and of geometry no more than the name. The numbers go out beside that, and until they are there
- * the other end knows by the name that it lacks them. Only a new node whose props name some is told of later, because its
- * `make` may read them. In place of it, and of all in it, the other end is told of what class it is and where its bodies are.
+ * the other end knows by the name that it lacks them, and has the value from before. A new node has no such value, and its
+ * `make` may read what is in its props. So one that names a mesh in its props or in a state is told of later, with all in it.
+ * In place of it the other end is told of what class it is and where its bodies are. A land comes at once, in the form that
+ * its `make` gives it, because the areas say which tiles are late.
  */
 import { NodeFailed } from "../internal/errors.js"
 import { anyMesh, eachIn, type Geometry, geometryIn, type Named, namedIn } from "../internal/geometry.js"
@@ -355,13 +357,14 @@ class Eye {
     })).map(({ name }) => name)
   }
 
-  /** Look what the other end lacks, and hold back each new unit whose props name some of that. It answers with what is told in place of those. */
+  /** Look what the other end lacks, and hold back each new unit that names some of that. It answers with what is told in place of those. */
   private hold(state: State, there: Held, knows: (id: number) => boolean): Eye["instead"] {
     const tree = state.game.tree.lease(state.game), needs = this.needs(state).filter(({ geometry }) => !there(geometry.name))
     const tops = new Set<Live>(), untold = new Set<number>(), told = new Map<string, string | readonly number[]>()
     this.patchy = new Set(needs.flatMap(({ node, piece }) => piece === undefined ? [] : [node]))
-    this.lacks = needs.filter(({ node, cell }) => {
-      const top = topOf(tree.holding(node)!), waits = cell === undefined && !this.units.has(top.id)
+    this.lacks = needs.filter(({ node, piece }) => {
+      // The root is always there, and tells at once what its states hold.
+      const top = topOf(tree.holding(node)!), waits = piece === undefined && top.parent !== undefined && !this.units.has(top.id)
       if (waits) tops.add(top)
       return waits
     })
