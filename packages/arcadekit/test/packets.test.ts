@@ -212,6 +212,15 @@ describe("a room that sends fewer packets than it has ticks", () => {
     expect(own!.waves, `${packets} packets a second`).toBe(2)
   }).pipe(Effect.scoped), { discard: true }))
 
+  it.effect.each([[20, 0], [10, 0], [10, 3], [5, 0], [5, 3]] as const)("loses no wave when the room keeps standing still, with %i packets a second and %i beats of way", ([packets, late]) => Effect.gen(function*() {
+    const at = yield* meeting({ packets }), pages = yield* at.open([yield* at.enter(late)])
+    // It stands still for a quarter of a second in each second.
+    for (let i = 0; i < 1200; i++) yield* at.step(pages, () => frame(0, i % 6 === 0), () => 1, i % 60 < 15)
+    for (let i = 0; i < 120; i++) yield* at.step(pages, () => frame(0))
+    const [own] = yield* at.room.read((root: any) => root.heroes as Effect.Effect<readonly { readonly waves: number }[]>)
+    expect(own!.waves).toBe(200)
+  }).pipe(Effect.scoped))
+
   it.effect("tells somebody who takes a seat or gets up all that was said meanwhile", () => Effect.forEach([60, 20, 5], packets => Effect.gen(function*() {
     const at = yield* meeting({ packets }), pages = yield* at.open([yield* at.enter(0), yield* at.enter(0, { plays: false })])
     const waves = Effect.map(at.room.read(root => root.heroes) as Effect.Effect<{ readonly waves: number }[]>, ([own]) => own!.waves)

@@ -42,7 +42,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import { type Hidden, noted, unseen } from "./known.js"
-import { namesOf, worldKey } from "./look.js"
+import { isWorld, namesOf } from "./look.js"
 import type { Speaking } from "./part.js"
 import type { Turn } from "./maps.js"
 import type { Area } from "./missing.js"
@@ -959,11 +959,13 @@ export class Tree {
   private gamble() {
     if (this.journal && this.making === 0) throw unknown
   }
+  /** Whether what asks now is a rule that runs ahead of its room, and not somebody who looks at the page. */
+  get predicting(): boolean { return this.journal !== undefined && this.making === 0 && !this.reading }
   /**
    * Where a rule that runs ahead cannot say what there is, so it fails with `unknown`. Whoever looks at a page takes what is
    * drawn there.
    */
-  get unsure(): readonly Area[] { return this.journal && this.making === 0 && !this.reading ? this.missing : nowhere }
+  get unsure(): readonly Area[] { return this.predicting ? this.missing : nowhere }
 
   /** What runs now, by its id. While a node is made, it is that node, whoever asked for it, so it can be made again. */
   private get actor() {
@@ -1058,7 +1060,7 @@ export class Tree {
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
-      const id = this.identify(parent), { maker } = this
+      const id = this.identify(parent), { maker, making } = this, waiting = this.waiting.length
       const node = new Live(
         this, kind, name, this.page || !saved ? props : freeze(props), parent, id, this.next++,
         saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services,
@@ -1081,7 +1083,16 @@ export class Tree {
       const make = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
       // A mode is written inside a node, whose state has moved on when the mode is made again.
       const made = kind.mode ? this.connecting(node, make) : make
-      return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
+      const failed = (cause: Cause.Cause<never>) => {
+        // Whoever spawned it can go on, and then the game is as if nobody had.
+        this.end(node, true)
+        if (parent?.made) parent.made = parent.made.filter(it => it !== id)
+        this.waiting.length = waiting
+        this.making = making
+        this.maker = maker
+        return blame(node, cause)
+      }
+      return Effect.flatMap(Effect.catchCause(made, failed), shape => {
         node.shape = { of: shape }
         this.maker = maker
         if (this.secret && parent?.join) noted(node)
@@ -1138,7 +1149,8 @@ export class Tree {
   free(node: Live) {
     if (node.freed) return
     if (!node.parent) throw new TypeError(`${pathOf(node)} is the root of the game, and a game without it is over`)
-    touch(node.parent)
+    // A node can end in its own `make`, which may not change its group. That was touched when the node joined it.
+    if (this.making === 0 || this.maker !== node.id || this.wiring !== undefined) touch(node.parent)
     this.order = undefined
     const part = (at: Live) => {
       if (at.freed) return
@@ -1374,7 +1386,7 @@ export class Tree {
     const whose = (node: Live | undefined): string | undefined => node && (node.owner?.id ?? whose(node.parent))
     for (const node of asked.by) if (node.freed) asked.by.delete(node)
     const by = [...asked.by]
-    return by.length > 0 && by.every(node => node.kind.key === worldKey || whose(node) === player)
+    return by.length > 0 && by.every(node => isWorld(node) || whose(node) === player)
       ? { by: by.map(({ id }) => id), heard: asked.heard } : undefined
   }
 

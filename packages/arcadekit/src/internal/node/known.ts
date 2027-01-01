@@ -33,10 +33,11 @@ export function secretive(node: Live) {
 }
 
 /**
- * Whether there can be nodes of a class that a part of the game lacks. A class that it never had a node of can hide, and
- * that some of them are hidden is hidden too. So the part says the same in a match without any.
+ * Whether there can be nodes of a class that a part of the game lacks. Of a class that it never had a node of nobody can say
+ * whether it hides. Whoever looks is shown that there are none, and a rule that runs ahead waits for the room. Both are the
+ * same in a match without any, so they give nothing away.
  */
-const mayHide = ({ hides }: Tree, type: string) => hides.get(type) !== false
+const mayHide = ({ hides, predicting }: Tree, type: string) => hides.get(type) ?? predicting
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */
 export const every = <A>(tree: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   tree.part ? Effect.suspend(() => mayHide(tree, type) ? Effect.fail(unknown) : get) : get

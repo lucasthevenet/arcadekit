@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema"
 import type { Act } from "../input/frame.js"
 import type { Any, FromPlayer, Sent } from "../Message.js"
 import { freeze } from "./data.js"
-import { refuse } from "./geometry.js"
+import { mentions, refuse } from "./geometry.js"
 import { jsonOf } from "./json.js"
 import { declaration, type Declaration, type Fields } from "./protocol.js"
 
@@ -40,8 +40,16 @@ export function speaking<Tag extends string, F extends Fields>(tag: Tag, fields:
   })
 }
 
-/** Reads what a frame holds of a message. Data that does not fit its fields throws. */
-export const readSaid = (message: FromPlayer, data: unknown): unknown => (message as unknown as Speaking)[said](data)
+/**
+ * Reads what a frame holds of a message. Data that does not fit its fields throws, and so does what the page of a player
+ * never sends: something that would be taken for a mesh in the state of the game, or a text that can become that.
+ */
+export function readSaid(message: FromPlayer, data: unknown): unknown {
+  if (mentions(data)) throw new TypeError(`${message.tag} names geometry`)
+  const read = (message as unknown as Speaking)[said](data)
+  refuse(message.tag, read)
+  return read
+}
 
 export const isFromPlayer = (value: unknown): value is FromPlayer =>
   typeof value === "function" && (value as Partial<Any>).source === "player"

@@ -20,7 +20,7 @@ import type { Compiled } from "../internal/kernel/game.js"
 import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { worldKey } from "../internal/node/look.js"
+import { isWorld } from "../internal/node/look.js"
 import { type Area, numbersOf } from "../internal/node/missing.js"
 import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
 import { stood } from "../internal/node/place.js"
@@ -153,7 +153,7 @@ function namingsIn(saved: Saved, tree: Tree): readonly Naming[] {
   const own = [
     ...live.parent && !live.born ? none : within(saved.props),
     // A world is JSON for whoever does not run its systems. The names of land are its own matter.
-    ...saved.type === worldKey ? within(jsonAt(live, saved, 0), 0) : live.parts.has(land) ? none : saved.cells.flatMap(within)
+    ...isWorld(live) ? within(jsonAt(live, saved, 0), 0) : live.parts.has(land) ? none : saved.cells.flatMap(within)
   ]
   const all = saved.children.reduce((all, child) => {
     const below = namingsIn(child, tree)
@@ -209,7 +209,7 @@ function differenceOf({ live: top, nodes: after, since }: Became, before: readon
     if (old === saved) continue
     if (live.join && old.children !== saved.children) groups.push(node)
     if (saved.freed && !old.freed) cellsOf(node)
-    if (saved.type === worldKey) continue
+    if (isWorld(live)) continue
     const { cells } = saved, had = old.cells
     for (let cell = 0; cell < cells.length; cell++) {
       if (cells[cell] === had[cell] || live.timers.some(timer => timer.cell === cell)) continue
@@ -420,7 +420,7 @@ class Eye {
       const nodes = nodesOf(saved), all = madeOf(live), { lives, timers } = all, alias = this.free.pop() ?? this.unused++
       const unit: Unit = {
         alias, number: 0, nodes, timers, paces: pacesOf(all), tick,
-        worlds: lives.flatMap((live, node) => live.kind.key === worldKey ? [{ node, json: worldIn(live, nodes[node]!) }] : [])
+        worlds: lives.flatMap((live, node) => isWorld(live) ? [{ node, json: worldIn(live, nodes[node]!) }] : [])
       }
       this.units.set(saved.id, unit)
       fresh.push({ unit, live, group })
@@ -477,7 +477,7 @@ class Eye {
       if (isNew.has(unit)) continue
       const nodes = new Map<number, { readonly freed: boolean; readonly cells: readonly Cell[] }>(), names = (value: unknown) => refsIn(value).some(id => came.has(id))
       unit.nodes.forEach((saved, node) => {
-        if (saved.type === worldKey) return
+        if (isWorld(tree.holding(saved.id)!)) return
         const cells = saved.cells.flatMap((value, cell) => names(value) ? [{ cell, was: undefined, now: jsonAt(tree.holding(saved.id)!, saved, cell) }] : [])
         if (cells.length > 0) nodes.set(node, { freed: saved.freed === true, cells })
       })
@@ -693,6 +693,12 @@ export class Telling {
     return this.sending.packets()
   }
   private has(name: string, tick: number) { return this.sending.has(name) || (this.guesses.get(name) ?? -1) >= tick }
+
+  /**
+   * Another beat has gone by. Says for how many the other end has taken nothing of the geometry that it waits for. That is
+   * none once it has something to show, because then it plays.
+   */
+  waited(): number { return this.tick < 0 ? this.sending.waited() : 0 }
 
   /** The tick of the last packet. */
   get last() { return this.tick }

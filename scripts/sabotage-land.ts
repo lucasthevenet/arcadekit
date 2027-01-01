@@ -82,7 +82,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a cast is as thin as a ray where something is missing", breaks: waits, file: "physics/internal/missing.ts", edits: [["radius = shape ? radiusOf(shape) : 0", "radius = shape ? 0 * radiusOf(shape) : 0"]] },
   { rule: "`Land.at` tells the old ground where it is missing", breaks: waits, file: node, edits: [["  if (isMissing(tree.unsure, { x, z, radius: 0 })) throw unknown\n", ""]] },
   { rule: "a page digs in ground that is missing", breaks: waits, file: node, edits: [["  if (isMissing(tree.unsure, circle)) throw unknown\n", ""]] },
-  { rule: "a view waits for the ground as a rule does", breaks: waits, file: "internal/node/tree.ts", edits: [["this.journal && this.making === 0 && !this.reading ? this.missing", "this.missing.length > 0 ? this.missing"]] },
+  { rule: "a view waits for the ground as a rule does", breaks: waits, file: "internal/node/tree.ts", edits: [["this.predicting ? this.missing", "this.missing.length > 0 ? this.missing"]] },
   { rule: "a missing tile ends at its border", breaks: waits, file: ground, edits: [["min: { x: min.x - cell, y: -Infinity, z: min.z - cell }", "min: { x: min.x, y: -Infinity, z: min.z }"]] },
   { rule: "only the room forgets", breaks: forgets, file: showing, edits: [["if (!(has & Has.forget)) return", "if (has >= 0) return"]] },
   { rule: "a link never forgets", breaks: forgets, file: telling, edits: [["sending.size > this.most && !sending.amid", "sending.size > this.most * 99 && !sending.amid"]] },

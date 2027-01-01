@@ -519,6 +519,50 @@ describe("a page of a game with server authority", () => {
     expect(yield* liveLoading(bo)).toBeUndefined()
   }))
 
+  /** A game that names a mesh itself, so a page has nothing to show before it has that. */
+  class Basin extends Node.Service<Basin>()("Basin", {
+    make: Effect.gen(function*() {
+      const walkers = yield* Player.each("Walkers", Walker), floor = yield* Node.state<Shape.Mesh | null>(null)
+      yield* Node.connect(Node.told(Raise), ({ cells, seed }) => floor.set(ground(cells, seed)))
+      const none = Effect.succeed([])
+      return { age: Node.tick, log: none, hills: none, here: Effect.map(walkers.all, all => all.map(({ id }) => id)) }
+    })
+  }) {}
+  const basin = valley({}, Node.simulation(Basin, { ...rules, players: 1, authority: "server" }) as never)
+  /** Somebody who got some of the mesh, and then their link brings nothing any more. */
+  const stuck = Effect.gen(function*() {
+    const all = yield* basin
+    yield* all.raise([260, 1])
+    const bo = yield* all.visit({ name: "bo" })
+    yield* all.halfway(bo)
+    for (let i = 0; i < 3; i++) {
+      yield* TestClock.adjust("9 seconds")
+      yield* all.beat(6)
+    }
+    expect((yield* loadingOf(bo))!.got).toBeGreaterThan(0)
+    bo.trips[0]!.link.partition(true)
+    return { ...all, bo }
+  })
+
+  it.effect("waits ten seconds for geometry without which it has nothing to show, when nothing comes", () => Effect.gen(function*() {
+    const { bo, beat } = yield* stuck
+    yield* beat(3)
+    yield* TestClock.adjust("9 seconds")
+    expect(yield* bo.status).toBe("connecting")
+    const { got } = (yield* loadingOf(bo))!
+    yield* TestClock.adjust("1 second")
+    expect(yield* bo.link).toMatchObject({ status: "refused", reason: "geometry", detail: `${mb(got)} of ${mb(bytesOf(260))} MB arrived` })
+  }))
+
+  it.effect("keeps no place when nothing arrives there for twenty seconds", () => Effect.gen(function*() {
+    const { bo, room, beat, visit, arrived } = yield* stuck, [{ link }] = bo.trips as [Trip]
+    for (let i = 0; i < 1180; i++) yield* room.advance
+    expect(link.closed).toBe(false)
+    yield* beat(30)
+    expect(link.closed).toBe(true)
+    yield* arrived(yield* visit({ name: "cy" }))
+  }))
+
   it.effect("hears why when a part is damaged, and nobody else does", () => Effect.gen(function*() {
     let count = 0
     const spoil = (packet: Transport.Packet) => typeof packet !== "string" && isParts(packet) && ++count === 2 ? packet.with(500, packet[500]! ^ 1) : packet

@@ -19,13 +19,14 @@ export function following(hz: number) {
     },
     /** A room can stand still, so it is never taken to be much further than it can be by the time of the next packet. */
     at(apart: number) {
-      const most = Math.min(2 * (apart - 1), apart + slowest)
-      return Math.max(told, Math.min(beats + (came[0]?.ahead ?? 0), told + most))
+      return Math.max(told, Math.min(beats + (came[0]?.ahead ?? 0), told + beyond(apart)))
     }
   }
 }
 /** How many ticks more than one a slow page runs in one go. */
 const slowest = 2
+/** How many ticks past the last one that it was told of a machine takes the room to be at most. */
+export const beyond = (apart: number) => Math.min(2 * (apart - 1), apart + slowest)
 
 /**
  * Measure the prediction lead that lands this player's input before the authority confirms its tick.

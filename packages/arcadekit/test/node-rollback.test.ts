@@ -4,7 +4,7 @@
  */
 import { Clock, Context, Effect, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Known, Mode, Node, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
@@ -292,6 +292,65 @@ describe("a child that ended", () => {
     const inputs = [quiet, quiet, press("End"), quiet, press("Add"), quiet, quiet]
     const end = everywhere(() => open(Node.simulation(Field, { input: [Pad] })), inputs)
     expect(end.tree.root.cells[0]).toEqual([[0, 1], [1, 1], [2, 0], [2, 0], [102, 0], [102, 0], [102, 0]])
+  })
+})
+
+describe("a member that does not get through its `make`", () => {
+  const game = (Member: any) => {
+    class Field extends Node.Service<Field>()("Field", {
+      make: Effect.fnUntraced(function*() {
+        const all = yield* Node.group("All", Member as typeof Counter), log = yield* Node.state<readonly number[]>([])
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => Effect.gen(function*() {
+          const spawned = yield* Effect.exit(all.spawn())
+          yield* log.update(had => [...had, Number(spawned._tag === "Success")])
+        }))
+        yield* Node.process(Effect.flatMap(all.all, all => log.update(had => [...had, 10 + all.length])))
+      })
+    }) {}
+    return () => open(Node.simulation(Field, { input: [Pad] }))
+  }
+  const inputs = [quiet, press("Add"), quiet, press("Add"), quiet]
+  it("can end itself there, and is gone when the tick is over", () => {
+    class Brief extends Node.Service<Brief>()("Brief", {
+      make: Effect.gen(function*() {
+        yield* Node.state(1)
+        yield* Node.free
+      })
+    }) {}
+    const { tree: { root } } = everywhere(game(Brief), inputs)
+    expect(root.cells[0]).toEqual([10, 1, 10, 10, 1, 10, 10])
+    expect(root.children[0].children).toEqual([])
+  })
+  it("leaves nothing behind when whoever spawns it catches why it failed", () => {
+    let waited = 0
+    class Broken extends Node.Service<Broken>()("Broken", {
+      make: Effect.gen(function*() {
+        const all = yield* Node.group("Inner", Counter)
+        yield* all.spawn()
+        yield* Known.reveal(Effect.sync(() => ++waited))
+        return yield* Effect.die(new Error("It is broken"))
+      })
+    }) {}
+    const { tree: { root } } = everywhere(game(Broken), inputs)
+    expect(root.cells[0]).toEqual([10, 0, 10, 10, 0, 10, 10])
+    expect(root.children[0].children).toEqual([])
+    expect(waited).toBe(0)
+  })
+  it("says nothing of a mode that nobody could enter, when the next node is there", () => {
+    class Field extends Node.Service<Field>()("Field", {
+      make: Effect.fnUntraced(function*() {
+        const all = yield* Node.group("All", Counter), heard = yield* Node.state<readonly string[]>([])
+        const mode = yield* Mode.make<{ Shut: void; Broken: void }>()("Door", "Shut", () => ({ Shut: Effect.void, Broken: Effect.die(new Error("It is broken")) }))
+        yield* Node.connect(mode.changed, ({ to }) => heard.update(had => [...had, to]))
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => Effect.gen(function*() {
+          yield* Effect.exit(mode.go("Broken"))
+          yield* all.spawn()
+        }))
+      })
+    }) {}
+    const { tree: { root } } = everywhere(() => open(Node.simulation(Field, { input: [Pad] })), [quiet, press("Add"), quiet])
+    expect(root.children[0].children).toHaveLength(1)
+    expect(root.cells[0]).toEqual([])
   })
 })
 

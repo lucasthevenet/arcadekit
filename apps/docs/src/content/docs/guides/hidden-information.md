@@ -46,7 +46,7 @@ class Table extends Node.Service<Table>()("Table", {
 export const CardGame = Node.simulation(Table, { input: [Moves], authority: "server" })
 ```
 
-Every game that hides something needs `authority: "server"` and does not compile without it. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either.
+Every game that hides something needs `authority: "server"` and does not compile without it. In such a game the numbers of nodes and all random draws come from a secret of the match, so that they tell nothing either. Give a room of such a game no `seed` outside of tests: a player can guess a number, and the room logs a warning.
 
 Give an empty list its type with `as`, as above. In `Node.state<readonly number[]>([], { known })` TypeScript can no longer work out what `known` asks for, so it takes only a name that asks for nothing.
 
@@ -273,7 +273,7 @@ A page makes each node with the `make` of the game, and then fills in what it wa
 - **What `make` draws at random or reads from `Node.tick` is something else on a page.** Keep it in a state when anybody has to see it, as `Node.state(yield* Random.next)` does.
 - **What `make` adds and declares follows from its props.** A `make` that sometimes declares a state more, by a random number, ends the link as `refused`.
 - **Props are for everybody who may know the node.** `make` [cannot read the state of another node](/guides/nodes/#know-what-make-may-read), so a value from there comes as a prop. When that is a secret, hide the whole node, or keep it in a `Node.state` with `known` that the handler sets after `spawn`.
-- **A class says `Known.only` in all of its nodes or in none.** Say `Known.only(Known.everybody)` where nobody is kept from one. A page then knows for which classes `all` cannot be answered. A class that a page has never seen is one of those.
+- **A class says `Known.only` in all of its nodes or in none.** Say `Known.only(Known.everybody)` where nobody is kept from one. A page then knows for which classes `all` cannot be answered. Of a class that it has never seen, `all` gives a view nothing, as if there were none. A rule that runs ahead on the page waits for the room there, because some may be hidden.
 - **A ray and `touching` on a page meet the bodies that it knows.** The page works that out when you ask, which costs a step of the solver in each tick in which you do.
 - **A message can name a node.** `new Strike({ target: monster.self })` means the same monster in the room, for as long as the page is told of it. A node that the page thinks is there, and that the room has not told of yet, means nothing in a message, and neither does one that is gone.
 - **What is sent is JSON**: states, props, signals and messages. Give what is not a `schema`.

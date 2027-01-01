@@ -3,7 +3,7 @@ import * as Context from "effect/Context"
 import { compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
 import type { Fact } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { cellsOf, worldKey } from "../internal/node/look.js"
+import { cellsOf, isWorld } from "../internal/node/look.js"
 import { isRef, Part } from "../internal/node/part.js"
 import { type Live, Me, type View } from "../internal/node/tree.js"
 import type { Id } from "../Player.js"
@@ -96,7 +96,7 @@ export function difference(one: Look, other: Look): Omit<Leak, "tick"> | undefin
     if (a.kind.key !== b.kind.key || ownerOf(a) !== ownerOf(b)) return { what: called(a), one: called(a), other: called(b) }
     if (!equal(a.props, b.props)) return { what: `props of ${called(a)}`, one: a.props, other: b.props }
     // A world is a store with an order of its own, and how it is saved is what two of them have in common.
-    const read = ({ kind, cells, codecs }: Live, at: number) => kind.key === worldKey ? codecs[at]!.encode(cells[at]) : cells[at]
+    const read = (node: Live, at: number) => isWorld(node) ? node.codecs[at]!.encode(node.cells[at]) : node.cells[at]
     const at = a.cells.findIndex((_, at) => !equal(read(a, at), read(b, at)))
     if (at >= 0) {
       const name = at === a.place?.cell ? "place" : cellsOf(a).find(cell => cell.at === at)!.name

@@ -23,6 +23,7 @@ import { deedsBefore } from "./deeds.js"
 import { following } from "./lead.js"
 import { pacing } from "./pacing.js"
 import { isParts } from "./parts.js"
+import { coming } from "./patience.js"
 import { wishes } from "./pause.js"
 import { type Beat, Showing } from "./showing.js"
 import { naming } from "./units.js"
@@ -91,7 +92,7 @@ export function attend(
     const taking = (work: () => void) => Effect.try({ try: work, catch: cause => cause })
 
     while (!showing.any) {
-      const packet = yield* connection.receive
+      const packet = yield* coming(connection, showing.loading)
       yield* taking(() => take(packet))
       if (got !== undefined) options.loading?.(showing.loading, showing.holds)
       yield* answer

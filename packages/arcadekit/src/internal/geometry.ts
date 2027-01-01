@@ -152,6 +152,9 @@ export function refuse(tag: string, message: unknown) {
   throw new TypeError(`${tag} holds a mesh, and a message brings none along. Send its name or a number instead, and look the mesh up`)
 }
 
+/** Whether JSON has the name in it under which a value names its geometry, as a key or in a text. */
+export const mentions = (json: unknown): boolean => JSON.stringify(json)?.includes(key) === true
+
 /** Geometry as text: the bytes in Base64, by name. */
 export const Table = Schema.Record(Schema.String, Schema.String)
 export type Table = typeof Table.Type

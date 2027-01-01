@@ -153,7 +153,7 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 
 | Limit | Default | When exceeded |
 | --- | --- | --- |
-| packets of one link | 32 between two ticks, or twice `maxPrediction` when that is more | The sender loses its link. Duplicates and late frames count. |
+| packets of one link | 32 between two ticks, or twice as many as a page can run ahead when that is more: `maxPrediction`, and some with a low `packets` | The sender loses its link. Duplicates and late frames count. |
 | packets waiting for one link | 64 | The slow machine loses its link. In a [game with `authority: "server"`](/guides/hidden-information/) a page that is behind gets what it missed in one packet, and loses its link only when it takes nothing for too long. |
 | input packet | 65,536 characters, as sent and as the room writes it again | The sender loses its link. `1e20` counts as the 21 digits it stands for. |
 | late frames | one prediction window per player | The presses and messages in later ones are dropped until the room has caught up. |
