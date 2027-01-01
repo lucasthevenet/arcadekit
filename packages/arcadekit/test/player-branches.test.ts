@@ -371,7 +371,7 @@ describe("after a rollback", () => {
       return { cars: cars.all, flags: flags.all }
     })
   }) {}
-  const FieldGame = Node.simulation(Field, { input: [Pad] })
+  const FieldGame = Node.simulation(Field, { input: [Pad], accepts: [Pick] })
 
   it("does not take the branch of one player for that of another", () => {
     const { run } = driven(FieldGame), who = present(["a", "b"])
@@ -390,7 +390,10 @@ describe("after a rollback", () => {
       let state = seed >>> 0
       return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32
     }
-    let rolled = 0
+    /** The nodes that a handler added deep in a branch. From a checkpoint they are made without that handler around them. */
+    const sights = (field: Context.Service.Shape<typeof Field>) =>
+      Effect.map(Effect.flatMap(field.cars, Effect.forEach(car => car.sights)), all => all.flat())
+    let rolled = 0, deep = 0
     for (let seed = 1; seed <= 40; seed++) {
       const next = random(seed), ticks = 40, some = <A>(from: readonly A[]) => from[Math.floor(next() * from.length)]!
       const plan: { readonly players: readonly Member[]; readonly frames: Record<string, Input.Frame> }[] = []
@@ -431,10 +434,12 @@ describe("after a rollback", () => {
       for (const from of [5, 13, 21, 33]) {
         const other = driven(FieldGame, ["p0", "p1"]).run
         let at = load(other, saves[from]!)
+        deep += (at.game.read(sights as never) as readonly unknown[]).length
         for (const input of plan.slice(from)) at = other.tick(at, input)
         assert.equal(save(other, at), saves[ticks], `seed ${seed}, from tick ${from}`)
       }
     }
     assert.isAbove(rolled, 300)
+    assert.isAbove(deep, 20)
   })
 })
