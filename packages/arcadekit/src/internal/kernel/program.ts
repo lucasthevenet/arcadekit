@@ -2,7 +2,7 @@
  * A game as a pure function from one commit and what enters a tick to the next commit. A session, a replay, a host and a
  * test all drive this one function, so none of them can run the game in a way of its own.
  */
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
 import { NodeFailed, unknown } from "../errors.js"
@@ -11,6 +11,7 @@ import { isPress, isTold, level, momentOf, restOf } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { readSaid } from "../said.js"
 import { Askers } from "../node/askers.js"
+import { Elsewhere } from "../node/known.js"
 import { counted } from "../node/source.js"
 import { type Beat, type Image, opened, parse, type Run, type Tree, View } from "../node/tree.js"
 import { unguessable } from "../node/unguessable.js"
@@ -128,9 +129,11 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     })
   }
 
-  /** Where the random numbers of a match and the ids of its nodes come from. */
+  /** What the trees of a game that can keep something from a player are given. */
+  const secretly = (seed: Seed) => ({ random: 0, sourceOf: unguessable(secretOf(game.name, seed)), hides: new Map<string, boolean>() })
+  /** What the tree of a match is given for its random numbers and the ids of its nodes. */
   function luck(seed: Seed) {
-    if (authority) return { random: 0, sourceOf: unguessable(secretOf(game.name, seed)) }
+    if (authority) return secretly(seed)
     if (typeof seed === "string") throw new TypeError(`${game.name} is a game without \`authority: "server"\`, so its seed is a number`)
     return { random: Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32), sourceOf: counted }
   }
@@ -149,8 +152,8 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     },
     /** The root alone, for a machine that is told the rest. Its numbers are its own, so none says anything about the match. */
     part(props: unknown, tick: number): Tree {
-      return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), services, {
-        dt, globals, actions, plays, solo, again: true, part: true, told: true, tick, random: 0, sourceOf: unguessable(secretOf(game.name, fresh()))
+      return opened(kind, kind.props ? jsonOf(kind.props).decode(props) : freeze(props), Context.add(services, Elsewhere, true), {
+        dt, globals, actions, plays, solo, again: true, part: true, steps: false, tick, ...secretly(fresh())
       })
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
@@ -205,7 +208,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     ahead(view: View<unknown>, { players, frames, works, downs }: Ahead): View<unknown> {
       const tree = forward(view)
       tree.run({
-        tick: tree.tick + 1, players, frames, works, downs,
+        tick: tree.tick + 1, players, frames, works, downs, undoes: true,
         read: frames => ({
           events: eventsOf(players, frames),
           level(player, action) {

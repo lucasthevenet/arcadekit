@@ -18,7 +18,6 @@ export const unguessable = (secret: Secret) => (tree: Tree): Source => {
   }
   const stream: Source["stream"] = (node, key) => secret.draws(Use.world, [node.id, tree.tick], key)
   return {
-    secret: true,
     ordered: false,
     // The id says nothing of when the node was made, but it is a name for the node. So it is drawn who goes first.
     rank: (node, key) => Math.floor(stream(node, key)() * 2 ** 32),

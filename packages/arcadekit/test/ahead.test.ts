@@ -435,6 +435,23 @@ describe("a page that is wrong, or that knows too little", () => {
     expect(ahead()).toBe(0)
   })
 
+  it("leaves to the room what is revealed", () => {
+    class Hero extends Node.Service<Hero>()("Hero", {
+      make: Effect.gen(function*() {
+        const steps = yield* Node.state(0, { known: Known.owner }), revealed = yield* Known.reveal(steps.get)
+        yield* Node.process(Known.wait(steps.update(n => n + 1)))
+        return { all: Effect.all([steps.get, revealed]) }
+      })
+    }) {}
+    const it = late(simple(Effect.map(Player.each("Heroes", Hero), heroes => ({
+      all: Effect.flatMap(heroes.all, Effect.forEach(({ all }) => all))
+    }))), 3, never)
+    it.run(20)
+    const [[now], [sure]] = both(it.page, all) as [[number[]], [number[]]]
+    // The page is 6 ticks ahead of what it was told.
+    expect(now).toEqual([sure[0]! + 6, sure[1]])
+  })
+
   it("tells the bots of one node apart", () => {
     const First = Input.actions("First", { A: Input.button() }), Second = Input.actions("Second", { B: Input.button() })
     class Wave extends Message.player("Wave", {}) {}

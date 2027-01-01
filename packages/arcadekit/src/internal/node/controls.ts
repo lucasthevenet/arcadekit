@@ -108,7 +108,7 @@ const bot = <A>(think: Run<A | undefined>, does: (said: A, node: Live) => Doing)
     const { drives } = Context.getUnsafe(context as Context.Context<Making>, Making)
     const down = cellOf<readonly string[]>(node, [])
     // Who sees the node of a bot sees what it does, and not which buttons it holds.
-    if (node.tree.secret) node.hidden.push({ cell: down.at, who: nobody })
+    if (node.tree.hides) node.hidden.push({ cell: down.at, who: nobody })
     drives.push({
       player: own(node, context), down,
       think: Effect.map(think, said => said === undefined ? undefined : does(said, node))

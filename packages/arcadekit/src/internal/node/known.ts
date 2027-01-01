@@ -1,4 +1,5 @@
 /** Who may know a node or a value of it, as the node declares it. */
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { unknown } from "../errors.js"
@@ -25,9 +26,9 @@ export function quickly<W extends Hidden["who"]>(who: W, answer: (node: Live) =>
 /** How this `who` is answered without an Effect, for a tree that stands at a commit. */
 export const quickOf = (who: Hidden["who"]) => quick.get(who)
 
-/** Whatever keeps something from a player works only with `authority: "server"`, because only such a game has ids and draws from a secret. */
+/** Whatever keeps something from a player works only with `authority: "server"`, because only such a game has ids and draws from a secret. Its trees are given `hides`. */
 export function secretive(node: Live) {
-  if (!node.tree.secret) {
+  if (!node.tree.hides) {
     throw new TypeError(`${pathOf(node)} keeps something from a player. Say \`authority: "server"\` in the Node.simulation of its game`)
   }
 }
@@ -37,7 +38,7 @@ export function secretive(node: Live) {
  * whether it hides. Whoever looks is shown that there are none, and a rule that runs ahead waits for the room. Both are the
  * same in a match without any, so they give nothing away.
  */
-const mayHide = ({ hides, predicting }: Tree, type: string) => hides.get(type) ?? predicting
+const mayHide = ({ hides, predicting }: Tree, type: string) => hides?.get(type) ?? predicting
 /** What says that it gives every node of a class. With only a part of the game nobody can say that of those that hide. */
 export const every = <A>(tree: Tree, type: string, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   tree.part ? Effect.suspend(() => mayHide(tree, type) ? Effect.fail(unknown) : get) : get
@@ -49,12 +50,14 @@ export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effec
   node.tree.part ? Effect.suspend(() => node.cells[at] === unseen ? Effect.fail(unknown) : get) : get
 
 /** Keeps something from every player, in a game that can. In another one everybody has all there is. */
-export const withheld = (node: Live): { readonly known: typeof nobody } | undefined => node.tree.secret && { known: nobody }
+export const withheld = (node: Live): { readonly known: typeof nobody } | undefined => node.tree.hides && { known: nobody }
 /** Whether some of a tree can be from an earlier tick than the rest. */
 export const patchy = (tree: Tree): boolean => tree.part
+/** Among the services of a page that is told of a game, which runs in its room. */
+export class Elsewhere extends Context.Service<Elsewhere, true>()("arcadekit/Known/Elsewhere") {}
 /** Runs a rule where the game runs, and not on a page that is told of it. */
 export const whereItRuns = (node: Live, rule: Effect.Effect<unknown, any, any>): Effect.Effect<void, any, any> =>
-  node.tree.told ? Effect.void : Effect.asVoid(rule)
+  Option.isSome(Context.getOption(node.tree.services, Elsewhere)) ? Effect.void : Effect.asVoid(rule)
 
 export function hide(node: Live, hidden: Hidden) {
   secretive(node)
@@ -71,9 +74,9 @@ export function hide(node: Live, hidden: Hidden) {
 }
 
 /** Remember of a node that was just made whether its class hides. That is the same for each of them, so one node tells. */
-export function noted(node: Live) {
-  const { tree, kind: { key } } = node, hides = node.hidden.some(({ cell }) => cell === undefined), before = tree.hides.get(key)
-  if (before === undefined) tree.hides.set(key, hides)
+export function noted(node: Live, all: Map<string, boolean>) {
+  const { kind: { key } } = node, hides = node.hidden.some(({ cell }) => cell === undefined), before = all.get(key)
+  if (before === undefined) all.set(key, hides)
   else if (before !== hides) {
     throw new TypeError(`${pathOf(node)} ${hides ? "says Known.only" : "does not say Known.only"}, and another ${key} ${hides ? "did not" : "did"}. ` +
       "Then a page cannot tell whether it knows all of them. Say it in each, with Known.everybody where nobody is kept from it")

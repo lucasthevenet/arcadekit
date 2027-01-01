@@ -3,8 +3,6 @@ import { draw, hash } from "../kernel/records.js"
 import type { Live, Tree } from "./tree.js"
 
 export interface Source {
-  /** Set when nobody can work out its ids and numbers from those that they have seen. */
-  readonly secret?: true | undefined
   /** Whether a node that is made later has a greater id. */
   readonly ordered: boolean
   /** Which of several nodes goes first, as a number that everybody may know. */
