@@ -1270,6 +1270,8 @@ const rules: readonly Sabotage[] = [
     edits: [["return !this.told || this.ahead }", "return this.told || !this.ahead }"]] },
   { rule: "the numbers of nodes say who joined first, in a game with server authority", breaks: "is right about its own body", file: unguessable,
     edits: [["ordered: false", "ordered: true"]] },
+  { rule: "a page takes the bots of one node for one", breaks: "tells the bots of one node apart", file: tree,
+    edits: [["`${node.id} ${down.at}`", "`${node.id} ${Math.min(down.at, 0)}`"]] },
   { rule: "a page remembers all bots there ever were", breaks: "forgets the bots that are gone", file: downs,
     edits: [["if (held.size === 0) this.all.delete(bot)", "if (held.size < 0) this.all.delete(bot)"]] },
   { rule: "a hidden page keeps its keys down in the room", breaks: "holds nothing down in the room while it is hidden", file: attend,

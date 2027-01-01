@@ -435,6 +435,33 @@ describe("a page that is wrong, or that knows too little", () => {
     expect(ahead()).toBe(0)
   })
 
+  it("tells the bots of one node apart", () => {
+    const First = Input.actions("First", { A: Input.button() }), Second = Input.actions("Second", { B: Input.button() })
+    class Wave extends Message.player("Wave", {}) {}
+    /** What a page makes of a hero whose first bot holds a button for 60 ticks. */
+    const play = (other: Effect.Effect<void, never, any>) => {
+      class Hero extends Node.Service<Hero>()("Hero", {
+        make: Effect.gen(function*() {
+          const presses = yield* Node.state(0)
+          yield* Input.drive(First, Effect.succeed({ A: true }))
+          yield* other as Effect.Effect<void>
+          yield* Node.connect(Input.pressed(First.A), () => presses.update(n => n + 1))
+          return { presses: presses.get }
+        })
+      }) {}
+      const it = late(simple(Effect.map(Player.each("Heroes", Hero), heroes => ({
+        all: Effect.flatMap(heroes.all, Effect.forEach(({ presses }) => presses))
+      })), { input: [First, Second], accepts: [Wave] }), 3, never)
+      it.run(60)
+      return { presses: both(it.page, all), mispredicted: it.page.showing.progress().mispredicted }
+    }
+    const alone = play(Effect.void)
+    expect(alone).toEqual({ presses: [[1], [1]], mispredicted: 1 })
+    expect(play(Input.drive(Second, Effect.succeed({ B: true })))).toEqual(alone)
+    // One that only sends messages holds no button.
+    expect(play(Player.drive(Effect.succeed([new Wave()])))).toEqual(alone)
+  })
+
   it("forgets the bots that are gone", () => {
     class Bot extends Node.Service<Bot>()("Bot", {
       make: Effect.andThen(Input.drive(Go, Effect.succeed({ Walk: 1 })), Node.after("50 millis", Node.free))
@@ -445,7 +472,7 @@ describe("a page that is wrong, or that knows too little", () => {
     const it = late(simple(Effect.as(Player.each("Mines", Mine), { all: Effect.void })), 3, never), kept: number[] = []
     for (const ticks of [1300, 1200]) {
       it.run(ticks)
-      kept.push((it.eye() as unknown as { readonly downs: { readonly all: ReadonlyMap<number, unknown> } }).downs.all.size)
+      kept.push((it.eye() as unknown as { readonly downs: { readonly all: ReadonlyMap<string, unknown> } }).downs.all.size)
     }
     expect(kept[0]).toBeGreaterThan(0)
     expect(kept[1]).toBe(kept[0])

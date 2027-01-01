@@ -4,14 +4,14 @@
 const remembered = 600
 
 export class Downs {
-  /** By the id of the bot, and then by tick. */
-  private readonly all = new Map<number, Map<number, readonly string[]>>()
+  /** By the name of the bot, and then by tick. */
+  private readonly all = new Map<string, Map<number, readonly string[]>>()
 
-  at(bot: number, tick: number): readonly string[] | undefined {
+  at(bot: string, tick: number): readonly string[] | undefined {
     return this.all.get(bot)?.get(tick)
   }
 
-  keep(bot: number, tick: number, down: readonly string[]) {
+  keep(bot: string, tick: number, down: readonly string[]) {
     const held = this.all.get(bot) ?? new Map<number, readonly string[]>()
     this.all.set(bot, held.set(tick, down))
   }

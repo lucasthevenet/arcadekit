@@ -766,12 +766,12 @@ export interface Beat {
   /** Told when a node asks where an action of a player stands. `hears` says whether the action reaches that node. */
   readonly asked?: ((node: Live, player: string, action: string, hears: boolean) => void) | undefined
   /**
-   * On a page that runs ahead of its room: keeps the buttons that a bot held down in each tick, by the id of its node. The
-   * room never tells of them.
+   * On a page that runs ahead of its room: keeps the buttons that a bot held down in each tick, by the name of the bot.
+   * The room never tells of them.
    */
   readonly downs?: {
-    readonly at: (bot: number, tick: number) => readonly string[] | undefined
-    readonly keep: (bot: number, tick: number, down: readonly string[]) => void
+    readonly at: (bot: string, tick: number) => readonly string[] | undefined
+    readonly keep: (bot: string, tick: number, down: readonly string[]) => void
   } | undefined
   /** Measures the tick for a tool. */
   readonly timer?: SystemClock | undefined
@@ -1316,14 +1316,14 @@ export class Tree {
         const doing = (thought ?? undefined)?.of
         // Nobody is told which buttons a bot held. A page knows it of the ticks that it ran, and before those it takes none
         // for a press.
-        const was = cell !== unseen ? cell as readonly string[] : downs?.at(node.id, this.tick - 1) ?? Object.keys(doing ?? {})
+        const was = cell !== unseen ? cell as readonly string[] : downs?.at(botOf(node, down), this.tick - 1) ?? Object.keys(doing ?? {})
         said.push({ node, down, player, was, doing, hidden: cell === unseen })
       }
       const { frames, down } = driven(sent, said)
       for (const [i, { node, down: cell, was, hidden }] of said.entries()) {
         const now = down[i]!
         if (hidden) {
-          downs?.keep(node.id, this.tick, now)
+          downs?.keep(botOf(node, cell), this.tick, now)
           continue
         }
         if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
@@ -1833,6 +1833,8 @@ export class Tree {
 const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
 
 const nowhere: readonly Area[] = []
+/** What names a bot for as long as its node lives. A node can have more than one. */
+const botOf = (node: Live, down: Drive["down"]) => `${node.id} ${down.at}`
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */
