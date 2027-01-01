@@ -98,7 +98,7 @@ class Zone extends Node.Service<Zone>()("Zone", {
 export const ZoneGame = Node.simulation(Zone, { authority: "server" })
 ```
 
-`monsters.known` gives those that this machine knows, which is what a view draws and what a rule about the nearest one asks. `monsters.all` cannot be answered on a page, so it can fail with `Unknown`. The same goes for `find`, for `of` of `Player.each`, and for `Node.known(Monster)` beside `Node.all(Monster)`.
+`monsters.known` gives those that this machine knows, which is what a view draws and what a rule about the nearest one asks. `monsters.all` cannot be answered on a page, so it can fail with `Unknown`. The same goes for `find`, for `of` of `Player.each`, and for `Node.known(Monster)` beside `Node.all(Monster)`. What is known has nothing to do with what is late: a rule still waits for a monster whose mesh [is on its way](#while-geometry-is-on-its-way).
 
 The sections of a [streamed world](/guides/level/#give-each-player-their-own-part-of-the-world) can be hidden in the same way, so a page gets only the maps around its own player.
 
@@ -197,7 +197,7 @@ Most rules need nothing for that. A few do something else on a page:
 
 - **A rule that asks for something unknown does nothing at all there.** What it had done until then is taken back. The result comes from the room. `Known.wait` around a part of a rule makes that part wait, and the rest shows at once.
 - **A rule that draws a random number waits for the room too**, because only the room knows what it draws. The hand above gets its card one round trip after the press. What `make` draws does not wait.
-- **Only an `Unknown` in the type of a rule can be answered there.** `Effect.catchTag` does that for a hidden value. A draw, the input of others, and ground that is not here show nothing in the types. A rule waits for those also when it takes every error away, such as with `Effect.exit`.
+- **Only an `Unknown` in the type of a rule can be answered there.** `Effect.catchTag` does that for a hidden value. A draw, the input of others, and ground that is not here show nothing in the types. A rule waits for those also when it takes every error away, such as with `Effect.exit`. One case is different: as long as a page never had a node of a class, it cannot say whether that class hides. `all` and `find` fail with `Unknown` there, whatever their types show, and a rule that takes every error away goes on with that.
 - **`Known.server` and `Known.reveal`** run only in the room.
 - **What another player does is unknown**, so a rule that reads their input waits.
 - **A rule that fails does nothing there either.** A page can be in a state that the room never has. The room fails in the same way when the rule itself is wrong.
@@ -217,8 +217,9 @@ The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-gam
 
 So what is confirmed never mixes an old mesh with a new number beside it. This needs nothing from a game, apart from what a view shows while there is no answer. It also holds for these:
 
-- **A node with a mesh in its props comes when the mesh is there**, because its `make` may read it. Until then the page is told of what class the node is, and where its bodies and its land are. It learns that much a little early, but only of what its players may know. A rule that asks for all nodes of this class waits, and a view gets those that are here.
-- **A body stands still on the page** when it would move to where something is missing, or when it has a joint to a body that is not here yet. A rule that asks what is there, with a ray, `slide` or `touching`, waits.
+- **A new node comes when its meshes are there**, those in its props and those in the states that its players may know, because its `make` and its views may read them. Until then the page is told of what class the node is, and where its bodies and its land are. It learns that much a little early, but only of what its players may know. The root of the game is always there, and a node that is there stays when a state of it gets another mesh.
+- **That a node is not there is an answer too, and so is which one is the first.** So while one is missing, a rule waits that asks for nodes of its class, with `all`, `known`, `find`, `nearest` or `Node.part`. One that asks `poseOf` for a node that it does not find waits as well, and so does one that asks what is cast, or what the mode is, when that got a mesh. A view gets what is here.
+- **A body stands still on the page** when it would move to where something is missing, or when it has a joint to a body that is not here yet. A rule that asks what is there, with a ray, `slide` or `touching`, waits. That goes for bodies in space and in the plane.
 - **A body that gets another mesh keeps the one that it had** until the new one is there.
 - **A signal with a mesh that the page does not have is not heard there.** Send a name or a number in it instead.
 
