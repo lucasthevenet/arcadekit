@@ -9,7 +9,6 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import type * as Schema from "effect/Schema"
 import type * as Entity from "../../ecs/Entity.js"
-import { unknown } from "../../internal/errors.js"
 import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
@@ -338,7 +337,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
           const dt = deltaOf(node)
-          if (tree.unsure.length > 0 && missing?.meets(tree.unsure, (node.cells[kind.at] as B).shape, poseOf(node, space), wanted, dt)) throw unknown
+          if (tree.unsure.length > 0 && missing?.meets(tree.unsure, (node.cells[kind.at] as B).shape, poseOf(node, space), wanted, dt)) tree.lack()
           const motion = dt === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
             entityOf(refOf(node)), scaled(wanted, dt), forSolver(options)
           ))
@@ -366,7 +365,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       const tree = rest(node), answer = ask(frameOf(tree))
       if (missing && tree.unsure.length > 0) {
         const way = far(tree.unsure, missing)
-        if (way !== Infinity && of(answer) > way) throw unknown
+        if (way !== Infinity && of(answer) > way) tree.lack()
       }
       return answer
     })

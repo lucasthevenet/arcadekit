@@ -1,5 +1,5 @@
 /** A page of a game with `authority: "server"` that runs ahead of its room: what it does itself, what it leaves to the room, and how it is corrected. */
-import { Context, Effect, Fiber, Layer, Random, Schema } from "effect"
+import { Context, Effect, Exit, Fiber, Layer, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Mode, Node, Node2D, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
@@ -138,6 +138,60 @@ describe("what a page does ahead of its room", () => {
     const [view, sure] = both(dice.page, seat(({ score }) => score))
     expect(view).toBeGreaterThan(2)
     expect(sure).toBe(view)
+  })
+
+  it("waits for a draw also when the rule takes the error away", () => {
+    for (const draw of [Random.next, Effect.flatMap(Node.tick, tick => Random.nextIntBetween(tick, tick + 9))]) {
+      const it = late(table(({ score, other }) => Effect.gen(function*() {
+        yield* score.set(1)
+        const drawn = yield* Effect.exit(draw)
+        yield* other.set(Exit.isSuccess(drawn) ? 1 + drawn.value : -1)
+      })), 3, once), own = seat(({ score, other }) => Effect.all([score, other]))
+      it.run(7)
+      expect(both(it.page, own)).toEqual([[0, 0], [0, 0]])
+      it.run(6)
+      const [view, sure] = both(it.page, own)
+      expect(view).toEqual(sure)
+      expect(sure[0]).toBe(1)
+      expect(sure[1]).toBeGreaterThanOrEqual(1)
+    }
+  })
+
+  it("takes back only what `Known.wait` is around when that draws", () => {
+    const it = late(table(({ score, other }) => Effect.gen(function*() {
+      yield* score.set(1)
+      yield* Known.wait(Effect.gen(function*() {
+        yield* score.set(2)
+        yield* other.set(10 + (yield* Random.next))
+      }))
+      yield* other.update(n => n + 1)
+    })), 3, once), own = seat(({ score, other }) => Effect.all([score, other]))
+    it.run(7)
+    expect(both(it.page, own)).toEqual([[1, 1], [0, 0]])
+    it.run(6)
+    const [view, sure] = both(it.page, own)
+    expect(view).toEqual(sure)
+    expect(sure[0]).toBe(2)
+    expect(sure[1]).toBeGreaterThanOrEqual(11)
+  })
+
+  it("does the rest of a rule when it is a listener that draws, and that one takes the error away", () => {
+    class Dice extends Node.Service<Dice>()("Dice", {
+      make: Effect.gen(function*() {
+        const rolls = yield* Node.state(0), score = yield* Node.state(0), said = yield* Node.signal<void>()
+        yield* Node.connect(said, () => Effect.andThen(Effect.ignoreCause(Random.next), rolls.update(n => n + 1)))
+        yield* Node.connect(Input.pressed(Go.Do), () => Effect.andThen(said.emit(), score.update(n => n + 1)))
+        return { all: Effect.all([score.get, rolls.get]) }
+      })
+    }) {}
+    class Table extends Node.Service<Table>()("Table", {
+      make: Effect.map(Player.each("Dice", Dice), dice => ({ all: Effect.flatMap(dice.all, Effect.forEach(({ all }) => all)) }))
+    }) {}
+    const it = late(Node.simulation(Table, { input: [Go], authority: "server" }), 3, once)
+    it.run(7)
+    expect(both(it.page, root => root.all)).toEqual([[[1, 0]], [[0, 0]]])
+    it.run(6)
+    expect(both(it.page, root => root.all)).toEqual([[[1, 1]], [[1, 1]]])
   })
 
   it.effect("leaves no trace of a rule that it took back, whatever that rule did", () => Effect.gen(function*() {
@@ -433,6 +487,34 @@ describe("a page that is wrong, or that knows too little", () => {
     expect(ahead()).toBe(6)
     it.run(20)
     expect(ahead()).toBe(0)
+  })
+
+  it("waits for how others steer also when a rule or a system takes the error away", () => {
+    const Far = Component.struct("Far", { far: Field.f32() }), Flag = Prefab.make("Flag", { at: Far })
+    const March = System.define("March", { phase: Phase.motion, query: Query.make({ write: { at: Far } }), actions: { Walk: Go.Walk } })
+      .make(({ rows, seats }) => {
+        rows.forEach(({ at }) => {
+          for (const { input } of seats) {
+            try {
+              at.far += input.Walk
+            } catch {
+              at.far += 100
+            }
+          }
+        })
+      })
+    const Plain = World.define({ components: [Far], systems: [March] })
+    const it = late(simple(Effect.gen(function*() {
+      const sum = yield* Node.state(0), { view } = yield* World.add("Plain", Plain, world => void world.spawn(Flag, { at: { far: 0 } }))
+      yield* Node.process(Effect.flatMap(Effect.exit(Player.of("1" as Player.Id).read(Go)), read =>
+        sum.update(n => n + (Exit.isSuccess(read) ? read.value.Walk : 100))))
+      const far = Effect.map(view, world => world.rows(Query.make({ read: { at: Far } })).reduce((_, { at }) => at.far, 0))
+      return { all: Effect.all([sum.get, far]) }
+    })), 3, () => ({ [Go.Walk.id]: 1 }), { players: ["0", "1"] })
+    it.run(20)
+    const [view, sure] = both(it.page, all)
+    expect(sure).toEqual([17, 34])
+    expect(view).toEqual(sure)
   })
 
   it("leaves to the room what is revealed", () => {

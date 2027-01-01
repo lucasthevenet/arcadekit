@@ -1,7 +1,6 @@
 /** Land as a part of a match. */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { unknown } from "../internal/errors.js"
 import { cellOf, type Ref, refOf } from "../internal/node/cell.js"
 import { adopt, Current, type Kind, type Live, Making, pathOf, rest, type Tree } from "../internal/node/tree.js"
 import type { Area } from "../internal/node/missing.js"
@@ -103,7 +102,7 @@ function running(node: Live, what: string, instead: string): Tree {
  */
 export const at = (x: number, z: number): Effect.Effect<Ground | Hole | Outside, never, Current | InMatch | InTick> => Effect.map(Current, node => {
   const tree = running(node, "Land.at asks", "Ask the land itself with `Land.placeAt`")
-  if (isMissing(tree.unsure, { x, z, radius: 0 })) throw unknown
+  if (isMissing(tree.unsure, { x, z, radius: 0 })) tree.lack()
   return groundOf(tree)?.place(x, z) ?? outside
 })
 /** Whether the ground in a circle, or some of it, is not here. An area of a mesh has an end above, and ground has none. */
@@ -149,7 +148,7 @@ const outside: Outside = Object.freeze({ _tag: "Outside" })
  */
 export const change = (circle: Circle, height: Height): Effect.Effect<void, never, Current | InMatch | InTick> => Effect.flatMap(Current, node => {
   const tree = running(node, "Land.change changes", "Use `Land.edit` before `Land.add`")
-  if (isMissing(tree.unsure, circle)) throw unknown
+  if (isMissing(tree.unsure, circle)) tree.lack()
   // All of them are worked out before the first one is written.
   const lands = landsOf(tree).map(at => {
     const { cell } = at.parts.get(part) as Part

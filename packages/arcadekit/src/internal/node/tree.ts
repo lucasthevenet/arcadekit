@@ -624,7 +624,19 @@ const isUnknown = (error: unknown): boolean => error === unknown || error instan
  */
 export const wholly = <A, E, R>({ tree }: Live, run: Effect.Effect<A, E, R>): Effect.Effect<A | void, E, R> => Effect.suspend(() => {
   const back = tree.mark()
-  return back ? Effect.catchCause(run, cause => isUnknown(Cause.squash(cause)) ? Effect.sync(back) : Effect.failCause(cause)) : run
+  if (!back) return run
+  const { lacked: before } = tree
+  tree.lacked = false
+  // What this lacked is no reason to take back what is around it.
+  const over = () => {
+    const { lacked } = tree
+    tree.lacked = before
+    return lacked
+  }
+  return Effect.matchCauseEffect(run, {
+    onSuccess: (value): Effect.Effect<A | void, E> => over() ? Effect.sync(back) : Effect.succeed(value),
+    onFailure: cause => over() || isUnknown(Cause.squash(cause)) ? Effect.sync(back) : Effect.failCause(cause)
+  })
 })
 
 /**
@@ -634,12 +646,13 @@ export const wholly = <A, E, R>({ tree }: Live, run: Effect.Effect<A, E, R>): Ef
  */
 export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A | void> => Effect.suspend((): Run<A | void> => {
   if (node.freed) return Effect.void
-  const { tree } = node, { running: before, guess } = tree, back = part ? undefined : tree.mark()
+  const { tree } = node, { running: before, guess, lacked: short } = tree, back = part ? undefined : tree.mark()
   // Something that waited changes a page between two ticks. What follows from it is one piece of work all the same.
   if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect, part)))
   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
   tree.running = node
   tree.depth++
+  if (back) tree.lacked = false
   // It has all there is, so it takes the place of what the caller had. Merging the two would cost more than most handlers.
   // Every node runs through here in every tick, so this takes as few steps as it can.
   return Effect.matchCauseEffect(Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>), {
@@ -648,7 +661,12 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       tree.learned = tree.guess
       tree.guess = guess
       tree.depth--
-      return Effect.succeed(value)
+      if (!back) return Effect.succeed(value)
+      const { lacked } = tree
+      tree.lacked = short
+      if (!lacked) return Effect.succeed(value)
+      back()
+      return Effect.void
     },
     onFailure: (cause): Run<A | void> => {
       tree.running = before
@@ -658,7 +676,9 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       // A page can have a state that the room never has, and what fails on that says nothing of the match. A rule that
       // is wrong in itself fails in the room too.
       back()
-      return isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
+      const { lacked } = tree
+      tree.lacked = short
+      return lacked || isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
     }
   })
 })
@@ -739,8 +759,8 @@ export interface Start extends Born {
 export interface Done {
   /** Each press, and each message with its data, by member and then in the order they were made. */
   readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
-  /** Where an action of a member stands, as a number. */
-  readonly level: (player: string, action: string) => number
+  /** Where an action of a member stands, as a number. Nothing when nobody can say that here. */
+  readonly level: (player: string, action: string) => number | undefined
 }
 
 /** What enters one tick of a tree. */
@@ -914,6 +934,8 @@ export class Tree {
   private doomed: Live[] = []
   /** What takes back the changes of this tick, the last one last. Only a tick that `undoes` has it. */
   journal: (() => void)[] | undefined
+  /** Whether what runs now met something that it {@link lack}s, and so will be taken back. */
+  lacked = false
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
 
@@ -957,17 +979,25 @@ export class Tree {
   }
 
   /**
+   * Give up on something that nobody can say here. It is the only way to do so for what the types of a rule do not show. A
+   * rule that runs ahead of its room waits for the room then, whatever its author does with the error.
+   */
+  lack(): never {
+    if (this.journal) this.lacked = true
+    throw unknown
+  }
+
+  /**
    * A page that runs ahead cannot know what its room draws. What a `make` draws is sent later with the state of the node, so
    * there any number will do.
    */
   private gamble() {
-    if (this.journal && this.making === 0) throw unknown
+    if (this.predicting) this.lack()
   }
   /** Whether what asks now is a rule that runs ahead of its room, and not somebody who looks at the page. */
-  get predicting(): boolean { return this.journal !== undefined && this.making === 0 && !this.reading }
+  get predicting(): boolean { return this.journal !== undefined && this.making === 0 }
   /**
-   * Where a rule that runs ahead cannot say what there is, so it fails with `unknown`. Whoever looks at a page takes what is
-   * drawn there.
+   * Where a rule that runs ahead cannot say what there is, and so waits. Whoever looks at a page takes what is drawn there.
    */
   get unsure(): readonly Area[] { return this.predicting ? this.missing : nowhere }
 
@@ -1331,8 +1361,7 @@ export class Tree {
       if (lost.size === 0) return { frames, done: read(frames) }
       const left = Object.fromEntries(Object.entries(frames).filter(([player]) => !lost.has(player))), done = read(left)
       return { frames: left, done: { ...done, level: (player: string, action: string) => {
-        if (lost.has(player)) throw unknown
-        return done.level(player, action)
+        return lost.has(player) ? undefined : done.level(player, action)
       } } }
     })
   }
@@ -1344,11 +1373,15 @@ export class Tree {
     return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 
-  /** Where an action of a player stands for a node on this tick. */
-  level(node: Live, player: string, action: string) {
+  /** Where an action of a player stands for a node on this tick. Nothing when nobody can say that here. */
+  stands(node: Live, player: string, action: string): number | undefined {
     const hears = this.hears(node, player, action)
     this.beat?.asked?.(node, player, action, hears)
     return hears ? this.beat!.level(player, action) : 0
+  }
+  /** The same for a rule that cannot go on without it. */
+  level(node: Live, player: string, action: string): number {
+    return this.stands(node, player, action) ?? this.lack()
   }
 
   /** Whether an action of a player reaches a node on this tick. */
@@ -1396,6 +1429,7 @@ export class Tree {
       if (now && now !== unseen) running.push([node, timer, now as NonNullable<Countdown>])
     }
     this.journal = beat.undoes ? [] : undefined
+    this.lacked = false
     try {
       this.now(Effect.gen({ self: this }, function*() {
         for (const node of clocks) yield* this.wind(node)

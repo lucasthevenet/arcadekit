@@ -1,7 +1,7 @@
 /** Craters in a game with `authority: "server"`: each page has the ground of the room, or knows where it is still missing. */
 import { Effect, Option, Random } from "effect"
 import { describe, expect, it, vi } from "@effect/vitest"
-import { Input, Node, Node3D, Player } from "arcadekit"
+import { Input, Known, Node, Node3D, Player } from "arcadekit"
 import { Land } from "arcadekit/land"
 import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
@@ -297,7 +297,13 @@ describe("a page that waits for the ground at a place", () => {
     "Land.at beside it": [Land.at(-2, 16), true],
     "Land.at in it": [Land.at(-0.5, 16), false],
     "Land.change beside it": [Land.change({ x: -30, z: 16, radius: 5 }, same), true],
-    "Land.change over its border": [Land.change({ x: -5, z: 16, radius: 5 }, same), false]
+    "Land.change over its border": [Land.change({ x: -5, z: 16, radius: 5 }, same), false],
+    // A rule cannot answer for what its types do not show.
+    "a ray through it, by a rule that goes on": [Effect.exit(Body3D.raycast({ x: 16, y: 50, z: 16 }, down, 99)), false],
+    "an overlap in it, by a rule that goes on": [Effect.ignoreCause(Body3D.overlap(unit, { x: 16, y: 90, z: 16 })), false],
+    "Land.at in it, by a rule that goes on": [Effect.catchCause(Land.at(-0.5, 16), () => Effect.void), false],
+    "Land.change over its border, by a rule that goes on": [Effect.exit(Land.change({ x: -5, z: 16, radius: 5 }, same)), false],
+    "Land.at in it, by a rule that leaves it out": [Known.wait(Land.at(-0.5, 16)), true]
   }
   class Ask extends Node.Service<Ask>()("Ask", {
     make: ({ ask }: { readonly ask: string }) => Effect.gen(function*() {
