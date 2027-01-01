@@ -216,7 +216,7 @@ describe("a link of a match", () => {
 
   it.live("speaks for its own players alone, and for nobody when it only watches", () => Effect.gen(function*() {
     const host = yield* open, one = yield* link(host, "1"), watcher = yield* link(host, null), zero = yield* link(host, "0")
-    yield* one.send(host.wire.input("yard", 1, { "0": push }))
+    yield* one.send(host.wire.input("yard", 2, { "0": push }))
     yield* watcher.send(host.wire.input("yard", 1, { "1": push }))
     yield* zero.send(host.wire.input("yard", 1, { "0": Input.neutral }))
     yield* one.send(host.wire.input("yard", 1, { "1": own }))
@@ -224,6 +224,7 @@ describe("a link of a match", () => {
     for (let i = 0; i < 3; i++) yield* host.advance()
     expect(host.peers.map(({ player, received, heard }) => [player, received, heard])).toEqual([["1", 2, 1], [null, 1, 0], ["0", 1, 1]])
     expect(host.session.line.inputAt(1)!.frames).toEqual({ "0": Input.neutral, "1": own })
+    expect(host.session.line.inputAt(2)!.frames["0"]).toEqual(Input.neutral)
   }))
 
   it.live("ends when the host closes", () => Effect.gen(function*() {

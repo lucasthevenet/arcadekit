@@ -552,10 +552,11 @@ describe("the authority and a member it stops hearing", () => {
   it("stores no frame for a tick no honest peer could have reached", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open
-      for (const at of [5, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", at, { "0": Input.neutral }))
-      // The host reads beside its clock, so look only once it has taken all three.
-      while (host.peers[0]!.received < 3) yield* Effect.yieldNow
+      for (const at of [5, 100, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", at, { "0": Input.neutral }))
+      // The host reads beside its clock, so look only once it has taken all of them.
+      while (host.peers[0]!.received < 4) yield* Effect.yieldNow
       expect(host.session.line.arrived(5)).toEqual(["0"])
+      expect(host.session.line.arrived(100)).toEqual([])
       expect(host.session.line.arrived(1_000)).toEqual([])
       expect(host.session.line.arrived(1_000_000)).toEqual([])
       // The lead a peer is told to hold comes from this number, so a false claim must not reach it either.

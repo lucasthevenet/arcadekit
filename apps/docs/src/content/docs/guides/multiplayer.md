@@ -426,7 +426,9 @@ The room waits for the frames of all players and then confirms the tick. After `
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the room uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and messages happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Its [`ago`](/guides/input/#judge-when-a-button-was-pressed) says how long before that tick it was. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the room uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and messages happen in the next open tick, so a jump that was late is a late jump and not a lost one. Its [`ago`](/guides/input/#judge-when-a-button-was-pressed) says how long before that tick it was. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
+
+What one player presses and says reaches the game in the order in which they did it. So when a frame was late, the presses and messages of the frames behind it wait for their turn, even if those frames came in time. Each waits for a tick of its own, so a late press that opens a menu is over before the press in that menu. Only messages of one kind that were sent in ticks in a row can share a tick.
 
 What leaves this machine is the sampled frame, unless the page changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
 

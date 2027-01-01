@@ -149,14 +149,14 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 
 ## Bound network work
 
-`Transport.Connection` has one reader (`yield* link.receive`), one writer (`yield* link.send(packet)`) and an idempotent `link.close`. Supply an ordered transport for text and bytes, with interruptible reads and writes. The room sends each confirmed tick once, so the server-to-client direction must not drop packets. Wrap an accepted socket with `yield* Transport.webSocket(socket)` or dial with `yield* Transport.connect(url)`. Configure a payload limit at the WebSocket server as well, since the runtime assembles each message before the adapter sees it.
+`Transport.Connection` has one reader (`yield* link.receive`), one writer (`yield* link.send(packet)`) and an idempotent `link.close`. Supply an ordered transport for text and bytes, with interruptible reads and writes. The room sends each confirmed tick once, so the server-to-client direction must not drop packets. The other direction should not either: when a page sent a press or a message and that packet never arrives, the room holds back what its players press and say after it, to keep the order. It gives up after 600 ticks, or once more than two prediction windows of such frames wait. Wrap an accepted socket with `yield* Transport.webSocket(socket)` or dial with `yield* Transport.connect(url)`. Configure a payload limit at the WebSocket server as well, since the runtime assembles each message before the adapter sees it.
 
 | Limit | Default | When exceeded |
 | --- | --- | --- |
 | packets of one link | 32 between two ticks, or twice `maxPrediction` when that is more | The sender loses its link. Duplicates and late frames count. |
 | packets waiting for one link | 64 | The slow machine loses its link. In a [game with `authority: "server"`](/guides/hidden-information/) a page that is behind gets what it missed in one packet, and loses its link only when it takes nothing for too long. |
 | input packet | 65,536 characters, as sent and as the room writes it again | The sender loses its link. `1e20` counts as the 21 digits it stands for. |
-| late frames | one prediction window per player | The presses and messages in later ones are dropped until the room has caught up, which takes in one frame per player each tick. |
+| late frames | one prediction window per player | The presses and messages in later ones are dropped until the room has caught up. |
 | `maxPacketBytes` | 1 MiB, or 256 KiB over WebRTC | Reject an oversized UTF-8 packet. Size this for the initial snapshot too, which is the state of the match in one packet. [Meshes](/guides/physics3d/#use-the-triangles-of-a-level) come ahead of it in packets of 16 KiB. |
 | `capacity` and `maxQueuedBytes` | 64 inbound packets and 2 MiB | The connection fails on either limit. |
 | `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |

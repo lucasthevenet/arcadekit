@@ -28,11 +28,11 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
-import { type Entry, type Frame, neutral } from "../input/frame.js"
+import { type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
 import { geometryIn } from "../internal/geometry.js"
-import { delayed, honest, isPress, isTold, pressOf, turnedIn } from "../internal/input.js"
+import { honest, turnedIn } from "../internal/input.js"
 import { written } from "../internal/kernel/checkpoint.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
@@ -42,6 +42,7 @@ import { type Ask, maxTold, type Mine, refusal, sessionProtocol } from "../inter
 import * as Tick from "../Tick.js"
 import { closed, listen, type Packet, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
+import { Deeds } from "./deeds.js"
 import { duesOf } from "./dues.js"
 import { Sending } from "./parts.js"
 import { pauses } from "./pause.js"
@@ -137,10 +138,6 @@ interface Voice {
    * The first tick that the link had a frame for. The host takes the ticks before it as empty and waits for none of them.
    */
   from: number | undefined
-  /** The recent ticks a frame arrived for, so that a repeated packet does nothing twice. */
-  readonly ticks: Set<number>
-  /** What this player did in ticks that were confirmed before the frame arrived, oldest first. */
-  readonly late: { readonly tick: number; readonly did: Frame }[]
 }
 
 interface Attached {
@@ -156,6 +153,8 @@ interface Attached {
   readonly over: Deferred.Deferred<void>
   /** Done once the other end has been told whatever there was to tell it. */
   readonly gone: Deferred.Deferred<void>
+  /** The recent ticks a packet arrived for, so that a repeated one does nothing twice. */
+  readonly ticks: Set<number>
   /** Packets that arrived since the last tick. */
   burst: number
   /** What this peer gets ahead of the start of the match. Nothing any more once that has gone out. */
@@ -181,13 +180,6 @@ interface Attached {
 
 /** How somebody with a place stands. Who is `coming` is not in the match yet. A `bot` is, and nobody has played it. */
 type Standing = "coming" | "bot" | "player"
-
-/** What a frame does once: its presses, their groups and its messages, without anything it holds. */
-function once({ actions, groups }: Frame): Frame | undefined {
-  const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
-    isPress(value) && value.pressed ? [[action, pressOf(false, value)]] : isTold(value) ? [[action, value]] : [])
-  return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
-}
 
 /** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
@@ -263,6 +255,8 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     }
     /** Players whom a link speaks for, or who wait for one to come back. */
     const held = new Set<string>()
+    /** What each player did, until the match takes it in. Somebody who comes back over another link goes on behind it. */
+    const deeds = new Map<string, Deeds>()
     /** Beats of the match so far, which go on while it stands still. */
     let beats = 0
     /** The players of a key without a link, and the last beat that they stay. */
@@ -285,6 +279,9 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     /** Let go of a player, who leaves the match with the next tick. One that nobody has played yet stays as it is. */
     const release = (player: string) => {
       held.delete(player)
+      const { confirmed, predicted } = session.progress()
+      for (const [tick, did] of deeds.get(player)?.leave(confirmed, predicted) ?? []) session.line.add(tick, player, did)
+      deeds.delete(player)
       if (there.get(player)?.as !== "bot") there.delete(player)
     }
 
@@ -323,7 +320,9 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
 
     /** Forget what a link sent ahead for a member, unless another link already speaks for it. */
     const hush = (player: string) => {
-      if (!linked(player)) session.line.withdraw(player)
+      if (linked(player)) return
+      session.line.withdraw(player)
+      deeds.get(player)?.withdraw(session.progress().predicted)
     }
 
     /**
@@ -344,7 +343,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
         const back = same.find(one => one.seat === seat) ?? others.shift()
         const player = back?.player ?? free()
         if (player === undefined) continue
-        came.push({ seat, player, since: Infinity, from: undefined, ticks: new Set(), late: [] })
+        came.push({ seat, player, since: Infinity, from: undefined })
       }
       for (const { player } of others) release(player)
       if (gone.length + came.length === 0) return
@@ -402,34 +401,33 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
       const got = wire.receiveGot(match, packet)
       // The last answers come after the start has gone out.
       if (got !== undefined) return peer.telling ? peer.telling.got(got) : peer.parts?.hear(got)
-      const { tick, frames, made = [] } = wire.receiveInput(match, packet, peer.guest.players)
+      const { tick, frames, made = [], after } = wire.receiveInput(match, packet, peer.guest.players)
       const { confirmed } = session
-      if (tick > confirmed.tick + window || tick <= confirmed.tick - lateness) return
+      if (Math.abs(tick - confirmed.tick) >= lateness || peer.ticks.has(tick)) return
+      // It has come, also when it is too early to count, so nothing waits for it.
+      peer.ticks.add(tick)
+      if (tick > confirmed.tick + window) return
       const speaking = peer.voices.filter(({ player, since }) => tick > since && Object.hasOwn(frames, player))
       if (speaking.length > 0) peer.heard = Math.max(peer.heard, tick)
       const { telling } = peer
       telling?.made(made, tick)
       for (const voice of speaking) {
         const frame = frames[voice.player]!
-        hear(peer, voice, tick, telling ? naming(frame, number => telling.meant(number)) : frame)
+        hear(peer, voice, tick, telling ? naming(frame, number => telling.meant(number)) : frame, after)
       }
     }
 
-    const hear = (peer: Attached, voice: Voice, tick: number, sent: Frame) => {
+    const hear = (peer: Attached, voice: Voice, tick: number, sent: Frame, after: number | undefined) => {
       // A peer spreads what its wheel turned over its frames, so whatever one frame claims beyond a full step is dropped.
       const frame = honest(sent)
       const { confirmed } = session, { player: from } = voice
       voice.from = Math.min(voice.from ?? tick, tick)
-      const again = voice.ticks.has(tick)
-      voice.ticks.add(tick)
-      if (tick > confirmed.tick) return session.line.submit(tick, from, frame)
-      if (again) return
+      if (!deeds.has(from)) deeds.set(from, new Deeds(window, lateness))
+      const now = deeds.get(from)!.take(tick, frame, confirmed.tick, peer, after)
+      if (tick > confirmed.tick) return session.line.submit(tick, from, now)
       // Its tick is settled and stays as it was. What the newest frame holds is what the player holds now, so the open
-      // ticks are predicted from it. What the player did once still happens, in the next open tick, and only once,
-      // however often the link repeats the packet.
+      // ticks are predicted from it. What the player did once still happens, in an open tick.
       if (tick === peer.heard) session.line.hold(from, frame)
-      const did = once(frame)
-      if (did !== undefined && voice.late.length < window) voice.late.push({ tick, did })
       if (frame.turned === undefined) return
       // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
       // room for one late frame a tick, so only the axes that the game lists may add up like this.
@@ -493,7 +491,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),
           parts: tells ? undefined : new Sending(new Set(guest.holds)),
           telling, phase: ++served * golden % 1, owed: true, stuck: 0,
-          burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
+          ticks: new Set(), burst: 0, sent: 0, received: 0, heard: 0, live: true, news: false,
           ask: { order: 0, frozen: false, seats: playing }
         }
         // The newest link of a key is the one that counts, and an older one may not know yet that it broke.
@@ -601,25 +599,19 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           yield* post(peer, wire.link(match, { asked: peer.ask.order, mine: mineOf(peer), pause: holding.now }))
         }
         for (const peer of attached) peer.burst = 0
-        const next = session.progress().predicted + 1
-        if (next > holding.at) yield* session.rest(home)
-        else {
-          /** Members a late frame was added for. A commit has room for one each, over however many links they come. */
-          const added = new Set<string>()
-          const old = session.confirmed.tick - lateness
-          for (const { player, ticks, late } of attached.flatMap(({ voices }) => voices)) {
-            // They are in the order in which they came, so those behind the first one that is recent are recent too, or soon go.
-            for (const tick of ticks) {
-              if (tick > old) break
-              ticks.delete(tick)
-            }
-            // One late frame a tick, so two taps that were both late stay two taps.
-            if (added.has(player)) continue
-            const one = late.shift()
-            if (one === undefined) continue
-            added.add(player)
-            session.line.add(next, player, delayed(one.did, next - one.tick))
+        const { confirmed, predicted } = session.progress(), next = predicted + 1, rests = next > holding.at
+        for (const { ticks } of attached) {
+          // They are in the order in which they came, so those behind the first one that is recent are recent too, or soon go.
+          for (const tick of ticks) {
+            if (tick > confirmed - lateness) break
+            ticks.delete(tick)
           }
+        }
+        for (const [player, those] of deeds) {
+          for (const [tick, did] of those.due(confirmed, predicted, rests ? undefined : next)) session.line.add(tick, player, did)
+        }
+        if (rests) yield* session.rest(home)
+        else {
           refill()
           // Whoever came or left since the last tick is in the match or out of it from this tick on.
           const players = [...there].flatMap(([id, { as }]) => as === "coming" ? [] : [{ id, here: linked(id) }])
