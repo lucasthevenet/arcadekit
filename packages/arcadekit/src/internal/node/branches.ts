@@ -12,13 +12,20 @@ import {
 /** The member a node was made as, for whoever has the group. */
 export const offered = <Shape>(node: Live) => node.shape!.of as Shape
 
+/** The members of a group that have not ended. */
+export interface Members {
+  /** All of them, for an answer. While some are held back, only whoever looks gets those that are here. */
+  readonly living: () => readonly Live[]
+  /** End those that are here and for which this holds. */
+  readonly end: (gone: (member: Live) => boolean) => void
+}
 /**
  * Add a child that holds nodes of one class. `wire` runs for every member that joins, and once more when a rollback makes
- * that member again. `offer` says what the group is to the node that has it. `living` gives the members that have not ended.
+ * that member again. `offer` says what the group is to the node that has it.
  */
 export const gather = <A>(
   name: string, key: string, kind: Kind, wire: ((member: Live) => Run | undefined) | undefined,
-  offer: (holder: Live, living: () => readonly Live[], parent: Live) => A
+  offer: (holder: Live, members: Members, parent: Live) => A
 ): Run<A> => Effect.flatMap(Making, parent => {
   const make = Effect.map(Making, holder => {
     const { tree } = holder
@@ -28,9 +35,17 @@ export const gather = <A>(
         givenTo(holder), Context.make(Current, parent), Context.make(Wiring, { owner: member })
       )))
     })
-    return offer(holder, () => {
-      reach(holder)
-      return holder.children.filter(it => !it.freed)
+    const here = () => holder.children.filter(it => !it.freed)
+    return offer(holder, {
+      living: () => {
+        reach(holder)
+        tree.needs(kind.key)
+        return here()
+      },
+      end: gone => {
+        reach(holder, "Changing")
+        for (const it of here().filter(gone)) tree.free(it)
+      }
     }, parent)
   })
   return adopt<A>({ key, make: () => make, of: kind }, name, {})
@@ -43,7 +58,7 @@ const of = (holder: Live, player: string) => rest(holder).players.find(({ id }) 
 export const kept = (
   name: string, kind: Kind, props: ((player: Owner) => unknown) | undefined,
   wire: ((branch: never, player: Owner) => Run) | undefined
-) => gather(name, `Players/${kind.key}`, kind, wire && (it => wire(offered(it), it.owner!)), (holder, living, parent) => {
+) => gather(name, `Players/${kind.key}`, kind, wire && (it => wire(offered(it), it.owner!)), (holder, { living, end }, parent) => {
   /** Who was given a branch. It says nothing of whether they still have it, because one that ended stays away. */
   const served = cellOf<readonly string[]>(holder, [])
   /** `props` is a handler of the node that keeps the branches. Its answer is saved with the branch. */
@@ -54,13 +69,10 @@ export const kept = (
       return Effect.flatMap(Effect.isEffect(made) ? made as Run<unknown> : Effect.succeed(made), props => Effect.asVoid(holder.join!(props, owner)))
     })
   }
-  const end = (gone: (owner: Owner) => boolean) => {
-    for (const it of living()) if (gone(it.owner!)) holder.tree.free(it)
-  }
   holder.tend = players => Effect.suspend(() => {
     const had = holder.cells[served.at] as readonly string[]
     if (had.length === players.length && had.every((id, i) => id === players[i]!.id)) return Effect.void
-    end(({ id }) => !players.some(player => player.id === id))
+    end(({ owner }) => !players.some(({ id }) => id === owner!.id))
     return Effect.andThen(served.set(players.map(({ id }) => id)),
       Effect.forEach(players.filter(({ id }) => !had.includes(id)), give, { discard: true }))
   })
@@ -73,7 +85,7 @@ export const kept = (
       const there = of(holder, player)
       // Somebody new gets the first one when their turn comes, and nobody gets two.
       if (!there || !had.includes(player)) return Effect.void
-      end(({ id }) => id === player)
+      end(({ owner }) => owner!.id === player)
       return give(there)
     })
   }
@@ -81,10 +93,8 @@ export const kept = (
 
 /** Branches for players that a node picks itself. */
 export const picked = (name: string, kind: Kind) =>
-  gather(name, `Players/${kind.key}`, kind, undefined, (holder, living) => {
-    holder.tend = players => Effect.sync(() => {
-      for (const it of living()) if (!players.some(({ id }) => id === it.owner!.id)) holder.tree.free(it)
-    })
+  gather(name, `Players/${kind.key}`, kind, undefined, (holder, { living, end }) => {
+    holder.tend = players => Effect.sync(() => end(({ owner }) => !players.some(({ id }) => id === owner!.id)))
     const all = inPlace(holder, Effect.sync(() => living().map(offered)))
     return {
       all: every(holder.tree, kind.key, all), known: all,
@@ -92,9 +102,6 @@ export const picked = (name: string, kind: Kind) =>
         const there = of(holder, player)
         return there ? Effect.asVoid(holder.join!(props, ownerOf(there))) : Effect.void
       }),
-      free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => {
-        reach(holder, "Changing")
-        for (const it of living()) if (where(offered(it))) holder.tree.free(it)
-      })
+      free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => end(it => where(offered(it))))
     }
   })

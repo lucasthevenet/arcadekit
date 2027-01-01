@@ -5,11 +5,13 @@ import type { Vec3 } from "../../math/Vec3.js"
 export interface Lacks {
   /** Where something is that is not here. Such an area is neither ground nor a hole, and nobody knows what is there. */
   readonly areas: readonly Area[]
-  /** What has more nodes than are here: the classes of those that are held back, and the parts that they have, such as a body. */
+  /** What has more nodes than are here: the classes of those that are held back, and the parts that they have, such as a body. For a part, {@link ofClass} says of what class too. */
   readonly classes: ReadonlySet<string>
   /** Each value of a cell that names geometry that is not here, with the last one of that cell that had all of it. */
   readonly values: ReadonlyMap<unknown, unknown>
 }
+/** A part that nodes of one class have. What a mode declares is of the node that has the mode, and that one is here when only the mode is held back. */
+export const ofClass = (part: string, type: string) => `${part} of ${type}`
 /** What every tree lacks that is no page of a room, and most of the time a page too. */
 export const nothing: Lacks = Object.freeze({ areas: Object.freeze([]), classes: new Set<string>(), values: new Map() })
 

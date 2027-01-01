@@ -179,15 +179,13 @@ export function world<
   const Arrived = Message.authority(`${name}.Arrived`, props)
 
   const stream = (group: string, type: Kind, { around, props: more = () => ({}) }: Options) => Effect.gen(function*() {
-    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, living) => {
+    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, { living, end }) => {
       const idOf = (node: Live) => (node.props as { readonly id: string }).id, { tree } = holder
       const all = Effect.sync(() => living().map(offered))
       return {
         ids: Effect.sync(() => living().map(idOf)),
         add: (props: object) => Effect.suspend(() => holder.join!(props)),
-        free: (gone: (id: string) => boolean) => Effect.sync(() => {
-          for (const node of living()) if (gone(idOf(node))) tree.free(node)
-        }),
+        free: (gone: (id: string) => boolean) => Effect.sync(() => end(node => gone(idOf(node)))),
         offers: {
           all: every(tree, type.key, all), known: all,
           of: (id: string) => some(tree, type.key, Effect.sync(() =>

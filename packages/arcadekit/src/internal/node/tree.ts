@@ -1002,6 +1002,18 @@ export class Tree {
   get missing(): readonly Area[] { return this.lacks.areas }
   /** The same, for a question about a place. Whoever looks at a page takes what is drawn there. */
   get unsure(): readonly Area[] { return this.exact ? this.missing : nothing.areas }
+  /**
+   * Whether what asks now has no use for an answer without the nodes of a class, or without those that have a part, while
+   * some of them are held back. Without a name it is about every node.
+   */
+  short(name?: string): boolean {
+    const { lacks } = this
+    return lacks !== nothing && this.exact && (name === undefined ? lacks.classes.size > 0 : lacks.classes.has(name))
+  }
+  /** Say that an answer needs all of them. That there is none is such an answer as well, and so is which one is the first. */
+  needs(name?: string) {
+    if (this.short(name)) this.lack()
+  }
   /** A value of a cell, or the last whole one in place of one that is late. */
   whole(value: unknown): unknown {
     const { lacks: { values } } = this
@@ -1239,10 +1251,12 @@ export class Tree {
   has(node: Live): boolean {
     return !node.freed || this.earlier && this.ended.has(node.id)
   }
-  /** The node with this number, if it is there. */
-  find(id: number): Live | undefined {
+  /** The node with this number, if it is there. One that is held back has none here, so what is not found can be any of those, or with a `type` any of that class. */
+  find(id: number, type?: string): Live | undefined {
     const node = this.byId.get(id) ?? this.ended.get(id)
-    return node && this.has(node) ? node : undefined
+    if (node && this.has(node)) return node
+    this.needs(type)
+    return undefined
   }
 
   /** The node with this number in a commit of this tree. One that `make` adds is still there when it has ended. */

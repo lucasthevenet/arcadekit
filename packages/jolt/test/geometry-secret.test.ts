@@ -662,9 +662,13 @@ describe("a node that is held back until its mesh is there", () => {
     class Builder extends Node.Service<Builder>()("Builder", {
       make: () => Effect.gen(function*() {
         const kit = yield* Ability.make<{ Build: { readonly shape: Shape.Mesh }; Jump: void }>()("Kit", { pools: { mana: { max: 9 } } }, () => ({
-          Build: { cost: { mana: 1 }, cast: () => Timeline.wait("2 seconds") }, Jump: { cost: { mana: 1 }, cast: Timeline.wait("1 second") }
+          Build: { cost: { mana: 1 }, cast: () => Timeline.wait("4 seconds") }, Jump: { cost: { mana: 1 }, cast: Timeline.wait("1 second") }
         }))
-        const mood = yield* Mode.make<{ Calm: void; Guard: { readonly shape: Shape.Mesh } }>()("Mood", "Calm", () => ({ Calm: Effect.void, Guard: () => Shield.add("Shield") }))
+        // While it guards, others find it.
+        const mood = yield* Mode.make<{ Calm: void; Guard: { readonly shape: Shape.Mesh } }>()("Mood", "Calm", () => ({
+          Calm: Effect.void, Guard: () => Effect.andThen(Shield.add("Shield"), Spatial2D.member())
+        }))
+        yield* Node2D.place({ x: 3, y: 0 })
         const self = yield* Node.self, idle = yield* Node.state(0), jumps = yield* Node.state(0), bare = yield* Node.state(0)
         yield* hidden(tick => tick === 30 ? Effect.andThen(Effect.orDie(kit.cast("Build", { shape })), mood.go("Guard", { shape })) : Effect.void)
         yield* Node.process(Effect.flatMap(kit.casting, cast => cast ? Effect.void : idle.update(n => n + 1)))
@@ -682,15 +686,25 @@ describe("a node that is held back until its mesh is there", () => {
         }
       })
     }) {}
-    const moments = yield* watched(Node.simulation(Builder, { authority: "server" }), 250), waits = moments.filter(({ told, sure }) => told >= 30 && sure.casting === "?")
+    class Site extends Node.Service<Site>()("Site", {
+      make: () => Effect.gen(function*() {
+        const group = yield* Node.group("Builders", Builder), builder = yield* group.spawn(), builders = yield* Node.state(0), alone = yield* Node.state(0)
+        const near = Effect.map(Spatial2D.nearest(Builder), Option.isSome)
+        yield* Node.process(Effect.flatMap(near, near => near ? Effect.void : alone.update(n => n + 1)))
+        // The builder itself is here.
+        yield* Node.process(Effect.flatMap(group.all, all => builders.update(n => n + all.length)))
+        return { ...builder, near, alone: alone.get, builders: builders.get }
+      })
+    }) {}
+    const moments = yield* watched(Node.simulation(Site, { authority: "server" }), 300), waits = moments.filter(({ told, sure }) => told >= 30 && sure.casting === "?")
     expect(waits.length).toBeGreaterThan(50)
     for (const { sure, drawn, ahead } of waits) {
-      expect(sure).toMatchObject({ casting: "?", refusal: "?", shield: "?", mood: "Guard", mana: 8 })
-      expect(drawn).toMatchObject({ casting: "nothing", refusal: "none", shield: false, mood: "Guard" })
-      expect([ahead.idle, ahead.jumps, ahead.bare, ahead.mana]).toEqual([drawn.idle, 0, drawn.bare, 8])
+      expect(sure).toMatchObject({ casting: "?", refusal: "?", shield: "?", near: "?", mood: "Guard", mana: 8 })
+      expect(drawn).toMatchObject({ casting: "nothing", refusal: "none", shield: false, near: false, mood: "Guard" })
+      expect([ahead.idle, ahead.jumps, ahead.bare, ahead.alone, ahead.mana, ahead.builders]).toEqual([drawn.idle, 0, drawn.bare, drawn.alone, 8, drawn.builders + 6])
     }
     expect(said(moments, ({ sure }) => sure.casting).slice(0, 3)).toEqual(["nothing", "?", "Build"])
-    expect(moments.at(-1)!.room).toMatchObject({ idle: 30, jumps: 1, bare: 29, shield: true })
+    expect(moments.at(-1)!.room).toMatchObject({ idle: 30, jumps: 1, bare: 29, alone: 30, shield: true, near: true })
   })))
 
   it.effect("is missed in the plane by every rule that asks for its body there, and by a ball", () => run(Effect.gen(function*() {

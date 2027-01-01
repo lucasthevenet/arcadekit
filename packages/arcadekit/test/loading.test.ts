@@ -585,6 +585,45 @@ describe("a page of a game with server authority", () => {
     }))
   }
 
+  class Tower extends Node.Service<Tower>()("Tower", {
+    make: (_: { readonly shape: Shape.Mesh }) => Effect.andThen(Node3D.place({ x: 4, y: 0, z: 0 }), Effect.map(Node.self, self => ({ self })))
+  }) {}
+  class Lookout extends Node.Service<Lookout>()("Lookout", {
+    make: Effect.gen(function*() {
+      const walkers = yield* Player.each("Walkers", Walker), towers = yield* Node.group("Towers", Tower), last = yield* Node.state<Node.Ref | null>(null)
+      yield* Node.connect(Node.told(Raise), ({ cells, seed }) => Effect.gen(function*() {
+        yield* last.set((yield* towers.spawn({ shape: ground(cells, seed) })).self)
+      }))
+      const none = Effect.succeed([])
+      return { age: Node.tick, log: none, hills: none, here: Effect.map(walkers.all, all => all.map(({ id }) => id)), last: last.get }
+    })
+  }) {}
+  class LookoutView extends Node.Service<LookoutView>()("LookoutView", {
+    make: ({ last }: Node.Observed<typeof Lookout>) => Effect.gen(function*() {
+      const seen = yield* Node.state<readonly unknown[]>([])
+      const x: Effect.Effect<unknown, never, Node.Current> = Effect.gen(function*() {
+        const ref = yield* last
+        return ref && ((yield* Node3D.poseOf(ref))?.x ?? "gone")
+      })
+      yield* Node.process(Effect.flatMap(Effect.all([x, Node.confirmed(x)]), now =>
+        seen.update(all => JSON.stringify(all.at(-1)) === JSON.stringify(now) ? all : [...all, now])))
+      return { seen: seen.get }
+    })
+  }) {}
+  it.effect("does not confirm that a node is gone which it waits for", () => Effect.gen(function*() {
+    const { visit, beat, until, arrived, raise } = yield* valley({}, Node.simulation(Lookout, { ...rules, authority: "server" }) as never)
+    const page = yield* visit({
+      name: "bo", draws: (match: any) => Effect.as(Node.follow(Lookout, LookoutView, { in: match }), Effect.flatMap(Node.all(LookoutView), ([view]) => view?.seen ?? Effect.succeed([])))
+    })
+    yield* arrived(page)
+    yield* beat(5)
+    yield* raise([70, 1])
+    yield* until(Effect.map(liveLoading(page), loading => loading === undefined))
+    yield* beat(5)
+    // What is drawn, and what is confirmed.
+    expect(yield* page.drawn(seen => seen)).toEqual([[null, null], ["gone", undefined], [4, 4]])
+  }))
+
   /** A game that names a mesh itself, so a page has nothing to show before it has that. */
   class Basin extends Node.Service<Basin>()("Basin", {
     make: Effect.gen(function*() {

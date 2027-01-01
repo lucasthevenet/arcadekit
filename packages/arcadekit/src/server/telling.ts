@@ -23,12 +23,12 @@ import type { Compiled } from "../internal/kernel/game.js"
 import type { Placed } from "../internal/kernel/players.js"
 import type { Fact, State } from "../internal/kernel/records.js"
 import { unseen } from "../internal/node/known.js"
-import { areaAround, numbersOf } from "../internal/node/missing.js"
+import { areaAround, numbersOf, ofClass } from "../internal/node/missing.js"
 import { isFlat, isRef, refsIn, Sight } from "../internal/node/part.js"
 import { piecesIn, piecesOf } from "../internal/node/pieces.js"
 import { stood } from "../internal/node/place.js"
 import { later } from "../internal/node/time.js"
-import { type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
+import { actor, type Codec, type Countdown, type Echo, held, least, type Live, type Saved, seqOf, type Tree, type View } from "../internal/node/tree.js"
 import type { Vec3 } from "../math/Vec3.js"
 import { space } from "../Node3D.js"
 import { bodyOf, radiusOf } from "../physics/internal/missing.js"
@@ -376,7 +376,7 @@ class Eye {
       if (!knows(node.id) || node.freed) continue
       const body = bodyOf(node), areas = piecesIn(node).map(({ cell, pieces }) => pieces.around(node.cells[cell]))
       if (body) areas.push(areaAround(stood(node, space)!, radiusOf(body.definition().shape)))
-      for (const name of [node.kind.key, ...node.parts.keys()]) told.set(name, name)
+      for (const name of [node.kind.key, ...[...node.parts.keys()].flatMap(part => [part, ofClass(part, actor(node).kind.key)])]) told.set(name, name)
       for (const area of areas) told.set(numbersOf(area).join(), numbersOf(area))
     }
     return told

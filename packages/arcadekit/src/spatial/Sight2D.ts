@@ -32,7 +32,7 @@
  */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import { needsAll, quickly, quickOf } from "../internal/node/known.js"
+import { quickly, quickOf } from "../internal/node/known.js"
 import { poseOf } from "../internal/node/place.js"
 import { Current, Making, pathOf, rest, type Tree, type View, within } from "../internal/node/tree.js"
 import * as Known from "../Known.js"
@@ -81,7 +81,7 @@ type Eyes = (place: Pose) => readonly { readonly eye: Looking; readonly distance
 const looking = new WeakMap<View<unknown>, Eyes>()
 /** Every eye of the game. In a commit nothing moves, so each says only once where it is and whose it is. */
 function eyesOf(tree: Tree): Eyes {
-  needsAll(tree, name)
+  tree.needs(name)
   const known = tree.at && looking.get(tree.at)
   if (known) return known
   const eyes = tree.nodes().filter(it => it.parts.has(name)).map((from): Looking => {

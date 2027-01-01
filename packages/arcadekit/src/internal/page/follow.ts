@@ -162,6 +162,8 @@ export class Followed {
     tree.suspect()
     const last = tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
     const game = last ?? shown?.now.game, here = game && posesOf(game, space).get(id)
+    // It can be one that is held back.
+    if (!here && tree.agreed && last!.lacks.classes.size > 0) throw absent
     if (!here || last) return here?.pose
     // After a correction the same number can name another node.
     const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)

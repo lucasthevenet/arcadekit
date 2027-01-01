@@ -17,7 +17,7 @@ export const sat = <Shape>(
   name: string, kind: Kind, props: ((seat: number) => unknown) | undefined,
   wire: ((branch: never, seat: number) => Run) | undefined, match: Live | undefined
 ): Run<{ readonly all: Effect.Effect<readonly Shape[]>; readonly of: (seat: number) => Effect.Effect<Option.Option<Shape>> }> => Effect.flatMap(
-  gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, living, parent) => {
+  gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, { living }, parent) => {
     const page = pageOf(parent)
     const give = (seat: number) =>
       Effect.asVoid(holder.join!(props?.(seat) ?? {}, { seat, player: undefined }))
@@ -49,7 +49,7 @@ export const sat = <Shape>(
 
 /** Branches for seats that a node picks itself. */
 export const chosen = (name: string, kind: Kind) =>
-  gather(name, `Seats/${kind.key}`, kind, undefined, (holder, living, parent) => {
+  gather(name, `Seats/${kind.key}`, kind, undefined, (holder, { living, end }, parent) => {
     const { seats } = pageOf(parent)
     return {
       all: Effect.sync(() => living().map(offered)),
@@ -57,9 +57,7 @@ export const chosen = (name: string, kind: Kind) =>
         if (!seats.includes(seat)) throw unknownSeat(seat, seats.length)
         return Effect.asVoid(holder.join!(props, { seat, player: undefined }))
       }),
-      free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => {
-        for (const it of living()) if (where(offered(it))) holder.tree.free(it)
-      })
+      free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => end(it => where(offered(it))))
     }
   })
 
