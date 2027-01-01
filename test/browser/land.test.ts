@@ -1,6 +1,6 @@
 /** Land in a match on the real solver, and on a page that draws it. */
 import { expect, it } from "@effect/vitest"
-import { Effect, Layer, Random } from "effect"
+import { Effect, Layer } from "effect"
 import * as T from "three"
 import { Input, Node, Node3D, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -9,7 +9,6 @@ import { Noise } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { many, openHost } from "../../packages/arcadekit/test/hosting.ts"
 import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
@@ -155,66 +154,4 @@ it.live("shows a crater at once, and makes no mesh again when the tick of it run
   expect(digs).toBeGreaterThan(3)
   // The land is five by five meshes. The crater is in the middle one, and those around it have its light.
   expect(seen.size).toBe(25 + 9)
-}))
-
-it.live("in a game with server authority, draws a crater that the page saw coming before the room tells of it, and makes no mesh twice", () => Effect.gen(function*() {
-  const level = Land.make({ width: 160, depth: 160, height: () => 0 }), dig = (x: number, z: number) =>
-    Land.change({ x, z, radius: 6 }, (now, { distance }) => now === undefined ? now : now - 2 * (1 - distance / 6))
-  class Digger extends Node.Service<Digger>()("Digger", { make: Effect.asVoid(Node3D.place({ x: 0, y: 0, z: 0 })) }) {}
-  class Range extends Node.Service<Range>()("Range", {
-    make: Effect.gen(function*() {
-      const land = yield* Land.add("Land", level)
-      yield* Player.each("Diggers", Digger)
-      yield* Node.after("0.5 seconds", dig(0, 0))
-      // No page knows what the room draws, so it cannot see this one coming.
-      yield* Node.after("1 second", Effect.andThen(Random.next, dig(32, 32)))
-      return { land }
-    })
-  }) {}
-  class RangeView extends Node.Service<RangeView>()("RangeView", {
-    make: (range: Node.Observed<typeof Range>) => Draw3D.Land.add("Land", { land: range.land, material: new T.MeshStandardMaterial() })
-  }) {}
-  const Game = Node.simulation(Range, { authority: "server" })
-  class Screen extends Node.Service<Screen>()("Screen", {
-    make: Effect.fnUntraced(function*() {
-      const match = yield* Session.add("Match", Game, { at: Session.room("range") })
-      yield* Node.follow(Range, RangeView, { in: match })
-      yield* Eye.add("Eye")
-    })
-  }) {}
-  const element = yield* stage, solver = yield* Layer.build(Jolt3D.layer), seen = new Set<T.Mesh>()
-  const room = yield* Effect.provide(Room.open(Game, { name: "range" }), solver)
-  let scene: T.Scene | undefined
-  const { layer } = Three.configure({ beforeRender: now => { scene = now } })
-  const joining = Layer.succeed(Session.Transport)(Session.Transport.of({
-    connect: () => Effect.gen(function*() {
-      const [here, there] = yield* Transport.pair({ capacity: 512 })
-      yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(there), caller => room.admit(caller))))
-      return here
-    })
-  }))
-  const all = yield* Layer.build(Layer.mergeAll(layer, services, joining)), down = new T.Vector3(0, -1, 0)
-  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Screen, { size: [100, 100] }), element), all).pipe(Effect.provide(solver))
-  const spots = [[0, 0], [32, 32]] as const, [near, unseen] = [[0, 0], [32, 32]].map(([x, z]) =>
-    Effect.map(room.read(() => Land.at(x!, z!)), place => (place as Land.Ground).height)) as [Effect.Effect<number>, Effect.Effect<number>]
-  let ahead = 0, drawn: readonly (number | undefined)[] = []
-  for (let i = 0; i < 400 && drawn[1] !== -2; i++) {
-    yield* handle.tick
-    yield* Effect.provide(room.advance, solver)
-    yield* Effect.sleep("1 millis")
-    present(handle)
-    const meshes: T.Mesh[] = []
-    scene?.updateMatrixWorld()
-    scene?.traverse(one => { if (one instanceof T.Mesh) meshes.push(one) })
-    for (const mesh of meshes) seen.add(mesh)
-    drawn = spots.map(([x, z]) => new T.Raycaster(new T.Vector3(x, 9, z), down).intersectObjects(meshes)[0]?.point.y)
-    if (drawn[0] === -2 && (yield* near) === 0) ahead++
-    // It is never drawn as a hole, and never before the room dug it.
-    if (meshes.length > 0) expect(drawn).not.toContain(undefined)
-    if ((yield* unseen) === 0) expect(drawn[1] ?? 0).toBe(0)
-  }
-  expect(drawn).toEqual([-2, -2])
-  expect(ahead).toBeGreaterThan(0)
-  // The land is five by five meshes, and a crater is in one of them that has eight around it.
-  expect(seen.size).toBe(25 + 9 + 9)
 }))

@@ -1,16 +1,11 @@
 /** What a view is, whatever draws it: a class of nodes, and how one of them looks. A game never learns what draws it. */
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import type { Unknown } from "../../Known.js"
 import type { Id as PlayerId } from "../../Player.js"
 import type { Seat, State } from "../kernel/records.js"
-import { placeOf } from "../node/look.js"
-import { askAgreed } from "../node/part.js"
 import type { Current, Live, Tree, View } from "../node/tree.js"
 import type { Holding } from "./holding.js"
 import type { Match, Shown } from "./match.js"
-import { seatOf } from "./seats.js"
 
 /** A class of nodes, or a contract that several of them have. */
 export type Drawable = { readonly key: string } & (
@@ -43,13 +38,13 @@ export interface Around<Shape = unknown> {
    * Ask this node something as of the last tick that every machine agrees on. Views of a session draw what is predicted,
    * which a rollback may still change. Nothing, when the node was not there at that tick.
    */
-  readonly confirmed: <A>(read: (node: Shape) => A | Effect.Effect<A, Unknown, any>) => A | undefined
+  readonly confirmed: <A>(read: (node: Shape) => A | Effect.Effect<A, never, any>) => A | undefined
 }
 
 /** `confirmed` of one node. */
 export const settledOf = (shown: Shown, node: number): Around["confirmed"] => read => {
   const found = find(shown.confirmed.game, node)
-  return found && Option.getOrUndefined(askAgreed(found.tree, found.live, read as never) ?? Option.none()) as never
+  return found && found.tree.read(found.live, read as never) as never
 }
 
 /** The commit of each session to show in place of the newest, by the path of its node. */
@@ -66,11 +61,6 @@ export interface Frame {
   readonly inert: (source: string, node: number) => boolean
 }
 
-/** The name of a match in a frame: its path, and the seat for which it is shown when each seat may know something else. */
-export const sourceOf = (path: string, seat?: number) => seat === undefined ? path : `${path}//${seat}`
-/** The path of the match again. A name has no slash in it, so no path has two in a row. */
-export const pathIn = (source: string) => source.split("//", 1)[0]!
-
 /** One node of one tree of a frame. */
 export interface Spot {
   readonly source: string
@@ -84,9 +74,8 @@ export function find(game: View<unknown> | undefined, node: number): { readonly 
   return tree && live && !live.freed && live.shape ? { tree, live } : undefined
 }
 
-/** The root of the game that a node of the page holds, as another node may see it, when there is one to draw. */
-export function rootOf(frame: Frame, match: Live, by: Live): Spot | undefined {
-  const path = placeOf(match), own = sourceOf(path, seatOf(by)), source = frame.sources.has(own) ? own : path
+/** The root of a session's game, when there is one to draw. */
+export function rootOf(frame: Frame, source: string): Spot | undefined {
   const game = frame.sources.get(source)?.now.game
   return game && { source, node: game.tree.lease(game).root.id }
 }

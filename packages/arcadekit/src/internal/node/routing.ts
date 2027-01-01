@@ -43,7 +43,7 @@ function front(captors: readonly Captor[]): Captor | undefined {
   const winner = outer.reduce<Captor | undefined>((best, next) => {
     if (!best) return next
     if ((best.player === undefined) !== (next.player === undefined)) return best.player === undefined ? best : next
-    return best.node.seq > next.node.seq ? best : next
+    return best.node.id > next.node.id ? best : next
   }, undefined)
   if (!winner) return undefined
   const nested = captors.filter(one => one.node !== winner.node && inside(one.node, winner.node))

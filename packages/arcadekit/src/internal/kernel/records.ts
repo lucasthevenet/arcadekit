@@ -2,9 +2,7 @@
 import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
 import type { Refusal } from "../errors.js"
-import type { Speaking } from "../node/part.js"
 import type { View } from "../node/tree.js"
-import type { Seed } from "../secret.js"
 import type { Member, Placed } from "./players.js"
 
 export type { Frame }
@@ -22,8 +20,6 @@ export const Notes = Schema.Array(Schema.Struct({ tag: Schema.String, body: Sche
 export interface Fact {
   readonly tag: string
   readonly message: { readonly _tag: string }
-  /** Who said it and who may hear it, in a game with `authority: "server"`. */
-  readonly from?: Speaking
 }
 
 /** Everything that enters one tick. The same commit and the same input make the same next commit, on every machine. */
@@ -38,7 +34,7 @@ export interface Input {
 /** One commit of a game. */
 export interface State<out Root = unknown, out Model = unknown> {
   readonly tick: number
-  readonly seed: Seed
+  readonly seed: number
   /** Everybody in the match, in slot order. */
   readonly players: readonly Placed[]
   /** Their ids. */
@@ -47,16 +43,6 @@ export interface State<out Root = unknown, out Model = unknown> {
   readonly game: View<Root>
   /** What the game `shows`. */
   readonly model: Model
-  /** How players steer by the actions that the game `shares`. */
-  readonly held?: ReadonlyMap<string, Steering>
-}
-
-/** How one player steers. */
-export interface Steering {
-  /** What the nodes of this player heard last of each shared action, in the order of the game. */
-  readonly now: readonly number[]
-  /** The nodes that ask for it. */
-  readonly by: readonly number[]
 }
 
 /** A station of this machine and the member of the match it plays. */
@@ -91,8 +77,8 @@ export type Link = Linked & (
    * have come and how many there are, which can become more while the match goes on.
    */
   | { readonly status: "connecting"; readonly loading?: { readonly got: number; readonly of: number } }
-  /** The match runs. `loading` is there while this machine still gets geometry in a game with `authority: "server"`. */
-  | { readonly status: "live"; readonly loading?: { readonly got: number; readonly of: number } }
+  /** The match runs. */
+  | { readonly status: "live" }
   /**
    * The room said no, or the versions differ. At home it is a checkpoint that does not belong to this game. `detail` says
    * more, for a developer.

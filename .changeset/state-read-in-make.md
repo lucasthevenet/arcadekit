@@ -27,4 +27,4 @@ Until now such a node could be another one after a load, a join or a rollback, a
 - `make` may still read its own state, its children and the members that it spawns itself.
 - `Session.TickFailed` has a message and the stack of what failed, where it had neither.
 
-**Breaking:** pass what was true at the spawn as a prop, as `bullets.spawn({ damage: yield* player.damage })`, and read what is true now in a handler, such as `Node.process`. The same goes for changes: do them in the handler that spawns. In a game with `authority: "server"`, everybody who may know a node receives its props.
+**Breaking:** pass what was true at the spawn as a prop, as `bullets.spawn({ damage: yield* player.damage })`, and read what is true now in a handler, such as `Node.process`. The same goes for changes: do them in the handler that spawns.

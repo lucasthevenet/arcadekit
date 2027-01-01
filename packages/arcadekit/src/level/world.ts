@@ -6,10 +6,8 @@ import { acquire, type Store } from "../assets/Asset.js"
 import type { Ref } from "../assets/reference.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { gather, offered } from "../internal/node/branches.js"
-import { every, withheld } from "../internal/node/known.js"
-import { type Kind, type Live, Making } from "../internal/node/tree.js"
+import type { Kind, Live } from "../internal/node/tree.js"
 import type { Declaration } from "../internal/protocol.js"
-import * as Known from "../Known.js"
 import type { Bounds2 } from "../math/Bounds2.js"
 import type { Bounds3 } from "../math/Bounds3.js"
 import * as Message from "../Message.js"
@@ -31,16 +29,6 @@ export interface Sections<in Id extends string, out Shape> {
   /** One of them. Nothing until its map has arrived, so a game can hold players at the border. */
   readonly of: (id: Id) => Effect.Effect<Option.Option<Shape>>
 }
-/** The sections of a class with `Known.only`. A page may know only some of them. */
-export interface HiddenSections<in Id extends string, out Shape> {
-  /** Those that this machine knows of, in the order they came in. On the server that is all of them. */
-  readonly known: Effect.Effect<readonly Shape[]>
-  /** All of them, which a page cannot say. */
-  readonly all: Effect.Effect<readonly Shape[], Known.Unknown>
-  /** One of them. A page cannot say that it is not there. */
-  readonly of: (id: Id) => Effect.Effect<Option.Option<Shape>, Known.Unknown>
-}
-type Streamed<Id extends string, Shape, R> = [Extract<R, Node.Hides>] extends [never] ? Sections<Id, Shape> : HiddenSections<Id, Shape>
 interface Own<Id extends string, Map> {
   readonly id: Id
   readonly map: Map
@@ -50,7 +38,7 @@ type OnlyOwn<Props, Id extends string, Map> = Own<Id, Map> extends Props ? unkno
   : { readonly "~arcadekit/Missing": "This class needs `props`" }
 type Unlisted = { readonly "~arcadekit/Missing": "List `Wanted` in emits and `Arrived` in accepts" }
 type Streaming<Name extends string, Self, R, R1> =
-  | Node.Current | Node.Making | Node.Wiring | Exclude<Node.Open<Self, R>, Node.Hides> | Node.Deferred<R1>
+  | Node.Current | Node.Making | Node.Wiring | Node.Open<Self, R> | Node.Deferred<R1>
   | Node.Deferred<Node.Accepts<`${Name}.Arrived`> | Node.Announces<`${Name}.Wanted`>>
 
 /** A world in sections. The authority has the maps, and a game is told one when a player comes near. */
@@ -67,22 +55,19 @@ export interface World<Name extends string, T extends Objects, L extends string,
    *
    * `props` runs once for each section that comes in, and its answer is saved with the node. A section that comes back
    * starts anew, so that is the place for what should last, such as which coins are gone.
-   *
-   * In a game with `authority: "server"` only the server works out which sections there are. With `Known.only` in the class,
-   * a page gets the maps of those sections that its players may know, and does not hear of the others.
    */
   readonly stream: {
     <Self, Offered, S extends Offered, Props extends Own<Id, Plan<T, L>>, R, R1, R2 = never>(
       name: string, type: Node.Class<Self, Offered, Props, R, string, S>,
       options: {
-        readonly around: Effect.Effect<readonly B[], Known.Unknown, R1>
-        readonly props: (id: Id) => Omit<NoInfer<Props>, "id" | "map"> | Effect.Effect<Omit<NoInfer<Props>, "id" | "map">, Known.Unknown, R2>
+        readonly around: Effect.Effect<readonly B[], never, R1>
+        readonly props: (id: Id) => Omit<NoInfer<Props>, "id" | "map"> | Effect.Effect<Omit<NoInfer<Props>, "id" | "map">, never, R2>
       }
-    ): Effect.Effect<Streamed<Id, S, R>, never, Streaming<Name, Self, R, R1 | R2>>
+    ): Effect.Effect<Sections<Id, S>, never, Streaming<Name, Self, R, R1 | R2>>
     <Self, Offered, S extends Offered, Props, R, R1>(
       name: string, type: Node.Class<Self, Offered, Props, R, string, S> & OnlyOwn<Props, Id, Plan<T, L>>,
-      options: { readonly around: Effect.Effect<readonly B[], Known.Unknown, R1> }
-    ): Effect.Effect<Streamed<Id, S, R>, never, Streaming<Name, Self, R, R1>>
+      options: { readonly around: Effect.Effect<readonly B[], never, R1> }
+    ): Effect.Effect<Sections<Id, S>, never, Streaming<Name, Self, R, R1>>
   }
   /**
    * What the authority runs, in `policies` of the room or the session. It loads what a game asks for. A load that fails is
@@ -179,24 +164,20 @@ export function world<
   const Arrived = Message.authority(`${name}.Arrived`, props)
 
   const stream = (group: string, type: Kind, { around, props: more = () => ({}) }: Options) => Effect.gen(function*() {
-    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, { living, one, end }) => {
-      const idOf = (node: Live) => (node.props as { readonly id: string }).id, { tree } = holder
-      const all = Effect.sync(() => living().map(offered))
+    const nodes = yield* gather(group, `Sections/${type.key}`, type, undefined, (holder, { living, end }) => {
+      const idOf = (node: Live) => (node.props as { readonly id: string }).id
       return {
         ids: Effect.sync(() => living().map(idOf)),
         add: (props: object) => Effect.suspend(() => holder.join!(props)),
         free: (gone: (id: string) => boolean) => Effect.sync(() => end(node => gone(idOf(node)))),
         offers: {
-          all: every(tree, type.key, all), known: all,
-          of: (id: string) => one(node => idOf(node) === id)
+          all: Effect.sync(() => living().map(offered)),
+          of: (id: string) => Effect.sync(() => Option.map(Option.fromUndefinedOr(living().find(node => idOf(node) === id)), offered))
         }
       }
     })
-    // What a game waits for says where its players are. Without it no page works out what is near, so the server does that.
-    const hidden = withheld(yield* Making)
     // An answer takes as long as it takes, however fast time goes in here.
-    const asked = (yield* Node.state([] as typeof Asked.Type, { schema: Asked, ...hidden })) as Node.State<typeof Asked.Type>
-    const dt = yield* Node.delta
+    const asked = yield* Node.state<typeof Asked.Type>([], { schema: Asked }), dt = yield* Node.delta
     const near = Effect.map(around, areas => new Set(areas.flatMap(area => index.overlap(area as never))))
 
     yield* Node.connect(Node.told(Arrived), ({ id, map }) => Effect.gen(function*() {
@@ -216,7 +197,7 @@ export function world<
       const missing = [...wanted].filter(id => !here.includes(id) && !before.some(one => one.id === id)).sort()
       // What was asked for in vain comes last, or a few broken maps would keep all others away.
       const next = [...missing, ...late.map(({ id }) => id)].slice(0, Math.max(0, most - waiting.length))
-      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }), hidden)
+      if (next.length > 0) yield* Node.announce(new Wanted({ ids: next }))
       if (next.length > 0 || waiting.length + late.length < before.length) {
         yield* asked.set([...waiting, ...late.filter(({ id }) => !next.includes(id)), ...next.map(id => ({ id, at: tick }))])
       }

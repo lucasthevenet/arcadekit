@@ -1,12 +1,15 @@
-/** What a page with `authority: "server"` finds in the first tick that it runs ahead, held against what the room finds in it. */
-import { Effect, Layer, Option, Random } from "effect"
+/** What a page that has just joined finds in its first tick, held against what the room finds in it. */
+import { Effect, Layer, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { Node, Node2D, Player } from "arcadekit"
 import { Body as Flat, Body2D, Shape as Outline } from "arcadekit/physics/2d"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Jolt2D } from "@arcadekit/jolt/2d"
 import { Jolt3D } from "@arcadekit/jolt/3d"
-import { hosted } from "../../arcadekit/test/hosted.ts"
+import { load, save } from "../../arcadekit/dist/internal/kernel/checkpoint.js"
+import { present } from "../../arcadekit/dist/internal/kernel/players.js"
+import { program } from "../../arcadekit/dist/internal/kernel/program.js"
+import type { State } from "../../arcadekit/dist/internal/kernel/records.js"
 
 const engines = Layer.mergeAll(Jolt2D.layer, Jolt3D.layer)
 type Needs = Effect.Services<ReturnType<typeof Body2D.make> | ReturnType<typeof Body3D.make>>
@@ -51,22 +54,21 @@ const inSpace: World = {
 }
 const Eyes = Node.Service<{ readonly Eyes: true }>()("Eyes", { make: () => Effect.asVoid(Node2D.place({ x: 0, y: 0 })) })
 
-/** What happens to the balls after the first ticks. No page can run the rule that does it, because it draws a random number. */
+/** What happens to the balls after the first ticks. */
 const turns = {
   "are freed by a rule": { balls: [{ x: 5, vx: 0 }], frees: true },
-  // The page sees that coming, and the room still finds them in the tick after it.
   "free each other as they meet": { balls: [{ x: 4, vx: 1 }, { x: 6.3, vx: -1 }], frees: false }
 } as const
 const late = 60
 
-/** What a rule finds in each tick of the room, and in the first tick that the page runs ahead of what it was told. */
+/** What a rule finds in each tick of the room, and in the first tick of a page that starts from the commit before it. */
 const play = ({ setup, ball, walker, ask }: World, { balls, frees }: typeof turns[keyof typeof turns], walks: boolean) => Effect.gen(function*() {
   const Walker = Node.Service<{ readonly go: Effect.Effect<number> }>()("Walker", { make: () => Effect.map(walker, go => ({ go })) })
   const Room = Node.Service<{ readonly found: Effect.Effect<string> }>()("Room", {
     make: () => Effect.gen(function*() {
       yield* setup
       yield* Player.each("Eyes", Eyes)
-      const meet = yield* Node.signal<void>(), found = yield* Node.state(""), luck = yield* Node.state(0)
+      const meet = yield* Node.signal<void>(), found = yield* Node.state("")
       const Thing = Node.Service<{ readonly Thing: true }>()("Thing", {
         make: Effect.fnUntraced(function*(at: Solid) {
           yield* Node.connect(yield* ball(at), () => meet.emit())
@@ -77,9 +79,7 @@ const play = ({ setup, ball, walker, ask }: World, { balls, frees }: typeof turn
       yield* Node.process(Effect.gen(function*() {
         yield* found.set(JSON.stringify(walks ? yield* go : yield* ask))
       }))
-      // The page is wrong about this in every tick, so it goes on from what it is told each time.
       yield* Node.process(Effect.gen(function*() {
-        yield* luck.set(yield* Random.next)
         const tick = yield* Node.tick
         if (tick === 2) for (const at of balls) yield* things.spawn(at)
         if (tick === late && frees) yield* things.free()
@@ -87,21 +87,21 @@ const play = ({ setup, ball, walker, ask }: World, { balls, frees }: typeof turn
       return { found: found.get }
     })
   })
-  const match = hosted(Node.simulation(Room, { authority: "server" }), yield* Effect.context<never>(), ["0"], {}, () => ({}))
-  const page = match.page(["0"], { rate: 1e9, trip: 0.1 }), room = new Map<number, string>(), first = new Map<number, string>()
+  const game = Node.simulation(Room), services = yield* Effect.context<never>(), input = { players: present(["0"]), frames: {} }
+  const open = () => program(game as never, { services }), found = (state: State) => state.game.read((root: any) => root.found) as string
+  const match = open(), room = new Map<number, string>(), first = new Map<number, string>()
+  let state = match.start([], 1)
   for (let tick = 1; tick <= late + 20; tick++) {
-    match.tick()
-    room.set(tick, (match.state.game as any).read((root: any) => root.found))
-    page.take()
-    if (!page.showing.any) continue
-    page.ahead(1)
-    first.set(page.showing.tick + 1, page.showing.eye(["0"])!.sees().view.read((root: any) => root.found) as string)
+    const page = open()
+    first.set(tick, found(page.tick(load(page, save(match, state)), input)))
+    state = match.tick(state, input)
+    room.set(tick, found(state))
   }
   return { room, first }
 })
 const run = <A>(test: Effect.Effect<A, unknown, any>) => Effect.runPromise(test.pipe(Effect.provide(engines)) as Effect.Effect<A>)
 
-describe.each([["in the plane", inPlane], ["in space", inSpace]] as const)("the first tick that a page runs ahead %s", (_, world) => {
+describe.each([["in the plane", inPlane], ["in space", inSpace]] as const)("the first tick of a page %s", (_, world) => {
   describe.each(Object.entries(turns))("when bodies %s", (_, turn) => {
     it.each([["questions", false], ["a slide", true]] as const)("gives %s the answer of the room", (_, walks) => run(Effect.gen(function*() {
       const { room, first } = yield* play(world, turn, walks), ticks = [...first.keys()].filter(tick => tick > 15 && room.has(tick))

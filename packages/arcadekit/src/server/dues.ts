@@ -13,7 +13,7 @@ import type { Due } from "./parts.js"
 /** A mesh says how far its triangles reach from the node that holds it. */
 const hasBox = Schema.is(Schema.Struct({ min: Vec3.schema, max: Vec3.schema }))
 /** The farthest that anything in a box can be from the node, however that is turned. */
-export const reachOf = (value: unknown) => hasBox(value) ? magnitude(
+const reachOf = (value: unknown) => hasBox(value) ? magnitude(
   Math.max(-value.min.x, value.max.x), Math.max(-value.min.y, value.max.y), Math.max(-value.min.z, value.max.z)
 ) : 0
 
@@ -23,7 +23,7 @@ interface Standing {
 }
 const standing = new WeakMap<View<unknown>, readonly Standing[]>()
 /** Where these players are. A player is where the first node of their branch is that has a place. */
-export function eyesOf({ game }: State, players: readonly string[]): readonly Vec3.Vec3[] {
+function eyesOf({ game }: State, players: readonly string[]): readonly Vec3.Vec3[] {
   const all = standing.get(game) ?? [...held(game.tree.lease(game).root)].flatMap((top): readonly Standing[] => {
     if (!top.owner) return []
     const first = [...held(top)].find(({ place }) => place?.space === space), at = first && stood(first, space)
@@ -34,10 +34,10 @@ export function eyesOf({ game }: State, players: readonly string[]): readonly Ve
 }
 
 /** How far a place is from the nearest of them. Without any all is equally far. */
-export const awayFrom = (eyes: readonly Vec3.Vec3[], at: Vec3.Vec3) =>
+const awayFrom = (eyes: readonly Vec3.Vec3[], at: Vec3.Vec3) =>
   Math.min(...eyes.map(eye => magnitude(at.x - eye.x, at.y - eye.y, at.z - eye.z)))
 /** The same for the nearest place in a box. */
-export const awayFromBox = (eyes: readonly Vec3.Vec3[], { min, max }: Box) => Math.min(...eyes.map(eye => {
+const awayFromBox = (eyes: readonly Vec3.Vec3[], { min, max }: Box) => Math.min(...eyes.map(eye => {
   const beside = (axis: "x" | "y" | "z") => Math.max(min[axis] - eye[axis], 0, eye[axis] - max[axis])
   return magnitude(beside("x"), beside("y"), beside("z"))
 }))

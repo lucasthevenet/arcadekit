@@ -1,7 +1,7 @@
 import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import { sealed } from "../internal/data.js"
-import { nameOf } from "../internal/secret.js"
+import { nameOf } from "../internal/sha256.js"
 import { atan2 } from "../math/angles.js"
 import * as Vec3 from "../math/Vec3.js"
 import { fine, hole, sameTile, size, Tile } from "./tile.js"
@@ -316,13 +316,6 @@ function withTiles(land: Land, changed: ReadonlyMap<number, Int32Array>): Land {
   if (changed.size === 0) return land
   const { grid, tiles } = partsOf(land), all = tiles.slice()
   for (const [i, heights] of changed) all[i] = new Tile(heights)
-  return new Value(grid, all)
-}
-
-/** A land with these tiles of another one on the same grid. */
-export function mixed(land: Land, other: Land, at: Iterable<number>): Land {
-  const { grid, tiles } = partsOf(land), all = tiles.slice(), others = partsOf(other).tiles
-  for (const i of at) all[i] = others[i]!
   return new Value(grid, all)
 }
 

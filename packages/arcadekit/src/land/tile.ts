@@ -1,5 +1,5 @@
 /** A square of a land: the heights at 32 by 32 corners of cells, in steps. Whoever has one never changes it. */
-import { sha256 } from "../internal/secret.js"
+import { sha256 } from "../internal/sha256.js"
 
 /** Corners along one side of a tile. */
 export const size = 32

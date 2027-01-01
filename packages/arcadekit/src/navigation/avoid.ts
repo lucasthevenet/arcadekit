@@ -21,7 +21,7 @@ export interface Turn {
   /** The velocity that it tried to have, after making way. */
   readonly x: number
   readonly y: number
-  /** The lowest goes first. It is below `Later` for each unit, and after all of those once it was at its goal. */
+  /** The lowest goes first. It is the id of the unit, and after all of those once it was at its goal. */
   readonly rank: number
 }
 /** A unit as it was after the last tick. Velocities are in the time of who asks. */
@@ -68,8 +68,8 @@ const Pressing = 0.25
 const Stuck = 0.5
 /** The same for one that asks somebody who rests. It is to go around that one, if it can. */
 const Rouse = 0.1
-/** Who was at its goal goes after all who were not. Every other rank is below this. */
-export const Later = 2 ** 52
+/** Who was at its goal goes after all who were not. There are fewer nodes than this. */
+export const Later = 2 ** 32
 /** Who is stuck asks those to make way that are nearer than this, in parts of both radii. */
 const Push = 0.3
 /** Cells around it whose walls count when a unit picks a direction. */

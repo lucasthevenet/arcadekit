@@ -103,8 +103,6 @@ const progressOf = (link: Session.Link) =>
 
 The match goes on without this player, who has a place in it from the first moment and joins once everything is there. `of` can grow while the match makes more. The geometry around the players of the page comes first. A page that comes back into the same match gets only what is new since. A match whose geometry comes from `make`, and whose land nobody has changed, has no `loading`. See [meshes](/guides/physics3d/#use-the-triangles-of-a-level).
 
-A game with [`authority: "server"`](/guides/hidden-information/) waits only for the meshes of the nodes that are always there, and the link is `"live"` from then on. All else comes during the match: the craters in its land, and the mesh of a node that joins a group. `loading` of the live link says how much of that is still on its way, so show it there only if you want to. See [what a page does meanwhile](/guides/hidden-information/#while-geometry-is-on-its-way).
-
 ## Play with several people at one machine
 
 Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the room has a player for each of them.
@@ -186,7 +184,7 @@ const rallies = Effect.gen(function*() {
 
 ## Show what is confirmed or predicted
 
-A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it. In a [game with `authority: "server"`](/guides/hidden-information/#what-a-page-does-ahead-of-the-room) the confirmed state is what the room told this page.
+A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it.
 
 | Who reads | Confirmed | Predicted |
 | --- | --- | --- |
@@ -237,7 +235,7 @@ export const YardView = Browser.node(Yard, Effect.fn(function*(h, yard) {
 - **Confirmed** is for what must not be taken back, such as a score, a winner, a result you save or a menu that opens at the end. It comes one trip to the authority and back after the prediction, plus the ticks the authority waits for late frames.
 - **Predicted** is for what has to keep up with the picture, such as a camera that follows a car or a name above it.
 - What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
-- A node can be in one state and not yet in the other. `Node.confirmed` and `h.confirmed` then give `undefined`. With `authority: "server"` they also do that while a mesh or a crater that they ask for [is on its way](/guides/hidden-information/#while-geometry-is-on-its-way).
+- A node can be in one state and not yet in the other. `Node.confirmed` and `h.confirmed` then give `undefined`.
 - State of the page that was set because of a prediction has no confirmed value. `Node.confirmed(alarm.get)` fails and names the node when a handler of `flag.taken`, or a process that reads `flag.owner`, has set `alarm`. Set it from `flag.taken.confirmed` or `Node.confirmed(flag.owner)`. A process that also reads something predicted counts as a prediction, so write two. The page does not notice a prediction that a variable or `Node.fork` carries on.
 
 A match on this machine predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
@@ -414,7 +412,7 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 - Declare what a player can do as [input](/guides/input/), and [what carries data](/guides/input/#send-what-carries-data) as a `Message.player`. That is all a client can send. It cannot call a method, emit a signal or speak for the authority.
 - Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
-- Every peer of a rollback match can run the whole game, so it holds the whole state. Choose [`authority: "server"`](/guides/hidden-information/) for many players. The server then runs the whole game, and each page only its part. That also lets you hide what a player must not know.
+- Every page runs the whole game, so it holds the whole state. Whoever owns the machine can read it, also what no view shows. So a match can hide nothing from its players, such as a hand of cards.
 
 ## How input travels
 
@@ -422,7 +420,7 @@ Every player has one frame for each tick. A frame holds the buttons that are dow
 
 A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a message or a turn of the wheel. The delay is half the prediction window unless you set it, and one tick in a [game with `authority: "server"`](/guides/hidden-information/#when-many-play). A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a message or a turn of the wheel. The delay is half the prediction window unless you set it. A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
@@ -672,7 +670,7 @@ A host also has an advantage without cheating. Their own input takes no trip ove
 
 The guest's page still applies the rules itself to the input the host confirms. A host whose state no longer follows from that input makes the link `desynced`, unless their changed code hides it.
 
-Every player of a rollback match can read its whole state, whoever hosts. A game with `authority: "server"` can [hide state](/guides/hidden-information/) from the guest, but never from the host.
+Every player of a match can read its whole state, whoever hosts.
 
 Use a direct link for matches between friends. Run the host on [your own server](/guides/server/) for rankings, prizes and matches between strangers.
 

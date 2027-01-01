@@ -442,7 +442,7 @@ describe("a node on the ground that it was spawned on", () => {
 
 it("says what is wrong", () => run(Effect.gen(function*() {
   const circle = { x: 0, z: 0, radius: 3 }, flat = Land.make({ width: 32, depth: 32, height: () => 0 })
-  const playing = (make: Effect.Effect<unknown, never, any>, change: Effect.Effect<void, never, any>, authority?: "server") => Effect.gen(function*() {
+  const playing = (make: Effect.Effect<unknown, never, any>, change: Effect.Effect<void, never, any>) => Effect.gen(function*() {
     class Root extends Node.Service<Root>()("Root", {
       make: () => Effect.gen(function*() {
         yield* Land.add("Land", flat)
@@ -450,7 +450,7 @@ it("says what is wrong", () => run(Effect.gen(function*() {
         yield* Node.process(change)
       })
     }) {}
-    const live = yield* Session.run(Node.simulation(Root as never, { ...(authority && { authority }) }) as never) as Effect.Effect<Session.Running>
+    const live = yield* Session.run(Node.simulation(Root as never) as never) as Effect.Effect<Session.Running>
     yield* live.tick()
   })
   const fails = (...all: Parameters<typeof playing>) =>
@@ -458,5 +458,5 @@ it("says what is wrong", () => run(Effect.gen(function*() {
   const change = Land.change(circle, () => 1)
   expect(yield* fails(change, Effect.void)).toContain("Land.change changes the match, and Root is still being made. Use `Land.edit` before `Land.add`")
   expect(yield* fails(Effect.void, Land.change(circle, () => NaN))).toContain("`Land.change` gave NaN at x 0, z -3, where the land was 0 high")
-  for (const authority of [undefined, "server"] as const) yield* playing(Effect.void, change, authority)
+  yield* playing(Effect.void, change)
 })))

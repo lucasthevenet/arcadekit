@@ -2,8 +2,6 @@
 export * as Message from "./Message.js"
 /** Give each player of a match a branch of the game, and ask who is there. */
 export * as Player from "./Player.js"
-/** Say who may know something of a game, and what a rule does where it is not known. */
-export * as Known from "./Known.js"
 /** Give each person at this machine a branch of the page, with their own keys, menus and view of a match. */
 export * as Seat from "./Seat.js"
 /** Declare what a player can do, with the default bindings, sample it into frames and rebind it. */

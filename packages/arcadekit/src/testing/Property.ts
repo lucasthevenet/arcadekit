@@ -10,7 +10,6 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
-import type { Unknown } from "../Known.js"
 import type { Axis, Button } from "../input/actions.js"
 import { type Press, raise } from "../input/frame.js"
 import { partsOf } from "../internal/parts.js"
@@ -118,7 +117,7 @@ export interface Look<out S extends Shape = Shape> {
   /** What the game announced in this tick, in order. */
   readonly emitted: readonly Fact[]
   /** Ask the root of the game something, as of this tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => A
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
 }
 
 export interface Assertion<S extends Shape = Shape> {

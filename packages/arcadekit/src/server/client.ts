@@ -130,7 +130,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
         at++
         const frames = Object.fromEntries(Array.from(pace.fitted(sending), ([player, frame]) => [player, session.outgoing(player, frame)]))
         if (sending.size > 0) {
-          yield* say(connection, wire.input(match, at, frames, [], before(at, frames)))
+          yield* say(connection, wire.input(match, at, frames, before(at, frames)))
           for (const [player, frame] of Object.entries(frames)) session.line.submit(at, player, frame)
           measure.stepped(at, session.confirmed.tick)
         }

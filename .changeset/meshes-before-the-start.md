@@ -9,6 +9,6 @@ A player who joins gets the meshes that handlers made ahead of the match, in pac
 - A page that comes back into the same match gets only what it does not have from before.
 - A machine that cannot get all of it is `refused` with the new reason `geometry`, and `detail` says why. A `switch` over the reasons needs a case for it.
 
-The state itself is still one packet. In a game with `authority: "server"` the meshes come beside the match.
+The state itself is still one packet.
 
-**Breaking:** peers speak wire version 22, so update pages and servers together.
+**Breaking:** peers speak wire version 25, so update pages and servers together.

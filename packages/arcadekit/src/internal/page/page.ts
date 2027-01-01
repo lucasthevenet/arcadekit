@@ -26,7 +26,6 @@ import type { Child } from "../kernel/session.js"
 import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
-import { counted } from "../node/source.js"
 import { acting } from "../said.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
@@ -197,10 +196,10 @@ export function page<E = never, R = never>(
   const followers = new Followers(matches, fork)
   /** The node of a spot on the page, or the one that holds its session, unless something in front holds everything back. */
   const usable = ({ source, node: id }: Spot, by: string = players[0]!): { readonly node: Live; readonly player: string } | undefined => {
-    const match = matches.of(source), node = source === "" ? tree.byId.get(id) : match?.node
+    const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
     if (!node || node.freed) return undefined
     const { modal } = route(tree, last, tree.spent, globals)
-    return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id, source)) : whose(node) ?? by }
+    return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
   }
   const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
   const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing(), attention = new Attention(options.presence), cursors = new Cursors()
@@ -213,7 +212,7 @@ export function page<E = never, R = never>(
     },
     hold: (node, session, live) => held(host, node, session as Child, live as never)
   }
-  const start: Start = { dt, globals, page: open, tick: 0, random: 0, sourceOf: counted }
+  const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
   tree.now(tree.mount(kind, "Page", props, undefined))
   const root = tree.root.children[0]!
@@ -312,17 +311,15 @@ export function page<E = never, R = never>(
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }
       const sources = new Map<string, Shown>([["", { seats: stations, now, confirmed: now }]])
       for (const [path, match] of matches.byPath) {
-        for (const seen of match.sides()) {
-          const shown = seen.shown(past?.get(path))
-          if (shown) sources.set(seen.source, shown)
-        }
+        const shown = match.shown(past?.get(path))
+        if (shown) sources.set(path, shown)
       }
       // Views compare their props. Two frames of one tick would compare the whole tree, which refers to itself, and that
       // can take longer than anyone waits.
       return Equal.byReferenceUnsafe<Drawn>({
         sources, past, holding,
         inert(source, id) {
-          const node = source === "" ? tree.byId.get(id) : matches.of(source)?.node
+          const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
           return modal !== undefined && node !== undefined && !inside(node, modal)
         }
       })

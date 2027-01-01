@@ -222,7 +222,7 @@ class Match extends Node.Service<Match>()("Match", {
 }) {}
 ```
 
-- **The value at the spawn is a prop.** The handler that spawns reads it, as `fire` does. Props are saved with the node, so they never change. Everybody who may know the node receives them, so [hide the whole node](/guides/hidden-information/#hide-a-node) when one of them is a secret.
+- **The value at the spawn is a prop.** The handler that spawns reads it, as `fire` does. Props are saved with the node, so they never change.
 - **The value of now is read in a handler**, such as `Node.process`.
 
 `make` may read its own state, its children, and the members that it spawns itself. It can change no more than that either. Change another node in the handler that spawns, or in a handler of the new node.

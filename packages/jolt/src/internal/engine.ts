@@ -33,9 +33,6 @@ function roomFor<T extends Types>(links: readonly Link<T>[], contacts = 0): Room
  * Where new bodies go. The index of an entity can be any whole number, and in a long match it only goes up, so it counts
  * around. A slot of the last tick is not given away in this one, because Jolt still has the contacts that were there. In
  * space the first slot is that of the land, also while there is none.
- *
- * Which of two bodies comes first in Jolt changes a little what happens when they meet. So a body never gets a slot by an
- * index that is only a name, because a server and a page can have other names for it.
  */
 function slots<T extends Types>(previous: readonly Link<T>[], bodies: number, flat: boolean) {
   const taken = new Set([...flat ? [] : [0], ...previous.map(({ body }) => slotOf(body))]), size = rounded(Math.max(1024, 2 * (previous.length + bodies)))
@@ -50,22 +47,18 @@ function slots<T extends Types>(previous: readonly Link<T>[], bodies: number, fl
 /** The links of a tick, and those of the tick before that it has no more. */
 function reconcile<T extends Types>(previous: readonly Link<T>[], rows: Rows<T>, flat: boolean, check: (body: T["body"]) => void) {
   const retired = new Map(previous.map(link => [link.entity.index, link]))
-  const next: { readonly entity: Entity.Ref; readonly config: T["body"]; readonly old: Link<T> | undefined; readonly inTurn: boolean }[] = []
-  rows.forEach(({ entity, body: config, inTurn = false }) => {
+  const next: { readonly entity: Entity.Ref; readonly config: T["body"]; readonly old: Link<T> | undefined }[] = []
+  rows.forEach(({ entity, body: config }) => {
     const old = retired.get(entity.index)
     if (old && old.entity.generation === entity.generation && Equal.equals(old.config, config)) retired.delete(entity.index)
     else check(config)
-    next.push({ entity: Entity.ref(entity), config, old, inTurn })
+    next.push({ entity: Entity.ref(entity), config, old })
   })
-  let free: ((first: number) => number) | undefined, last = -1
-  const links = next.map(({ entity, config, old, inTurn }): Link<T> => {
-    if (old && !retired.has(entity.index)) {
-      last = slotOf(old.body)
-      return old
-    }
+  let free: ((first: number) => number) | undefined
+  const links = next.map(({ entity, config, old }): Link<T> => {
+    if (old && !retired.has(entity.index)) return old
     const body = old ? idOf(slotOf(old.body), sequenceOf(old.body) + 1)
-      : idOf((free ??= slots(previous, next.length, flat))(inTurn ? last + 1 : entity.index), entity.generation)
-    last = slotOf(body)
+      : idOf((free ??= slots(previous, next.length, flat))(entity.index), entity.generation)
     return { entity, config, body, collider: body }
   })
   return { links, retired }

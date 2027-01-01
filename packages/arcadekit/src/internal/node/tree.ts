@@ -5,10 +5,6 @@
  * connects handlers. After that only handlers run. The tree owns every cell of state, so a commit is a plain tree of
  * values, and going back to one is putting those values back.
  *
- * A node has an `id`, which says who it is, and a `seq`, which says when it joined. In most games both are one number
- * that counts up. In a game with `authority: "server"` the gaps between such ids would tell a player that something they
- * cannot see joined, so there the id is a number that only the match can work out.
- *
  * A node that has to be made again runs `make` as it first did: at the same tick, with the same ids and the same random
  * numbers. What was saved is put over it afterwards. So `make` never learns that it is being repeated. What it could
  * learn from the rest of the game is refused, because the rest of the game has moved on. That goes for the state of the
@@ -23,13 +19,12 @@ import * as Option from "effect/Option"
 import * as Random from "effect/Random"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
-import type { Unknown } from "../../Known.js"
 import { freeze } from "../data.js"
-import { NodeFailed, NodeStateError, unknown } from "../errors.js"
+import { NodeFailed, NodeStateError } from "../errors.js"
 import { eachIn, type Geometry, namedIn, type Shelf } from "../geometry.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
-import { byText } from "../kernel/records.js"
+import { byText, draw, hash } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
@@ -40,15 +35,11 @@ import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
-import { type Hidden, noted, unseen } from "./known.js"
 import { namesOf } from "./look.js"
-import type { Speaking } from "./part.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
-import { type Area, type Lacks, nothing } from "./missing.js"
 import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
-import type { Source } from "./source.js"
 import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -57,12 +48,7 @@ export type Run<A = void> = Effect.Effect<A, never, any>
 export interface Codec {
   readonly encode: (value: unknown) => unknown
   readonly decode: (json: unknown, services: Context.Context<never>) => unknown
-  /**
-   * Set for a store, such as an ECS world. The value itself has nothing but functions and numbers in it, and only its JSON
-   * says what it holds. So that is what is compared and searched, and each player is told their own.
-   */
-  readonly store?: true
-  /** Set for a value that is told in pieces. */
+  /** Set for a value that comes in pieces, so that the nearest ones can go out first. */
   readonly pieces?: Pieces
 }
 
@@ -100,8 +86,6 @@ const about = (whose: Owner | Sitter): Context.Context<never> => {
 /** One node of a commit. Nodes that did not change are the same object in the next one. */
 export interface Saved {
   readonly id: number
-  /** Which of all nodes it was to join, when its id does not say so. */
-  readonly seq?: number | undefined
   readonly type: string
   readonly name: string
   readonly props: unknown
@@ -179,16 +163,7 @@ export interface Echo {
   readonly value: unknown
 }
 
-/** Nodes of a game with `authority: "server"` have no number below this one but the root, so that a reference is told from a small number. */
-export const least = 2 ** 32
-
-/** Which of all nodes it was to join. */
-export const seqOf = ({ id, seq = id }: Pick<Saved, "id" | "seq">) => seq
-
 export const bornOf = (node: Live): Born => node.born ?? bornOf(node.parent!)
-
-/** The nearest node that joined a group, or the root. Everything below it that did not join one was made with it. */
-export const unitOf = (node: Live): Live => node.born || !node.parent ? node : unitOf(node.parent)
 
 /** Who hears an event, in the order in which the nodes joined. That order is the same on every machine. */
 export class Channel<out A = any> {
@@ -218,7 +193,7 @@ export class Channel<out A = any> {
     // A handler may free or spawn a listener, so this event goes to those who listened when it happened. The order in
     // which they connected says nothing: a node that was made again connected late.
     const heard = this.listeners.toSorted((a, b) =>
-      a.node.seq - b.node.seq || a.owner.seq - b.owner.seq || a.seq - b.seq)
+      a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq)
     return Effect.forEach(heard, ({ node, owner, hear, aside }) =>
       owner.freed && !aside || may && !may(node) ? Effect.void
         : node.freed && aside ? Effect.provide(hear(value), contextOf(node)) as Run
@@ -316,10 +291,6 @@ export class Live {
   readonly drives: Drive[] = []
   /** What it does with the axes that a match is sent. */
   readonly turns: Turn[] = []
-  /** What of it some players may not know. */
-  readonly hidden: Hidden[] = []
-  /** What it works out after each tick. */
-  readonly reveals: Run[] = []
   /** How many signals it declared. */
   signals = 0
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
@@ -351,21 +322,14 @@ export class Live {
   timeAround: Time | undefined
   /** Undone when the node ends. */
   readonly undo: (() => void)[] = []
-  /** The ids of the members that the `make` of the node it is in added to a group. It adds as many whenever it runs. */
-  made: number[] | undefined
-  /**
-   * Set on a group: makes one member, which belongs to somebody if it is a branch. What holds a mode has a class for each
-   * of them, and makes the one that is on unless it is told another `type`.
-   */
-  join: ((props: unknown, whose?: Owner | Sitter, type?: string) => Run<Live>) | undefined
+  /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
+  join: ((props: unknown, whose?: Owner | Sitter) => Run<Live>) | undefined
   /** Set on a group of branches: ends those of who has left, and makes the ones that are missing. */
   tend: ((players: readonly Placed[]) => Run) | undefined
   context: Context.Context<never> | undefined
   constructor(
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
-    readonly parent: Live | undefined, readonly id: number,
-    /** Which of all nodes it was to join. */
-    public seq: number, readonly born: Born | undefined,
+    readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
     /** What was around it when it was added: the services of the program, and what a node above provides. */
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {
@@ -437,10 +401,6 @@ export interface Server {
   readonly initial: () => unknown
   readonly codec: Codec
   readonly step: Run
-  /** The same without these nodes, for a page that may not know of them. It only answers questions. */
-  readonly without?: (value: unknown, nodes: readonly number[]) => unknown
-  /** Take the value that goes with the nodes as they stand, from one that a page guessed or without any. `had` says which nodes lived in that guess. */
-  readonly proceed?: (guessed: unknown, had: (node: number) => boolean) => void
 }
 
 /** The node whose code is running. */
@@ -517,8 +477,7 @@ function strayed(node: Live, doing: Doing, read: unknown): NodeStateError {
   results each time the node is instantiated.
 
   To remember the value at spawn:
-    Pass it as a prop when ${maker.parent!.name} ${spawned}${tree.hides ? `
-    Everyone who may know the node receives its props.` : ""}
+    Pass it as a prop when ${maker.parent!.name} ${spawned}
 
   To follow the current value:
     Read ${it} inside a handler instead.
@@ -584,23 +543,19 @@ export function mark(node: Live, at: number, guess = node.tree.guess) {
  */
 export function write(node: Live, at: number, value: unknown) {
   const { tree } = node, { tick } = tree
-  // What this page may not know stays unknown, whatever it thinks that a rule makes of it.
-  if (tree.journal && node.cells[at] === unseen) return
   if (tree.page) {
     if (!tree.beat) node.before?.delete(at)
     else if (node.before?.get(at)?.tick !== tick && bornOf(node).tick < tick) {
       (node.before ??= new Map()).set(at, { tick, value: node.cells[at], guess: node.guesses?.has(at) === true })
     }
   }
-  const was = node.cells[at]
   node.cells[at] = value
-  tree.journal?.push(() => { node.cells[at] = was })
 }
 /** What a cell holds, or what it held at the last tick when a page is asked for that. */
 export function valueOf(node: Live, at: number): unknown {
-  const { tree } = node, { tick, earlier, agreed } = tree, before = earlier ? node.before?.get(at) : undefined
+  const { tick, earlier, agreed } = node.tree, before = earlier ? node.before?.get(at) : undefined
   // What was only predicted then is not confirmed now.
-  return tree.answer(before?.tick === tick && !(agreed && before.guess) ? before.value : node.cells[at])
+  return before?.tick === tick && !(agreed && before.guess) ? before.value : node.cells[at]
 }
 
 /** The tree, for a question about the rest of the game. `make` gets no answer, because it could not get the same one again. */
@@ -615,44 +570,15 @@ export function rest({ tree }: Live): Tree {
 
 const MaxDepth = 256
 
-/** Whether something failed because it asked for what this machine may not know, however deep in what it did. */
-export const isUnknown = (error: unknown): boolean => error === unknown || error instanceof NodeFailed && isUnknown(error.cause)
-
-/**
- * Do all of this, or nothing of it when it asks for what the page may not know. That is for a page that runs ahead of its
- * room, which sends what came of it. Everywhere else it fails as it is.
- */
-export const wholly = <A, E, R>({ tree }: Live, run: Effect.Effect<A, E, R>): Effect.Effect<A | void, E, R> => Effect.suspend(() => {
-  const back = tree.mark()
-  if (!back) return run
-  const { lacked: before } = tree
-  tree.lacked = false
-  // What this lacked is no reason to take back what is around it.
-  const over = () => {
-    const { lacked } = tree
-    tree.lacked = before
-    return lacked
-  }
-  return Effect.matchCauseEffect(run, {
-    onSuccess: (value): Effect.Effect<A | void, E> => over() ? Effect.sync(back) : Effect.succeed(value),
-    onFailure: cause => over() || isUnknown(Cause.squash(cause)) ? Effect.sync(back) : Effect.failCause(cause)
-  })
-})
-
-/**
- * Run what a node does, with everything above the node in reach. A node that has been freed does nothing. On a page that
- * runs ahead it is done wholly or not at all, unless it is a `part` of what runs already. When it fails there, it is not
- * done, and the room says what comes of it.
- */
-export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A | void> => Effect.suspend((): Run<A | void> => {
+/** Run what a node does, with everything above the node in reach. A node that has been freed does nothing. */
+export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Effect.suspend((): Run<A | void> => {
   if (node.freed) return Effect.void
-  const { tree } = node, { running: before, guess, lacked: short } = tree, back = part ? undefined : tree.mark()
+  const { tree } = node, { running: before, guess } = tree
   // Something that waited changes a page between two ticks. What follows from it is one piece of work all the same.
-  if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect, part)))
+  if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect)))
   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
   tree.running = node
   tree.depth++
-  if (back) tree.lacked = false
   // It has all there is, so it takes the place of what the caller had. Merging the two would cost more than most handlers.
   // Every node runs through here in every tick, so this takes as few steps as it can.
   return Effect.matchCauseEffect(Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>), {
@@ -661,24 +587,13 @@ export const within = <A>(node: Live, effect: () => Run<A>, part = false): Run<A
       tree.learned = tree.guess
       tree.guess = guess
       tree.depth--
-      if (!back) return Effect.succeed(value)
-      const { lacked } = tree
-      tree.lacked = short
-      if (!lacked) return Effect.succeed(value)
-      back()
-      return Effect.void
+      return Effect.succeed(value)
     },
-    onFailure: (cause): Run<A | void> => {
+    onFailure: cause => {
       tree.running = before
       tree.guess = guess
       tree.depth--
-      if (!back) return blame(node, cause)
-      // A page can have a state that the room never has, and what fails on that says nothing of the match. A rule that
-      // is wrong in itself fails in the room too.
-      back()
-      const { lacked } = tree
-      tree.lacked = short
-      return lacked || isUnknown(Cause.squash(cause)) ? Effect.void : Effect.logDebug(`${pathOf(node)} failed ahead of the room`, cause)
+      return blame(node, cause)
     }
   })
 })
@@ -731,8 +646,6 @@ type Tags = Names & { readonly keys: () => Iterable<string> }
 /** What a tree starts from. */
 export interface Start extends Born {
   readonly dt: number
-  /** Where the tree has the ids of its nodes and its random numbers from. */
-  readonly sourceOf: (tree: Tree) => Source
   /** Buttons that no node may hold back. */
   readonly globals?: ReadonlySet<string> | undefined
   /** The ids of the actions the game lists, for a part that can say early that one is missing. */
@@ -745,12 +658,6 @@ export interface Start extends Born {
   readonly copy?: boolean | undefined
   /** Set when the game has begun already, so that its root is only made again. What it does once, when it is new, has happened. */
   readonly again?: boolean | undefined
-  /** Set for a tree that can lack something that the game has. Then a read can fail with `unknown`. */
-  readonly part?: boolean | undefined
-  /** `false` for a tree that is only told what its nodes hold. No server took a step for it, so its servers have nothing to say. */
-  readonly steps?: boolean | undefined
-  /** Given to each tree of a game that can keep something from a player. */
-  readonly hides?: Map<string, boolean> | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -759,8 +666,8 @@ export interface Start extends Born {
 export interface Done {
   /** Each press, and each message with its data, by member and then in the order they were made. */
   readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
-  /** Where an action of a member stands, as a number. Nothing when nobody can say that here. */
-  readonly level: (player: string, action: string) => number | undefined
+  /** Where an action of a member stands, as a number. */
+  readonly level: (player: string, action: string) => number
 }
 
 /** What enters one tick of a tree. */
@@ -771,30 +678,9 @@ export interface Beat {
   readonly frames: Readonly<Record<string, Frame>>
   /** Reads what players did out of their frames. */
   readonly read: (frames: Readonly<Record<string, Frame>>) => Done
-  /**
-   * On a page that runs ahead of its room: whether the controls of this player are worked here, by a device or by a bot.
-   * What the others do is not known, but for what the room tells of it.
-   */
-  readonly works?: ((player: string) => boolean) | undefined
-  /** `from` says who said it and who may hear it. */
-  readonly announce: (message: { readonly _tag: string }, from: Speaking) => void
-  /**
-   * Set for a tick that runs on only a part of the game. A rule that fails in it, or that asks for what is not known here,
-   * is taken back as a whole. What nodes revealed stays as it was, and only a new node works it out.
-   */
-  readonly undoes?: boolean | undefined
+  readonly announce: (message: { readonly _tag: string }) => void
   /** Told what the players and the bots do, before anything hears of it. */
   readonly done?: ((done: Done) => void) | undefined
-  /** Told when a node asks where an action of a player stands. `hears` says whether the action reaches that node. */
-  readonly asked?: ((node: Live, player: string, action: string, hears: boolean) => void) | undefined
-  /**
-   * On a page that runs ahead of its room: keeps the buttons that a bot held down in each tick, by the name of the bot.
-   * The room never tells of them.
-   */
-  readonly downs?: {
-    readonly at: (bot: string, tick: number) => readonly string[] | undefined
-    readonly keep: (bot: string, tick: number, down: readonly string[]) => void
-  } | undefined
   /** Measures the tick for a tool. */
   readonly timer?: SystemClock | undefined
 }
@@ -867,25 +753,14 @@ export class Tree {
   readonly services: Context.Context<never>
   readonly page: Page | undefined
   readonly copy: boolean
-  readonly part: boolean
-  /** Whether what the servers of this tree hold goes with its nodes. It does when they took each step, here or in the tree that this one copies. */
-  readonly steps: boolean
-  /**
-   * For each class that had a member of a group here, whether its nodes say `Known.only`. Only `make` tells. A tree that has
-   * only a part of the game knows that of what it had, and so it gives away nothing about the rest. A game that cannot keep
-   * anything from a player has none of this.
-   */
-  readonly hides: Map<string, boolean> | undefined
   readonly globals: ReadonlySet<string>
   readonly actions: Start["actions"]
   readonly plays: Tags
   readonly solo: boolean
-  private readonly sourceOf: Start["sourceOf"]
-  private readonly source: Source
+  /** What the random numbers of the game began with. */
+  private readonly seed: number
   /** The id of the nearest node that is being made and that can be made again alone. */
   maker: number | undefined
-  /** The id of the member that is about to be made again. */
-  private known: number | undefined
   /** The geometry of a commit, while that is read from JSON. */
   private shelf: Shelf | undefined
   readonly dice: typeof Random.Random.Service
@@ -912,8 +787,6 @@ export class Tree {
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
   focus: Focus | undefined
-  /** What a page lacks of what its room told it of. */
-  lacks: Lacks = nothing
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */
@@ -924,18 +797,11 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
-  /** Those that have ended and that their parent still holds. */
-  private stays: ReadonlyMap<number, Live> | undefined
   private wound: readonly Live[] | undefined
-  private revealing: readonly Live[] | undefined
   /** The node of which something runs that goes with the time around it. */
   apart: Live | undefined
   private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
-  /** What takes back the changes of this tick, the last one last. Only a tick that `undoes` has it. */
-  journal: (() => void)[] | undefined
-  /** Whether what runs now met something that it {@link lack}s, and so will be taken back. */
-  lacked = false
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
 
@@ -945,15 +811,11 @@ export class Tree {
     this.random = options.random
     this.page = options.page
     this.copy = options.copy ?? false
-    this.part = options.part ?? false
-    this.steps = options.steps ?? true
-    this.hides = options.hides
     this.globals = options.globals ?? new Set()
     this.actions = options.actions
     this.plays = options.plays ?? new Set<string>()
     this.solo = options.solo ?? false
-    this.sourceOf = options.sourceOf
-    this.source = options.sourceOf(this)
+    this.seed = options.random
     this.dice = this.chance()
     this.services = Context.mergeAll(
       given,
@@ -969,8 +831,9 @@ export class Tree {
   private chance(): typeof Random.Random.Service {
     const next = () => {
       if (this.reading) throw new TypeError("A view that draws from the match's random numbers would change the match")
-      this.gamble()
-      return this.source.draw()
+      const [value, state] = draw(this.random)
+      this.random = state
+      return value
     }
     return {
       nextDoubleUnsafe: next,
@@ -978,78 +841,14 @@ export class Tree {
     }
   }
 
-  /**
-   * Give up on something that nobody can say here. It is the only way to do so for what the types do not show. A rule that
-   * runs ahead of its room waits for the room then, whatever its author does with the error. A confirmed read gives nothing.
-   */
-  lack(): never {
-    if (this.journal) this.lacked = true
-    throw unknown
-  }
-
-  /**
-   * A page that runs ahead cannot know what its room draws. What a `make` draws is sent later with the state of the node, so
-   * there any number will do.
-   */
-  private gamble() {
-    if (this.predicting) this.lack()
-  }
-  /** Whether what asks now is a rule that runs ahead of its room, and not somebody who looks at the page. */
-  get predicting(): boolean { return this.journal !== undefined && this.making === 0 }
-  /** Whether what asks now has no use for an answer that is only the best one here: such a rule, or whoever wants what is confirmed. */
-  get exact(): boolean { return this.predicting || this.agreed !== false }
-  /** Where this tree lacks something. */
-  get missing(): readonly Area[] { return this.lacks.areas }
-  /** The same, for a question about a place. Whoever looks at a page takes what is drawn there. */
-  get unsure(): readonly Area[] { return this.exact ? this.missing : nothing.areas }
-  /**
-   * Whether what asks now has no use for an answer without the nodes of a class, or without those that have a part, while
-   * some of them are held back. Without a name it is about every node.
-   */
-  short(name?: string): boolean {
-    const { lacks } = this
-    return lacks !== nothing && this.exact && (name === undefined ? lacks.classes.size > 0 : lacks.classes.has(name))
-  }
-  /** Say that an answer needs all of them. That there is none is such an answer as well, and so is which one is the first. */
-  needs(name?: string) {
-    if (this.short(name)) this.lack()
-  }
-  /** A value of a cell, or the last whole one in place of one that is late. */
-  whole(value: unknown): unknown {
-    const { lacks: { values } } = this
-    return values.has(value) ? values.get(value) : value
-  }
-  /** What somebody who asks gets for a value of a cell. Every read of a cell ends here. */
-  answer(value: unknown): unknown {
-    const { lacks } = this
-    if (lacks === nothing || !lacks.values.has(value)) return value
-    return this.exact ? this.lack() : lacks.values.get(value)
-  }
-
   /** Draws of their own for a key of a node, which begin anew in each tick. */
   stream(node: Live, key: string): () => number {
-    this.gamble()
-    return this.source.stream(node, key)
-  }
-
-  /** Whether a node that joined later has a greater id. */
-  get ordered(): boolean { return this.source.ordered }
-  /** Which of several nodes goes first: the one with the lowest number. Everybody may know it. It can change with each tick, so ask in `make` and keep it. */
-  rank(node: Live, key: string): number {
-    this.gamble()
-    return this.source.rank(node, key)
-  }
-
-  /** Run `back` if the rule that runs now is taken back. Where no rule ever is, this does nothing. */
-  undoing(back: () => void) {
-    this.journal?.push(back)
-  }
-
-  /** The id of a node that is about to be made. */
-  private identify(parent: Live | undefined): number {
-    const { known } = this
-    if (parent?.join) this.known = undefined
-    return this.source.identify(parent, known)
+    let state = hash(`${this.seed}/${node.id}/${this.tick}/${key}`)
+    return () => {
+      const [value, next] = draw(state)
+      state = next
+      return value
+    }
   }
 
   /** Time as the match counts it. The clock of the machine would differ between two peers. */
@@ -1102,20 +901,18 @@ export class Tree {
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
-      const id = this.identify(parent), { maker, making } = this, waiting = this.waiting.length
+      const id = this.next++, { maker, making } = this, waiting = this.waiting.length
       const node = new Live(
-        this, kind, name, this.page || !saved ? props : freeze(props), parent, id, this.next++,
+        this, kind, name, this.page || !saved ? props : freeze(props), parent, id,
         saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services,
         // Only a game is saved, so only there has the commit to say whose it is.
         whose && !("seat" in whose) ? whose : undefined
       )
       if (parent) {
         parent.children.push(node)
-        if (parent.join && maker !== undefined && unitOf(parent).id === maker) (parent.made ??= []).push(id)
       } else this.root = node
       this.byId.set(node.id, node)
       this.order = undefined
-      this.journal?.push(() => this.end(node, true))
       this.making++
       if (saved) this.maker = id
       const context = Context.mergeAll(
@@ -1128,7 +925,6 @@ export class Tree {
       const failed = (cause: Cause.Cause<never>) => {
         // Whoever spawned it can go on, and then the game is as if nobody had.
         this.end(node, true)
-        if (parent?.made) parent.made = parent.made.filter(it => it !== id)
         this.waiting.length = waiting
         this.making = making
         this.maker = maker
@@ -1137,7 +933,6 @@ export class Tree {
       return Effect.flatMap(Effect.catchCause(made, failed), shape => {
         node.shape = { of: shape }
         this.maker = maker
-        if (this.hides && parent?.join) noted(node, this.hides)
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
         if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
@@ -1157,22 +952,6 @@ export class Tree {
       this.wiring = owner
       return Effect.ensuring(run, Effect.sync(() => { this.wiring = before }))
     })
-  }
-
-  /** What takes back all that is done from here on, on a page that runs ahead of its room. */
-  mark(): (() => void) | undefined {
-    const { journal, making, maker, echoes: { length: said } } = this
-    if (!journal) return undefined
-    const from = journal.length, waiting = [...this.waiting]
-    return () => {
-      for (const undo of journal.splice(from).reverse()) undo()
-      this.echoes.length = said
-      // Some of what waited may have run meanwhile, and was taken back with the rest.
-      this.waiting.splice(0, this.waiting.length, ...waiting)
-      this.making = making
-      this.maker = maker
-      this.known = undefined
-    }
   }
 
   /** Run once every node that is being made is ready, which is at once when none is. */
@@ -1200,20 +979,13 @@ export class Tree {
       at.children.forEach(part)
     }
     if (this.page) part(node)
-    const ended: Live[] = []
     const mark = (at: Live) => {
-      if (!at.freed) ended.push(at)
       at.freed = true
       at.touched = true
       at.children.forEach(mark)
     }
     mark(node)
     this.doomed.push(node)
-    this.journal?.push(() => {
-      for (const at of ended) at.freed = false
-      this.doomed = this.doomed.filter(it => it !== node)
-      this.order = undefined
-    })
   }
 
   /** End every node, the last ones first. Only a page is closed. */
@@ -1251,23 +1023,10 @@ export class Tree {
   has(node: Live): boolean {
     return !node.freed || this.earlier && this.ended.has(node.id)
   }
-  /** The node with this number, if it is there. One that is held back has none here, so what is not found can be any of those, or with a `type` any of that class. */
-  find(id: number, type?: string): Live | undefined {
+  /** The node with this number, if it is there. */
+  find(id: number): Live | undefined {
     const node = this.byId.get(id) ?? this.ended.get(id)
-    if (node && this.has(node)) return node
-    this.needs(type)
-    return undefined
-  }
-
-  /** The node with this number in a commit of this tree. One that `make` adds is still there when it has ended. */
-  holding(id: number): Live | undefined {
-    const node = this.byId.get(id)
-    if (node) return node
-    if (!this.order || !this.stays) {
-      this.nodes()
-      this.stays = new Map(Array.from(held(this.root)).filter(it => it.freed).map(it => [it.id, it]))
-    }
-    return this.stays.get(id)
+    return node && this.has(node) ? node : undefined
   }
 
   /** Put the members of a group in another order. */
@@ -1279,7 +1038,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = this.driving = this.wound = this.revealing = this.stays = undefined
+    this.held = this.tended = this.driving = this.wound = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -1306,12 +1065,6 @@ export class Tree {
   private clocks(): readonly Live[] {
     if (this.order && this.wound) return this.wound
     return this.wound = this.nodes().filter(node => node.scaled !== undefined)
-  }
-
-  /** The nodes that work something out after each tick, in tree order. */
-  private revealers(): readonly Live[] {
-    if (this.order && this.revealing) return this.revealing
-    return this.revealing = this.nodes().filter(node => node.reveals.length > 0)
   }
 
   /** Run something that may read the game and not change it. */
@@ -1349,7 +1102,7 @@ export class Tree {
   /** The bots, in the order in which they joined. */
   private bots() {
     if (this.order && this.driving) return this.driving
-    return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.seq - b.seq)
+    return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.id - b.id)
       .flatMap(node => node.drives.map(one => ({ ...one, node })))
   }
 
@@ -1357,39 +1110,21 @@ export class Tree {
    * Let the bots do what they do in this tick. They see the match as the last tick left it, with who is here now, and
    * `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
    */
-  private think(sent: Readonly<Record<string, Frame>>, { works, read, downs }: Beat): Run<{ readonly frames: Readonly<Record<string, Frame>>; readonly done: Done }> {
+  private think(sent: Readonly<Record<string, Frame>>): Run<Readonly<Record<string, Frame>>> {
     return Effect.gen({ self: this }, function*() {
-      const said = [], lost = new Set<string>()
+      const said = []
       for (const { node, down, think, player = this.players[0]?.id } of this.bots()) {
         // The branch of somebody who has left ends in this tick.
         if (player === undefined || !this.players.some(({ id }) => id === player)) continue
-        if (works?.(player) === false) continue
-        const cell = node.cells[down.at] as readonly string[] | typeof unseen, thought = yield* within(node, () => Effect.map(think, of => ({ of })))
-        // What it asked for is not known here, and so neither is what it does.
-        if (works && !thought) {
-          lost.add(player)
-          continue
-        }
-        const doing = (thought ?? undefined)?.of
-        // Nobody is told which buttons a bot held. A page knows it of the ticks that it ran, and before those it takes none
-        // for a press.
-        const was = cell !== unseen ? cell as readonly string[] : downs?.at(botOf(node, down), this.tick - 1) ?? Object.keys(doing ?? {})
-        said.push({ node, down, player, was, doing, hidden: cell === unseen })
+        const was = node.cells[down.at] as readonly string[]
+        said.push({ node, down, player, was, doing: (yield* within(node, () => think)) ?? undefined })
       }
       const { frames, down } = driven(sent, said)
-      for (const [i, { node, down: cell, was, hidden }] of said.entries()) {
+      for (const [i, { node, down: cell, was }] of said.entries()) {
         const now = down[i]!
-        if (hidden) {
-          downs?.keep(botOf(node, cell), this.tick, now)
-          continue
-        }
         if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
       }
-      if (lost.size === 0) return { frames, done: read(frames) }
-      const left = Object.fromEntries(Object.entries(frames).filter(([player]) => !lost.has(player))), done = read(left)
-      return { frames: left, done: { ...done, level: (player: string, action: string) => {
-        return lost.has(player) ? undefined : done.level(player, action)
-      } } }
+      return frames
     })
   }
 
@@ -1400,15 +1135,9 @@ export class Tree {
     return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 
-  /** Where an action of a player stands for a node on this tick. Nothing when nobody can say that here. */
-  stands(node: Live, player: string, action: string): number | undefined {
-    const hears = this.hears(node, player, action)
-    this.beat?.asked?.(node, player, action, hears)
-    return hears ? this.beat!.level(player, action) : 0
-  }
-  /** The same for a rule that cannot go on without it. */
+  /** Where an action of a player stands for a node on this tick. */
   level(node: Live, player: string, action: string): number {
-    return this.stands(node, player, action) ?? this.lack()
+    return this.hears(node, player, action) ? this.beat!.level(player, action) : 0
   }
 
   /** Whether an action of a player reaches a node on this tick. */
@@ -1434,11 +1163,10 @@ export class Tree {
   /**
    * Clocks go on. Bots work their controls. Players leave, their branches end, new players get theirs, and players join.
    * Then messages and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick
-   * has its first turn in the next one, whatever it was that added it. What nodes reveal of what they hide is worked out last.
+   * has its first turn in the next one, whatever it was that added it.
    */
   run(beat: Beat, mail: Run) {
     this.tick = beat.tick
-    this.source.begin()
     this.echoes = []
     this.ended.clear()
     const { players, timer } = beat, before = this.players
@@ -1452,18 +1180,16 @@ export class Tree {
     this.beat = { ...beat, ...done }
     const there = this.nodes(), tenders = this.tenders(), clocks = this.clocks(), running: (readonly [Live, Clocked, NonNullable<Countdown>])[] = []
     for (const node of there) for (const timer of node.timers) {
-      const now = node.cells[timer.cell] as Countdown | typeof unseen
-      if (now && now !== unseen) running.push([node, timer, now as NonNullable<Countdown>])
+      const now = node.cells[timer.cell] as Countdown
+      if (now) running.push([node, timer, now])
     }
-    this.journal = beat.undoes ? [] : undefined
-    this.lacked = false
     try {
       this.now(Effect.gen({ self: this }, function*() {
         for (const node of clocks) yield* this.wind(node)
         if (this.bots().length > 0) {
-          const thought = yield* this.think(sent, beat)
-          done = thought.done
-          routing = this.routing = route(this, thought.frames, this.spent, this.globals)
+          const frames = yield* this.think(sent)
+          done = beat.read(frames)
+          routing = this.routing = route(this, frames, this.spent, this.globals)
           this.beat = { ...beat, ...done }
         }
         this.spent = routing.spent
@@ -1498,13 +1224,10 @@ export class Tree {
           timer?.system(name, "after", started!, timer.now())
         }
         for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)
-        // What is revealed can come from what is not known here, or not all of. So a tick on a part of the game leaves it as it was.
-        if (!this.journal) for (const node of this.revealers()) for (const reveal of node.reveals) yield* within(node, () => reveal)
       }))
       this.bury()
     } finally {
       this.beat = undefined
-      this.journal = undefined
     }
   }
 
@@ -1584,7 +1307,7 @@ export class Tree {
     if (!node.touched && node.last) return node.last
     node.touched = false
     return node.last = Object.freeze({
-      ...numbersOf(node), type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
+      id: node.id, type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
       children: Object.freeze(kept(node).map(child => this.saved(child))), ...(node.born && { born: node.born }), ...(node.owner && { owner: node.owner }), ...(node.freed && { freed: true })
     })
   }
@@ -1606,8 +1329,7 @@ export class Tree {
     this.doomed = []
     this.waiting.length = 0
     this.making = 0
-    this.maker = this.known = undefined
-    this.source.begin()
+    this.maker = undefined
     this.wiring = undefined
     this.running = undefined
     this.depth = 0
@@ -1633,8 +1355,7 @@ export class Tree {
       server.value = value === undefined ? server.initial() : decode ? server.codec.decode(value, this.services) : value
     }
     const unknown = Object.keys(image.servers).find(name => !this.servers.has(name))
-    // A part may have none of the nodes that use it.
-    if (unknown !== undefined && !this.part) throw new TypeError(`Nothing in this game uses ${unknown}`)
+    if (unknown !== undefined) throw new TypeError(`Nothing in this game uses ${unknown}`)
     this.tick = image.tick
     this.dt = image.dt
     this.next = image.next
@@ -1673,8 +1394,7 @@ export class Tree {
   /** Make a node a second time, exactly as the first time, then give it what was saved. */
   private again(parent: Live | undefined, old: Live | undefined, saved: Saved, decode: boolean): Run<Live> {
     if (old) this.end(old, true)
-    this.next = seqOf(saved)
-    this.known = parent && saved.id
+    this.next = saved.id
     this.tick = saved.born!.tick
     this.random = saved.born!.random
     const kind = old?.kind ?? parent!.kind.of
@@ -1696,8 +1416,6 @@ export class Tree {
     if (node.kind.key !== saved.type) throw new TypeError(`Expected ${node.kind.key} at ${pathOf(node)}, found ${saved.type}`)
     if (node.cells.length !== saved.cells.length) throw new TypeError(`${pathOf(node)} keeps other state than was saved`)
     if (node.id !== saved.id) throw new TypeError(`${pathOf(node)} is made in another way than it was`)
-    // In a game with `authority: "server"` the same node can join earlier or later in another history.
-    node.seq = seqOf(saved)
     node.cells = saved.cells.map((value, i) => {
       if (!decode) return value
       // Numbers that are not there yet come with the `make` of some node.
@@ -1746,7 +1464,7 @@ export class Tree {
       }
     }
     const image = (node: Live): Saved => ({
-      ...numbersOf(node), type: node.kind.key, name: node.name,
+      id: node.id, type: node.kind.key, name: node.name,
       props: node.parent && !node.parent.join ? null
         : write(pathOf(node), node.kind.props && jsonOf(node.kind.props), node.props),
       cells: node.cells.map((value, i) => write(pathOf(node), node.codecs[i], value)),
@@ -1786,103 +1504,26 @@ export class Tree {
     return [...early.values(), ...[...late.values()].filter(({ name }) => !early.has(name) && !given.has(name))]
   }
 
-  // What follows takes a part of a game on by what its room tells of it. No rule of the game runs for that.
-
-  /** Go on to another tick. */
-  turn(tick: number, players: readonly Placed[]) {
-    this.at = undefined
-    this.tick = tick
-    this.random = 0
-    this.players = players
-    this.order = undefined
-    this.source.begin()
-  }
-
-  /**
-   * Make a node that joins a group, with all that its `make` adds. `seq` says which of all nodes it was to join. It gets
-   * the id and the birth of the one that the page `guessed` would come, so that it is the same node.
-   */
-  enter(group: Live, type: string, props: unknown, owner: Owner | undefined, seq: number, guessed?: Saved): Live {
-    const { tick } = this
-    this.next = seq
-    this.restoring = true
-    if (guessed) {
-      this.known = guessed.id
-      this.tick = guessed.born!.tick
-    }
-    try {
-      return this.now(group.join!(props, owner, type))
-    } finally {
-      this.restoring = false
-      this.tick = tick
-    }
-  }
-
-  /**
-   * Go to a commit that the room told of, to run ahead from there. The room says nothing of which presses a menu has taken,
-   * so that is as the page `guessed` it of the same tick. So is what only a solver knows, if it `knows` all bodies.
-   */
-  proceed(told: Image, guessed: Image | undefined, knows: boolean): View<unknown> {
-    this.at = undefined
-    this.restore(told)
-    let lived: ReadonlySet<number> | undefined
-    const had = (node: number) => (lived ??= new Set(guessed ? livingIn(guessed.root) : [])).has(node)
-    for (const [name, server] of this.servers) server.proceed?.(knows ? guessed?.servers[name] : undefined, had)
-    this.spent = guessed?.spent ?? nobody
-    return this.at = new View<unknown>(this, this.save())
-  }
-
-  /** End a node. One that a `make` added stays, as what its parent still holds. */
-  leave(node: Live) {
-    touch(node)
-    this.end(node)
-  }
-
-  /** Make a node again that was given other props. It is the same node, with the same state and the same nodes below it. */
-  renew(node: Live, props: unknown): Live {
-    const { tick, random } = this, group = node.parent!, there = [...group.children]
-    touch(group)
-    this.restoring = true
-    try {
-      const made = this.now(this.again(group, node, { ...this.saved(node), props }, false))
-      group.children = there.map(it => it === node ? made : it)
-      return made
-    } finally {
-      this.restoring = false
-      this.tick = tick
-      this.random = random
-      this.order = undefined
-    }
-  }
-
   /** A tree that stands at a commit: this one, or another that goes there. */
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
-    const other = this.other ??= this.second(view.image, this.part)
+    const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
+      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true,
+      ...view.image.root.born!
+    })
     if (other.at !== view) {
       other.at = undefined
       other.restore(view.image)
-      other.lacks = view.lacks
       other.at = view
     }
     return other
   }
 
-  /** Another tree of this game, for its commits, for parts of them or to go on from one. */
-  second({ dt, root }: Image, part: boolean, steps = this.steps): Tree {
-    return opened(this.root.kind, this.root.props, this.given, {
-      dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, copy: true, again: true, part, steps,
-      hides: part === this.part ? this.hides : this.hides && new Map(), sourceOf: this.sourceOf,
-      ...root.born!
-    })
-  }
-
-  /** Read without changing anything. Who wants only what is `agreed` gets no answer to what is late here. */
-  read<A>(node: Live, effect: (shape: never) => A | Run<A>, agreed = this.agreed): A {
-    const { reading: before, agreed: wanted } = this
+  /** Read without changing anything. */
+  read<A>(node: Live, effect: (shape: never) => A | Run<A>): A {
+    const before = this.reading
     this.reading = true
     this.learned = false
-    this.agreed = agreed
     try {
       return this.now(within(node, () => {
         const made = effect(node.shape!.of as never)
@@ -1890,19 +1531,12 @@ export class Tree {
       })) as A
     } finally {
       this.reading = before
-      this.agreed = wanted
       // Whoever asked has the answer.
       if (this.learned) this.suspect()
     }
   }
 }
 
-const numbersOf = ({ id, seq }: Live) => seq === id ? { id } : { id, seq }
-
-/** What names a bot for as long as its node lives. A node can have more than one. */
-const botOf = (node: Live, down: Drive["down"]) => `${node.id} ${down.at}`
-/** The ids of the nodes that lived in a commit. */
-const livingIn = (saved: Saved): readonly number[] => saved.freed ? [] : [saved.id, ...saved.children.flatMap(livingIn)]
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 /** A node and all below it that a commit holds. */
@@ -1943,31 +1577,23 @@ export function opened(
 
 /** The game at one tick, as a view or a test reads it. */
 export class View<out Shape> {
-  /** What its tree lacked then. @internal */
-  readonly lacks: Lacks
   /** @internal */
   constructor(
     readonly tree: Tree, readonly image: Image, readonly part?: Live, readonly echoes: readonly Echo[] = []
-  ) {
-    this.lacks = tree.lacks
-  }
+  ) {}
   /**
    * Read what the root offers, as it was at this tick. Reading cannot change the game.
    */
-  read<A>(what: (root: Shape) => A | Effect.Effect<A, Unknown, any>): A {
-    return this.ask(what, false)
-  }
-  /** The same for who wants only what is `agreed`, if it is not for who looks at it. @internal */
-  ask<A>(what: (root: Shape) => A | Effect.Effect<A, Unknown, any>, agreed: boolean): A {
+  read<A>(what: (root: Shape) => A | Effect.Effect<A, never, any>): A {
     const tree = this.tree.lease(this)
-    return tree.read(this.part ?? tree.root, what as never, agreed)
+    return tree.read(this.part ?? tree.root, what as never)
   }
 }
 
 const counter = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))
 const saved: Schema.Codec<Saved> = Schema.Struct({
-  id: counter, seq: Schema.optionalKey(counter), type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
+  id: counter, type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
   born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })),
   owner: Schema.optionalKey(Schema.Struct({ id: Schema.String, slot: counter })), freed: Schema.optionalKey(Schema.Literal(true))
@@ -1982,23 +1608,21 @@ const image = Schema.Struct({
 const read = Schema.decodeUnknownSync(image, { onExcessProperty: "error" })
 
 /**
- * Read a commit that was written as JSON. A node gets its numbers when it is made, so siblings are in the order in which
- * they joined, nobody shares a number, and the next one is still free.
+ * Read a commit that was written as JSON. A node gets its id when it is made, so siblings are in the order of their ids,
+ * nobody shares one, and the next one is still free.
  */
 export function parse(json: unknown): Image {
-  const image = read(json), ids = new Set<number>(), seqs = new Set<number>()
-  const visit = (node: Saved) => {
-    const { id, name, born, owner, children } = node, seq = seqOf(node)
-    if (ids.has(id) || seqs.has(seq) || seq >= image.next) throw new TypeError(`${name} has the id ${id}, which is not its own`)
+  const image = read(json), ids = new Set<number>()
+  const visit = ({ id, name, born, owner, children }: Saved) => {
+    if (ids.has(id) || id >= image.next) throw new TypeError(`${name} has the id ${id}, which is not its own`)
     if (born && born.tick > image.tick) throw new TypeError(`${name} was made at tick ${born.tick}, after this one`)
     if (owner && !image.players.some(player => player.id === owner.id && player.slot === owner.slot)) {
       throw new TypeError(`${name} belongs to ${owner.id}, who is not in the match`)
     }
-    if (children.some((child, i) => seqOf(child) <= seqOf(children[i - 1] ?? node))) {
+    if (children.some((child, i) => child.id <= (children[i - 1]?.id ?? id))) {
       throw new TypeError(`${name} has children in another order than they were made`)
     }
     ids.add(id)
-    seqs.add(seq)
     children.forEach(visit)
   }
   visit(image.root)

@@ -52,15 +52,6 @@ function bucketed<L extends Leaf>(leaves: readonly L[], size: number) {
   return { buckets, large }
 }
 
-/** Gives the leaves that can have a point of the plane in them, which are those in its cell. */
-export function pointed<L extends Leaf>(leaves: readonly L[], size: number): (x: number, y: number) => readonly L[] {
-  const { buckets, large } = bucketed(leaves, size), none: readonly L[] = []
-  return (x, y) => {
-    const here = buckets.get(keyOf(Math.floor(x / size), Math.floor(y / size), 0)) ?? none
-    return large.length === 0 ? here : here.concat(large)
-  }
-}
-
 export function grid(leaves: readonly Leaf[], size: number): Search {
   const { buckets, large } = bucketed(leaves, size)
   return (region, distance, limit, visit) => {

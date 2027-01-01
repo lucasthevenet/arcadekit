@@ -28,7 +28,7 @@ const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, 
 void Session.local
 // @ts-expect-error `Session.room`
 void Session.online
-// @ts-expect-error `Session.room` of a game with `authority: "server"`
+// @ts-expect-error `Session.room`, and the page has the whole game
 void Session.replica
 // @ts-expect-error `Session.add`
 void Session.watch

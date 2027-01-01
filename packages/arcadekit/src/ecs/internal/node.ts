@@ -43,11 +43,6 @@ export function hold<V, W>(
     const actions = world.actions(tree.actions)
     /** Open for as long as the systems of a tick run. Handlers they call work on the same world. */
     let now: Transaction<V, W> | undefined
-    /**
-     * Whether a page took back a rule that had changed the world while its systems ran. One change cannot be taken out of
-     * such a tick, so then the whole tick of this world is left to the room.
-     */
-    let undone = false
     const edit = (tx: Transaction<V, W>, change: (world: W) => undefined) => {
       if (change(tx.writer) !== undefined) throw new TypeError("World edits must be synchronous and return undefined")
     }
@@ -74,18 +69,12 @@ export function hold<V, W>(
 
     node.parts.set(worldKey, plan)
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
-    node.codecs.push({ encode: world.encode, decode: world.decode, store: true })
+    node.codecs.push({ encode: world.encode, decode: world.decode })
     node.processes.push(paced(node, Effect.sync(() => {
       const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {
-        const input: Record<string, number> = {}
-        for (const action of actions) {
-          const level = tree.stands(node, player, action)
-          if (level !== undefined) input[action] = level
-          // What a player does can be unknown here. That matters only in a tick in which a system runs that lists the action.
-          else Object.defineProperty(input, action, { enumerable: true, get: () => tree.lack() })
-        }
-        return { slot, player: player as Id, input }
+        const own = Object.fromEntries(actions.map(action => [action, tree.level(node, player, action)]))
+        return { slot, player: player as Id, input: own }
       })
       const dice = tree.dice, frame: Frame = {
         services, tick: tree.tick, dt: deltaOf(node), seats, timer: beat.timer,
@@ -96,9 +85,7 @@ export function hold<V, W>(
         send: tell
       }
       touch(node)
-      undone = false
-      write(node, 0, within(tx => tx.execute(frame), world.begin(tree.answer(node.cells[0]))))
-      if (undone) tree.lack()
+      write(node, 0, within(tx => tx.execute(frame), world.begin(node.cells[0])))
     })))
 
     return {
@@ -109,11 +96,8 @@ export function hold<V, W>(
       }),
       change: change => Effect.sync(() => {
         touch(node)
-        if (now) {
-          edit(now, change)
-          tree.undoing(() => { undone = true })
-        }
-        else write(node, 0, within(tx => edit(tx, change), world.begin(tree.answer(node.cells[0]))))
+        if (now) edit(now, change)
+        else write(node, 0, within(tx => edit(tx, change), world.begin(node.cells[0])))
         // A change is only a part of the world, so what was guessed about the rest of it still is.
         if (tree.guess) mark(node, 0)
       }),

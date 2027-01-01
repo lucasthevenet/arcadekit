@@ -17,13 +17,11 @@ export interface Inside {
   readonly plan: Plan
   readonly view: unknown
 }
-/** What the key of such a node is. A class of a game can have the same one, so {@link isWorld} tells them apart. */
+/** What the key of such a node is. A class of a game can have the same one, so {@link worldOf} tells them apart. */
 export const worldKey = "World"
-/** Whether a node is one of `World.add`, which keeps its world in its only cell. */
-export const isWorld = (node: Live) => node.parts.has(worldKey)
 export function worldOf(node: Live): Inside | undefined {
   const plan = node.parts.get(worldKey) as Plan | undefined
-  return plan && { plan, view: node.tree.whole(node.cells[0]) }
+  return plan && { plan, view: node.cells[0] }
 }
 
 /** What a server lets a tool measure, such as a physics world. */
@@ -89,24 +87,19 @@ export function namesOf(node: Live): ReadonlyMap<unknown, string> {
   return names
 }
 
-export function cellsOf(node: Live): readonly (Cell & { readonly at: number })[] {
-  const names = namesOf(node)
-  const timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
-  return node.cells.flatMap((now, at) => {
-    if (at === node.place?.cell) return []
-    const value = node.tree.whole(now)
-    return [{
-      name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
-      value: node.shows[at]?.(value) ?? value, at
-    }]
-  })
+function cellsOf(node: Live): readonly Cell[] {
+  const names = namesOf(node), timers = new Set(node.timers.map(it => it.cell)), clock = node.scaled?.cell
+  return node.cells.flatMap((value, at) => at === node.place?.cell ? [] : [{
+    name: names.get(node.reads[at]) ?? (timers.has(at) ? "Timer" : at === clock ? "Pace" : `State ${at}`),
+    value: node.shows[at]?.(value) ?? value
+  }])
 }
 
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({
   id: node.id, path: placeOf(node), type: node.kind.key, props: node.props,
   owner: Context.getOrUndefined(node.services as Context.Context<Me>, Me),
   seat: Context.getOrUndefined(node.services as Context.Context<Here>, Here),
-  state: worldOf(node) ? [] : cellsOf(node).map(({ name, value }) => ({ name, value })),
+  state: worldOf(node) ? [] : cellsOf(node),
   pose: node.place?.own(), world: worldOf(node)
 }))
 

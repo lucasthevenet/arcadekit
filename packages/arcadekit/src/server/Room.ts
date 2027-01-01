@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type { Unknown } from "../Known.js"
 import { InvalidCheckpoint, type Refusal, Refused, type TickFailed } from "../internal/errors.js"
 import { room as roomFormat } from "../internal/formats.js"
 import { type Closed, compiledOf, type Game, type Placement, type ServicesOf, type Shape } from "../internal/kernel/game.js"
@@ -54,8 +53,7 @@ export interface Admission {
   readonly key?: string
   /**
    * At most this many players, and zero to let it watch. By default as many as it has seats that want to play, so set it
-   * where one machine shall not take every place. In a game with `authority: "server"` it is one by default, because
-   * somebody who gets two players can see for both sides.
+   * where one machine shall not take every place.
    */
   readonly players?: number
   /** Let it watch while the match is full and play as soon as there is a place. It is refused as `full` otherwise. */
@@ -65,13 +63,6 @@ export interface Admission {
 export interface Options<E = never, R = never> {
   /** What callers ask for. A caller that asks for another room is refused. */
   readonly name: string
-  /**
-   * What chance follows from, for a match that shall be the same each time, such as in a test. Without it a match of a game
-   * with `authority: "server"` gets a secret that nobody can guess, and another one begins with 1.
-   *
-   * Leave it out where players must not learn what is hidden. All numbers of nodes and all random draws of such a game
-   * come from it, and a page can try a number after the other until one fits what it sees. The room logs a warning then.
-   */
   readonly seed?: number
   /**
    * Keep at least this many players in the match. Nobody is at the controls of those whom nobody has taken, so a bot can
@@ -92,20 +83,8 @@ export interface Options<E = never, R = never> {
   readonly resume?: string
   /** How many ticks a machine may predict ahead of the confirmed one. Twelve by default. */
   readonly maxPrediction?: number
-  /**
-   * How many ticks to hold a tick open for a frame that has not arrived. Half of `maxPrediction` by default, and one in a
-   * game with `authority: "server"`, where a player whose frame is late does not hold up the others.
-   */
+  /** How many ticks to hold a tick open for a frame that has not arrived. Half of `maxPrediction` by default. */
   readonly confirmationDelay?: number
-  /**
-   * How many packets a second each page gets at most, in a game with `authority: "server"`. Without it a page gets one for
-   * each tick.
-   *
-   * The match and the pages still run every tick. A page runs ahead on the rules between two packets, so its own player
-   * feels the same, and it learns a little later what others do. `packets: 20` takes a room at 60 ticks a second a good
-   * deal less time and traffic, which is worth it with many players. For a small match leave it out.
-   */
-  readonly packets?: number
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match, however often they ask. */
   readonly pause?: { readonly seconds: number }
   /** What the server does when the game announces something. */
@@ -130,7 +109,7 @@ export interface Room<E = never, R = never, out S extends Shape = Shape> {
   /** The players of the newest tick, by slot. */
   readonly members: Effect.Effect<readonly Member[]>
   /** Ask the root of the game something, as of the confirmed tick. */
-  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, Unknown, any>) => Effect.Effect<A>
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<A>
   /**
    * Let a caller in, and serve it until its link ends. Interrupting it ends the link. It fails for a caller that cannot be
    * in the match, which has been told why by then.
@@ -263,23 +242,15 @@ export function open<S extends Shape, GR, E = never, R = never>(
   game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R>
 ): Effect.Effect<Room<E, R, S>, InvalidCheckpoint, ServicesOf<Game<S, GR>> | Scope.Scope> {
   const {
-    name, props, seed, fill = 0, grace = 0, reserve = [], resume, maxPrediction, confirmationDelay, packets, pause, policies, record
+    name, props, seed, fill = 0, grace = 0, reserve = [], resume, maxPrediction, confirmationDelay, pause, policies, record
   } = options as Options<E, R> & { readonly props?: unknown }
   return overheard(Effect.gen(function*() {
     if (!Number.isSafeInteger(fill) || fill < 0) throw new RangeError("Expected `fill` to be a whole number of players")
     if (!Number.isFinite(grace) || grace < 0) throw new RangeError("Expected `grace` to be a number of seconds")
-    const compiled = compiledOf(game), { version, players = places, rate = 60 } = compiled
-    if (packets !== undefined) {
-      if (!Number.isFinite(packets) || packets <= 0) throw new RangeError("Expected `packets` to be a positive number of packets a second")
-      if (!compiled.authority) throw new TypeError(`${game.name} sends what happened in each tick. \`packets\` is for a game with \`authority: "server"\``)
-    }
+    const { version, players = places, rate = 60 } = compiledOf(game)
     if (fill > players) throw new RangeError(`${game.name} is for ${players} players, not ${fill}`)
     if (reserve.length > players) throw new RangeError(`${game.name} is for ${players} players, not ${reserve.length}`)
     const before = resume === undefined ? undefined : saved(resume)
-    if (compiled.authority && seed !== undefined && !before) {
-      yield* Effect.logWarning(`The room ${name} begins with a seed, and players can guess a number. ` +
-        `So they can learn what ${game.name} hides. Leave out \`seed\` outside of tests`)
-    }
     const host = yield* authority<E, R, S, GR>(
       declare(game as Game<S, GR>, "online", {
         room: name, props, seats: 0, ...(seed !== undefined && { seed }),
@@ -288,19 +259,18 @@ export function open<S extends Shape, GR, E = never, R = never>(
       {
         match: name, places: players, fill, grace: Math.ceil(grace * rate), saved: before ?? reserved(reserve, fill),
         ...(maxPrediction !== undefined && { maxPrediction }),
-        ...(confirmationDelay !== undefined && { confirmationDelay }), ...(packets !== undefined && { packets }), ...(pause && { pause }), ...(policies && { policies }),
+        ...(confirmationDelay !== undefined && { confirmationDelay }), ...(pause && { pause }), ...(policies && { policies }),
         ...(record !== undefined && { record })
       }
     )
     yield* Effect.addFinalizer(() => host.close)
     yield* registered(host.session, name)
-    return roomOf<E, R, S>(name, host, { name: game.name, version }, compiled.authority ? 1 : Infinity)
+    return roomOf<E, R, S>(name, host, { name: game.name, version })
   })).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 
 function roomOf<E, R, S extends Shape>(
-  name: string, host: Host<E, R, S>, plays: { readonly name: string; readonly version: number },
-  most: number
+  name: string, host: Host<E, R, S>, plays: { readonly name: string; readonly version: number }
 ): Room<E, R, S> {
   const { session, rate } = host
   /** Why a caller cannot be in this match, whoever it is. */
@@ -322,7 +292,7 @@ function roomOf<E, R, S extends Shape>(
       }))
     }),
     read: what => Effect.sync(() => session.confirmed.game.read(what as never) as never),
-    admit: (caller, { key, players = Math.min(most, caller.seats), wait = false } = {}) => Effect.suspend(() => {
+    admit: (caller, { key, players = caller.seats, wait = false } = {}) => Effect.suspend(() => {
       if (key === "") throw new TypeError("Expected a key that names somebody")
       if (!Number.isSafeInteger(players) || players < 0) throw new RangeError("Expected a whole number of players")
       const { connection, greeting } = caller["~arcadekit/Caller"], why = unfit(greeting)

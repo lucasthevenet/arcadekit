@@ -1,8 +1,7 @@
 /** A match only names its meshes. So a save, a recording and whoever joins it bring along what no `make` gives. */
-import { strict as assert } from "node:assert"
 import { Effect, Layer, Random, Schema } from "effect"
 import { describe, expect, it, vi } from "vitest"
-import { Known, Node, Player, Session } from "arcadekit"
+import { Node, Player, Session } from "arcadekit"
 import { World } from "arcadekit/ecs"
 import { Vec3 } from "arcadekit/math"
 import { Body, Body3D, Shape } from "arcadekit/physics/3d"
@@ -11,7 +10,6 @@ import { Transport } from "arcadekit/transport"
 import { Jolt3D } from "@arcadekit/jolt/3d"
 import { native } from "../dist/internal/native.js"
 import { Hands, rollsBackAlike } from "../../arcadekit/test/fixtures/shared/rollback.ts"
-import { hosted } from "../../arcadekit/test/hosted.ts"
 import { type Client, joinHost, many, openHost } from "../../arcadekit/test/hosting.ts"
 import { hills } from "./scene.ts"
 import { earth } from "./solids.ts"
@@ -272,66 +270,5 @@ describe("text that is wrong", () => {
     expect(failed._tag).toBe("InvalidCheckpoint")
     expect(failed.message).toContain(message)
     yield* fine.tick()
-  })))
-})
-
-describe("a game with server authority", () => {
-  /** Everybody meets a cliff that `make` draws. Each player gets a chart of so many cells that nobody else may know. */
-  const charted = (cells: number) => {
-    class Chart extends Node.Service<Chart>()("Chart", {
-      make: () => Effect.gen(function*() {
-        const { slot } = yield* Player.Me, chart = yield* Node.state([] as readonly Shape.Mesh[], { known: Known.owner })
-        yield* Node.process(Known.wait(Effect.gen(function*() {
-          const tick = yield* Node.tick
-          if (tick === 5) yield* chart.set([hills(slot === 0 ? cells : 2, 1, 0.5)])
-          if (tick === 10 && slot === 0) yield* chart.update(([one]) => [one!, one!])
-          if (tick === 18) yield* chart.set([hills(2, 1, 0.2)])
-        })))
-        return { chart: chart.get }
-      })
-    }) {}
-    class Expedition extends Node.Service<Expedition>()("Expedition", {
-      make: () => Effect.gen(function*() {
-        const { definition } = yield* Cliff.add("Cliff")
-        yield* Ball.add("Ball")
-        yield* Player.each("Charts", Chart)
-        yield* Node.process(Effect.gen(function*() {
-          if ((yield* Node.tick) === 20) yield* definition.set(Body.fixed({ shape: hills(6, 1, 0.7) }))
-        }))
-      })
-    }) {}
-    return Node.simulation(Expedition, { authority: "server" })
-  }
-  const played = Effect.fnUntraced(function*(cells: number) {
-    const match = hosted(charted(cells), yield* Effect.context<never>(), ["0", "1"], {}, () => ({}))
-    const pages = [match.page(["0"]), match.page(["1"])], late = match.page(["0"]), all = [...pages, late]
-    for (let tick = 1; tick <= 40; tick++) {
-      match.tick()
-      for (const page of tick < 12 ? pages : all) {
-        if (!page.take()) continue
-        // The solver of the page stands on the same cliff, which its own `make` drew otherwise.
-        page.ahead(3)
-        // A state keeps what it had until the mesh is there.
-        if (!page.showing.loading) assert.equal(page.differs(), undefined)
-      }
-      if (tick === 17 || tick === 40) assert.ok(all.every(({ showing }) => !showing.loading), `a mesh is still on its way in tick ${tick}`)
-    }
-    return { sizes: all.map(({ sizes }) => sizes), parts: all.map(({ parts }) => parts) }
-  })
-
-  it("tells each link of a mesh once, and nobody else of one that is hidden", () => run(Effect.gen(function*() {
-    const small = yield* played(2), large = yield* played(40), triangles = 2 * 40 * 40, bytes = 12 * 41 * 41 + 12 * triangles
-    const sum = (sizes: readonly number[]) => sizes.reduce((sum, size) => sum + size, 0)
-    expect(large.sizes[1]).toEqual(small.sizes[1])
-    expect(large.parts[1]).toEqual(small.parts[1])
-    // It goes as bytes and not as text, ahead of the packet that has its name first.
-    const [mine, , late] = large.parts.map(sum), [less] = small.parts.map(sum)
-    expect(mine! - less!).toBeGreaterThan(bytes * 0.99)
-    expect(mine).toBeLessThan(bytes + 20_000)
-    // No tick is any longer for it. One that names a mesh has its name and its box.
-    for (const sizes of large.sizes) expect(Math.max(...sizes.filter(size => size > 0).slice(1))).toBeLessThan(400)
-    // Somebody who comes back gets it once more, and only once, though the state has it twice.
-    expect(late).toBeGreaterThan(bytes)
-    expect(late).toBeLessThan(bytes + 5000)
   })))
 })

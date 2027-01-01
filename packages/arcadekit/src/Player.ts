@@ -8,10 +8,7 @@ import { kept, picked } from "./internal/node/branches.js"
 import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
 import { captured, didAny, didOf, pressed, pressedAny, telling, valuesOf } from "./internal/node/controls.js"
 import { Current, type Kind, Me as Owner, rest } from "./internal/node/tree.js"
-import type { Unknown } from "./Known.js"
-import type {
-  Accepts, Class, Connects, Deferred, Either, Hides, Hiding, InMatch, InTick, Later, Making, Open, Owned, Wiring
-} from "./Node.js"
+import type { Accepts, Class, Connects, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
 
 /**
  * Who somebody is in one match. It is theirs across reconnects. A room gives each newcomer an id that nobody had before
@@ -119,16 +116,6 @@ export interface Branches<out Shape> {
   readonly renew: (player: Id) => Effect.Effect<void>
 }
 
-/** The branches of a class with `Known.only`. A page may know only some of them. */
-export interface HiddenBranches<out Shape> extends Omit<Branches<Shape>, "all" | "of"> {
-  /** Those that this machine knows of, by slot. On the server that is all of them. */
-  readonly known: Effect.Effect<readonly Shape[]>
-  /** All of them, which a page cannot say. */
-  readonly all: Effect.Effect<readonly Shape[], Unknown>
-  /** What one player has. A page cannot say that they have nothing. */
-  readonly of: (player: Id) => Effect.Effect<Option.Option<Shape>, Unknown>
-}
-
 export interface EachOptions<in Shape, R = never> {
   /**
    * Connects to the signals of a branch, as the last argument of `Node.group` does. It runs again after a rollback, so it
@@ -184,12 +171,6 @@ type Keeping = Current | Making | Wiring | Later<InMatch>
  * @since 1.0.0-alpha.3
  */
 export function each<Self, Offered, Shape extends Offered, Props, R, R1 = never, R2 = never>(
-  name: string, type: Class<Self, Offered, Props, R, string, Shape> & Hiding<R>, options: PropsOf<Props, R1> & EachOptions<Shape, R2>
-): Effect.Effect<HiddenBranches<Shape>, never, Keeping | R2 | Deferred<R1> | Exclude<Branch<Self, R>, Hides>>
-export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>(
-  name: string, type: Class<Self, Offered, Props, R, string, Shape> & Hiding<R> & Propless<Props>, options?: EachOptions<Shape, R2>
-): Effect.Effect<HiddenBranches<Shape>, never, Keeping | R2 | Exclude<Branch<Self, R>, Hides>>
-export function each<Self, Offered, Shape extends Offered, Props, R, R1 = never, R2 = never>(
   name: string, type: Class<Self, Offered, Props, R, string, Shape>, options: PropsOf<Props, R1> & EachOptions<Shape, R2>
 ): Effect.Effect<Branches<Shape>, never, Keeping | R2 | Deferred<R1> | Branch<Self, R>>
 export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>(
@@ -197,7 +178,7 @@ export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>
 ): Effect.Effect<Branches<Shape>, never, Keeping | R2 | Branch<Self, R>>
 export function each(
   name: string, type: unknown, options: { readonly props?: unknown; readonly wire?: unknown } = {}
-): Effect.Effect<any, never, any> {
+): Effect.Effect<Branches<any>, never, any> {
   return kept(name, type as Kind, options.props as never, options.wire as never) as never
 }
 
@@ -209,14 +190,6 @@ export interface Group<out Shape, Props> {
   readonly spawn: (player: Id, ...props: {} extends Props ? [props?: Props] : [props: Props]) => Effect.Effect<void>
   /** End all of them, or those that pass. */
   readonly free: (where?: (branch: Shape) => boolean) => Effect.Effect<void>
-}
-
-/** Such branches of a class with `Known.only`. A page may know only some of them. */
-export interface HiddenGroup<out Shape, Props> extends Omit<Group<Shape, Props>, "all"> {
-  /** Those that this machine knows of, in the order they were made. On the server that is all of them. */
-  readonly known: Effect.Effect<readonly Shape[]>
-  /** All of them, which a page cannot say. */
-  readonly all: Effect.Effect<readonly Shape[], Unknown>
 }
 
 /**
@@ -248,14 +221,10 @@ export interface HiddenGroup<out Shape, Props> extends Omit<Group<Shape, Props>,
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const group: {
-  <Self, Offered, Shape extends Offered, Props, R>(
-    name: string, type: Class<Self, Offered, Props, R, string, Shape> & Hiding<R>
-  ): Effect.Effect<HiddenGroup<Shape, Props>, never, Current | Making | Later<InMatch> | Exclude<Branch<Self, R>, Hides>>
-  <Self, Offered, Shape extends Offered, Props, R>(
-    name: string, type: Class<Self, Offered, Props, R, string, Shape>
-  ): Effect.Effect<Group<Shape, Props>, never, Current | Making | Later<InMatch> | Branch<Self, R>>
-} = (name: string, type: unknown) => picked(name, type as Kind) as never
+export const group = <Self, Offered, Shape extends Offered, Props, R>(
+  name: string, type: Class<Self, Offered, Props, R, string, Shape>
+): Effect.Effect<Group<Shape, Props>, never, Current | Making | Later<InMatch> | Branch<Self, R>> =>
+  picked(name, type as unknown as Kind) as never
 
 /** What a node can ask of a player that it names, or of everybody: their controls, and what they tell the game. */
 export interface Said<By> extends Controls<InMatch, By> {

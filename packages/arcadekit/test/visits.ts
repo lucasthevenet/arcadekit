@@ -8,7 +8,7 @@ import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
 import type { Game } from "../dist/internal/kernel/game.js"
-import { isParts, Taking } from "../dist/server/parts.js"
+import { Taking } from "../dist/server/parts.js"
 
 export const kb = 1024
 type Controls = Parameters<typeof Input.layerSeats>[0]
@@ -46,9 +46,8 @@ const none = Layer.succeed(Physics3D.Engine)({ version: "none", step: without, r
 
 /** Let what waits for a packet run. */
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
-/** A game with `authority: "server"` says all that it tells of a match as bytes too, and here that is a `Tick`. */
 export const kindOf = (packet: Transport.Packet) =>
-  typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : isParts(packet) ? "Parts" : "Tick"
+  typeof packet === "string" ? (JSON.parse(packet) as { readonly _tag: string })._tag : "Parts"
 
 const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, any>, controls: Controls, solver: Layer.Layer<Physics3D.Engine, unknown>, { name, playing = [0], admission, network = {}, spoil = packet => packet, draws = () => Effect.void, greets = said => said }: Coming) =>
   Effect.gen(function*() {
@@ -67,7 +66,7 @@ const visiting = (game: Game<any, Physics3D.Engine>, room: Room.Room<any, any, a
           })),
           send: packet => Effect.suspend(() => {
             trip.told.push(kindOf(packet))
-            if (typeof packet !== "string" && isParts(packet)) {
+            if (typeof packet !== "string") {
               const { got: now, whole } = taking.take(packet)
               trip.packets.push({ size: packet.length, bytes: now - sent })
               trip.names.push(...whole.map(({ name }) => name))

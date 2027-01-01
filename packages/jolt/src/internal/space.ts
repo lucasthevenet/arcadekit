@@ -36,8 +36,6 @@ export type Snapshot<T extends Types> = Physics.Snapshot<T["body"]>
 export type Row<T extends Types> = T["row"] & {
   readonly entity: Entity.Entity
   readonly body: T["body"]
-  /** The index of the entity is only a name, and what tells which body joined first is the order of the rows. */
-  readonly inTurn?: boolean
 }
 export interface Rows<T extends Types> { readonly forEach: (use: (row: Row<T>) => undefined) => void }
 export type Solver<T extends Types> = Physics.Solver<T["settings"], T["body"], Rows<T>, T["vector"], T["pose"], T["solid"]>

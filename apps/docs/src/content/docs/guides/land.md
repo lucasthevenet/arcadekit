@@ -163,7 +163,7 @@ export class Garden extends Node.Service<Garden>()("Garden", {
 }) {}
 ```
 
-A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is. In a game with `authority: "server"`, a land cannot be in a node with `Known.only`, because all players stand on the same ground.
+A save and a room name a land and bring none of the heights that `make` gave it. So a page has to have the same land as its room, from the same code or the same file. If it is another one, the match does not open and the error says which land that is.
 
 The land itself takes no time that shows. On a server CPU, a tick with 200 crates took 1.1 ms on 2 by 2 km of level land, and 1.0 ms on one large box. Crates that keep sliding down a slope took 3 to 5 ms, and 1.3 ms on gentle hills where most of them came to rest. Jolt makes 32 by 32 cells when a body comes near them for the first time, which takes about 0.2 ms.
 
@@ -259,37 +259,12 @@ export const Game = Node.simulation(Range, { accepts: [Fire] })
 - Raise the ground under a body by less than half of its height, or less than the radius of a ball or a capsule. Otherwise the middle of the body is below the ground, and it falls through. For a wall, raise `pose` of the body by as much in the same handler.
 - Every machine of a match digs by itself. Use `arcadekit/math` in `height`, so that all of them get the same ground.
 - A circle changes every land that it touches, so lands that meet still meet. A circle beside all land does nothing.
-- In a game with `authority: "server"`, a page can [wait for a part of the land](#dig-in-a-game-with-authority-server) that changed.
 
 A crater is a part of the match, as any state is. A rollback brings back the ground of then. A save has the squares of 32 by 32 cells that differ from the land of `make`, and so does what a player gets who joins later. They come [ahead of the match](/guides/multiplayer/#show-how-much-has-loaded), the nearest first, and a page that comes back gets only those that changed since.
 
 A land that you free and add again starts with the ground of `make`. If a crater went over its border, it does not meet the land beside it any more, and the tick fails. Dig the crater again in the handler that adds the land. With a `height` such as `Math.min(now, floor)`, the other land stays as it is.
 
 On a server CPU, a crater of 6 metres took 0.35 ms on 2 by 2 km of land with nothing near it, and 1.9 ms among 200 crates. Digging 500 craters over 900 by 900 metres changed 454 squares. Each took about 1.4 KB on the way to a player and 1.9 KB in a save. The room packs a changed square once, when somebody first needs it, which took 0.23 ms each. So the first player to join after those 500 craters held up the room for about 0.1 seconds.
-
-### Dig in a game with `authority: "server"`
-
-`Land.change` works in a game with [`authority: "server"`](/guides/hidden-information/) as in any other. The land is never hidden: everybody in the match learns of every crater, also of one far away. A body that hides from a player can stand in it, and that player sees only the crater.
-
-The room has the true ground. It sends a page the squares of 32 by 32 cells that changed, as fast as the link carries them beside the match and the nearest first. A page that digs the same crater ahead of the room gets only its name. So a player can join after hundreds of craters and play at once, while the land far away is still on its way.
-
-A page knows which part of the land it waits for, and takes none of it for flat or empty. Until the part is there:
-
-- Views show the ground that the page had there.
-- A body that touches such a place, or would within the tick, stands still on that page.
-- A rule that asks for the ground there with `Land.at`, `Land.change`, `slide`, `touching`, a ray or a cast [does nothing on the page](/guides/hidden-information/#what-a-page-does-ahead-of-the-room), and its result comes from the room. A hit in front of the place counts.
-- `match.read` and `Node.confirmed` give nothing when they ask for the land itself or for the height there.
-- `Land.here(x, z)` is `false`, and `loading` of `match.link` says [how much is still to come](/guides/multiplayer/#show-how-much-has-loaded).
-
-```ts
-import { Effect } from "effect"
-import { Land } from "arcadekit/land"
-
-/** What a view writes beside a cursor on the ground. */
-export const label = (x: number, z: number) => Effect.map(Land.here(x, z), here => here ? "Dig here" : "Loading")
-```
-
-A crater of 6 metres took about 3.5 KB to each page, and 70 bytes to one that dug it ahead of the room. On a server CPU with 32 players and 4,000 changed squares, telling all of them of a crater took about 5 ms. A player who joins there took up to 12 ms of each tick, which got less while the 6 MB came. So let few join at the same time when a match digs up that much.
 
 ### Lead the way around it
 

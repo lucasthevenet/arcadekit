@@ -1,12 +1,11 @@
 /** What a player does reaches the game once and in the order in which it was sent, however late its frames come. */
-import { Context, Effect, Exit, Fiber, Schema, Scope } from "effect"
+import { Effect, Exit, Fiber, Schema, Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player } from "arcadekit"
 import { Room } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { compiledOf } from "../dist/internal/kernel/game.js"
-import { attend } from "../dist/server/attend.js"
 import { greeting } from "./fixtures/greeting.ts"
 import { joinHost, many, openHost } from "./hosting.ts"
 
@@ -23,10 +22,7 @@ class Log extends Node.Service<Log>()("Log", {
     return { all: all.get }
   })
 }) {}
-const games = {
-  players: Node.simulation(Log, { input: [Pad], players: 1, accepts: [Say] }),
-  server: Node.simulation(Log, { input: [Pad], players: 1, accepts: [Say], authority: "server" })
-}
+const Game = Node.simulation(Log, { input: [Pad], players: 1, accepts: [Say] })
 
 const settle = Effect.gen(function*() { for (let i = 0; i < 12; i++) yield* Effect.yieldNow })
 
@@ -55,9 +51,9 @@ class Armed extends Node.Service<Armed>()("Armed", {
 }) {}
 
 /** What a page did, by what its packets say, and what of that the game heard. The room and the page both stall at random. */
-const match = (authority: keyof typeof games, reorder: boolean, seed: number, often = 0.3) => Effect.gen(function*() {
-  const game = games[authority], random = generator(seed)
-  const room = yield* Room.open(game, { name: "order" })
+const match = (reorder: boolean, seed: number, often = 0.3) => Effect.gen(function*() {
+  const random = generator(seed)
+  const room = yield* Room.open(Game, { name: "order" })
   const link = yield* TestNetwork.pair({ capacity: 4096, latency: 1, seed })
   yield* Effect.forkScoped(Effect.ignore(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller))))
   const sent: string[] = []
@@ -72,10 +68,9 @@ const match = (authority: keyof typeof games, reorder: boolean, seed: number, of
       return link.client.send(packet)
     })
   }
-  yield* client.send(greeting(game, "order", { rules: compiledOf(game).version }))
-  const coming = yield* Effect.forkScoped(authority === "server"
-    ? Effect.map(attend(game, client, Context.empty(), { match: "order" }), page => (frame: Input.Frame) => page.advance([frame]))
-    : Effect.map(joinHost(game, client, { match: "order" }), page => (frame: Input.Frame) => page.advance(frame)))
+  yield* client.send(greeting(Game, "order", { rules: compiledOf(Game).version }))
+  const coming = yield* Effect.forkScoped(
+    Effect.map(joinHost(Game, client, { match: "order" }), page => (frame: Input.Frame) => page.advance(frame)))
   for (let i = 0; i < 8; i++) {
     link.advance()
     yield* settle
@@ -107,11 +102,11 @@ const match = (authority: keyof typeof games, reorder: boolean, seed: number, of
 }).pipe(Effect.scoped)
 
 describe("what a player does on a bad link", () => {
-  for (const authority of ["players", "server"] as const) for (const reorder of [false, true]) {
-    it.effect(`is heard once and in order with authority "${authority}"${reorder ? ", when packets overtake each other" : ""}`, () =>
+  for (const reorder of [false, true]) {
+    it.effect(`is heard once and in order${reorder ? ", when packets overtake each other" : ""}`, () =>
       Effect.gen(function*() {
         for (let seed = 1; seed <= 4; seed++) {
-          const { sent, heard } = yield* match(authority, reorder, seed)
+          const { sent, heard } = yield* match(reorder, seed)
           expect(sent.length).toBeGreaterThan(200)
           expect(heard, `seed ${seed}`).toEqual(sent)
         }
@@ -121,13 +116,13 @@ describe("what a player does on a bad link", () => {
 
 /** A match twenty ticks on, and a link to it that says what the test wants it to say. */
 const opening = (grace: number) => Effect.gen(function*() {
-  const host = yield* openHost(many(games.players, { room: "order", seats: 1 }), { confirmationDelay: 4, grace })
+  const host = yield* openHost(many(Game, { room: "order", seats: 1 }), { confirmationDelay: 4, grace })
   const enter = Effect.gen(function*() {
     const scope = yield* Effect.flatMap(Effect.scope, Scope.fork)
     const [here, there] = yield* Scope.provide(Transport.pair({ capacity: 4096 }), scope)
     yield* Scope.provide(host.serve("0", there), scope)
     const send = (tick: number, act?: Parameters<typeof Input.raise>[1], after?: number) => Effect.andThen(
-      here.send(host.wire.input("order", tick, { "0": act ? Input.raise(Input.neutral, act) : Input.neutral }, [], after)), settle)
+      here.send(host.wire.input("order", tick, { "0": act ? Input.raise(Input.neutral, act) : Input.neutral }, after)), settle)
     return { send, leave: Scope.close(scope, Exit.void) }
   })
   const run = (ticks: number) => Effect.gen(function*() { for (let i = 0; i < ticks; i++) yield* host.advance() })
@@ -255,7 +250,7 @@ describe("what a player did in a frame that came too late", () => {
   }))
 
   it.effect("fits into a commit, however long the messages are", () => Effect.gen(function*() {
-    const host = yield* openHost(many(games.players, { room: "order", seats: 1 }))
+    const host = yield* openHost(many(Game, { room: "order", seats: 1 }))
     const [here, there] = yield* Transport.pair()
     yield* host.serve("0", there)
     yield* here.send(host.wire.input("order", 1, { "0": Input.neutral }))

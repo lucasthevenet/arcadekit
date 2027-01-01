@@ -15,7 +15,7 @@ import { placeOf } from "../node/look.js"
 import { type Cursor, firstMark, itemMark, mark, type Now } from "./cursors.js"
 import { holdMark, type Holds } from "./holding.js"
 import {
-  type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, pathIn, placed,
+  type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
   rootOf, settledOf, type Spot
 } from "./views.js"
 
@@ -176,11 +176,11 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
           },
           nodes: (...views: HtmlView<unknown>[]) =>
             placed(found.live, views).map(({ live, view: one }) =>
-              show(one, { source, node: live.id }, join(pathIn(source), placeOf(live)))),
+              show(one, { source, node: live.id }, join(source, placeOf(live)))),
           viewport: (one: HtmlView<unknown>, options?: Labelled) => show(one, spot, path, options),
           session(match: AnyMatch, one: HtmlView<unknown>, options?: Labelled) {
-            const holder = match["~arcadekit/Match"], root = rootOf(frame, holder, found.live)
-            return root ? show(one, root, join(placeOf(holder), one.type), options) : h.text("")
+            const inner = placeOf(match["~arcadekit/Match"]), root = rootOf(frame, inner)
+            return root ? show(one, root, join(inner, one.type), options) : h.text("")
           }
         })) as HtmlHelper
         return found.tree.read(found.live, shape => view(helper as never, shape)) as UiView.Content<Raised, never>

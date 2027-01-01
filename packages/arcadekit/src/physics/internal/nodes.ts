@@ -12,17 +12,15 @@ import type * as Entity from "../../ecs/Entity.js"
 import { geometryOf } from "../../internal/geometry.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
-import { nothing } from "../../internal/node/missing.js"
-import { placeOf, poseOf, stood } from "../../internal/node/place.js"
+import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import { deltaOf, type Time, timeIn } from "../../internal/node/time.js"
 import {
-  Channel, type Codec, Current, type Image, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
+  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree, write
 } from "../../internal/node/tree.js"
 import { PhysicsDebug, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
 import { frames } from "./frames.js"
-import { type Region, type Shape, type Spot, wayTo } from "./missing.js"
 
 /** The solver knows a body by the id of its node. An id is never used again, so there is one generation. */
 export const entityOf = (ref: Ref): Entity.Ref => ({ index: ref.node, generation: 1 })
@@ -94,15 +92,10 @@ interface Row<B> extends Physics.Paced {
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
   readonly impulse: Record<string, number>
-  /** Set when the number of a node does not say when it joined, so that only the order of the rows does. */
-  readonly inTurn: boolean
 }
 
 interface Part<B, M> {
-  /** What its body is made of. While a new one waits for its mesh, that is the one before it. */
   readonly definition: () => B
-  /** The cell that holds it, if it can change. */
-  readonly at?: number
   readonly velocity: (State<M> & { readonly at: number }) | undefined
   readonly impulse: (State<M> & { readonly at: number }) | undefined
   readonly entered: Channel
@@ -135,7 +128,7 @@ export interface Options<Settings, B, V, P, S, M, F, Id> {
 }
 
 /** The parts both dimensions share. `configure` makes the settings of a game from what it was given. */
-export function bodies<Settings, B extends { readonly kind: string; readonly shape: Shape; readonly joints?: readonly { readonly parent: Entity.Ref }[] }, V extends Spot, P extends Spot, S extends Shape, M extends Spot, F extends Spot, Id>(
+export function bodies<Settings, B extends { readonly kind: string; readonly shape: object }, V extends object, P extends object, S, M extends object, F, Id>(
   options: Options<Settings, B, V, P, S, M, F, Id>
 ) {
   const { dimension, engine, schema, space, still, flat, pose: posed, lands } = options
@@ -146,8 +139,6 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
   /** A motion in the time of the match, for a body that has another one. The solver keeps 32 bits of it. */
   const paced = (motion: object, pace: number): Record<string, number> => pace === 1 ? { ...motion } as Record<string, number>
     : Object.fromEntries(Object.entries(motion as Record<string, number>).map(([name, value]) => [name, Math.fround(value * pace)]))
-  /** The least time in which the solver looks what touches what. */
-  const instant = 1e-6
   type Solving = Server & Measured & { settings: Settings }
 
   const same = (a: object, b: object): boolean => Object.entries(a).every(([name, value]) => {
@@ -166,34 +157,23 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     return found
   }
 
-  /**
-   * The nodes with a body, in the order they joined, and what the solver is told of each. One that comes to an area where
-   * something is missing stands still, because nobody can say what it falls on or runs into there. So does one with a joint
-   * to a body that is not here, while the room holds some back.
-   */
-  function bodiesOf(tree: Tree, { areas, classes } = nothing) {
-    const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.seq - b.seq)
+  /** The nodes with a body, in the order they joined, and what the solver is told of each. */
+  function bodiesOf(tree: Tree) {
+    const nodes = tree.nodes().filter(node => !node.freed && partOf(node)).sort((a, b) => a.id - b.id)
     const rows = nodes.map((node): Row<B> => {
-      const { definition, velocity, impulse, time } = partOf(node)!, body = definition()
-      const waits = velocity !== undefined && (areas.length > 0 && wayTo(areas, dimension, {
-        at: poseOf(node, space), shape: body.shape, way: { velocity: node.cells[velocity.at] as M, seconds: tree.dt }
-      }) !== Infinity || classes.has(key) && body.joints?.some(({ parent }) => !tree.byId.has(parent.index)) === true), pace = waits ? 0 : time.pace
-      const at = flat(poseOf(node, space))
+      const { definition, velocity, impulse, time: { pace } } = partOf(node)!, at = flat(poseOf(node, space))
       // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
       if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
       return {
-        entity: entityOf(refOf(node)), body, pose: at, pace, inTurn: !tree.ordered,
+        entity: entityOf(refOf(node)), body: definition(), pose: at, pace,
         velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
         impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
       }
     })
     return { nodes, rows }
   }
-  const each = (rows: readonly Row<B>[]) =>
-    ({ count: rows.length, forEach: (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) } })
-
   function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
-    const { frame, step, without, after, load, groundOf, bodiesIn } = definitionOf(settings)
+    const { frame, step, load, groundOf, bodiesIn } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
@@ -214,19 +194,14 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
           return load((json as unknown as { frame: unknown }).frame, services, json.stood === null ? undefined : lands!.load(json.stood, now))
         }
       } satisfies Codec,
-      without: (value, nodes) => without(value as Frame, nodes.map(node => entityOf({ node }))),
       measure: () => frame[PhysicsDebug](server.value as Frame),
-      proceed(guessed, had) {
-        // A body that the page still had, and the room has not. One that both freed during their step is found until the next.
-        const gone = ({ index }: Entity.Ref) => tree.byId.get(index)?.freed !== false && had(index)
-        server.value = guessed ? after(guessed as Frame, gone) : standing(tree, settings)
-      },
       step: Effect.suspend(() => {
-        const { nodes, rows } = bodiesOf(tree, tree.lacks)
+        const { nodes, rows } = bodiesOf(tree)
         const before = server.value as Frame, ground = lands?.of(tree)
         // The bodies of the last tick still answer questions, so the step after the last one was freed has to be taken.
         if (rows.length === 0 && bodiesIn(before) === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
-        const now = step(system, before, each(rows), tree.dt, ground)
+        const forEach = (visit: (row: Row<B>) => undefined): undefined => { rows.forEach(visit) }
+        const now = step(system, before, { count: rows.length, forEach }, tree.dt, ground)
         server.value = now
         const put = (node: Live, at: number, value: object) => {
           if (same(value, node.cells[at] as object)) return
@@ -241,12 +216,12 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
           put(node, part.velocity.at, pace === 1 ? velocity : Object.fromEntries(Object.entries(velocity).map(([name, value]) => [name, value / pace])))
           put(node, part.impulse!.at, still)
         })
-        // Those who meet are told in the order in which they joined, which is the same on a page.
+        // Those who meet are told in the order in which they joined.
         const met = now.contacts.filter(({ phase }) => phase !== "stay").flatMap(({ phase, substep, a, b }) => {
           const one = tree.byId.get(a.index), two = tree.byId.get(b.index)
           if (!one || !two) return []
-          return [one.seq < two.seq ? { phase, substep, one, two } : { phase, substep, one: two, two: one }]
-        }).sort((a, b) => a.substep - b.substep || a.one.seq - b.one.seq || a.two.seq - b.two.seq)
+          return [one.id < two.id ? { phase, substep, one, two } : { phase, substep, one: two, two: one }]
+        }).sort((a, b) => a.substep - b.substep || a.one.id - b.one.id || a.two.id - b.two.id)
         return Effect.forEach(met, ({ phase, one, two }) => {
           if (one.freed || two.freed) return Effect.void
           // Land hears nothing.
@@ -265,49 +240,16 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     tree.servers.set(key, made)
     return made
   }
-  /**
-   * The bodies as they stand. A page that a room tells of its part of a game gets nothing of the solver, which could say
-   * something of the bodies it does not know. So it puts those it knows in a world of its own, and lets no time go by.
-   */
-  function standing(tree: Tree, settings: Settings): Frame {
-    const { frame, step } = definitionOf(settings), rows = bodiesOf(tree).rows.map(row => ({ ...row, velocity: { ...still }, impulse: { ...still } }))
-    const ground = lands?.of(tree)
-    return rows.length === 0 && !ground ? frame.initial()
-      : step({ [PhysicsServices]: tree.services }, frame.initial(), each(rows as never), instant, ground)
-  }
-  /** The bodies of the commits that a room told of, for those that somebody asked. */
-  const told = new WeakMap<Image, Frame>()
-  /**
-   * Ask the bodies. Every question of a game goes through here and says where it asks, because something can be missing
-   * there, and then a rule waits. `far` is how far away the answer is, for one that counts when it lies before that.
-   */
-  function asked<A>(tree: Tree, region: Region, ask: (frame: Frame) => A, far: (answer: A) => number = () => Infinity): A {
-    const { value, settings } = serverOf(tree), { unsure } = tree
-    let frame = value as Frame
-    if (!tree.steps) {
-      const { image } = tree.at!
-      frame = told.get(image) ?? standing(tree, settings)
-      told.set(image, frame)
-    }
-    const answer = ask(frame)
-    if (unsure.length > 0) {
-      const way = wayTo(unsure, dimension, region)
-      if (way !== Infinity && far(answer) > way) tree.lack()
-    }
-    return answer
-  }
+  const frameOf = (tree: Tree) => serverOf(tree).value as Frame
 
   function touches(node: Live, entered: Channel, exited: Channel): Touch {
     return {
       entered: signalOf(entered), exited: signalOf(exited),
       touching: Effect.sync(() => {
         reach(node)
-        const { tree } = node
-        // What touches was found at the end of the last tick, where the node stood then.
-        return asked(tree, { at: node.last ? stood(node, space)! : poseOf(node, space), shape: partOf(node)!.definition().shape }, frame =>
-          frame.contacts.flatMap(({ phase, a, b }) =>
-            phase === "end" || a.index !== node.id && b.index !== node.id ? [] : [nodeRef(a.index === node.id ? b : a)])
-            .filter(ref => tree.byId.get(ref.node)?.freed === false))
+        return frameOf(node.tree).contacts.flatMap(({ phase, a, b }) =>
+          phase === "end" || a.index !== node.id && b.index !== node.id ? [] : [nodeRef(a.index === node.id ? b : a)])
+          .filter(ref => node.tree.byId.get(ref.node)?.freed === false)
       })
     }
   }
@@ -339,7 +281,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       const kind = cellOf(node, definition, definitions)
       const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
       node.parts.set(key, {
-        definition: () => node.tree.whole(node.cells[kind.at]) as B, at: kind.at, velocity, impulse, entered, exited, time: timeIn(node)
+        definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited, time: timeIn(node)
       } satisfies BodyPart)
       const { tree } = node
       return {
@@ -352,11 +294,10 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
         slide: (wanted, options = {}) => Effect.suspend(() => {
           const scaled = (by: V, k: number) =>
             Object.fromEntries(Object.entries(by).map(([name, n]) => [name, (n as number) * k])) as V
-          const dt = deltaOf(node), { offset = 0.01, snap = 0, step } = options
-          const motion = dt === 0 ? undefined : Option.getOrUndefined(asked(tree, {
-            at: poseOf(node, space), shape: partOf(node)!.definition().shape, way: { velocity: wanted, seconds: dt },
-            around: offset + snap + (step ? step.height + step.width : 0)
-          }, frame => frame.moveCharacter(entityOf(refOf(node)), scaled(wanted, dt), forSolver(options))))
+          const dt = deltaOf(node)
+          const motion = dt === 0 ? undefined : Option.getOrUndefined(frameOf(tree).moveCharacter(
+            entityOf(refOf(node)), scaled(wanted, dt), forSolver(options)
+          ))
           // The solver meets a body on the tick after it joined. Until then nothing can be in its way.
           const left = motion ? scaled(motion.movement, 1 / dt) : scaled(wanted, 1)
           return Effect.as(velocity.update(now => ({ ...now, ...left })), {
@@ -375,17 +316,15 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
     return { ...touches(node, entered, exited), pose }
   })
 
-  const farOf = Option.match<number, Hit<V>>({ onNone: () => Infinity, onSome: ({ distance }) => distance })
+  const asked = <A>(ask: (frame: Frame) => A) => Effect.map(Current, node => ask(frameOf(rest(node))))
   const hit = Option.map(({ entity, ...found }: Physics.Hit<V>): Hit<V> => ({ ...found, node: nodeRef(entity) }))
   const queries: Queries<V, F, S> = {
-    raycast: (origin, direction, distance, filter = {}) => Effect.map(Current, node => asked(rest(node), { at: origin, way: { direction, distance } },
-      frame => hit(frame.raycast(origin, direction, distance, forSolver(filter))), farOf)),
-    castShape: (shape, pose, direction, distance, filter = {}) => Effect.map(Current, node => asked(rest(node), { at: pose, shape, way: { direction, distance } },
-      frame => hit(frame.castShape(shape, pose, direction, distance, forSolver(filter))), farOf)),
-    overlap: (shape, pose, filter = {}) => Effect.map(Current, node => asked(rest(node), { at: pose, shape },
-      frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef))),
-    point: (point, filter = {}) => Effect.map(Current, node => asked(rest(node), { at: point },
-      frame => frame.point(point, forSolver(filter)).map(nodeRef)))
+    raycast: (origin, direction, distance, filter = {}) =>
+      asked(frame => hit(frame.raycast(origin, direction, distance, forSolver(filter)))),
+    castShape: (shape, pose, direction, distance, filter = {}) =>
+      asked(frame => hit(frame.castShape(shape, pose, direction, distance, forSolver(filter)))),
+    overlap: (shape, pose, filter = {}) => asked(frame => frame.overlap(shape, pose, forSolver(filter)).map(nodeRef)),
+    point: (point, filter = {}) => asked(frame => frame.point(point, forSolver(filter)).map(nodeRef))
   }
   return { configure, rigid, area, queries, used: ({ tree }: Live): void => { serverOf(tree) } }
 }
