@@ -197,6 +197,7 @@ Most rules need nothing for that. A few do something else on a page:
 
 - **A rule that asks for something unknown does nothing at all there.** What it had done until then is taken back. The result comes from the room. `Known.wait` around a part of a rule makes that part wait, and the rest shows at once.
 - **A rule that draws a random number waits for the room too**, because only the room knows what it draws. The hand above gets its card one round trip after the press. What `make` draws does not wait.
+- **Only an `Unknown` in the type of a rule can be answered there.** `Effect.catchTag` does that for a hidden value. A draw, the input of others, and ground that is not here show nothing in the types. A rule waits for those also when it takes every error away, such as with `Effect.exit`.
 - **`Known.server` and `Known.reveal`** run only in the room.
 - **What another player does is unknown**, so a rule that reads their input waits.
 - **A rule that fails does nothing there either.** A page can be in a state that the room never has. The room fails in the same way when the rule itself is wrong.
@@ -206,10 +207,19 @@ A page can be wrong. A ray passes over a body that it does not know, and a hero 
 
 ### While geometry is on its way
 
-The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-game-with-authority-server) go to a page beside the match, the nearest first. No tick waits for them. The room tells of a node, a state or a signal that has a mesh once the page has the triangles:
+The triangles of a mesh and the heights of a [crater](/guides/land/#dig-in-a-game-with-authority-server) go to a page beside the match, the nearest first. No tick waits for them. The room tells of everything else at once. So a page can know for a moment that a state has a new mesh, and not have the triangles yet. Who asks decides what they get then:
 
-- **A node with a new mesh comes when the mesh is there.** Until then the page is told only that something is missing around that place. It learns that much a little early, but only of what its players may know. A body that would move into the place stands still on the page, and a rule that asks what is there does nothing.
-- **A state keeps the value that it had** until the mesh in the new one is there.
+| Who asks | What they get |
+| --- | --- |
+| A view, and whatever else draws | What was there before: the last mesh, the last ground, and the nodes that are here |
+| A rule that runs ahead of the room | Nothing. It [waits for the room](#what-a-page-does-ahead-of-the-room), as one that draws a random number does |
+| `match.read`, `match.model`, `Node.confirmed` and `h.confirmed` | Nothing, until all that they ask for is here |
+
+So what is confirmed never mixes an old mesh with a new number beside it. This needs nothing from a game, apart from what a view shows while there is no answer. It also holds for these:
+
+- **A node with a mesh in its props comes when the mesh is there**, because its `make` may read it. Until then the page is told of what class the node is, and where its bodies and its land are. It learns that much a little early, but only of what its players may know. A rule that asks for all nodes of this class waits, and a view gets those that are here.
+- **A body stands still on the page** when it would move to where something is missing, or when it has a joint to a body that is not here yet. A rule that asks what is there, with a ray, `slide` or `touching`, waits.
+- **A body that gets another mesh keeps the one that it had** until the new one is there.
 - **A signal with a mesh that the page does not have is not heard there.** Send a name or a number in it instead.
 
 A page gets each mesh once. When it has much more than it uses, it and the room forget what no node has any more.
