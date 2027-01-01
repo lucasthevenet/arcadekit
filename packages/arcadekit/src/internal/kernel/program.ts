@@ -185,7 +185,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         announce(message, from) {
           if (!emits.has(message._tag)) throw new TypeError(`${game.name} does not list ${message._tag} in emits`)
           refuse(message._tag, message)
-          said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(from && { from }) }))
+          said.push(Object.freeze({ tag: message._tag, message: freeze(message), ...(authority && { from }) }))
         }
       }, Effect.forEach(told, tell => tell, { discard: true }))
       const next = commit(tree, players, state.seed, state, done)

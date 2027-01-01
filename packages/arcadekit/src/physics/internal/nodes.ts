@@ -95,7 +95,7 @@ interface Row<B> extends Physics.Paced {
   readonly pose: Record<string, number>
   readonly velocity: Record<string, number>
   readonly impulse: Record<string, number>
-  /** The number of a node says when it joined, but not in a game with `authority: "server"`. The rows are in that order in both. */
+  /** Set when the number of a node does not say when it joined. The rows are always in that order. */
   readonly inTurn: boolean
 }
 
@@ -187,7 +187,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       // A pose that is worked out anew each tick must not differ from the solver's by a rounding.
       if (!velocity) for (const name in at) at[name] = Math.fround(at[name]!)
       return {
-        entity: entityOf(refOf(node)), body, pose: at, pace, inTurn: tree.secret !== undefined,
+        entity: entityOf(refOf(node)), body, pose: at, pace, inTurn: !tree.ordered,
         velocity: paced(velocity ? node.cells[velocity.at] as M : still, pace),
         impulse: paced(impulse ? node.cells[impulse.at] as M : still, pace)
       }
@@ -223,7 +223,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
       measure: () => frame[PhysicsDebug](server.value as Frame),
       proceed(guessed) { server.value = guessed ?? standing(tree, settings) },
       step: Effect.suspend(() => {
-        const { nodes, rows } = bodiesOf(tree, tree.ahead ? tree.missing : [])
+        const { nodes, rows } = bodiesOf(tree, tree.missing)
         const before = server.value as Frame, ground = lands?.of(tree)
         if (rows.length === 0 && before.contacts.length === 0 && (!lands || lands.same(ground, groundOf(before)))) return Effect.void
         const now = step(system, before, each(rows), tree.dt, ground)
@@ -279,7 +279,7 @@ export function bodies<Settings, B extends { readonly kind: string; readonly sha
   const told = new WeakMap<Image, Frame>()
   function frameOf(tree: Tree): Frame {
     const { value, settings } = serverOf(tree)
-    if (!tree.told || tree.ahead) return value as Frame
+    if (tree.steps) return value as Frame
     const { image } = tree.at!, found = told.get(image) ?? standing(tree, settings)
     told.set(image, found)
     return found

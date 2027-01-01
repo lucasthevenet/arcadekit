@@ -59,7 +59,7 @@ import type * as Schema from "effect/Schema"
 import { jsonOf } from "./internal/json.js"
 import { cellOf } from "./internal/node/cell.js"
 import { own } from "./internal/node/controls.js"
-import { hide, quickly, secretive } from "./internal/node/known.js"
+import { hide, quickly, secretive, whereItRuns } from "./internal/node/known.js"
 import { contextOf, Current, type Live, Making, wholly, within } from "./internal/node/tree.js"
 import type { Deferred, Hides, InMatch, InTick, OnServer, Owned, ServerAuthority } from "./Node.js"
 import * as Player from "./Player.js"
@@ -172,7 +172,7 @@ type Apart<R> = R extends Current | Making ? R
 export const server = <A, R>(rule: Effect.Effect<A, Unknown, R>): Effect.Effect<void, never, Current | ServerAuthority | Apart<R>> =>
   Effect.flatMap(Current, node => {
     secretive(node)
-    return node.tree.told ? Effect.void : Effect.asVoid(rule)
+    return whereItRuns(node, rule)
   }) as never
 
 /**

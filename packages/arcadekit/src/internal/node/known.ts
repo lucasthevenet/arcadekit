@@ -14,7 +14,7 @@ export interface Hidden {
 /** Stands in a cell for a value that is hidden. */
 export const unseen = Object.freeze({ "~arcadekit/Unseen": true })
 /** No player may know it. */
-export const nobody: Hidden["who"] = Effect.succeed([])
+export const nobody: Effect.Effect<readonly []> = Effect.succeed([])
 
 const quick = new WeakMap<Hidden["who"], (node: Live) => unknown>()
 /** Let a `who` that asks the game nothing be answered without an Effect. Every hidden node of the game says who may know it in each tick. */
@@ -47,6 +47,14 @@ export const some = <A>(tree: Tree, type: string, get: Effect.Effect<Option.Opti
 /** Reads a cell that may be hidden. */
 export const guarded = <A>(node: Live, at: number, get: Effect.Effect<A>): Effect.Effect<A, typeof unknown> =>
   node.tree.part ? Effect.suspend(() => node.cells[at] === unseen ? Effect.fail(unknown) : get) : get
+
+/** Keeps something from every player, in a game that can. In another one everybody has all there is. */
+export const withheld = (node: Live): { readonly known: typeof nobody } | undefined => node.tree.secret && { known: nobody }
+/** Whether some of a tree can be from an earlier tick than the rest. */
+export const patchy = (tree: Tree): boolean => tree.part
+/** Runs a rule where the game runs, and not on a page that is told of it. */
+export const whereItRuns = (node: Live, rule: Effect.Effect<unknown, any, any>): Effect.Effect<void, any, any> =>
+  node.tree.told ? Effect.void : Effect.asVoid(rule)
 
 export function hide(node: Live, hidden: Hidden) {
   secretive(node)

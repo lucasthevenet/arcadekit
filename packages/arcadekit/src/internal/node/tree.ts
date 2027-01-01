@@ -760,7 +760,7 @@ export interface Beat {
    */
   readonly works?: ((player: string) => boolean) | undefined
   /** `from` says who said it and who may hear it, in a game with `authority: "server"`. */
-  readonly announce: (message: { readonly _tag: string }, from?: Speaking) => void
+  readonly announce: (message: { readonly _tag: string }, from: Speaking) => void
   /** Told what the players and the bots do, before anything hears of it. */
   readonly done?: ((done: Done) => void) | undefined
   /** Told when a node asks where an action of a player stands. `hears` says whether the action reaches that node. */
@@ -975,6 +975,19 @@ export class Tree {
   stream(node: Live, key: string): () => number {
     this.gamble()
     return this.source.stream(node, key)
+  }
+
+  /** Whether a node that was made later has a greater id. */
+  get ordered(): boolean { return this.source.ordered }
+  /** Which of several nodes goes first, as a number that everybody may know. */
+  rank(node: Live, key: string): number { return this.source.rank(node, key) }
+
+  /** Whether the servers of this tree take its steps, so that what they hold goes with its nodes. */
+  get steps(): boolean { return !this.told || this.ahead }
+
+  /** What takes back something that was just done, for when the rule that did it is taken back. */
+  undoing(back: () => void) {
+    this.journal?.push(back)
   }
 
   /** The id of a node that is about to be made. */

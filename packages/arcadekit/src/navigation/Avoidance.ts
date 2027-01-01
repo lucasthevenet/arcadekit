@@ -234,7 +234,7 @@ export const unit = (options: Options): Effect.Effect<Unit, never, Making> => Ef
   if (node.parts.has(Key)) throw new TypeError(`${pathOf(node)} is a unit already`)
   // Who joined first goes first. In a game with `authority: "server"` it is drawn who does, because a page is told of this,
   // and it must not say how many others there are or since when one of them is.
-  const rank = tree.secret ? Math.floor(tree.stream(node, Key)() * 2 ** 32) : id
+  const rank = tree.rank(node, Key)
   const cell = cellOf<Kept>(node, { x: 0, y: 0, steered: -1, turn: { x: 0, y: 0, rank }, goal: null })
   node.parts.set(Key, { at: cell.at, radius, groups } satisfies Part)
   const kept = () => node.cells[cell.at] as Kept

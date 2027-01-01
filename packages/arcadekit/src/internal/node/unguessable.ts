@@ -16,8 +16,12 @@ export const unguessable = (secret: Secret) => (tree: Tree): Source => {
     while (id < least || tree.byId.has(id)) id = number(++turn)
     return id
   }
+  const stream: Source["stream"] = (node, key) => secret.draws(Use.world, [node.id, tree.tick], key)
   return {
     secret: true,
+    ordered: false,
+    // The id says nothing of when the node was made, but it is a name for the node. So it is drawn who goes first.
+    rank: (node, key) => Math.floor(stream(node, key)() * 2 ** 32),
     identify(parent, known) {
       // Everybody knows the root.
       if (!parent) return 1
@@ -32,7 +36,7 @@ export const unguessable = (secret: Secret) => (tree: Tree): Source => {
       drawing.set(actor, found)
       return found()
     },
-    stream: (node, key) => secret.draws(Use.world, [node.id, tree.tick], key),
+    stream,
     begin() {
       drawing.clear()
       adding.clear()

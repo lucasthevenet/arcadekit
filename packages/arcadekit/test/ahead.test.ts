@@ -2,7 +2,7 @@
 import { Context, Effect, Fiber, Layer, Random, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Known, Message, Mode, Node, Node2D, Player, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, System, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Tween } from "arcadekit/timeline"
 import { Jolt2D } from "@arcadekit/jolt/2d"
@@ -410,6 +410,29 @@ describe("a page that is wrong, or that knows too little", () => {
     expect(both(it.page, all)).toEqual([[0, 0], [0, 0]])
     it.run(6)
     expect(both(it.page, all)).toEqual([[1, 1], [1, 1]])
+  })
+
+  it("runs the systems of a world for as long as none of them reads how others steer", () => {
+    const Far = Component.struct("Far", { far: Field.f32() }), Speed = Component.struct("Speed", { speed: Field.f32() })
+    const Flag = Prefab.make("Flag", { at: Far, by: Speed })
+    const Drift = System.define("Drift", { phase: Phase.motion, query: Query.make({ write: { at: Far } }) })
+      .make(({ rows }) => { rows.forEach(({ at }) => { at.far += 1 }) })
+    const March = System.define("March", {
+      phase: Phase.motion, query: Query.make({ write: { by: Speed } }), actions: { Walk: Go.Walk }, when: ({ tick }) => tick > 30
+    }).make(({ rows, input }) => { rows.forEach(({ by }) => { by.speed = input.Walk }) })
+    const Plain = World.define({ components: [Far, Speed], systems: [Drift, March] })
+    const it = late(simple(Effect.map(
+      World.add("Plain", Plain, world => void world.spawn(Flag, { at: { far: 0 }, by: { speed: 0 } })),
+      ({ view }) => ({ all: Effect.map(view, world => world.rows(Query.make({ read: { at: Far } })).reduce((_, { at }) => at.far, 0)) })
+    )), 3, () => ({ [Go.Walk.id]: 1 }), { players: ["0", "1"] })
+    const ahead = () => {
+      const [now, sure] = both(it.page, all)
+      return now - sure
+    }
+    it.run(20)
+    expect(ahead()).toBe(6)
+    it.run(20)
+    expect(ahead()).toBe(0)
   })
 
   it("forgets the bots that are gone", () => {
