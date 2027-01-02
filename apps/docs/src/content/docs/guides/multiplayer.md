@@ -5,7 +5,7 @@ topics: [core, server]
 
 A multiplayer game is an ordinary game that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The nodes are the same ones you play on one machine. Only the way the page opens the match changes.
 
-Every page holds the whole match, so a player can read all of it. A game with something to hide, such as a hand of cards or a fog of war, keeps the same rules, and its room [shows each page only what its players may know](/guides/replication/).
+Every page holds the whole match, so a player can read all of it. A game with something to hide, such as a hand of cards or a fog of war, can have its room [show each page only what its players may know](/guides/replication/).
 
 `Player.each` gives each player a car of their own. `Input` in a car means the controls of its player, so nobody can dash for somebody else.
 

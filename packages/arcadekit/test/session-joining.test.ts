@@ -14,20 +14,19 @@ import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
-class Race extends Node.Service<Race>()("Race", {
+/** What a page knows that is only shown a match. */
+class Course extends Node.Contract<Course>()("Course", { name: Schema.String }) {}
+const Board = Replica.define({ name: "Board", version: 1, nodes: [Course] })
+
+const Race = Node.implement(Course, {
   props: Schema.Struct({ course: Schema.String }),
   make: Effect.fnUntraced(function*({ course }) {
     const ticks = yield* Node.state(0)
     yield* Node.process(ticks.update(n => n + 1))
-    return { course, ticks: ticks.get }
+    return { name: Effect.succeed(course), course, ticks: ticks.get }
   })
-}) {}
+})
 const Races = Node.simulation(Race)
-/** The same match for a page that is only shown it. */
-class Course extends Node.Contract<Course>()("Course", { name: Schema.String }) {}
-const Board = Replica.define({ name: "Board", version: 1, nodes: [Course] })
-const shown = Board.project(Races, [Replica.implement(Course, Race, ({ course }) => ({ name: course }))])
-
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
 
@@ -81,7 +80,7 @@ function town(options: { readonly shows?: boolean; readonly answer?: Effect.Effe
       yield* Effect.addFinalizer(() => Effect.sync(() => void left.push(room)))
       yield* options.answer ?? Effect.sleep("1 millis")
       const [here, there] = yield* Transport.pair()
-      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { ...(options.shows && { shows: shown }) })
+      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { ...(options.shows && { shows: Board }) })
       yield* host.meet("0", there)
       hosts.set(room, host)
       return here
@@ -237,7 +236,7 @@ describe("what a room is told of the session that joins it", () => {
 
   it("asks for no seat when nobody here plays", async () => {
     const page = holding(Session.add("Match", Races, { ...asking("reef"), playing: Effect.succeed([]) }))
-    expect((await ask(Story.run(page))).asked).toEqual([{ room: "reef", game: "Race", props: { course: "?" }, pass: null, seats: 0 }])
+    expect((await ask(Story.run(page))).asked).toEqual([{ room: "reef", game: "Course", props: { course: "?" }, pass: null, seats: 0 }])
   })
 
   it("is the view it wants to be shown, and not the game or any props of it", async () => {

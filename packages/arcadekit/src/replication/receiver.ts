@@ -15,11 +15,11 @@ export interface Receiver<Nodes extends readonly Contract[] = readonly Contract[
   readonly receive: (packet: string) => Update
 }
 
-/** A bounded, synchronous decoder for custom transports. Return each reply to the publisher. */
+/** A bounded, synchronous decoder for custom transports. Return each reply to the {@link publisher}. */
 export function receiver<const Nodes extends readonly Contract[]>(listing: Listing<Nodes>, options: ReceiverOptions): Receiver<Nodes> {
   type Row = NodeOf<Contract>
   type Point = { readonly view: View; readonly rows: ReadonlyMap<number, Row> }
-  const { history, maxNodes, maxPacketBytes } = limits(options)
+  const { history, maxNodes, maxPacketBytes } = limits({ ...listing, ...options })
   const codec = codecs(listing.nodes)
   const { player } = options
   const points = new Map<number, Point>()
@@ -31,12 +31,13 @@ export function receiver<const Nodes extends readonly Contract[]>(listing: Listi
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
   }
 
-  /** A node comes with all its fields, and after the node above it. */
+  /** A node comes with all the fields that the viewer may know, and after the node above it. */
   function read([id, type, above, mine, fields]: Added, rows: ReadonlyMap<number, Row>): Row {
     const own = codec.get(type)
-    if (!own || rows.has(id) || above !== null && (above >= id || !rows.has(above)) || mine && player === null ||
-      Object.keys(fields).length !== own.names.length) throw new Failure({ reason: "malformed" })
-    return freeze({ id, type, above, mine, data: own.decode(fields) })
+    if (!own || rows.has(id) || above !== null && (above >= id || !rows.has(above)) || mine && player === null) {
+      throw new Failure({ reason: "malformed" })
+    }
+    return freeze({ id, type, above, mine, data: own.decode(fields, mine, true) })
   }
 
   function receive(packet: string): Update {
@@ -68,7 +69,7 @@ export function receiver<const Nodes extends readonly Contract[]>(listing: Listi
         const row = rows.get(id)
         if (!row || put.has(id)) throw new Failure({ reason: "malformed" })
         put.add(id)
-        rows.set(id, freeze({ ...row, data: { ...row.data, ...codec.get(row.type)!.decode(fields) } }))
+        rows.set(id, freeze({ ...row, data: { ...row.data, ...codec.get(row.type)!.decode(fields, row.mine, false) } }))
       }
     }
     for (const one of add) rows.set(one[0], read(one, rows))

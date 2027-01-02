@@ -1,5 +1,6 @@
 /** What a page can do for its nodes, and what it knows of the surface that is drawn. The tree knows the part of it that it asks for. */
 import type * as Effect from "effect/Effect"
+import type { Fields } from "../../Node.js"
 import { type Live, type Owner, type Page, pageOf, type Run, type Tree } from "../node/tree.js"
 import type { Attention } from "./attention.js"
 import type { Cursors } from "./cursors.js"
@@ -18,6 +19,8 @@ export interface Follow {
   readonly from: Live | undefined
   /** Only the nodes in the branch of a player who sits at this machine. */
   readonly mine: boolean
+  /** The fields of the contract that is followed. Without them it is all that the node offers. */
+  readonly fields: Fields | undefined
 }
 
 /** What a page can do and a game cannot, because a game has to run the same way everywhere. */

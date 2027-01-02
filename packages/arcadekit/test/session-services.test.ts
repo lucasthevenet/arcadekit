@@ -12,23 +12,24 @@ import { Jolt2D } from "@arcadekit/jolt/2d"
 
 class Name extends Context.Service<Name, string>()("Name") {}
 
-class Cave extends Node.Service<Cave>()("Cave", {
+class Echo extends Node.Contract<Echo>()("Echo", { name: Schema.String, heard: Schema.NullOr(Schema.String) }) {}
+const Told = Replica.define({ name: "Told", version: 1, nodes: [Echo] })
+
+const Cave = Node.implement(Echo, {
   make: Effect.gen(function*() {
     const name = yield* Name, heard = yield* Node.state<string | null>(null), strange = yield* Node.state<readonly boolean[]>([])
     yield* Node.process(Effect.gen(function*() {
       yield* heard.set(yield* Name)
       yield* strange.set(yield* ofPage())
     }))
-    return { all: Effect.all({ name: Effect.succeed(name), heard: heard.get, strange: strange.get }) }
+    const told = { name: Effect.succeed(name), heard: heard.get }
+    return { ...told, all: Effect.all({ ...told, strange: strange.get }) }
   })
-}) {}
+})
 /** Whether the page, its seat and the player there are in reach, though the types let no game ask for them. */
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-class Echo extends Node.Contract<Echo>()("Echo", { name: Schema.String, heard: Schema.NullOr(Schema.String) }) {}
-const Told = Replica.define({ name: "Told", version: 1, nodes: [Echo] })
-const told = Told.project(Game, [Replica.implement(Echo, Cave, ({ all }) => Effect.map(all, ({ name, heard }) => ({ name, heard })))])
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -87,7 +88,7 @@ describe.each([
 it.effect("a match that is seen through a view gets them as well", () => Effect.gen(function*() {
   class Stand extends Node.Service<Stand>()("Stand", {
     make: Effect.gen(function*() {
-      const match = yield* Effect.provideService(Replica.watch("Match", told), Name, "cave")
+      const match = yield* Effect.provideService(Replica.watch("Match", Told, { game: Game }), Name, "cave")
       return { echoes: match.all(Echo) }
     })
   }) {}

@@ -1,4 +1,7 @@
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isOwnerOnly, schemaOf } from "../internal/node/fields.js"
+import type { Fields } from "../Node.js"
 import { capacity } from "../internal/runtime.js"
 import { Failure, type Contract, type Limits } from "./model.js"
 
@@ -9,7 +12,7 @@ const tick = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX
 const id = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const fields = Schema.Record(Schema.String, Schema.Json)
-/** The id of a node, its contract, the node above it, whether it is the viewer's own, and its fields. */
+/** The id of a node, its contract, the node above it, whether it is the viewer's own, and those of its fields that the viewer may know. */
 const added = Schema.Array(Schema.Tuple([id, key, Schema.NullOr(id), Schema.Boolean, fields]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
@@ -52,34 +55,57 @@ export function limits(options: Limits) {
   }
 }
 
+/** How one field is written. */
+export interface Field {
+  readonly name: string
+  /** Whether only the owner of a node gets to know it. */
+  readonly secret: boolean
+  readonly encode: (value: unknown) => Schema.Json
+  readonly decode: (json: Schema.Json) => unknown
+}
+
 /** How each field of a contract is written. */
 export interface Codec {
-  readonly names: readonly string[]
-  /** All fields, and none besides. */
-  readonly encode: (data: Readonly<Record<string, unknown>>) => Readonly<Record<string, Schema.Json>>
-  /** Those fields that are there. */
-  readonly decode: (json: Readonly<Record<string, Schema.Json>>) => Readonly<Record<string, unknown>>
+  readonly key: string
+  /** The fields as the contract has them. The rules that implement it have the very same object. */
+  readonly data: Contract["data"]
+  /** What everybody who knows of a node gets, and what its owner gets. */
+  readonly open: readonly Field[]
+  readonly all: readonly Field[]
+  /**
+   * The fields that are there, as a page has them. A secret is an `Option`. It is an error when it comes with a node that is
+   * not the viewer's own, and with a `whole` node every field that the viewer may know has to come.
+   */
+  readonly decode: (json: Readonly<Record<string, Schema.Json>>, mine: boolean, whole: boolean) => Readonly<Record<string, unknown>>
 }
 
 function codec({ key, data }: Contract): Codec {
-  const fields = new Map(Object.entries(data).map(([name, schema]) => {
-    const wire = Schema.toCodecJson(schema as Schema.ConstraintCodec<unknown, unknown>)
-    return [name, { encode: Schema.encodeUnknownSync(wire, strict), decode: Schema.decodeUnknownSync(wire, strict) }] as const
-  }))
-  const names = [...fields.keys()]
+  const all = Object.entries(data as Fields).map(([name, field]): Field => {
+    const wire = Schema.toCodecJson(schemaOf(field)), write = Schema.encodeUnknownSync(wire, strict), secret = isOwnerOnly(field)
+    const read = Schema.decodeUnknownSync(wire, strict)
+    return {
+      name, secret, decode: json => secret ? Option.some(read(json)) : read(json),
+      encode(value) {
+        const json = write(value) as Schema.Json | undefined
+        if (json === undefined) throw new TypeError(`${name} of ${key} is undefined, which cannot be sent. Use null or an Option`)
+        return json
+      }
+    }
+  })
+  const open = all.filter(({ secret }) => !secret), byName = new Map(all.map(field => [field.name, field]))
+  const hidden = Object.fromEntries(all.filter(({ secret }) => secret).map(({ name }) => [name, Option.none()]))
   return {
-    names,
-    encode: data => Object.fromEntries(names.map(name => {
-      if (!Object.hasOwn(data, name)) throw new TypeError(`${key} is shown without its field ${name}`)
-      const json = fields.get(name)!.encode(data[name]) as Schema.Json | undefined
-      if (json === undefined) throw new TypeError(`${name} of ${key} is undefined, which cannot be sent. Use null or an Option`)
-      return [name, json]
-    })),
-    decode: json => Object.fromEntries(Object.entries(json).map(([name, value]) => {
-      const field = fields.get(name)
-      if (!field) throw new Failure({ reason: "malformed" })
-      return [name, field.decode(value)]
-    }))
+    key, data, all, open,
+    decode(json, mine, whole) {
+      const names = Object.keys(json)
+      if (whole && names.length !== (mine ? all : open).length) throw new Failure({ reason: "malformed" })
+      const read = Object.fromEntries(names.map(name => {
+        const field = byName.get(name)
+        if (!field || field.secret && !mine) throw new Failure({ reason: "malformed" })
+        return [name, field.decode(json[name]!)]
+      }))
+      return whole && !mine ? { ...hidden, ...read } : read
+    }
   }
 }
 

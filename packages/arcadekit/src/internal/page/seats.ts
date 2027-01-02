@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { gather, offered } from "../node/branches.js"
 import { adopt, Here, type Kind, type Live, Making, type Run } from "../node/tree.js"
+import type { Fields } from "../../Node.js"
 import { hostOf } from "./host.js"
 
 /** The seat whose branch a node is in, if it is in one. */
@@ -66,12 +67,14 @@ export const chosen = (name: string, kind: Kind) =>
  * Add a child whose members follow the nodes of a game that are of one class: all of them, or with `mine` those in the
  * branch of a player who sits here.
  */
-export const following = (type: string, kind: Kind, from: Live | undefined, mine: boolean): Run =>
+export const following = (followed: { readonly key: string }, kind: Kind, from: Live | undefined, mine: boolean): Run =>
   Effect.flatMap(Making, parent => {
-    const page = hostOf(parent)
+    const page = hostOf(parent), type = followed.key
+    // Whoever names the class has the rules, and is offered all that they offer. A contract offers its fields.
+    const { data: fields } = followed as { readonly data?: Fields }, whole = "make" in followed
     const make = () => Effect.flatMap(Making, holder => {
       holder.join = (props, whose) => holder.tree.mount(kind, "#", props, holder, whose)
-      return page.follow({ holder, type, from, mine })
+      return page.follow({ holder, type, from, mine, fields: whole ? undefined : fields })
     })
     const name = `${mine ? "Mine/" : ""}${type}/${kind.key}`.replaceAll("/", ".")
     return adopt<void>({ key: `Follow/${kind.key}`, make, of: kind }, name, {})

@@ -15,13 +15,15 @@ const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
 const Pad = Input.actions("Pad", { Fan: Input.button() })
 const PadKeys = Input.bind(Pad, { Fan: [Input.key("Space")] })
 class Play extends Message.player("Pad.Play", { card: Schema.Int }) {}
-class Hand extends Node.Service<Hand>()("Hand", {
+class Shown extends Node.Contract<Shown>()("Shown", { cards: Schema.Array(Schema.Int) }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], nodes: [Shown] })
+const Hand = Node.implement(Shown, {
   make: Effect.gen(function*() {
     const cards = yield* Node.state<readonly number[]>([])
     yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
-    return { cards: cards.get }
+    return { cards: cards.get, size: Effect.map(cards.get, all => all.length) }
   })
-}) {}
+})
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.fn(function*({ stake }: { readonly stake: number }) {
     yield* Player.each("Hands", Hand)
@@ -29,9 +31,6 @@ class Table extends Node.Service<Table>()("Table", {
   })
 }) {}
 const Cards = Node.simulation(Table, { accepts: [Play] })
-class Shown extends Node.Contract<Shown>()("Shown", { cards: Schema.Array(Schema.Int) }) {}
-const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], nodes: [Shown] })
-const table = View.project(Cards, [Replica.implement(Shown, Hand, ({ cards }) => ({ cards }))])
 const props = { stake: 5 }
 
 type Needs<T> = T extends Effect.Effect<any, any, infer R> ? R : never
@@ -44,15 +43,15 @@ lacks<Session.Transport>()(Session.add("Match", Cards, { props }))
 lacks<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.here({ seed: 3 }) }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.room("harbor") }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: place }))
-lacks<Session.Transport>()(Replica.watch("Match", table, { props }))
-has<Session.Transport>()(Replica.watch("Match", table, { props, at: place }))
+lacks<Session.Transport>()(Replica.watch("Match", View, { game: Cards, props }))
+has<Session.Transport>()(Replica.watch("Match", View, { game: Cards, props, at: place }))
 has<Session.Transport>()(Replica.watch("Match", View, { at: Session.room("harbor") }))
 export type Both = Needs<ReturnType<typeof Session.room>>
 
 // @ts-expect-error the game needs its props, wherever it runs
 void Session.add("Match", Cards)
 // @ts-expect-error and so does the one behind a view
-void Replica.watch("Match", table)
+void Replica.watch("Match", View, { game: Cards })
 // @ts-expect-error a view alone has no rules, so nothing can run at home
 void Replica.watch("Match", View, { at: Session.here() })
 // @ts-expect-error it has to say which room
@@ -66,7 +65,7 @@ void Session.room("harbor", { pass: () => "secret" })
 void Session.add("Match", Cards, { props, playing: Effect.succeed([Seat.first]) })
 
 class Fan extends Node.Service<Fan>()("Fan", {
-  make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof Hand>) { return { cards } })
+  make: Effect.fnUntraced(function*({ size }: Node.Observed<typeof Hand>) { return { size } })
 }) {}
 class Open extends Node.Service<Open>()("Open", {
   make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof Shown>) { return { cards } })
@@ -74,7 +73,7 @@ class Open extends Node.Service<Open>()("Open", {
 /** One screen for any place. */
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
-    const match = yield* Replica.watch("Match", table, { props, at })
+    const match = yield* Replica.watch("Match", View, { game: Cards, props, at })
     // @ts-expect-error nobody can ask the game behind a view
     void match.read
     // @ts-expect-error a match that is only shown has none of the nodes of the game

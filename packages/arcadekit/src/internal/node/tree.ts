@@ -120,6 +120,8 @@ export interface Kind {
   readonly make: (props: any) => Run<unknown>
   /** The schema of its props, for a node that joins a group and is saved with them. */
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
+  /** The fields of the contract it implements, when that has some. They are the very same object. */
+  readonly data?: object
   /** The class of the members, for a group. */
   readonly of?: Kind
   /** Set for a node that only holds what another one puts in it. */

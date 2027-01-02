@@ -69,6 +69,7 @@ import {
   actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, inPlace, Into, type Kind, type Live, Making, pathOf, reach, rest,
   Wiring, within
 } from "./internal/node/tree.js"
+import type { OwnerOnly, Written } from "./internal/node/fields.js"
 import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
@@ -198,11 +199,17 @@ export interface Contract<in out Self, in out Shape, out Id extends string = str
 }
 
 /** The fields of a node that offers data, each with the schema of what it holds. */
-export type Fields = Readonly<Record<string, Schema.ConstraintCodec<any, unknown>>>
-/** The data of a contract that was given fields, as plain values. */
-export type DataOf<F extends Fields> = { readonly [K in keyof F]: F[K]["Type"] }
-/** What a node with these fields offers: an Effect for each, which answers with what it holds now. */
-export type Answers<F extends Fields> = { readonly [K in keyof F]: Effect.Effect<F[K]["Type"]> }
+export type Fields = Readonly<Record<string, Written | OwnerOnly>>
+type Plain<Field> = Field extends OwnerOnly<infer S> ? S["Type"] : Field extends { readonly Type: infer A } ? A : never
+/**
+ * The data of such a node as a page has it, in plain values. A field that only the owner of the node gets to know is an
+ * `Option`, and there is nothing in it for everybody else.
+ */
+export type DataOf<F extends Fields> = {
+  readonly [K in keyof F]: F[K] extends OwnerOnly<infer S> ? Option.Option<S["Type"]> : Plain<F[K]>
+}
+/** What a node with these fields offers in its game: an Effect for each, which answers with what it holds now. */
+export type Answers<F extends Fields> = { readonly [K in keyof F]: Effect.Effect<Plain<F[K]>> }
 
 /**
  * A contract that says what the data of a node is. So the node can also be somewhere else than where its rules run: what
@@ -229,8 +236,9 @@ export interface Options<Shape, Props, R> {
  * cars, and a car in it asks for the match.
  *
  * A node that offers data and nothing else can say so with a schema for each field: `Node.Contract<Hand>()("Hand", {
- * count: Schema.Int })`. It offers an Effect for each of them. `Replica` of `arcadekit/replication` shows the players of a
- * match such nodes, and decides for each player what is in them.
+ * count: Schema.Int })`. It offers an Effect for each of them. A room can then show its players such nodes in place of the
+ * game, which `Replica` of `arcadekit/replication` is for. The rules implement the contract there, and each page has its
+ * own implementation of what the player sees.
  *
  * @example
  * ```ts
@@ -274,8 +282,9 @@ export const Contract: {
 export function implement<Self, Shape, Id extends string, Made extends Shape, R, Props = {}>(
   contract: Contract<Self, Shape, Id>, options: Options<Made, Props, R>
 ): Class<Self, Shape, Props, R, Id, Made> {
-  const { make } = options
+  const { make } = options, { data } = contract as { readonly data?: Fields }
   const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
+    ...(data && { data }),
     make: Effect.isEffect(make) ? () => make : make, ...(options.props && { props: options.props }),
     add: (name: string, props?: Props) => adopt(kindOf(type), name, props ?? {})
   }) as unknown as Class<Self, Shape, Props, R, Id, Made>
@@ -548,18 +557,22 @@ export const part = <Self, Shape>(
   return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
 })
 
+/** All that a class of nodes offers, or what a contract says of them. */
+type Offers<T> = T extends Class<any, any, any, any, any, infer Made> ? Made : T extends Context.Service<any, infer Shape> ? Shape : never
+
 /**
- * Every node of this class in the game, in tree order. On a page, one that is still being made is not in it.
+ * Every node of this class in the game, in tree order. With a contract it is every node that implements it, whatever its
+ * class is. On a page, one that is still being made is not in it.
  *
  * @category Tree
  * @since 1.0.0-alpha.3
  */
-export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
+export const all = <T extends Context.Service<any, any>>(type: T): Effect.Effect<readonly Offers<T>[], never, Current> =>
   Effect.map(Current, node => {
     const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed && it.shape)
     const guess = tree.page && those.find(it => it.guessed || followedOf(it))
     if (guess) heed(guess)
-    return those.map(it => it.shape!.of as Shape)
+    return those.map(it => it.shape!.of as Offers<T>)
   })
 
 /**
@@ -791,8 +804,12 @@ export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] ex
  *
  * Neither is an Effect whose answer has functions in it, such as the view of an ECS world. Offer the rows of it instead:
  * `bodies: Effect.map(world.view, view => view.rows(moving))`.
+ *
+ * Of a contract with fields it has those and nothing else. One that is for the owner alone answers with an `Option`. It
+ * has a value when the node is in the branch of the player here, whether the page runs the match or is only shown it.
  */
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
+  : T extends DataContract<any, infer F> ? { readonly [K in keyof F]: Effect.Effect<DataOf<F>[K]> }
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
 
 /** A match with nodes that a page can follow: all of a game, or those that this machine is shown of it. */
@@ -849,7 +866,7 @@ export interface Followable<in T> extends Pick<Match<any>, "~arcadekit/Match"> {
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
   type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Followable<NoInfer<T>> } = {}
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> =>
-  following(type.key, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
+  following(type, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
 
 /**
  * Keep one child of this node for each item of a list, such as the rows of a table or the rooms of a lobby. A child stays

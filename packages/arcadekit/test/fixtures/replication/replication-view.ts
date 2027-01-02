@@ -4,20 +4,23 @@
  * With a `<meta name="reef-server">` the page dives in a room, and never runs the survey: it draws the chart that the room
  * sends for its own pilot, and sends its steering back. Without one the same page runs the survey itself.
  */
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
-import { ChartView, DiveKeys, Find, height, hz, room, Scores, Submarine, survey, type Treasure, width } from "./replication.ts"
+import { ChartView, DiveKeys, Find, height, hz, ReefGame, room, Scores, Submarine, type Treasure, width } from "./replication.ts"
 import { find, ocean, sonar, specimen, submarine } from "./replication-art.ts"
 
 interface Charted {
   readonly reef: Replica.Watched<typeof ChartView.nodes>
 }
 /** This page's own submarine, which is the only one that it is told the order of. */
-const own = ({ reef }: Charted) => Effect.map(reef.all(Submarine), all => all.find(({ order }) => order !== null))
+const own = ({ reef }: Charted) => Effect.map(reef.all(Submarine), all => {
+  for (const { slot, order } of all) if (Option.isSome(order)) return { slot, order: order.value }
+  return undefined
+})
 
 /** What everything in the sonar can ask for: the time on the chart, and what this pilot is looking for. */
 class Sonar extends Node.Contract<Sonar, {
@@ -31,7 +34,7 @@ const SonarPanel = Node.implement(Sonar, {
     yield* Seat.follow(Submarine, Ring, { in: reef })
     yield* Node.follow(Find, Spotted, { in: reef })
     yield* Node.follow(Submarine, Diver, { in: reef })
-    return { time, target: Effect.map(own({ reef }), sub => sub?.order?.target) }
+    return { time, target: Effect.map(own({ reef }), sub => sub?.order.target) }
   })
 })
 type Sub = Node.Observed<typeof Submarine>
@@ -53,7 +56,7 @@ class Diver extends Node.Service<Diver>()("Diver", {
   make: (sub: Sub) => Canvas.paint(Effect.fnUntraced(function*(h) {
     const at = yield* placed(sub), time = yield* (yield* Sonar).time
     const { slot, facing, order } = yield* Effect.all({ slot: sub.slot, facing: sub.facing, order: sub.order })
-    return h.paint("sub", ctx => submarine(ctx, { slot, facing }, at, order !== null, time))
+    return h.paint("sub", ctx => submarine(ctx, { slot, facing }, at, Option.isSome(order), time))
   }))
 }) {}
 const panel = Browser.surface(SonarPanel, {
@@ -82,7 +85,7 @@ class Dive extends Node.Service<Dive>()("Dive", {
     const playing = Effect.map(watching.get, watching => watching ? [] : [Seat.first])
     const reef = yield* endpoint === undefined
       // The station stays while this page watches, so its pilot goes on from what they had found.
-      ? Replica.watch("Reef", survey, { at: Session.here({ fill: 1 }), playing })
+      ? Replica.watch("Reef", ChartView, { game: ReefGame, at: Session.here({ fill: 1 }), playing })
       : Replica.watch("Reef", ChartView, { at: Session.room(room), playing, lead: 7 })
     yield* SonarPanel.add("Sonar", { reef })
     yield* Wanted.add("Wanted", { reef })

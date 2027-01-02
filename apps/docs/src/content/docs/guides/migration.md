@@ -699,8 +699,9 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
 | `Session.add("Match", Session.replica(View, { room, lead }))` | `Replica.watch("Match", View, { at: Session.room(room), lead })` of `arcadekit/replication` |
 | `shared`, `owner` and `entity` of `Replica.define` | [`nodes`](/guides/replication/#say-what-a-page-may-know), a list of contracts as `Node.Contract<Hand>()("Hand", { cards: Schema.Array(Schema.Int) })` |
-| `Replica.project(rules, View, { shared, owner, entities, … })`, and `replication` of `ServerHost.open` | `View.project(RaceGame, [Replica.implement(Hand, HandRules, (hand, viewer) => …)])`, and `shows` of `Room.open` |
-| `interest` of a projection | `null` from an implementation, with the same `Interest` tests. [`Replica.perViewer`](/guides/replication/#show-only-what-is-near) has what is the same for all nodes |
+| `Replica.project(rules, View, { shared, owner, entities, … })`, and `replication` of `ServerHost.open` | `Node.implement(Hand, { make })` for the rules of each contract, and `shows: View` of `Room.open` |
+| `owner` of a projection | [`Replica.owner`](/guides/replication/#say-what-a-page-may-know) around the schema of a field that only its player may know. The page gets an `Option` |
+| `interest` of a projection | [`Replica.visibleTo`](/guides/replication/#hide-a-whole-node) in `make`, with the same `Interest` tests. [`Replica.perViewer`](/guides/replication/#show-only-what-is-near) has what is the same for all nodes |
 | `id` of an entity | Nothing. Each viewer has numbers of their own for the nodes they are shown |
 | `maxEntities` | `maxNodes` |
 | `Replica.player` and `Replica.spectator`, with `next`, `latest` and `sample` | `Replica.watch` in a node of the page, and `Node.follow` for each contract. `playing: Effect.succeed([])` watches |

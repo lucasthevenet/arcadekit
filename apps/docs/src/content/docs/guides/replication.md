@@ -5,30 +5,31 @@ topics: [replication]
 
 In an ordinary [match](/guides/multiplayer/) every page runs the whole game, so a player can read all of it. That is fine for a race. It is not for a hand of cards, a fog of war or a world with more in it than a page should load.
 
-For those, a room can send each page only some nodes, with only some of what is in them. You write the rules as for any other game. Then you write two more things:
+For those, a room can send each page only some nodes, with only some of what is in them. The node is the same one at both ends then, and each end implements it in its own way:
 
-- A **contract** for each kind of node that a page may know of. It lists the data, and nothing that is in no contract ever leaves the server.
-- An **implementation** of each contract on the server. It gets a node of the rules and one viewer, and answers with what this viewer sees.
+- A **contract** says which data a page can know of a node, and which of it is for its owner alone. Nothing that is on no contract ever leaves the server.
+- **In the room**, the rules implement the contract. They are ordinary game code and may know more than it says.
+- **On the page**, a node follows the contract and decides what the player sees and hears.
 
-The deck, the seed, what the others do and all else stays where it is. The page follows the contracts, as it follows the nodes of an ordinary match.
+The deck, the seed, what the others do and all else stays where it is.
 
 It is a module of its own, `arcadekit/replication`. A game that does not import it loads none of it.
 
 | | Ordinary match | Match with secrets |
 | --- | --- | --- |
 | A page has | The whole match | What its players may know |
-| A page follows | The classes of the game | The contracts |
+| A page follows | Classes of the game, or contracts | Contracts |
 | Your own move shows | At once | After a round trip to the server |
 | The room is opened with | The game | The game and `shows` |
 | The page opens it with | `Session.add` | `Replica.watch` |
 
-So start with an ordinary match, and add contracts once the game has something to hide. The rules do not change then.
+A node that follows a contract works in both kinds of match. So you can start with an ordinary one, and list the contracts once the game has something to hide.
 
 ## Say what a page may know
 
 This card table keeps the deck and the hands on the server. Everybody sees how many cards a player holds and has played, and each player sees their own cards.
 
-The first file is for the page and the server. `Node.Contract` with a schema for each field is a contract that can be sent. `Replica.define` lists the contracts of a match.
+The first file is for the page and the server. `Node.Contract` with a schema for each field is a contract that can be sent. `Replica.owner` marks a field that only the owner of the node gets. `Replica.define` lists the contracts of a match.
 
 ```ts
 import { Effect, Option, Random, Schema } from "effect"
@@ -44,18 +45,18 @@ class Hand extends Node.Contract<Hand>()("Hand", {
   slot: Schema.Int,
   count: Schema.Int,
   played: Schema.Int,
-  cards: Schema.Array(Schema.String)
+  cards: Replica.owner(Schema.Array(Schema.String))
 }) {}
 
 const DuelView = Replica.define({ name: "Duel", version: 1, accepts: [Play], nodes: [Hand] })
 ```
 
-The second file has the rules. They know of no contract and no viewer.
+The second file has the rules. `Node.implement` makes a class of nodes for the contract. Its `make` returns an Effect for each field, and whatever else the game needs.
 
 ```ts
-class HandRules extends Node.Service<HandRules>()("HandRules", {
+const HandRules = Node.implement(Hand, {
   make: Effect.gen(function*() {
-    const { id, slot } = yield* Player.Me
+    const { slot } = yield* Player.Me
     const deck = yield* Random.shuffle(["Fox", "Hare", "Owl"])
     const cards = yield* Node.state(deck.slice(0, 2)), played = yield* Node.state(0)
     yield* Node.connect(Node.told(Play), Effect.fn(function*({ card }) {
@@ -63,56 +64,68 @@ class HandRules extends Node.Service<HandRules>()("HandRules", {
       yield* cards.update(all => all.filter(it => it !== card))
       yield* played.update(n => n + 1)
     }))
-    return { id, slot, cards: cards.get, played: played.get }
+    return {
+      slot: Effect.succeed(slot),
+      count: Effect.map(cards.get, all => all.length),
+      played: played.get,
+      cards: cards.get,
+      // On no contract, so it stays in the room.
+      reserve: deck.slice(2)
+    }
   })
-}) {}
+})
 class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.asVoid(Player.each("Hands", HandRules))
 }) {}
 const DuelGame = Node.simulation(Duel, { accepts: [Play], players: 2 })
 ```
 
-The third one decides who sees what. It is all that you have to read to know what can leak.
+- The owner of a node is the player in whose branch it is, such as one that `Player.each` made. In a game for one player everything is theirs. Nobody else is sent a field of `Replica.owner`, or learns that it changed.
+- The rules always know their own secrets, so they offer the plain value. On a page the field is an `Option`, with nothing in it for other players and for whoever only watches.
+- Several classes can implement the same contract. A page cannot tell a chest from a mimic then.
+- A node of a class without a contract is not sent. What is below it is, as if it were one level up.
+- Other rules can ask for `Node.all(Hand)` and get every node that implements it. `Node.all(HandRules)` has all that the class offers.
+
+### Hide a whole node
+
+A node is sent to everybody in the room, unless its rules say otherwise with `Replica.visibleTo`. Call it in `make`, as you do `Node.process`. This trap shows itself to the player who laid it, and to the others once it has gone off.
 
 ```ts
-const dealt = DuelView.project(DuelGame, [
-  Replica.implement(Hand, HandRules, ({ id, slot, cards, played }, viewer) => ({
-    slot,
-    played,
-    count: Effect.map(cards, all => all.length),
-    cards: viewer.is(id) ? cards : []
-  }))
-])
+class Trap extends Node.Contract<Trap>()("Trap", { x: Schema.Finite }) {}
+
+export const TrapRules = Node.implement(Trap, {
+  make: Effect.fn(function*({ x }: { readonly x: number }) {
+    const { id } = yield* Player.Me, sprung = yield* Node.state(false)
+    yield* Replica.visibleTo(viewer => viewer.is(id) ? true : sprung.get)
+    return { x: Effect.succeed(x), spring: sprung.set(true) }
+  })
+})
 ```
 
-`Replica.implement` takes the contract, the class of the rules and a function. The function runs for each node of that class and each viewer, and gets what `make` of the class returned.
-
-- It answers with every field of the contract, each as a value or as an Effect. The whole answer can be an Effect as well.
-- `null` hides the node and everything below it. The page does not learn that there is one.
+- The function answers `true` or `false`, or with an Effect of one. It runs in the node for each viewer and tick, so it can ask for the rest of the game.
 - `viewer.is(id)` asks whether the viewer is that player. `viewer.player` has their `id` and `slot`, and is `null` for somebody who only watches.
-- It runs in the node, so it can ask for [a node above](/guides/nodes/#ask-for-a-node-above).
-- Each contract needs at least one implementation. Several classes can have one of the same contract. A page cannot tell a chest from a mimic then.
-- A class without an implementation is not sent. What is below it is, as if it were one level up.
+- Everything below a hidden node is hidden as well. The page does not learn that there is one.
+- A node without a contract can say it too, and so hide all that is below it.
 
 ### What to watch for
 
 - A client can keep anything it was ever sent. Hiding a panel or a node does not take the knowledge back.
-- Keep secret rules and content out of the client bundle. A page needs the first file alone. Whoever imports the third one has the game as well.
+- Keep secret rules and content out of the client bundle. A page needs the first file alone.
+- A field that is not marked with `Replica.owner` goes to everybody who sees the node. So a contract is all that you have to read to know what can leak of it.
 - A number tells something too. A count of all monsters changes when one appears out of sight.
 - So does a name. A monster called `goblin-3` says that there are two others somewhere.
 - The node itself tells nothing. Each viewer has numbers of their own for nodes, in the order in which they got to see them. One that left and comes back has a new number, so a page cannot tell that it is the same one.
 - Nodes that a viewer first sees in the same tick come in the order that they have in the game. Do not let that order say anything, such as by adding the trapped chest last.
-- The type checker and the server both refuse a field that the contract does not have.
 - A field cannot be `undefined`. Use `Schema.NullOr` or `Schema.Option`.
 - Signals and messages of the game are not sent. Count what happened in a field, and compare it in the follower.
 
 ## Host it
 
-Give the result of `project` to `Room.open` as `shows`. Every page of that room then gets its nodes and nothing else, and one that wants to run the game itself is refused. Everything else works as in any [room](/guides/server/).
+Give the listing to `Room.open` as `shows`. Every page of that room then gets its nodes and nothing else, and one that wants to run the game itself is refused. Everything else works as in any [room](/guides/server/).
 
 ```ts
 const table = Effect.gen(function*() {
-  const room = yield* Room.open(DuelGame, { name: "table-1", shows: dealt, grace: 60 })
+  const room = yield* Room.open(DuelGame, { name: "table-1", shows: DuelView, grace: 60 })
   yield* Effect.forkScoped(Room.pace(room))
   return room
 })
@@ -125,20 +138,20 @@ const sit = Effect.fn(function*(room: Room.Room, account: string, link: Transpor
 
 ## Show it
 
-`Replica.watch` opens a match that the page is only shown. Follow its contracts with [`Node.follow`](/guides/nodes/) and `Seat.follow`, as you follow the classes of a game. A follower gets an Effect for each field. It is there for as long as the node is shown, so a page that waits for the room has none yet.
+`Replica.watch` opens a match that the page is only shown. Follow its contracts with [`Node.follow`](/guides/nodes/) and `Seat.follow`, as you follow the classes of a game. A follower gets an Effect for each field of the contract. It is there for as long as the node is shown, so a page that waits for the room has none yet.
 
 ```ts
 /** What everybody sees of a player. */
 class Place extends Node.Service<Place>()("Place", {
-  make: (hand: Node.Observed<typeof Hand>) => Effect.succeed(hand)
+  make: ({ slot, count, played }: Node.Observed<typeof Hand>) => Effect.succeed({ slot, count, played })
 }) {}
 const PlaceView = Browser.node(Place, Effect.fn(function*(h, { slot, count, played }) {
   return h.li(`Player ${(yield* slot) + 1} holds ${yield* count} and has played ${yield* played}`)
 }))
 
-/** The cards of the player at one seat. */
+/** The cards of the player at one seat, which they always know. */
 class Fan extends Node.Service<Fan>()("Fan", {
-  make: ({ cards }: Node.Observed<typeof Hand>) => Effect.succeed({ cards })
+  make: ({ cards }: Node.Observed<typeof Hand>) => Effect.succeed({ cards: Effect.map(cards, Option.getOrElse(() => [])) })
 }) {}
 const FanView = Browser.node(Fan, Effect.fn(function*(h, { cards }) {
   return h.section((yield* cards).map(card => h.button.key(card).on("click", new Play({ card })).children(card)))
@@ -156,7 +169,7 @@ const LoungeView = Browser.node(Lounge, h => h.main(h.ul(...h.nodes(PlaceView)),
 ```
 
 - `Node.follow` follows each node of a contract. Inside a follower it follows those below its own node.
-- `Seat.follow` follows only the nodes in the branch of the player at each seat, which is the branch that `Player.each` made.
+- `Seat.follow` follows only the nodes in the branch of the player at each seat, which is the branch that `Player.each` made. So it is where the secrets of a player are.
 - `Node.between(hand.x)` [blends the last two ticks](/guides/multiplayer/#blend-an-angle-a-rotation-or-a-list) for a node that draws. To put a follower where its node is, send `x` and `y` and pass them to `Node2D.bind`.
 - `table.all(Hand)` has the plain data of every hand, for a node that draws them in one go or counts them.
 - There is no `table.read`, because there is no game to ask.
@@ -172,7 +185,7 @@ class Advice extends Node.Service<Advice>()("Advice", {
   make: Effect.fn(function*({ table }: { readonly table: Replica.Watched<typeof DuelView.nodes> }) {
     const { slot } = yield* Player.Me, best = yield* Node.state("")
     yield* Node.process(Effect.flatMap(table.all(Hand), hands =>
-      best.set(hands.find(hand => hand.slot === slot)?.cards[0] ?? "")))
+      best.set(Option.getOrUndefined(hands.find(hand => hand.slot === slot)?.cards ?? Option.none())?.[0] ?? "")))
     return { best: best.get }
   })
 }) {}
@@ -180,7 +193,7 @@ const AdviceView = Browser.node(Advice, Effect.fn(function*(h, { best }) { retur
 
 class Hands extends Node.Service<Hands>()("Hands", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
-    const table = yield* Replica.watch("Table", dealt, { at })
+    const table = yield* Replica.watch("Table", DuelView, { game: DuelGame, at })
     yield* Seat.follow(Hand, Fan, { in: table })
     yield* Seat.each("Advice", Advice, { in: table, props: () => ({ table }) })
   })
@@ -190,10 +203,11 @@ export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView), ..
 
 ### Practise at home with the same screen
 
-`Hands` above is given `dealt`, and not `DuelView`. With what `project` made, `Replica.watch` also takes a match on this machine, as in `at: Session.here({ fill: 2 })`. The machine runs the game then, and the page still gets no more than each player here may know. So one screen serves practice and a room.
+`Hands` above passes the `game` as well. With that, `Replica.watch` also takes a match on this machine, as in `at: Session.here({ fill: 2 })`. The machine runs the game then, and the page still gets no more than each player here may know. So one screen serves practice and a room.
 
 - Nothing is secret from whoever owns the machine at home. The rules and all cards are in its memory.
-- `dealt` holds the game, so whoever imports it has the rules in their bundle. Import only `DuelView` where that matters. The match is then always in a room.
+- A page that imports the game has the rules in its bundle. Leave `game` out where that matters. The match is then always in a room.
+- `Session.add` runs the same game with no views at all. Its nodes can follow the same contracts, and a field of `Replica.owner` is an `Option` there too. Nothing hides a node from them, because the page has all of them.
 
 ### Send what a player does
 
@@ -206,47 +220,46 @@ export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView), ..
 
 ## Show only what is near
 
-For a fog of war, or for a world with many moving things, answer `null` for whatever is out of sight. The room sends the nodes that are new, the fields that changed, and which nodes went.
+For a fog of war, or for a world with many moving things, let each node be visible to those who are near. The room sends the nodes that are new, the fields that changed, and which nodes went.
 
 ```ts
-class Boat extends Node.Contract<Boat>()("Boat", { x: Schema.Finite, y: Schema.Finite }) {}
-const BayView = Replica.define({ name: "Bay", version: 1, nodes: [Boat] })
-
-class BoatRules extends Node.Service<BoatRules>()("BoatRules", {
-  make: Effect.gen(function*() {
-    const x = yield* Node.state(0)
-    yield* Node.process(Effect.flatMap(Node.delta, dt => x.update(x => x + 60 * dt)))
-    return { at: Effect.map(x.get, x => ({ x, y: 0 })) }
-  })
-}) {}
-class Bay extends Node.Service<Bay>()("Bay", {
-  make: Effect.map(Player.each("Boats", BoatRules), boats => ({ of: boats.of }))
-}) {}
-const BayGame = Node.simulation(Bay)
+class Boat extends Node.Contract<Boat>()("Boat", { slot: Schema.Int, x: Schema.Finite, y: Schema.Finite }) {}
+const BayView = Replica.define({ name: "Bay", version: 1, nodes: [Boat], every: 3 })
 
 /** What is near the boat of a viewer. */
 const lookout = Replica.perViewer(Effect.fn(function*({ player }) {
-  const mine = player && Option.getOrUndefined(yield* (yield* Bay).of(player.id))
+  for (const boat of yield* Node.all(Boat)) {
+    if ((yield* boat.slot) !== player?.slot) continue
+    return Interest.radius({ x: yield* boat.x, y: yield* boat.y }, { enter: 40, exit: 45 })
+  }
   // Whoever watches has no boat. They could tell a friend who plays, so they see none of them.
-  return mine ? Interest.radius(yield* mine.at, { enter: 40, exit: 45 }) : () => false
+  return () => false
 }))
-const nearby = BayView.project(BayGame, [
-  Replica.implement(Boat, BoatRules, Effect.fn(function*(boat, viewer, known) {
-    const near = yield* lookout(viewer), at = yield* boat.at
-    return near(at, known) ? at : null
-  }))
-], { every: 3 })
+
+const BoatRules = Node.implement(Boat, {
+  make: Effect.gen(function*() {
+    const { slot } = yield* Player.Me, x = yield* Node.state(slot * 100), y = Effect.succeed(0)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => x.update(x => x + 60 * dt)))
+    yield* Replica.visibleTo(Effect.fn(function*(viewer, known) {
+      const near = yield* lookout(viewer)
+      return near({ x: yield* x.get, y: yield* y }, known)
+    }))
+    return { slot: Effect.succeed(slot), x: x.get, y }
+  })
+})
+class Bay extends Node.Service<Bay>()("Bay", { make: Effect.asVoid(Player.each("Boats", BoatRules)) }) {}
+export const bay = Room.open(Node.simulation(Bay), { name: "bay", shows: BayView })
 ```
 
 `known` says whether the viewer was shown the node until now, so a boat at the edge does not flicker. `Interest.box` and `Interest.regions` are the other ready-made tests.
 
 `Replica.perViewer` works something out once for each viewer and tick. Without it, a thousand boats would look up the same viewer a thousand times.
 
-The room asks for each node and each viewer, so the cost is the number of nodes times the number of viewers. With very many of both, raise `every`, or hide a whole region by answering `null` for the node above it: nobody asks about what is below.
+The room asks each node for its fields once in a tick, and once more for what is for its owner, however many viewers there are. It asks the function of `Replica.visibleTo` for each of them. With very many nodes and viewers, raise `every`, or hide a whole region with the node above it: nobody asks about what is below.
 
 ## Delivery and limits
 
-Each connection starts with a full snapshot. Later packets are deltas against a snapshot the client acknowledged. When a link falls behind, the room skips ticks and sends the newest one next. A client that lost its baseline asks for a full snapshot. A reconnect starts over with one. Change `version` whenever a contract changes. These are options of `project`, after the implementations.
+Each connection starts with a full snapshot. Later packets are deltas against a snapshot the client acknowledged. When a link falls behind, the room skips ticks and sends the newest one next. A client that lost its baseline asks for a full snapshot. A reconnect starts over with one. Change `version` whenever a contract changes. These are options of `Replica.define`, so both ends have the same ones.
 
 | Option | Default | Applies to |
 | --- | --- | --- |
@@ -256,7 +269,9 @@ Each connection starts with a full snapshot. Later packets are deltas against a 
 | `maxNodes` | 10,000 | Nodes that one viewer is shown |
 | `maxPacketBytes` | 1 MiB | Encoded packet size on each side, in addition to transport limits |
 
-An implementation that throws, or a packet over a limit, ends the link of that page. The match goes on. Acknowledgements and refresh requests count as [packets of the link](/guides/server/#bound-network-work).
+A rule or a field that throws, or a packet over a limit, ends the link of that page. The match goes on. Acknowledgements and refresh requests count as [packets of the link](/guides/server/#bound-network-work).
+
+With a transport of your own, `Replica.publisher` makes the packets for one viewer and `Replica.receiver` reads them. Publishers of the same listing share their work.
 
 ## Test that nothing leaks
 

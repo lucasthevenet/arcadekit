@@ -177,7 +177,7 @@ export const RunGame = Node.simulation(Run, {
 | Tell whoever listens | `yield* Node.signal<Data>()`, then `emit`. The parent connects to it. |
 | Ask a node above | `yield* Match` in a handler |
 | Two classes that need each other | `Node.Contract` for the one above, and `Node.implement` to say how it is made |
-| A node of which each player may know something else | `Node.Contract` with a schema for each field, and `Replica.implement`. See [multiplayer](./multiplayer.md) |
+| A node of which each player may know something else | `Node.Contract` with a schema for each field, and `Replica.owner` or `Replica.visibleTo`. See [multiplayer](./multiplayer.md) |
 | End this node, with all below it | `Node.free` |
 | Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Do not keep what `spawn` returned in a handler: reading it fails once the member is gone. A `make` may keep what it spawned itself. |
 | Every node of a class | `Node.all(Enemy)` |

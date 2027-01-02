@@ -2,23 +2,24 @@
 import type { State } from "../internal/kernel/records.js"
 import type { Look, Sight } from "../internal/page/driver.js"
 import type { FromPlayer } from "../Message.js"
+import { asking } from "../server/showing.js"
 import type { Listing, Publisher } from "./model.js"
 import { receive } from "./peer.js"
+import { publisher } from "./publisher.js"
 import { receiver, type Receiver } from "./receiver.js"
-import { asking, type Projector } from "./session.js"
 import { staging } from "./stage.js"
 
 /**
  * What a room would send of a match, for the machine that runs the match itself. Every view goes through the codecs of its
  * contracts, so a page that works at home is shown the very same in a room.
  */
-function mirror({ bind, view }: Projector<unknown>) {
-  const plan = bind(), match = "here", stage = staging(view)
+function mirror(view: Listing) {
+  const match = "here", stage = staging(view)
   let sights = new Map<string | null, { readonly publisher: Publisher; readonly decoder: Receiver }>()
   return (state: State, players: readonly string[]): Sight => {
     const eyes = players.length === 0 ? [null] : players
     sights = new Map(eyes.map(player => [player, sights.get(player) ?? {
-      publisher: plan.open(match, player), decoder: receiver(view, { player, match })
+      publisher: publisher(view, { match, player }), decoder: receiver(view, { player, match })
     }]))
     for (const { publisher, decoder } of sights.values()) {
       if (decoder.latest !== undefined && decoder.latest.tick >= state.tick) continue
@@ -29,10 +30,10 @@ function mirror({ bind, view }: Projector<unknown>) {
   }
 }
 
-export const looking = (view: Listing, lead: number | undefined, projector?: Projector<unknown>): Look => ({
+export const looking = (view: Listing, lead: number | undefined, home: boolean): Look => ({
   name: asking(view), version: view.version,
   accepts: new Map(view.accepts?.map((message): readonly [string, FromPlayer] => [message.tag, message])),
   shows: new Set(view.nodes.map(({ key }) => key)),
   join: (connection, options) => receive(view, connection, { ...options, lead }),
-  ...(projector && { here: () => mirror(projector) })
+  ...(home && { here: () => mirror(view) })
 })

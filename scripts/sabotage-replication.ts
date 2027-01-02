@@ -2,13 +2,14 @@
 /** Break each rule of `arcadekit/replication`, and of the two places where the core lets it in, and confirm that a test fails. */
 import { type Sabotage, sabotage } from "./sabotage.ts"
 
-const peer = "replication/peer.ts", publisher = "replication/publisher.ts", authority = "server/authority.ts", match = "internal/page/match.ts"
+const peer = "replication/peer.ts", publisher = "replication/publisher.ts", board = "replication/board.ts", wire = "replication/wire.ts"
+const authority = "server/authority.ts", match = "internal/page/match.ts", follow = "internal/page/follow.ts"
 const cards = "sends the same to a page whatever the other hand", fog = "sends the same to a page whatever moves out of its sight"
 
 const rules: readonly Sabotage[] = [
   // What the room sends
   { rule: "a page that is shown a match also gets the start of it", breaks: cards, file: authority,
-    edits: [["const showing = shows?.begin(match), parts = showing ? undefined : new Sending", "const showing = shows?.begin(match), parts = new Sending"]] },
+    edits: [["const showing = shows?.begin(match, rate), parts = showing ? undefined : new Sending", "const showing = shows?.begin(match, rate), parts = new Sending"]] },
   { rule: "a room that shows its match sends the commits as well", breaks: cards, file: authority,
     edits: [["          broadcast = session.confirmed.tick\n", ""]] },
   { rule: "every page is shown the view of the last player", breaks: cards, file: authority,
@@ -16,35 +17,47 @@ const rules: readonly Sabotage[] = [
       "peer.showing!.due(session.confirmed as State, session.confirmed.roster.slice(-1))"]] },
   { rule: "a page plays for the first member of the match", breaks: "reaches the hand its player owns and nobody else's", file: authority,
     edits: [["    const { match, places, fill, grace, saved, maxPrediction, pause, shows, ...rest } = options",
-      "    const { match, places, fill, grace, saved, maxPrediction, pause, ...rest } = options, shows = options.shows && { ...options.shows, begin: (match: string) => { const it = options.shows!.begin(match); return { ...it, due: (at: State) => it.due(at, [\"0\"]) } } }"]] },
+      "    const { match, places, fill, grace, saved, maxPrediction, pause, ...rest } = options, shows = options.shows && { ...options.shows, begin: (match: string, rate: number) => { const it = options.shows!.begin(match, rate); return { ...it, due: (at: State) => it.due(at, [\"0\"]) } } }"]] },
   { rule: "a view that cannot be made ends the match", breaks: "a view that cannot be made closes that peer alone", file: authority,
     edits: [["), cause => Effect.andThen(Effect.logError(`${match} could not show a machine what it may know`, cause), drop(peer)))", "), cause => Effect.die(cause))"]] },
   { rule: "a room queues every view for a link that takes nothing", breaks: "a link that takes nothing keeps one unsent view", file: authority,
     edits: [["new Set(shows && attached.filter(({ outbox }) => Queue.sizeUnsafe(outbox) > 0))", "new Set(shows && attached.filter(({ outbox }) => Queue.sizeUnsafe(outbox) > 9))"]] },
-  { rule: "a room shows the match of another game", breaks: "is refused by a room that would show it another game", file: authority,
-    edits: [["if (shows !== undefined && shows.game !== child.game)", "if (shows !== undefined && shows.game === undefined)"]] },
   { rule: "a page that would run the match gets into a room that only shows it", breaks: "is told why it cannot be in this match", file: "server/Room.ts",
-    edits: [["shows ?? { name: game.name, version }", "{ name: game.name, version }"]] },
+    edits: [["shows ? { name: asking(shows), version: shows.version } : { name: game.name, version }", "{ name: game.name, version: shows && asking(shows) ? version : version }"]] },
 
   // What a view is made of
   { rule: "the view of one player has what belongs to another", breaks: cards, file: "replication/session.ts",
-    edits: [["publisher: plan.open(match, player), shown: 0", "publisher: plan.open(match, player && \"1\"), shown: 0"]] },
+    edits: [["publisher(listing, { match, player, rate })", "publisher(listing, { match, player: player && \"1\", rate })"]] },
   { rule: "a page can count the nodes that it does not see", breaks: fog, file: publisher,
-    edits: [["if (data === null) return\n", "if (data === null) return void next++\n"]] },
-  { rule: "a hidden node still shows what is below it", breaks: "null hides a node with all below it", file: publisher,
-    edits: [["if (data === null) return\n", "if (data === null) return below(spot, spot.above, own(spot))\n"]] },
+    edits: [["if (seen === false) place = stop.end\n", "if (seen === false) { place = stop.end; next++ }\n"]] },
+  { rule: "a hidden node still shows what is below it", breaks: "a node that somebody may not see is hidden with all below it", file: publisher,
+    edits: [["if (seen === false) place = stop.end\n", "if (seen === false) place++\n"]] },
+  { rule: "a node that no contract is for hides nothing", breaks: "hides what is below one that no contract is for", file: board,
+    edits: [["if (codec || rule) {", "if (codec) {"]] },
+  { rule: "of two rules for one node the last one counts", breaks: "a node says once whom it is visible to", file: "replication/audience.ts",
+    edits: [["if (rules.has(node)) throw", "if (rules.has(node) && node.kind.key === \"\") throw"]] },
+  { rule: "everybody is sent what is for the owner alone", breaks: "a field for its owner is not even named", file: board,
+    edits: [["slots } = this, own = mine && secrets", "slots } = this, own = mine || secrets"], ["mine && secrets ? this.all : this.open", "mine || secrets ? this.all : this.open"]] },
+  { rule: "the owner is not sent what is for them alone", breaks: "each connection sees only the nodes and fields", file: board,
+    edits: [["slots } = this, own = mine && secrets", "slots } = this, own = mine && !secrets"], ["mine && secrets ? this.all : this.open", "mine && !secrets ? this.all : this.open"]] },
+  { rule: "a page takes the secret of another player", breaks: "cross-session, forged or malformed messages", file: wire,
+    edits: [["if (!field || field.secret && !mine) throw", "if (!field) throw"]] },
+  { rule: "every viewer has the commit read again", breaks: "everybody's publishers read a commit once between them", file: publisher,
+    edits: [["ready.get(listing) ?? prepared(listing)", "(listing.version < 0 ? ready.get(listing) : undefined) ?? prepared(listing)"]] },
+  { rule: "a node with the name of a contract passes for it", breaks: "a listing has contracts with fields", file: board,
+    edits: [["if (codec && kind.data !== codec.data)", "if (codec && kind.data !== codec.data && kind.key === \"\")"]] },
   { rule: "a page knows a node again that was out of its sight", breaks: "gives a beast that comes back another number", file: publisher,
-    edits: [["{ id: next++, type,", "{ id: Math.max(live.id, next++ * 0), type,"]] },
+    edits: [["{ id: next++, type:", "{ id: Math.max(live.id, next++ * 0), type:"]] },
   { rule: "a node that the viewer knows is gone as soon as it is not near", breaks: "a node that leaves and returns is another one", file: publisher,
     edits: [["previous?.nodes.has(live.id) === true", "false"]] },
   { rule: "a player is told that every node is theirs", breaks: "a player is told which nodes are theirs", file: publisher,
-    edits: [["owner.id === player : own", "player !== null : own"]] },
-  { rule: "a room drops what the contract does not have without a word", breaks: "an answer that is not the contract's is refused", file: "replication/implement.ts",
-    edits: [["if (!Object.hasOwn(fields, name)) throw", "if (!Object.hasOwn(fields, name) && name === \"\") throw"]] },
+    edits: [["owner !== undefined && owner === player", "owner !== undefined && player !== null"]] },
+  { rule: "a room takes a field that is no Effect", breaks: "an answer that is not the contract's is refused", file: board,
+    edits: [["if (!Effect.isEffect(ask)) throw", "if (!Effect.isEffect(ask) && ask === \"\") throw"]] },
   { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: publisher,
     edits: [["player !== null && !state.roster.includes(player) ? undefined : attempt", "attempt"]] },
-  { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "replication/session.ts",
-    edits: [["=> `view ${name}`", "=> name"]] },
+  { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "server/showing.ts",
+    edits: [["`view ${name}`", "name"]] },
 
   // What the page makes of it
   { rule: "a page that is shown a match does not hear why it is out", breaks: "ends when the room closes", file: peer,
@@ -65,10 +78,15 @@ const rules: readonly Sabotage[] = [
     edits: [["? Context.getOrUndefined(inside, Me)?.id : undefined", "? void Context.getOrUndefined(inside, Me) : undefined"]] },
   { rule: "a node in the branch of a seat follows what the first player knows", breaks: "shows each player their own secrets", file: "replication/stage.ts",
     edits: [["of: player => find(player)?.saved", "of: () => find(undefined)?.saved"]] },
-  { rule: "a match that is only shown is asked for nodes it never has", breaks: "follows no class that the match does not list", file: "internal/page/follow.ts",
+  { rule: "a match that is only shown is asked for nodes it never has", breaks: "follows no class that the match does not list", file: follow,
     edits: [["if (!match.has(follow.type))", "if (!match.has(follow.type) && follow.type === \"\")"]] },
   { rule: "a page that only looks at a match at home knows all of it", breaks: "shows each player their own secrets", file: match,
     edits: [["latest = sight ? { now: sight, confirmed: sight } : running", "latest = sight && !running ? { now: sight, confirmed: sight } : running"]] },
+
+  { rule: "a page that runs the match tells its nodes every secret", breaks: "tells the nodes of a page that runs the match no secret", file: follow,
+    edits: [["followed.mine ? Effect.asSome(value) : Effect.succeedNone", "followed.mine || true ? Effect.asSome(value) : Effect.succeedNone"]] },
+  { rule: "a node in the branch of a seat sees with the eyes of the first player", breaks: "tells the nodes of a page that runs the match no secret", file: match,
+    edits: [["eyes: asker => sitting(asker) ?? whose()[0]?.player.id", "eyes: () => whose()[0]?.player.id"]] },
 
   // What the page sends
   { rule: "a page skips the ticks between its first view and its lead", breaks: "sends a frame for every tick after its first view", file: "replication/sending.ts",

@@ -85,12 +85,12 @@ test("two pilots and a spectator are each told their own survey, and the authori
     assert.ok(counts(b).every(count => count === 0))
     assert.deepEqual((await Effect.runPromise(room.members)).map(({ id, here }) => [id, here]), [["0", true], ["1", true]])
 
-    // Every packet of every page is a projection of the commit. The game itself never left the authority.
+    // Every packet of every page has a view of the commit. The game itself never left the authority.
     for (const { packets, charts } of [a, b, watch]) {
       const frames = charts()
       assert.ok(frames.some(frame => frame._tag === "Delta"))
       assert.ok(frames.every(frame => frame._tag === "Full" || frame._tag === "Delta"))
-      assert.doesNotMatch(packets.join(""), /checkpoint|cells|children|random|roster|players|frames|seed|Specimen|Pilot|LanternReef/)
+      assert.doesNotMatch(packets.join(""), /checkpoint|cells|children|random|roster|players|frames|seed|Site|Tally|Pilot|LanternReef/)
     }
     // A spectator is told the submarines and the scores, and nothing of either pilot's orders.
     assert.doesNotMatch(watch.packets.join(""), /target|count|Find|Starfish|Scallop|Pearl/)

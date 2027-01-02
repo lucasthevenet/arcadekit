@@ -1,44 +1,47 @@
-import type { Game, Shape } from "../internal/kernel/game.js"
 import { capacity } from "../internal/runtime.js"
 import { isFromPlayer } from "../internal/said.js"
 import type { Any } from "../Message.js"
-import type { Implementation } from "./implement.js"
-import type { Contract, Definition, Listing, ProjectOptions } from "./model.js"
-import { projector } from "./session.js"
+import type { Contract, Definition, Listing } from "./model.js"
+import { showing } from "./session.js"
 
-export { implement, type Implementation, perViewer, type Seen, type Viewer } from "./implement.js"
+export type { OwnerOnly } from "../internal/node/fields.js"
+export { owner, perViewer, type Viewer, visibleTo } from "./audience.js"
 export * from "./model.js"
+export { publisher, type PublisherOptions } from "./publisher.js"
 export { receiver, type Receiver, type ReceiverOptions } from "./receiver.js"
-export { type Projector } from "./session.js"
 export { watch, type Watched } from "./watch.js"
 
 /**
- * List the contracts that a page may be shown nodes of. A contract says which data there is, and {@link implement} says on
- * the server what each viewer gets of it. `accepts` is the other direction: each `Message.player` a member may send.
+ * List the contracts that a page may be shown nodes of. A contract says which data there is. The same node is at both ends
+ * then, and only how it is implemented differs: in the room `Node.implement` gives it the rules, and on a page the node
+ * that follows it decides what the player sees.
+ *
+ * Give the listing to `Room.open` as `shows`, and every machine in that room gets what its own players may know instead of
+ * the game: each node that implements one of the contracts, with the fields of that. What else the rules offer stays in the
+ * room. {@link owner} keeps a field from everybody but one player, and {@link visibleTo} hides a whole node.
  *
  * A page needs nothing else of the game, so this file can ship to a client that never holds the rules. That client opens
- * the match with {@link watch}, and follows the contracts with `Node.follow` as it would in a match of its own.
+ * the match with {@link watch}. `accepts` is the other direction: each `Message.player` a member may send.
  *
  * @example
  * ```ts
  * import { Effect, Schema } from "effect"
  * import { Node } from "arcadekit"
  * import { Replica } from "arcadekit/replication"
+ * import { Room } from "arcadekit/server"
  *
- * class Score extends Node.Contract<Score>()("Score", { points: Schema.Int }) {}
- * const Scoreboard = Replica.define({ name: "Scoreboard", version: 1, nodes: [Score] })
+ * // Both ends have the contract.
+ * class Round extends Node.Contract<Round>()("Round", { score: Schema.Int }) {}
+ * const Scoreboard = Replica.define({ name: "Scoreboard", version: 1, nodes: [Round] })
  *
- * class Round extends Node.Service<Round>()("Round", {
+ * // Only the room has the rules. The deck is on no contract, so it never leaves.
+ * const RoundRules = Node.implement(Round, {
  *   make: Effect.gen(function*() {
  *     const score = yield* Node.state(0), deck = yield* Node.state([3, 1, 2])
  *     return { score: score.get, deck: deck.get }
  *   })
- * }) {}
- * const Game = Node.simulation(Round)
- *
- * export const shown = Scoreboard.project(Game, [
- *   Replica.implement(Score, Round, round => ({ points: round.score }))
- * ])
+ * })
+ * export const room = Room.open(Node.simulation(RoundRules), { name: "round", shows: Scoreboard })
  * ```
  *
  * @category Constructors
@@ -56,10 +59,6 @@ export function define<const Nodes extends readonly Contract[], const Id extends
     if (node.key.length > 256) throw new TypeError(`${node.key.slice(0, 20)}… is too long for the name of a contract that is sent`)
     if (listing.nodes.findIndex(({ key }) => key === node.key) !== at) throw new TypeError(`${listing.name} lists two contracts named ${node.key}`)
   }
-  const view = Object.freeze({ ...listing, nodes: Object.freeze([...listing.nodes]) as unknown as Nodes })
-  return Object.freeze({
-    ...view,
-    project: <G extends Shape, R>(game: Game<G, R>, shown: readonly Implementation[], options: ProjectOptions = {}) =>
-      projector(game, view, shown, options)
-  }) as Definition<Nodes, Id>
+  const view: Listing<Nodes, Id> = Object.freeze({ ...listing, nodes: Object.freeze([...listing.nodes]) as unknown as Nodes })
+  return Object.freeze({ ...view, begin: (match: string, rate: number) => showing(view, match, rate) })
 }

@@ -65,14 +65,14 @@ export interface Hosted<E = never, R = never, S extends Shape = Shape>
   readonly advance: (frames?: Readonly<Record<string, Input.Frame>>) => Effect.Effect<void, Session.TickFailed | E, R>
 }
 
-interface Opening<E, R, G> extends Partial<Omit<HostOptions<E, R, G>, "saved" | "places">> {
+interface Opening<E, R> extends Partial<Omit<HostOptions<E, R>, "saved" | "places">> {
   /** How many players the match has places for, when not as many as the game. */
   readonly maxPlayers?: number
 }
 
 /** The host of a match whose first players wait for the keys "0", "1" and so on, for as long as it takes. */
 export function openHost<S extends Shape, GR, E = never, R = never>(
-  { game, room, seats = 1, fill = 0, ...rest }: Match<S, GR>, options: Opening<E, R, Game<S, GR>> = {}
+  { game, room, seats = 1, fill = 0, ...rest }: Match<S, GR>, options: Opening<E, R> = {}
 ): Effect.Effect<Hosted<E, R, S>, never, ServicesOf<Game<S, GR>> | Scope.Scope> {
   const { maxPlayers, match: name = room, ...opened } = options
   const { version, players = 16 } = compiledOf(game), places = maxPlayers ?? Math.max(players, seats), keys = Array.from({ length: seats }, (_, i) => String(i))

@@ -162,7 +162,7 @@ type Alone = { readonly in?: never }
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
   type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played & Followable<NoInfer<T>> }
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Playing<Self, R>, OnPage>> =>
-  following(type.key, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
+  following(type, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
 
 /** Branches that a node opens itself, each for one seat. Whose a branch is never changes. */
 export interface Group<out Shape, Props> {

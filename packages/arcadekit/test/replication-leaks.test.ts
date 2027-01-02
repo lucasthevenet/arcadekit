@@ -3,7 +3,7 @@
  * what one page may not know. If anything of it reached that page, in a view, in an id or in the order of the packets, then
  * what it was sent would differ as well. So it has to be the same to the byte.
  */
-import { Effect, Layer, Scope } from "effect"
+import { Effect, Layer, Option, Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -11,8 +11,8 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { CardGame, dealt, Felt, Hand, hz, Lay, TableView } from "./fixtures/cards/cards.ts"
-import { Beast, MoorGame, MoorView, seen, sight, Walk, WalkKeys } from "./fixtures/fog.ts"
+import { CardGame, Felt, Hand, hz, Lay, TableView } from "./fixtures/cards/cards.ts"
+import { Beast, MoorGame, MoorView, sight, Walk, WalkKeys } from "./fixtures/fog.ts"
 
 /** The streams of a link have random names. Here they are numbered as they come. */
 const readable = (packets: readonly string[]) => {
@@ -77,9 +77,12 @@ const SeatedView = Browser.node(Seated, h => h.main())
 const sitting = (plays = true) => Story.run(SeatedView, { dt: 1 / hz, props: { plays } }).pipe(Effect.provide(Input.layer()))
 
 describe("a card game", () => {
+  /** What a page knows of a hand besides what everybody does. */
+  const own = (cards: readonly number[], down: number | null = null) => ({ cards: Option.some(cards), down: Option.some(down) })
+  const closed = { cards: Option.none(), down: Option.none() }
   /** The first player gets the top three cards, and the second the next three. */
   const evening = (order: readonly number[], seed: number, lays: number) => Effect.gen(function*() {
-    const table = yield* online(Room.open(CardGame, { name: "table", seed, props: { order }, shows: dealt }))
+    const table = yield* online(Room.open(CardGame, { name: "table", seed, props: { order }, shows: TableView }))
     const ada = yield* table.join(sitting()), bo = yield* table.join(sitting()), watcher = yield* table.join(sitting(false))
     const before = (yield* bo.read(page => page.hands))[1]!
     // The card lies face down, so from now on the others know that there is one.
@@ -100,9 +103,9 @@ describe("a card game", () => {
     }
     // The page that holds the hand does get it, so the test can tell.
     expect(a.sent(1)).not.toEqual(b.sent(1))
-    expect([a.before, b.before]).toMatchObject([{ cards: [4, 5, 6], down: null }, { cards: [10, 11, 12], down: null }])
-    expect((yield* a.bo.read(page => page.hands))[1]).toMatchObject({ cards: [4, 6], down: 5 })
-    const open = { slot: 0, count: 3, laid: false, won: 0, cards: [1, 2, 3], down: null }, closed = { cards: [], down: null }
+    expect([a.before, b.before]).toMatchObject([own([4, 5, 6]), own([10, 11, 12])])
+    expect((yield* a.bo.read(page => page.hands))[1]).toMatchObject(own([4, 6], 5))
+    const open = { slot: 0, count: 3, laid: false, won: 0, ...own([1, 2, 3]) }
     expect(yield* a.ada.read(page => page.hands)).toEqual([open, { slot: 1, count: 2, laid: true, won: 0, ...closed }])
     expect(yield* a.watcher.read(page => page.hands)).toEqual([{ ...open, ...closed }, { slot: 1, count: 2, laid: true, won: 0, ...closed }])
   }).pipe(Effect.scoped))
@@ -117,9 +120,9 @@ describe("a card game", () => {
     yield* ada.tell(0, new Lay({ card: 2 }))
     yield* beat(12)
     expect(yield* ada.read(page => page.felt)).toEqual({ left: 4, trick: [2, 5] })
-    const seats = [{ slot: 0, count: 3, laid: false, won: 0, down: null }, { slot: 1, count: 3, laid: false, won: 1, down: null }] as const
-    expect(yield* ada.read(page => page.hands)).toEqual([{ ...seats[0], cards: [1, 3, 7] }, { ...seats[1], cards: [] }])
-    expect(yield* bo.read(page => page.hands)).toEqual([{ ...seats[0], cards: [] }, { ...seats[1], cards: [4, 6, 8] }])
+    const seats = [{ slot: 0, count: 3, laid: false, won: 0 }, { slot: 1, count: 3, laid: false, won: 1 }] as const
+    expect(yield* ada.read(page => page.hands)).toEqual([{ ...seats[0], ...own([1, 3, 7]) }, { ...seats[1], ...closed }])
+    expect(yield* bo.read(page => page.hands)).toEqual([{ ...seats[0], ...closed }, { ...seats[1], ...own([4, 6, 8]) }])
     const told = sent(0).slice(upTo).map(packet => JSON.parse(packet) as { readonly put?: readonly (readonly [number, { readonly cards?: readonly number[] }])[] })
     const cards = told.flatMap(({ put }) => put ?? []).flatMap(([, { cards }]) => cards ?? [])
     expect(cards).toContain(7)
@@ -138,7 +141,7 @@ const lamp = Story.run(LampView).pipe(Effect.provide(Input.layer(WalkKeys)))
 describe("a game with fog", () => {
   interface Beast { readonly name: string; readonly x: number; readonly speed: number }
   const night = (beasts: readonly Beast[], ticks: number, seed: number) => Effect.gen(function*() {
-    const moor = yield* online(Room.open(MoorGame, { name: "moor", seed, props: { beasts }, shows: seen }))
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", seed, props: { beasts }, shows: MoorView }))
     const near = yield* moor.join(lamp), far = yield* moor.join(lamp)
     yield* near.hold(0, Walk.X, 1)
     yield* moor.beat(4)
@@ -161,7 +164,7 @@ describe("a game with fog", () => {
   }).pipe(Effect.scoped))
 
   it.effect("tells of a beast from when it comes near until it has gone, and never of where it is after that", () => Effect.gen(function*() {
-    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 120, speed: -2 }] }, shows: seen }))
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 120, speed: -2 }] }, shows: MoorView }))
     const page = yield* moor.join(lamp), met: (number | undefined)[] = []
     for (let i = 0; i < 120; i++) {
       yield* moor.beat()
@@ -185,7 +188,7 @@ describe("a game with fog", () => {
   }).pipe(Effect.scoped))
 
   it.effect("gives a beast that comes back another number, so a page cannot tell that it is the one it knew", () => Effect.gen(function*() {
-    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 20, speed: 0 }] }, shows: seen }))
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 20, speed: 0 }] }, shows: MoorView }))
     const page = yield* moor.join(lamp)
     yield* page.hold(0, Walk.X, 1)
     yield* moor.beat(30)

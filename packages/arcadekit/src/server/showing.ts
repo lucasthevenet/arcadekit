@@ -2,7 +2,6 @@
  * What a room shows its machines in place of the match. Without one, a machine gets the start of the match and then what
  * everybody does, so it has all of it. The room knows no more of a showing than this: `arcadekit/replication` makes one.
  */
-import type { Game } from "../internal/kernel/game.js"
 import type { State } from "../internal/kernel/records.js"
 
 /** What one machine is shown. */
@@ -16,12 +15,13 @@ export interface Showing {
   readonly hear: (packet: string) => boolean
 }
 
-export interface Shows<out G = Game> {
-  /** The game whose matches it shows. */
-  readonly game: G
-  /** What a machine has to ask the room for, in place of the game. */
+export interface Shows {
+  /** What the showing is called. A machine asks the room for it, in place of the game. */
   readonly name: string
   readonly version: number
-  /** Begin to show a match to one machine. */
-  readonly begin: (match: string) => Showing
+  /** Begin to show a match, which runs so many ticks in a second, to one machine. */
+  readonly begin: (match: string, rate: number) => Showing
 }
+
+/** What a machine asks a room for to be shown a match, so that it cannot be taken for a game of the same name. */
+export const asking = ({ name }: { readonly name: string }) => `view ${name}`

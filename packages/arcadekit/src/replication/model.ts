@@ -1,12 +1,10 @@
 import * as Data from "effect/Data"
 import type { Action } from "../input/actions.js"
-import type { Game, Shape } from "../internal/kernel/game.js"
 import type { State } from "../internal/kernel/records.js"
 import type { FromPlayer } from "../Message.js"
 import type { DataContract, DataOf as Plain } from "../Node.js"
 import type * as Player from "../Player.js"
-import type { Covering, Implementation } from "./implement.js"
-import type { Projector } from "./session.js"
+import type { Shows } from "../server/showing.js"
 
 export class Failure extends Data.TaggedError("ReplicationFailure")<{
   readonly reason: "protocol" | "malformed" | "projection" | "limit"
@@ -15,11 +13,20 @@ export class Failure extends Data.TaggedError("ReplicationFailure")<{
 
 /** A `Node.Contract` with fields, which is all that a page can be shown of a node. */
 export type Contract = DataContract<any, any, string>
-/** What one node of a contract holds, as plain data. */
+/** What a page knows of one node of a contract, as plain data. A field for its owner alone is an `Option`. */
 export type DataOf<C extends Contract> = Plain<C["data"]>
 
+export interface Limits {
+  /** Number of published snapshots retained per connection. Defaults to 32. */
+  readonly history?: number
+  /** How many nodes one viewer can be shown at a time. Defaults to 10,000. */
+  readonly maxNodes?: number
+  /** How large a packet may be. Defaults to 1 MiB. */
+  readonly maxPacketBytes?: number
+}
+
 /** What the two ends of a link have in common. */
-export interface Listing<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string> {
+export interface Listing<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string> extends Limits {
   /** Stable application protocol name. Bump version whenever a contract changes. */
   readonly name: string
   readonly version: number
@@ -29,33 +36,15 @@ export interface Listing<Nodes extends readonly Contract[] = readonly Contract[]
   readonly input?: Readonly<Record<string, Action<Id>>>
   /** The messages a member may send. A page does not have the game, so it sends none but these. */
   readonly accepts?: readonly FromPlayer[]
-}
-
-/** A listing that can be bound to a game. Only server code, or a page that plays at home, needs to do that. */
-export interface Definition<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string> extends Listing<Nodes, Id> {
-  /**
-   * Show the matches of a game, with an implementation of every contract. Give the result to `Room.open` as `shows`, and
-   * every machine in that room gets what its own players may know instead of the game.
-   */
-  readonly project: <G extends Shape, R, const Shown extends readonly Implementation<Nodes[number]>[]>(
-    game: Game<G, R>, shown: Shown & Covering<Nodes[number], Shown[number]>, options?: ProjectOptions
-  ) => Projector<Game<G, R>, Nodes, Id>
-}
-
-export interface Limits {
-  /** Number of published snapshots retained per connection. Defaults to 32. */
-  readonly history?: number
-  /** How many nodes one viewer can be shown at a time. Defaults to 10,000. */
-  readonly maxNodes?: number
-  readonly maxPacketBytes?: number
-}
-
-export interface ProjectOptions extends Limits {
   /** Publish once per N confirmed ticks. The first snapshot is immediate. */
   readonly every?: number
   /** Force a full snapshot after this many simulation ticks. Defaults to 120. */
   readonly keyframeEvery?: number
 }
+
+/** A listing that a room can show its machines in place of the match, as `shows` of `Room.open`. */
+export interface Definition<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string>
+  extends Listing<Nodes, Id>, Shows {}
 
 /** One node as a viewer is shown it. */
 export interface NodeOf<C extends Contract> {
@@ -88,13 +77,8 @@ export interface Publisher {
   readonly control: (packet: string) => void
 }
 
-export interface Plan {
-  readonly open: (match: string, player: string | null) => Publisher
-}
-
 export interface Update {
   readonly _tag: "Full" | "Delta" | "Stale" | "Resync"
   readonly tick: number
   readonly reply: string
 }
-

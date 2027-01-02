@@ -167,13 +167,16 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
 const room = "reef"
 const Dive = Input.actions("Dive", { X: Input.axis() })
 
-class Pilot extends Node.Service<Pilot>()("Pilot", {
+/** Where every pilot is, which is the part of a snapshot the test follows. */
+class Spot extends Node.Contract<Spot>()("Spot", { x: Schema.Finite }) {}
+const Chart = Replica.define({ name: "Chart", version: 1, nodes: [Spot] })
+const Pilot = Node.implement(Spot, {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
     yield* Node.process(Effect.flatMap(Player.of(player).read(Dive), ({ X }) => x.update(x => x + X * 6)))
     return { player, x: x.get }
   })
-}) {}
+})
 class Reef extends Node.Service<Reef>()("Reef", {
   make: Effect.fnUntraced(function*() {
     const pilots = yield* Node.group("Pilots", Pilot)
@@ -183,17 +186,13 @@ class Reef extends Node.Service<Reef>()("Reef", {
 }) {}
 const Game = Node.simulation(Reef, { input: [Dive] })
 
-/** Where every pilot is, which is the part of a snapshot the test follows. */
-class Spot extends Node.Contract<Spot>()("Spot", { x: Schema.Finite }) {}
-const Chart = Replica.define({ name: "Chart", version: 1, nodes: [Spot] })
-const survey = Chart.project(Game, [Replica.implement(Spot, Pilot, ({ x }) => ({ x }))])
 const pilots = many(Game, { room, seats: 1 })
 const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
 
 it.effect("a server, a replica and player input use the link through the public transport contract", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2 })
-    const host = yield* openHost(pilots, { shows: survey })
+    const host = yield* openHost(pilots, { shows: Chart })
     yield* host.serve("0", link.server)
     const receiver = Replica.receiver(Chart, { player: "0", match: room })
     const wire = sessionProtocol({ game: "Reef" })
@@ -228,7 +227,7 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
     const session = yield* Session.run(Game)
-    const publisher = survey.bind().open(room, Player.Id.make("0"))
+    const publisher = Replica.publisher(Chart, { player: "0", match: room })
     const receiver = Replica.receiver(Chart, { player: "0", match: room, history: 2 })
     const truth = [session.confirmed]
     let stale = 0, resync = 0

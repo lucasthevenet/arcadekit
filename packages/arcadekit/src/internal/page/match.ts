@@ -124,6 +124,8 @@ export interface Driven<E = never, R = never> {
    * it, so in the branch of a seat it is what the player there knows, and elsewhere what the first one does.
    */
   readonly part: (asker: Live) => Saved | undefined
+  /** The player whose eyes a node of the page sees with: the one in whose branch it is, or else the first one here. */
+  readonly eyes: (asker: Live) => string | undefined
   /** The earlier commit that is drawn right now, when a development tool asked for one. */
   readonly past: State | undefined
   /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
@@ -321,6 +323,12 @@ export function held<E, R>(
     return match.past || (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
+  /** The player in whose branch a node of the page is, when that branch is about this match. */
+  const sitting = ({ services }: Live): string | undefined => {
+    const around = services as Context.Context<any>
+    return Context.getOrUndefined(around, Plays)?.match === node ? Context.getOrUndefined(around, Me)?.id : undefined
+  }
+
   const match: Driven<E, R> = {
     node, name,
     accepts,
@@ -352,12 +360,8 @@ export function held<E, R>(
       return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before }
     },
     has: type => through?.shows.has(type) !== false,
-    part({ services }) {
-      const sight = driver?.sight
-      if (!sight) return match.shown()?.now.game.image.root
-      const around = services as Context.Context<any>, plays = Context.getOrUndefined(around, Plays)
-      return sight.of(plays?.match === node ? Context.getOrUndefined(around, Me)?.id : undefined)
-    }
+    part: asker => driver?.sight ? driver.sight.of(sitting(asker)) : match.shown()?.now.game.image.root,
+    eyes: asker => sitting(asker) ?? whose()[0]?.player.id
   }
 
   const same = (seats: readonly number[], now: Driver<E, R>["mine"]) =>

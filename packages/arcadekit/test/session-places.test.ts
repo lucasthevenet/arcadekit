@@ -14,15 +14,18 @@ import { Transport } from "arcadekit/transport"
 const Pad = Input.actions("Cards", { Draw: Input.button(), Fold: Input.button() })
 const PadKeys = Input.bind(Pad, { Draw: [Input.key("Space")], Fold: [Input.key("KeyF")] })
 
-/** A hand that only its player may see. */
-class Hand extends Node.Service<Hand>()("Hand", {
+/** What everybody may know of a hand, and which cards are in it for its player alone. */
+class Fan extends Node.Contract<Fan>()("Fan", { count: Schema.Int, cards: Replica.owner(Schema.Array(Schema.Int)) }) {}
+const TableView = Replica.define({ name: "TableView", version: 1, input: Pad, nodes: [Fan] })
+
+const Hand = Node.implement(Fan, {
   make: Effect.gen(function*() {
     const { id } = yield* Player.Me
     const cards = yield* Node.state<readonly number[]>([])
     yield* Node.connect(Input.pressed(Pad.Draw), () => cards.update(all => [...all, Number(id) * 100 + all.length]))
-    return { id, cards: cards.get }
+    return { id, count: Effect.map(cards.get, all => all.length), cards: cards.get }
   })
-}) {}
+})
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.fn(function*({ stake }: { readonly stake: number }) {
     const hands = yield* Player.each("Hands", Hand)
@@ -33,13 +36,6 @@ class Table extends Node.Service<Table>()("Table", {
   })
 }) {}
 const TableGame = Node.simulation(Table, { input: [Pad], players: 4 })
-
-/** What everybody may know of a hand, and which cards are in it for its player alone. */
-class Fan extends Node.Contract<Fan>()("Fan", { count: Schema.Int, cards: Schema.Array(Schema.Int) }) {}
-const TableView = Replica.define({ name: "TableView", version: 1, input: Pad, nodes: [Fan] })
-const table = TableView.project(TableGame, [Replica.implement(Fan, Hand, ({ id, cards }, viewer) => ({
-  count: Effect.map(cards, all => all.length), cards: viewer.is(id) ? cards : []
-}))])
 
 /** What the person at one seat has in front of them. */
 class Place extends Node.Service<Place>()("Place", {
@@ -75,19 +71,23 @@ class Parlor extends Node.Service<Parlor>()("Parlor", {
 class Held extends Node.Service<Held>()("Held", {
   make: Effect.fn(function*({ cards }: Node.Observed<typeof Fan>) {
     const { id: seat } = yield* Seat.Me, { id, slot } = yield* Player.Me
-    return { place: Effect.map(cards, cards => ({ seat, id, slot, cards })) }
+    return { place: Effect.map(cards, cards => ({ seat, id, slot, cards: Option.getOrNull(cards) })) }
   })
 }) {}
 /** A hand as the player at this seat sees it. */
-class Glance extends Node.Service<Glance>()("Glance", { make: ({ cards }: Node.Observed<typeof Fan>) => Effect.succeed({ cards }) }) {}
+class Glance extends Node.Service<Glance>()("Glance", { make: ({ cards }: Node.Observed<typeof Fan>) => Effect.succeed({ cards: Effect.map(cards, Option.getOrNull) }) }) {}
 /** All that this player knows of everybody's. */
 class Known extends Node.Service<Known>()("Known", {
   make: Effect.fn(function*({ match }: { readonly match: Replica.Watched<typeof TableView.nodes> }) {
-    const known = yield* Node.state<readonly (readonly number[])[]>([])
+    const known = yield* Node.state<readonly (readonly number[] | null)[]>([])
     yield* Node.follow(Fan, Glance, { in: match })
-    yield* Node.process(Effect.flatMap(match.all(Fan), all => known.set(all.map(({ cards }) => cards))))
+    yield* Node.process(Effect.flatMap(match.all(Fan), all => known.set(all.map(({ cards }) => Option.getOrNull(cards)))))
     return { cards: known.get }
   })
+}) {}
+/** Everybody's hand as the player at one seat sees it. */
+class Peek extends Node.Service<Peek>()("Peek", {
+  make: ({ match }: { readonly match: Node.Followable<typeof Fan> }) => Effect.as(Node.follow(Fan, Glance, { in: match }), {})
 }) {}
 /** What everybody at this machine can see of a hand. */
 class Back extends Node.Service<Back>()("Back", { make: ({ count, cards }: Node.Observed<typeof Fan>) => Effect.succeed({ count, cards }) }) {}
@@ -96,7 +96,7 @@ class Back extends Node.Service<Back>()("Back", { make: ({ count, cards }: Node.
 class Secret extends Node.Service<Secret>()("Secret", {
   make: Effect.fn(function*({ at, playing }: { readonly at: Session.Place; readonly playing?: readonly Seat.Id[] | undefined }) {
     const seats = yield* Node.state<readonly Seat.Id[]>(playing ?? (yield* Seat.all))
-    const match = yield* Replica.watch("Match", table, { props: { stake: 5 }, at, playing: seats.get })
+    const match = yield* Replica.watch("Match", TableView, { game: TableGame, props: { stake: 5 }, at, playing: seats.get })
     yield* Seat.follow(Fan, Held, { in: match })
     yield* Node.follow(Fan, Back, { in: match })
     const known = yield* Seat.each("Known", Known, { in: match, props: () => ({ match }) })
@@ -104,6 +104,23 @@ class Secret extends Node.Service<Secret>()("Secret", {
       match, sit: seats.set,
       places: Effect.flatMap(Node.all(Held), Effect.forEach(({ place }) => place)),
       known: Effect.flatMap(known.all, Effect.forEach(({ cards }) => cards)),
+      glances: Effect.flatMap(Node.all(Glance), Effect.forEach(({ cards }) => cards)),
+      backs: Effect.flatMap(Node.all(Back), Effect.forEach(back => Effect.all(back)))
+    }
+  })
+}) {}
+
+/** The same followers for a page that runs the match, and so has all of it. They know no more for that. */
+class Honest extends Node.Service<Honest>()("Honest", {
+  make: Effect.fn(function*({ at, playing }: { readonly at: Session.Place; readonly playing?: readonly Seat.Id[] | undefined }) {
+    const seats = yield* Node.state<readonly Seat.Id[]>(playing ?? (yield* Seat.all))
+    const match = yield* Session.add("Match", TableGame, { props: { stake: 5 }, at, playing: seats.get })
+    yield* Seat.follow(Fan, Held, { in: match })
+    yield* Node.follow(Fan, Back, { in: match })
+    yield* Seat.each("Peeks", Peek, { in: match, props: () => ({ match }) })
+    return {
+      match, sit: seats.set,
+      places: Effect.flatMap(Node.all(Held), Effect.forEach(({ place }) => place)),
       glances: Effect.flatMap(Node.all(Glance), Effect.forEach(({ cards }) => cards)),
       backs: Effect.flatMap(Node.all(Back), Effect.forEach(back => Effect.all(back)))
     }
@@ -120,7 +137,7 @@ const room = ({ watched = false }: { readonly watched?: boolean } = {}) => {
     connect: name => Effect.gen(function*() {
       const [here, there] = yield* Transport.pair({ capacity: 512 })
       const parlor = host = yield* Effect.orDie(Room.open(TableGame, {
-        name, props: { stake: 7 }, pause: { seconds: 30 }, ...(watched && { shows: table })
+        name, props: { stake: 7 }, pause: { seconds: 30 }, ...(watched && { shows: TableView })
       }))
       yield* Effect.forkScoped(Effect.gen(function*() {
         const caller = yield* Room.greet(there), { room, game, props, pass, seats } = caller
@@ -140,6 +157,7 @@ const run = <A>(
 const nowhere = Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.die("no room was asked for") }))
 
 const parlor = Browser.node(Parlor, h => h.main()), secret = Browser.node(Secret, h => h.main())
+const fair = Browser.node(Honest, h => h.main())
 const devices = Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))
 type Props = Parameters<typeof Parlor["make"]>[0]
 
@@ -160,6 +178,11 @@ const open = (props: Props, there?: ReturnType<typeof room>) => Effect.gen(funct
 })
 const watch = (props: Props, there?: ReturnType<typeof room>) => Effect.gen(function*() {
   const story = yield* Story.run(secret, { props }).pipe(devices), beat = beating(story.tick(), there)
+  yield* beat(there ? 12 : 2)
+  return { story, beat }
+})
+const honest = (props: Props, there?: ReturnType<typeof room>) => Effect.gen(function*() {
+  const story = yield* Story.run(fair, { props }).pipe(devices), beat = beating(story.tick(), there)
   yield* beat(there ? 12 : 2)
   return { story, beat }
 })
@@ -229,6 +252,25 @@ for (const online of [false, true]) {
       }), there?.layer ?? nowhere)
     })
 
+    it("tells the nodes of a page that runs the match no secret of another player", () => {
+      const there = using()
+      return run(Effect.gen(function*() {
+        const { story, beat } = yield* honest({ at }, there)
+        yield* story.press(0, Pad.Draw)
+        yield* story.press(1, Pad.Draw)
+        yield* beat(12)
+        expect(yield* story.read(page => page.places)).toEqual([
+          { seat: 0, id: "0", slot: 0, cards: [0] }, { seat: 1, id: "1", slot: 1, cards: [100] }
+        ])
+        expect(yield* story.read(page => page.glances)).toEqual([[0], null, null, [100]])
+        expect(yield* story.read(page => page.backs)).toEqual([{ count: 1, cards: Option.some([0]) }, { count: 1, cards: Option.none() }])
+        // Whoever only looks on is no player, so nothing is theirs.
+        yield* story.click(Honest, page => page.sit([]))
+        yield* beat(12)
+        expect((yield* story.read(page => page.backs)).every(({ cards }) => Option.isNone(cards))).toBe(true)
+      }), there?.layer ?? nowhere)
+    })
+
     it("shows each player their own secrets when the page only watches it", () => {
       const there = using({ watched: true })
       return run(Effect.gen(function*() {
@@ -240,17 +282,17 @@ for (const online of [false, true]) {
           { seat: 0, id: "0", slot: 0, cards: [0] }, { seat: 1, id: "1", slot: 1, cards: [100] }
         ])
         // The two share a machine, and in the branch of each seat there is only what the player there knows.
-        expect(yield* story.read(page => page.known)).toEqual([[[0], []], [[], [100]]])
-        expect(yield* story.read(page => page.glances)).toEqual([[0], [], [], [100]])
+        expect(yield* story.read(page => page.known)).toEqual([[[0], null], [null, [100]]])
+        expect(yield* story.read(page => page.glances)).toEqual([[0], null, null, [100]])
         // Everywhere else it is what the first of them knows.
-        const first = [{ count: 1, cards: [0] }, { count: 1, cards: [] }]
+        const first = [{ count: 1, cards: Option.some([0]) }, { count: 1, cards: Option.none() }]
         expect(yield* story.read(page => page.backs)).toEqual(first)
         expect(yield* story.read(page => page.match.all(Fan))).toEqual(first)
         expect(yield* story.read(page => "read" in page.match)).toBe(false)
         yield* story.click(Secret, page => page.sit([]))
         yield* beat(12)
         expect(yield* story.read(page => page.places)).toEqual([])
-        expect((yield* story.read(page => page.match.all(Fan))).every(({ cards }) => cards.length === 0)).toBe(true)
+        expect((yield* story.read(page => page.match.all(Fan))).every(({ cards }) => Option.isNone(cards))).toBe(true)
         // Whoever sits down again is another player, with a hand of their own.
         yield* story.click(Secret, page => page.sit(seats(1)))
         yield* beat(12)

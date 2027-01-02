@@ -14,42 +14,53 @@ let script = { x: [0, 0], ready: [0, 0] }
 /** What is below a cup that somebody sees: the cars near them. */
 class Cup extends Node.Contract<Cup>()("Cup", { name: Schema.String }) {}
 class Car extends Node.Contract<Car>()("Car", {
-  slot: Schema.Int, x: Schema.Finite, secret: Schema.NullOr(Schema.String), ready: Schema.NullOr(Schema.Int)
+  slot: Schema.Int, x: Schema.Finite, secret: Replica.owner(Schema.String), ready: Replica.owner(Schema.Int)
 }) {}
 const listing = Replica.define({ name: "race", version: 2, nodes: [Cup, Car] })
+const listed = (options: Partial<Replica.Listing>) => Replica.define({ ...listing, ...options })
 
-class CarRules extends Node.Service<CarRules>()("CarRules", {
+const road = Replica.perViewer(Effect.fnUntraced(function*({ player }) {
+  for (const car of yield* Node.all(Car)) {
+    if ((yield* car.slot) === player?.slot) return Interest.radius({ x: yield* car.x, y: 0 }, { enter: 4, exit: 6 })
+  }
+  return () => true
+}))
+/** How often the rules of each car were asked for where it is, and for its secret. */
+const asked = { x: [0, 0], secret: [0, 0] }
+const counted = <A>(all: number[], slot: number, ask: Effect.Effect<A>) => Effect.suspend(() => (all[slot]!++, ask))
+const CarRules = Node.implement(Car, {
   make: Effect.gen(function*() {
     const { id, slot } = yield* Player.Me, x = yield* Node.state(0), ready = yield* Node.state(0)
     yield* Node.process(Effect.suspend(() => Effect.andThen(x.set(script.x[slot]!), ready.set(script.ready[slot]!))))
-    return { id, slot, x: x.get, ready: ready.get, hidden: "server-only" }
+    yield* Replica.visibleTo(Effect.fnUntraced(function*(viewer, known) {
+      const near = yield* road(viewer)
+      return near({ x: yield* x.get, y: 0 }, known)
+    }))
+    return {
+      slot: Effect.succeed(slot), x: counted(asked.x, slot, x.get), secret: counted(asked.secret, slot, Effect.succeed(`${id}-only`)),
+      ready: ready.get, hidden: Effect.succeed("server-only")
+    }
   })
-}) {}
-class Track extends Node.Service<Track>()("Track", {
+})
+/** What a test has the cup say, and whom it is shown to. */
+interface Changed {
+  readonly name?: unknown
+  readonly rule?: (viewer: Replica.Viewer, age: number) => boolean
+}
+const game = ({ name = Effect.succeed("cup"), rule }: Changed = {}) => Node.simulation(Node.implement(Cup, {
   make: Effect.gen(function*() {
-    const cars = yield* Player.each("Cars", CarRules), age = yield* Node.state(0)
+    const age = yield* Node.state(0)
+    yield* Player.each("Cars", CarRules)
     yield* Node.process(age.update(n => n + 1))
-    return { of: cars.of, age: age.get }
+    if (rule) yield* Replica.visibleTo(viewer => Effect.map(age.get, age => rule(viewer, age)))
+    return { name: name as Effect.Effect<string>, age: age.get }
   })
-}) {}
-const TrackGame = Node.simulation(Track, { players: 2 })
+}), { players: 2 })
+const TrackGame = game()
+const publish = (player: string | null, options: Partial<Replica.Listing> = {}) => Replica.publisher(listed(options), { player, match })
 
-const road = Replica.perViewer(Effect.fnUntraced(function*({ player }) {
-  const mine = player && Option.getOrUndefined(yield* (yield* Track).of(player.id))
-  return mine ? Interest.radius({ x: yield* mine.x, y: 0 }, { enter: 4, exit: 6 }) : () => true
-}))
-const shown = [
-  Replica.implement(Cup, Track, () => ({ name: "cup" })),
-  Replica.implement(Car, CarRules, Effect.fnUntraced(function*({ id, slot, x, ready }, viewer, known) {
-    const near = yield* road(viewer), at = yield* x
-    if (!near({ x: at, y: 0 }, known)) return null
-    return { slot, x: at, ...(viewer.is(id) ? { secret: `${id}-only`, ready } : { secret: null, ready: null }) }
-  }))
-] as const
-const projection = (options: Replica.ProjectOptions = {}) => listing.project(TrackGame, shown, options)
-const setup = (options?: Replica.ProjectOptions) => projection(options).bind()
-
-const session = Effect.runSync(Effect.scoped(Session.run(TrackGame, { people: 2 })))
+const play = (of: ReturnType<typeof game>) => Effect.runSync(Effect.scoped(Session.run(of, { people: 2 })))
+const session = play(TrackGame)
 /** A commit at any tick with the cars wherever the test wants them. */
 function state(tick: number, first = tick, second = 0, ready: readonly [number, number] = [0, 0]) {
   script = { x: [first, second], ready: [...ready] }
@@ -61,6 +72,9 @@ const decoder = (history = 32) => Replica.receiver(listing, { player: "0", match
 const failure = (reason: Replica.Failure["reason"]) => (e: unknown) => e instanceof Replica.Failure && e.reason === reason
 /** The cars that a receiver knows, each by its slot. */
 const cars = ({ latest }: Replica.Receiver<typeof listing.nodes>) => latest!.nodes.flatMap(node => node.type === "Car" ? [node.data] : [])
+
+/** What a page has of the secrets of somebody else. */
+const nothing = { secret: Option.none(), ready: Option.none() }
 
 it("interest predicates support 2D and 3D hysteresis, boxes and regions", () => {
   const near = Interest.radius({ x: 1, y: 1, z: 1 }, { enter: 3, exit: 5 })
@@ -79,17 +93,17 @@ it("interest predicates support 2D and 3D hysteresis, boxes and regions", () => 
 })
 
 it("each connection sees only the nodes and fields made for it, including on the first snapshot", () => {
-  const plan = setup(), commit = state(0, 9)
+  const commit = state(0, 9)
   for (const player of ["0", "1", null]) {
-    const publisher = plan.open(match, player)
+    const publisher = publish(player)
     const client = Replica.receiver(listing, { player })
     const packet = publisher.snapshot(commit)!
-    assert.doesNotMatch(packet, /server-only|hidden|CarRules|Track|checkpoint|seed|commands|sample|previous/)
+    assert.doesNotMatch(packet, /server-only|hidden|age|checkpoint|seed|commands|sample|previous/)
     assert.doesNotMatch(packet, player === null ? /-only/ : player === "0" ? /1-only/ : /0-only/)
     assert.equal(client.receive(packet)._tag, "Full")
     assert.deepEqual(cars(client), player === null
-      ? [{ slot: 0, x: 9, secret: null, ready: null }, { slot: 1, x: 0, secret: null, ready: null }]
-      : [{ slot: Number(player), x: player === "0" ? 9 : 0, secret: `${player}-only`, ready: 0 }])
+      ? [{ slot: 0, x: 9, ...nothing }, { slot: 1, x: 0, ...nothing }]
+      : [{ slot: Number(player), x: player === "0" ? 9 : 0, secret: Option.some(`${player}-only`), ready: Option.some(0) }])
     // Only the viewer's own branch is told apart, and a node is below the nearest one that is shown.
     assert.deepEqual(client.latest!.nodes.map(({ id, type, above, mine }) => [id, type, above, mine]),
       player === null ? [[1, "Cup", null, false], [2, "Car", 1, false], [3, "Car", 1, false]] : [[1, "Cup", null, false], [2, "Car", 1, true]])
@@ -98,23 +112,49 @@ it("each connection sees only the nodes and fields made for it, including on the
 })
 
 it("a player is told which nodes are theirs, and not whose the others are", () => {
-  const plan = setup(), commit = state(0, 2, 1)
-  const cars = (player: string | null) => (JSON.parse(plan.open(match, player).snapshot(commit)!).add as readonly unknown[][]).slice(1)
+  const commit = state(0, 2, 1)
+  const cars = (player: string | null) => (JSON.parse(publish(player).snapshot(commit)!).add as readonly unknown[][]).slice(1)
     .map(([, , , mine, fields]) => [(fields as { readonly slot: number }).slot, mine])
   assert.deepEqual([cars("0"), cars("1"), cars(null)], [[[0, true], [1, false]], [[0, false], [1, true]], [[0, false], [1, false]]])
 })
 
-it("null hides a node with all below it", () => {
-  const plan = listing.project(TrackGame, [
-    Replica.implement(Cup, Track, (_, viewer) => viewer.player ? { name: "cup" } : null), shown[1]
-  ]).bind()
-  const nodes = (player: string | null) => JSON.parse(plan.open(match, player).snapshot(initial)!).add
+it("a field for its owner is not even named to anybody else", () => {
+  const commit = state(0, 2, 1)
+  const named = (player: string | null) => (JSON.parse(publish(player).snapshot(commit)!).add as readonly unknown[][]).slice(1)
+    .map(([, , , , fields]) => Object.keys(fields as object))
+  const open = ["slot", "x"], all = [...open, "secret", "ready"]
+  assert.deepEqual([named("0"), named("1"), named(null)], [[all, open], [open, all], [open, open]])
+})
+
+it("a node that somebody may not see is hidden with all below it", () => {
+  const match = play(game({ rule: ({ player }) => player !== null }))
+  Effect.runSync(match.tick())
+  const nodes = (player: string | null) => JSON.parse(publish(player).snapshot(match.confirmed)!).add
   assert.deepEqual(nodes(null), [])
   assert.equal(nodes("0").length, 3)
 })
 
+it("everybody's publishers read a commit once between them, and a secret only for its owner", () => {
+  const all = ["0", "1", null, null].map(player => publish(player))
+  // They have the listing in common, and that is what they share the work by.
+  const shared = ["0", "1", null, null].map(player => Replica.publisher(listing, { player, match }))
+  const spectators = [null, null].map(player => Replica.publisher(listing, { player, match }))
+  const count = (publishers: typeof all, commit: ReturnType<typeof state>) => {
+    asked.x.fill(0)
+    asked.secret.fill(0)
+    for (const publisher of publishers) publisher.snapshot(commit)
+    return [...asked.secret]
+  }
+  assert.deepEqual(count(spectators, state(0, 2, 1)), [0, 0])
+  assert.deepEqual(count(shared, state(1, 2, 1)), [1, 1])
+  // Once to be read for everybody and once more with the secrets, besides what the rules of visibility ask for.
+  const sharing = [...asked.x]
+  count(all, state(2, 2, 1))
+  assert.ok(sharing[0]! < asked.x[0]!)
+})
+
 it("ACK-relative deltas recover skipped packets and omit unchanged nodes and fields", () => {
-  const publisher = setup().open(match, "0")
+  const publisher = publish("0")
   const client = decoder()
   const first = client.receive(publisher.snapshot(initial)!)
   const [cup, , other] = client.latest!.nodes
@@ -137,11 +177,11 @@ it("ACK-relative deltas recover skipped packets and omit unchanged nodes and fie
   assert.deepEqual(JSON.parse(changes).put, [[2, { x: 3, ready: 17 }]])
   assert.doesNotMatch(changes, /4096/)
   client.receive(changes)
-  assert.equal(cars(client)[0]!.ready, 17)
+  assert.deepEqual(cars(client)[0]!.ready, Option.some(17))
 })
 
 it("a node that leaves and returns is another one to its viewer", () => {
-  const publisher = setup().open(match, "0"), client = decoder()
+  const publisher = publish("0"), client = decoder()
   const send = (tick: number, x: number) => {
     const packet = publisher.snapshot(state(tick, 0, x))!
     publisher.control(client.receive(packet).reply)
@@ -153,12 +193,12 @@ it("a node that leaves and returns is another one to its viewer", () => {
   const { add, put, remove } = send(2, 7)
   assert.deepEqual([add, put, remove], [[], [], [3]])
   assert.deepEqual(send(3, 5).add, [])
-  assert.deepEqual(send(4, 4).add, [[4, "Car", 1, false, { slot: 1, x: 4, secret: null, ready: null }]])
+  assert.deepEqual(send(4, 4).add, [[4, "Car", 1, false, { slot: 1, x: 4 }]])
   assert.deepEqual(cars(client).map(({ slot }) => slot), [0, 1])
 })
 
 it("missing baselines request a full view without partial application or reviving old acknowledgements", () => {
-  const pub = setup().open(match, "0"), client = decoder(1)
+  const pub = publish("0"), client = decoder(1)
   pub.control(client.receive(pub.snapshot(initial)!).reply)
   const delayed = client.receive(pub.snapshot(state(1))!)
   const update = client.receive(pub.snapshot(state(2))!)
@@ -173,7 +213,7 @@ it("missing baselines request a full view without partial application or revivin
 })
 
 it("rate limits, keyframes and sender history bound dependencies even when acknowledgements stall", () => {
-  const pub = setup({ every: 2, keyframeEvery: 6, history: 2 }).open(match, "0"), client = decoder()
+  const pub = publish("0", { every: 2, keyframeEvery: 6, history: 2 }), client = decoder()
   const send = (tick: number) => client.receive(pub.snapshot(state(tick))!)
   pub.control(send(0).reply)
   assert.equal(pub.snapshot(state(1)), undefined)
@@ -187,11 +227,11 @@ it("rate limits, keyframes and sender history bound dependencies even when ackno
   pub.control(sixth.reply)
   assert.equal(send(10)._tag, "Delta")
   assert.throws(() => pub.snapshot(state(10)), failure("protocol"))
-  assert.throws(() => setup({ every: 0 }), RangeError)
+  assert.throws(() => publish("0", { every: 0 }), RangeError)
 })
 
 it("cross-session, forged or malformed messages cannot mutate a view or select a different audience", () => {
-  const pub = setup().open(match, "0"), client = decoder()
+  const pub = publish("0"), client = decoder()
   const first = pub.snapshot(initial)!, full = JSON.parse(first)
   for (const patch of [{ version: 1 }, { name: "other" }, { player: "1" }, { match: "other" }, { slot: undefined }]) {
     assert.throws(() => client.receive(JSON.stringify({ ...full, ...patch })), failure("protocol"))
@@ -200,50 +240,65 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
     failure("protocol"))
   const ack = client.receive(first).reply
   pub.control(ack)
-  assert.throws(() => setup().open(match, "0").control(ack), failure("protocol"))
+  assert.throws(() => publish("0").control(ack), failure("protocol"))
   assert.throws(() => pub.control(JSON.stringify({ ...JSON.parse(ack), tick: 3 })), failure("protocol"))
   assert.throws(() => pub.control(JSON.stringify({ ...JSON.parse(ack), player: "1" })), failure("malformed"))
   const next = pub.snapshot(state(1))!, delta = JSON.parse(next), before = client.latest
-  const fields = { slot: 1, x: 1, secret: null, ready: null }
+  const fields = { slot: 1, x: 1 }
   for (const patch of [{ put: [...delta.put, ...delta.put] }, { remove: [2] }, { extra: 0 }, { remove: [9] },
     // The cars are below the cup, so it cannot go alone.
     { put: [], remove: [1] }, { put: [[9, { x: 1 }]] }, { put: [[2, { x: "bad" }]] }, { put: [[2, { x: 1, hidden: 1 }]] },
     { add: [[3, "Car", 1, false, fields]] }, { add: [[9, "Track", 1, false, {}]] }, { add: [[9, "Car", 8, false, fields]] },
-    { add: [[9, "Car", 9, false, fields]] }, { add: [[9, "Car", 1, false, { slot: 1 }]] }]) {
+    { add: [[9, "Car", 9, false, fields]] }, { add: [[9, "Car", 1, false, { slot: 1 }]] },
+    // Somebody else's secret has no place in a packet, and of this player's own car nothing may be missing.
+    { add: [[9, "Car", 1, false, { ...fields, ready: 1 }]] }, { add: [[9, "Car", 1, false, { ...fields, secret: "1-only", ready: 1 }]] },
+    { put: [[3, { ready: 1 }]] }, { add: [[9, "Car", 1, true, fields]] }]) {
     assert.throws(() => client.receive(JSON.stringify({ ...delta, ...patch })), failure("malformed"))
     assert.strictEqual(client.latest, before)
   }
-  assert.throws(() => client.receive(setup().open(match, "0").snapshot(state(3))!), failure("protocol"))
+  assert.throws(() => client.receive(publish("0").snapshot(state(3))!), failure("protocol"))
   assert.throws(() => client.receive("["), failure("malformed"))
   assert.equal(client.receive(next)._tag, "Delta")
 })
 
 it("an answer that is not the contract's is refused before publication, and so is a packet that is too big", () => {
-  const publish = (name: unknown) => () => listing.project(TrackGame, [Replica.implement(Cup, Track, () => name as never), shown[1]])
-    .bind().open(match, null).snapshot(initial)
-  for (const answer of [{}, { name: 1 }, { name: undefined }, { name: "cup", leak: "unexpected" }, { name: Effect.succeed(1) }]) {
-    assert.throws(publish(answer), failure("projection"))
+  const first = (name: unknown) => () => {
+    const match = play(game({ name }))
+    return publish(null).snapshot(match.confirmed)
   }
-  assert.doesNotThrow(publish({ name: Effect.succeed("cup") }))
-  assert.doesNotThrow(publish(Effect.succeed({ name: Effect.succeed("cup") })))
-  assert.throws(publish(Effect.succeed({ name: "cup", leak: "unexpected" })), failure("projection"))
-  assert.throws(() => setup({ maxNodes: 1 }).open(match, null).snapshot(initial), failure("limit"))
-  assert.throws(() => setup({ maxPacketBytes: 5 }).open(match, null).snapshot(initial), failure("limit"))
-  const packet = setup().open(match, "0").snapshot(initial)!
+  for (const answer of ["cup", null]) {
+    assert.throws(first(answer), e => failure("projection")(e) && /Cup offers no Effect for its field name/.test(String((e as Replica.Failure).cause)))
+  }
+  for (const answer of [Effect.succeed(1), Effect.succeed(undefined), Effect.succeed(Effect.succeed("cup"))]) {
+    assert.throws(first(answer), failure("projection"))
+  }
+  assert.doesNotThrow(first(Effect.sync(() => "cup")))
+  assert.throws(() => publish(null, { maxNodes: 1 }).snapshot(initial), failure("limit"))
+  assert.throws(() => publish(null, { maxPacketBytes: 5 }).snapshot(initial), failure("limit"))
+  const packet = publish("0").snapshot(initial)!
   assert.throws(() => Replica.receiver(listing, { player: "0", maxNodes: 1 }).receive(packet), failure("limit"))
   assert.throws(() => Replica.receiver(listing, { player: "0", maxPacketBytes: packet.length - 1 }).receive(packet),
     failure("limit"))
+  // Both ends have the listing, so both keep to its limits.
+  assert.throws(() => Replica.receiver(listed({ maxNodes: 1 }), { player: "0" }).receive(packet), failure("limit"))
 })
 
-it("every contract is implemented, and no class is shown in two ways", () => {
-  const project = (...all: readonly unknown[]) => () => listing.project(TrackGame, all as never)
-  class Other extends Node.Contract<Other>()("Other", { x: Schema.Int }) {}
+it("a listing has contracts with fields, each of them once, and the game implements those", () => {
   class Bare extends Node.Contract<Bare, { readonly x: number }>()("Bare") {}
-  assert.throws(project(shown[0]), /race lists Car, and nothing implements it/)
-  assert.throws(project(...shown, Replica.implement(Other, CarRules, () => null)), /race does not list Other/)
-  assert.throws(project(...shown, Replica.implement(Cup, CarRules, () => null)), /race shows CarRules in two ways/)
   assert.throws(() => Replica.define({ name: "race", version: 1, nodes: [Bare as never] }), /Bare has no fields/)
   assert.throws(() => Replica.define({ name: "race", version: 1, nodes: [Cup, Cup] }), /race lists two contracts named Cup/)
+  class Impostor extends Node.Service<Impostor>()("Car", { make: Effect.succeed({ slot: Effect.succeed(0) }) }) {}
+  const match = Effect.runSync(Effect.scoped(Session.run(Node.simulation(Impostor))))
+  const said = (e: unknown) => failure("projection")(e) &&
+    /The game has a Car that does not implement the listed contract\. Make it with Node\.implement\(Car, …\)/.test(String((e as Replica.Failure).cause))
+  assert.throws(() => publish(null).snapshot(match.confirmed), said)
+})
+
+it("a node says once whom it is visible to", () => {
+  const Twice = Node.implement(Cup, {
+    make: Effect.as(Effect.andThen(Replica.visibleTo(() => true), Replica.visibleTo(() => true)), { name: Effect.succeed("cup") })
+  })
+  assert.throws(() => Effect.runSync(Effect.scoped(Session.run(Node.simulation(Twice)))), /Cup says twice to whom it is visible/)
 })
 
 /** One connection to the host, and what it was sent. */
@@ -257,15 +312,17 @@ const isView = (packet: Transport.Packet): packet is string => JSON.parse(String
 const viewOf = (link: Transport.Connection): Effect.Effect<string, Transport.Failure> =>
   Effect.flatMap(link.receive, packet => isView(packet) ? Effect.succeed(packet) : viewOf(link))
 /** A match of the players "0" and "1", in which a tick waits one tick for a player who says nothing. */
-const open = (replication?: ReturnType<typeof projection>) =>
-  openHost(many(TrackGame, { room: match, seats: 2 }), { confirmationDelay: 1, ...(replication && { shows: replication }) })
+const open = (shows?: typeof listing, of = TrackGame) =>
+  openHost(many(of, { room: match, seats: 2 }), { confirmationDelay: 1, ...(shows && { shows }) })
 
 it.live("a view that cannot be made closes that peer alone and never falls back to the checkpoint", () =>
   Effect.gen(function*() {
-      const host = yield* open(listing.project(TrackGame, [Replica.implement(Cup, Track, Effect.fnUntraced(function*({ age }, { player }) {
-      if (player && (player.slot === 1 || (yield* age) > 2)) throw new Error("projection")
-      return { name: "cup" }
-    })), shown[1]]))
+    const host = yield* open(listing, game({
+      rule({ player }, age) {
+        if (player && (player.slot === 1 || age > 2)) throw new Error("no view")
+        return true
+      }
+    }))
     const one = yield* connect(host, "1"), zero = yield* connect(host, "0"), watcher = yield* connect(host, null)
     for (let i = 0; i < 2; i++) yield* host.advance()
     assert.equal((yield* Effect.flip(viewOf(one))).reason, "closed")
@@ -279,7 +336,7 @@ it.live("a view that cannot be made closes that peer alone and never falls back 
   }).pipe(Effect.provideService(References.MinimumLogLevel, "None")))
 
 it.live("a link that takes nothing keeps one unsent view, and then hears the newest one", () => Effect.gen(function*() {
-  const host = yield* open(projection())
+  const host = yield* open(listing)
   const [link, remote] = yield* Transport.pair()
   const held: Array<() => void> = []
   yield* host.serve("0", {

@@ -4,7 +4,7 @@ import { Effect, FiberSet } from "effect"
 import { WebSocketServer } from "ws"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CardGame, dealt, room } from "./cards.ts"
+import { CardGame, room, TableView } from "./cards.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/cards.html", "utf8")
@@ -14,7 +14,7 @@ export async function onlinePage() {
 /** One table for two. Whoever comes third watches until a chair is free. */
 export const listen = (http: Server, order: readonly number[]) =>
   Effect.gen(function*() {
-    const table = yield* Room.open(CardGame, { name: room, props: { order }, shows: dealt })
+    const table = yield* Room.open(CardGame, { name: room, props: { order }, shows: TableView })
     yield* Effect.forkScoped(Effect.orDie(Room.pace(table)))
     const run = yield* FiberSet.makeRuntime()
     const sockets = yield* Effect.acquireRelease(

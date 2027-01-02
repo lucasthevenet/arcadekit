@@ -11,6 +11,9 @@ import type { Transport } from "arcadekit/transport"
 const Pad = Input.actions("Pad", { Go: Input.button() })
 class Whistle extends Message.authority("Whistle", { by: Schema.String }) {}
 class Other extends Message.authority("Other") {}
+class Course extends Node.Contract<Course>()("Course", { laps: Schema.Int }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, nodes: [Course] })
+
 class Track extends Node.Service<Track>()("Track", {
   props: Schema.Struct({ laps: Schema.Int }),
   make: Effect.fn(function*({ laps }: { readonly laps: number }) {
@@ -23,10 +26,6 @@ const Chess = Node.simulation(Board)
 class Lost extends Node.Service<Lost>()("Lost", { make: Effect.map(Track, ({ laps }) => ({ laps })) }) {}
 const LostGame = Node.simulation(Lost)
 
-class Course extends Node.Contract<Course>()("Course", { laps: Schema.Int }) {}
-const View = Replica.define({ name: "View", version: 1, input: Pad, nodes: [Course] })
-const raced = View.project(Race, [Replica.implement(Course, Track, ({ laps }) => ({ laps }))])
-
 interface Unavailable { readonly _tag: "Unavailable" }
 interface Scores { readonly scores: unique symbol }
 declare const ranking: Policy.Authority<Unavailable, Scores>
@@ -35,7 +34,7 @@ type Equal<A, B> = [A, B] extends [B, A] ? true : false
 type Check<A extends true> = A
 
 export const opened = Effect.gen(function*() {
-  const room = yield* Room.open(Race, { name: "harbor", props: { laps: 3 }, fill: 2, grace: 30, shows: raced, policies: [ranking] })
+  const room = yield* Room.open(Race, { name: "harbor", props: { laps: 3 }, fill: 2, grace: 30, shows: View, policies: [ranking] })
   const caller = yield* Room.greet(connection)
   yield* room.admit(caller)
   yield* room.admit(caller, { key: "ada", players: 2, wait: true })
@@ -64,8 +63,8 @@ export type Checks = [
 void Room.open(Race, { name: "harbor" })
 // @ts-expect-error callers ask for a room by its name
 void Room.open(Chess, {})
-// @ts-expect-error the projection is of another game
-void Room.open(Chess, { name: "board", shows: raced })
+// @ts-expect-error a contract alone is no listing of them
+void Room.open(Chess, { name: "board", shows: Course })
 // @ts-expect-error `Lost` is a part of a track, so it is no game by itself
 void Room.open(LostGame, { name: "lost" })
 // @ts-expect-error the rate is that of the game
