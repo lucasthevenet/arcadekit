@@ -1,6 +1,6 @@
 {
   "name": "@arcadekit/jolt",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "description": "Jolt physics layers for 2D and 3D Arcadekit games",
   "type": "module",
   "license": "MIT",
@@ -32,7 +32,7 @@
     "prepack": "pnpm run build"
   },
   "peerDependencies": {
-    "arcadekit": "1.0.0-alpha.2",
+    "arcadekit": "1.0.0-alpha.3",
     "effect": "^4.2.1"
   },
   "devDependencies": {
