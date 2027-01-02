@@ -1,6 +1,6 @@
 {
   "name": "@arcadekit/devtools",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "description": "Inspector panel, profiler and MCP server for Arcadekit games",
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,7 @@
   },
   "peerDependencies": {
     "@effect/platform-node": "^4.2.1",
-    "arcadekit": "1.0.0-alpha.2",
+    "arcadekit": "1.0.0-alpha.3",
     "effect": "^4.2.1"
   },
   "peerDependenciesMeta": {
