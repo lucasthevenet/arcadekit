@@ -697,11 +697,14 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
-| `Session.add("Match", Session.replica(View, { room, lead }))` | `Replica.watch("Match", View, { at: Session.room(room), lead })` of `arcadekit/replication` |
-| `Replica.project(rules, View, { … })`, and `replication` of `ServerHost.open` | [`View.project(RaceGame, { … })`](/guides/replication/), and `shows` of `Room.open` |
-| `Replica.player` and `Replica.spectator`, with `next`, `latest` and `sample` | `Replica.watch` in a node of the page, which reads `views`. `playing: Effect.succeed([])` watches |
-| `messages` on `Replica.define`, and `input` for its choices | `accepts`, with each `Message.player` a player may send |
-| `model` of a replicated match | The same, or `view` in the branch of a seat, or `views` for a node that draws the whole screen |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Replica.add("Match", View, { at: Session.room(room), lead })` of `arcadekit/replication` |
+| `Replica.project(rules, View, { … })`, and `replication` of `ServerHost.open` | [`Replica.implement(View, RaceGame, { … })`](/guides/replication/), and `shows` of `Room.open` |
+| `Replica.player` and `Replica.spectator`, with `next`, `latest` and `sample` | `Replica.add` in a node of the page, which reads `shown` and `confirmed`. `playing: Effect.succeed([])` watches |
+| `Replica.define({ name, version, … })` | `class View extends Replica.Contract("Match", { version, … }) {}`. The class is the type of its views too |
+| `messages` on `Replica.define`, and `input` for its choices | `accepts` of the contract, with each `Message.player` a player may send |
+| `entities`, `id`, `entity` and `interest(commit, member)` of a projection | `entities: { from, id, value }`, and an [`interest`](/guides/replication/#show-only-what-is-near) such as `Interest.player(…)` |
+| `every`, `history`, `maxEntities` and the like in a projection | [`Replica.deliver(projection, { … })`](/guides/replication/#delivery-and-limits) |
+| `model` of a replicated match | `shown.first`, or `shown.own` in the branch of a seat, or `shown.all` for a node that draws the whole screen. What is kept or played as a sound reads `confirmed` |
 | `player` of a `Replica.View` as an id | `{ id, slot }` |
 | `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
 | `match.seats` | `match.mine`, with the `id` and the `slot` of each player |

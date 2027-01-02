@@ -1,40 +1,40 @@
 /** How a page looks at a match through a view. In a room it is sent the views, and at home it makes the same ones itself. */
-import type { FromPlayer } from "../Message.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Look, Sight } from "../internal/page/driver.js"
-import type { Contract, Publisher, View } from "./model.js"
-import { receive, sightOf } from "./peer.js"
+import type { FromPlayer } from "../Message.js"
+import { type Any, asking } from "./contract.js"
+import { receive } from "./peer.js"
+import { type Presentation, presenting } from "./presentation.js"
 import { receiver, type Receiver } from "./receiver.js"
-import { asking, type Projector } from "./session.js"
+import type { Eye, Projection } from "./serving.js"
 
 /**
  * What a room would send of a match, for the machine that runs the match itself. Every view goes through the codecs of its
  * contract, so a page that works at home is shown the very same in a room.
  */
-function mirror({ bind, view: contract }: Projector<unknown>) {
-  const plan = bind(), match = "here"
-  let sights = new Map<string | null, { readonly publisher: Publisher<State>; readonly decoder: Receiver<unknown, unknown, unknown> }>()
-  let sight: Sight = sightOf([])
+function mirror({ open, view: contract }: Projection<Any, unknown, unknown>, show: ReturnType<typeof presenting>) {
+  const match = "here"
+  let sights = new Map<string | null, { readonly eye: Eye; readonly decoder: Receiver<Any> }>()
   return (state: State, players: readonly string[]): Sight => {
     const eyes = players.length === 0 ? [null] : players
     sights = new Map(eyes.map(player => [player, sights.get(player) ?? {
-      publisher: plan.open(match, player), decoder: receiver(contract, { player, match })
+      eye: open(match, player), decoder: receiver(contract, { player, match })
     }]))
-    for (const { publisher, decoder } of sights.values()) {
+    for (const { eye, decoder } of sights.values()) {
       if (decoder.latest !== undefined && decoder.latest.tick >= state.tick) continue
-      const packet = publisher.snapshot(state)
-      if (packet !== undefined) publisher.control(decoder.receive(packet).reply)
+      const packet = eye.snapshot(state)
+      if (packet !== undefined) eye.control(decoder.receive(packet).reply)
     }
-    const before = sight.model as readonly View<unknown, unknown, unknown>[]
-    const views = Array.from(sights.values()).flatMap(({ decoder }) => decoder.latest ?? [])
-    if (views.length !== before.length || views.some((view, i) => view !== before[i])) sight = sightOf(views)
-    return sight
+    return show(Array.from(sights.values()).flatMap(({ decoder }) => decoder.latest ?? []))
   }
 }
 
-export const looking = (view: Contract<any, any, any>, lead: number | undefined, projector?: Projector<unknown>): Look => ({
+export const looking = (
+  view: Any, { lead, present = [] }: { readonly lead?: number | undefined; readonly present?: readonly Presentation<any>[] | undefined },
+  projection?: Projection<Any, unknown, unknown>
+): Look => ({
   name: asking(view), version: view.version,
   accepts: new Map(view.accepts?.map((message): readonly [string, FromPlayer] => [message.tag, message])),
-  join: (connection, options) => receive(view, connection, { ...options, lead }),
-  ...(projector && { here: () => mirror(projector) })
+  join: (connection, options) => receive(view, connection, presenting(present), { ...options, lead }),
+  ...(projection && { here: () => mirror(projection, presenting(present)) })
 })

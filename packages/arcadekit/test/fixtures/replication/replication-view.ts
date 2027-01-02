@@ -63,9 +63,9 @@ class Dive extends Node.Service<Dive>()("Dive", {
     const playing = Effect.map(watching.get, watching => watching ? [] : [Seat.first])
     const reef = yield* endpoint === undefined
       // The station stays while this page watches, so its pilot goes on from what they had found.
-      ? Replica.watch("Reef", survey, { at: Session.here({ fill: 1 }), playing })
-      : Replica.watch("Reef", ChartView, { at: Session.room(room), playing, lead: 7 })
-    const chart = Effect.map(reef.model, Option.getOrUndefined)
+      ? Replica.add("Reef", survey, { at: Session.here({ fill: 1 }), playing })
+      : Replica.add("Reef", ChartView, { at: Session.room(room), playing, lead: 7 })
+    const chart = Effect.map(reef.shown.first, Option.getOrUndefined)
     yield* Sonar.add("Sonar", { chart })
     yield* Wanted.add("Wanted", { chart })
     return { watching: watching.get, change: watching.update(now => !now), link: reef.link, chart }

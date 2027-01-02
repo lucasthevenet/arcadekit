@@ -5,19 +5,22 @@ import { Interest, Replica } from "arcadekit/replication"
 
 class Grid extends Node.Service<Grid>()("Grid", { make: () => Effect.void }) {}
 const GridGame = Node.simulation(Grid)
-const contract = Replica.define({
-  name: "grid", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int })
+const contract = Replica.Contract("grid", {
+  version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int })
 })
-const grid = Array.from({ length: 1024 }, (_, i) => ({ id: String(i), x: i % 32, y: i >> 5 }))
+const grid = Array.from({ length: 1024 }, (_, i) => ({ id: String(i), x: i % 32, y: i >> 5, moved: 0 }))
 const visible = Interest.box({ x: 0, y: 0 }, { x: 15, y: 15 })
-const projector = contract.project(GridGame, {
-  shared: () => 42, entities: () => grid, interest: () => visible, id: item => item.id,
-  entity: ({ x, y }, state) => ({ x: x + (y === 0 ? state.tick % 20 : 0), y })
+const projector = Replica.implement(contract, GridGame, {
+  shared: () => 42,
+  entities: {
+    from: () => Effect.map(Node.tick, tick => grid.map(item => item.y === 0 ? { ...item, moved: tick % 20 } : item)),
+    id: item => item.id, value: ({ x, y, moved }) => ({ x: x + moved, y })
+  },
+  interest: () => Interest.everybody(visible)
 })
 const session = Effect.runSync(Session.run(GridGame, { people: 2 }))
-const plan = projector.bind()
 const count = 1000
-const publisher = plan.open("bench", "1"), full = plan.open("bench", "1")
+const publisher = projector.open("bench", "1"), full = projector.open("bench", "1")
 const peer = { player: "1", match: "bench" }
 const client = Replica.receiver(contract, peer), reference = Replica.receiver(contract, peer)
 const times: number[] = []

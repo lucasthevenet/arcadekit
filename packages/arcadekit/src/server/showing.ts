@@ -16,7 +16,9 @@ export interface Showing {
   readonly hear: (packet: string) => boolean
 }
 
-export interface Shows<out G = Game> {
+/** `R` is what it needs of the program, besides what its game does. */
+export interface Shows<out G = Game, out R = never> {
+  readonly "~arcadekit/Requirements"?: (_: never) => R
   /** The game whose matches it shows. */
   readonly game: G
   /** What a machine has to ask the room for, in place of the game. */

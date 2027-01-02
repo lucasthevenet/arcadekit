@@ -14,6 +14,7 @@ import { Bounds2, Vec2 } from "arcadekit/math"
 import * as Space from "arcadekit/spatial"
 import { Spatial2D } from "arcadekit/spatial"
 import { Property, Story, TestDevices } from "arcadekit/testing"
+import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
 // @ts-expect-error `Draw2D.Camera` and `Draw3D.Camera`, and `Mat4.perspective` with `Mat4.lookAt` for a renderer
 import type * as Cameras from "arcadekit/camera"
@@ -28,10 +29,18 @@ const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, 
 void Session.local
 // @ts-expect-error `Session.room`
 void Session.online
-// @ts-expect-error `Replica.watch` of `arcadekit/replication`
+// @ts-expect-error `Replica.add` of `arcadekit/replication`
 void Session.replica
-// @ts-expect-error `Replica.watch` of `arcadekit/replication`, because the core knows nothing of views
+// @ts-expect-error `Replica.add` of `arcadekit/replication`, because the core knows nothing of views
 void Session.watch
+
+// What a view has, how it is made and how it is shown are apart.
+// @ts-expect-error `Replica.Contract`
+void Replica.define
+// @ts-expect-error `Replica.implement`
+void Replica.project
+// @ts-expect-error `Replica.add`
+void Replica.watch
 
 // A room is the only way to run a match for several machines.
 // @ts-expect-error `Room`

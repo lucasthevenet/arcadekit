@@ -1,5 +1,5 @@
 /**
- * One screen for a match at home and in a room. `at` says which, and nothing else on the page knows. `Replica.watch` does
+ * One screen for a match at home and in a room. `at` says which, and nothing else on the page knows. `Replica.add` does
  * the same for a match that the page sees only through a view of it.
  */
 import { Effect, Layer, Option, Schema, type Scope } from "effect"
@@ -34,13 +34,13 @@ class Table extends Node.Service<Table>()("Table", {
 }) {}
 const TableGame = Node.simulation(Table, { input: [Pad], players: 4 })
 
-const TableView = Replica.define({
-  name: "TableView", version: 1, input: Pad,
+const TableView = Replica.Contract("TableView", {
+  version: 1, input: Pad,
   shared: Schema.Record(Schema.String, Schema.Int), owner: Schema.Array(Schema.Int)
 })
-const table = TableView.project(TableGame, {
-  shared: commit => Object.fromEntries(commit.read(table => table.hands).map(({ id, cards }) => [id, cards.length])),
-  owner: (commit, { member }) => commit.read(table => table.hands).find(({ id }) => id === member)?.cards ?? []
+const table = Replica.implement(TableView, TableGame, {
+  shared: ({ hands }) => Effect.map(hands, all => Object.fromEntries(all.map(({ id, cards }) => [id, cards.length]))),
+  owner: ({ hands }) => Effect.zipWith(hands, Player.Me, (all, me) => all.find(({ id }) => id === me.id)?.cards ?? [])
 })
 
 /** What the person at one seat has in front of them. */
@@ -77,11 +77,11 @@ class Parlor extends Node.Service<Parlor>()("Parlor", {
 class Secret extends Node.Service<Secret>()("Secret", {
   make: Effect.fn(function*({ at, playing }: { readonly at: Session.Place; readonly playing?: readonly Seat.Id[] | undefined }) {
     const seats = yield* Node.state<readonly Seat.Id[]>(playing ?? (yield* Seat.all))
-    const match = yield* Replica.watch("Match", table, { props: { stake: 5 }, at, playing: seats.get })
+    const match = yield* Replica.add("Match", table, { props: { stake: 5 }, at, playing: seats.get })
     const places = yield* Seat.each("Places", Place, {
       in: match,
       props: () => ({
-        cards: Effect.map(match.view, Option.match({ onNone: () => [], onSome: ({ owner }) => owner ?? [] }))
+        cards: Effect.map(match.confirmed.own, Option.match({ onNone: () => [], onSome: ({ owner }) => owner ?? [] }))
       })
     })
     return {
@@ -221,7 +221,7 @@ for (const online of [false, true]) {
         expect(yield* story.read(page => page.places)).toEqual([
           { seat: 0, id: "0", slot: 0, cards: [0] }, { seat: 1, id: "1", slot: 1, cards: [100] }
         ])
-        const views = yield* story.read(page => page.match.views)
+        const views = yield* story.read(page => page.match.confirmed.all)
         expect(views).toMatchObject([
           { player: { id: "0", slot: 0 }, shared: { 0: 1, 1: 1 }, owner: [0] },
           { player: { id: "1", slot: 1 }, shared: { 0: 1, 1: 1 }, owner: [100] }
@@ -229,7 +229,7 @@ for (const online of [false, true]) {
         expect("read" in views[0]!).toBe(false)
         yield* story.click(Secret, page => page.sit([]))
         yield* beat(12)
-        const [watching, ...others] = yield* story.read(page => page.match.views)
+        const [watching, ...others] = yield* story.read(page => page.match.confirmed.all)
         expect(others).toEqual([])
         expect(yield* story.read(page => page.places)).toEqual([])
         expect(watching?.player).toBe(null)

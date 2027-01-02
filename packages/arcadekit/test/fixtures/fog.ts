@@ -2,13 +2,10 @@
 import { Effect, Option, Schema } from "effect"
 import { Input, Node, Player } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
+import { MoorView, Walk } from "./fog-contract.ts"
 
-export const Walk = Input.actions("Walk", { X: Input.axis() })
-export const WalkKeys = Input.bind(Walk, { X: [Input.keys("KeyA", "KeyD")] })
 /** How far a walker sees, and from where on a beast is gone again. */
 export const sight = { enter: 50, exit: 60 }
-
-const spot = { x: Schema.Finite, y: Schema.Finite }
 
 class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
@@ -34,22 +31,21 @@ export class Moor extends Node.Service<Moor>()("Moor", {
 }) {}
 export const MoorGame = Node.simulation(Moor, { input: [Walk], players: 2 })
 
-export const MoorView = Replica.define({
-  name: "Moor", version: 1, input: Walk, shared: Schema.Null, owner: Schema.Finite, entity: Schema.Struct(spot)
-})
-export const seen = MoorView.project(MoorGame, {
+export const seen = Replica.implement(MoorView, MoorGame, {
   shared: () => null,
-  owner: ({ read }, { member }) => read(({ of }) => Effect.flatMap(of(member), Option.match({
-    onNone: () => Effect.succeed(0), onSome: ({ at }) => Effect.map(at, ({ x }) => x)
-  }))),
-  entities: ({ read }) => read(({ beasts }) => Effect.forEach(beasts, ({ name, at }) => Effect.map(at, at => ({ name, at })))),
-  id: ({ name }) => name, entity: ({ at }) => at,
-  interest({ read }, member) {
-    // Whoever watches has no eyes on the moor.
-    if (member === null) return () => false
-    const near = Interest.radius(read(({ of }) => Effect.flatMap(of(member), Option.match({
-      onNone: () => Effect.succeed({ x: Infinity, y: 0 }), onSome: ({ at }) => at
-    }))), sight)
-    return ({ at }, known) => near(at, known)
-  }
+  owner: ({ of }) => Effect.gen(function*() {
+    const me = yield* of((yield* Player.Me).id)
+    return Option.isNone(me) ? 0 : (yield* me.value.at).x
+  }),
+  entities: {
+    from: ({ beasts }) => Effect.forEach(beasts, ({ name, at }) => Effect.map(at, at => ({ name, at }))),
+    id: ({ name }) => name,
+    value: ({ at }) => at
+  },
+  // A spectator has no eyes on the moor, because `Interest.player` lets nothing through for one.
+  interest: ({ of }) => Interest.player(Effect.gen(function*() {
+    const me = yield* of((yield* Player.Me).id)
+    if (Option.isNone(me)) return Interest.none
+    return Interest.by(({ at }) => at, Interest.radius(yield* me.value.at, sight))
+  }))
 })

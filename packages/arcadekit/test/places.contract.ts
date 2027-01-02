@@ -1,5 +1,5 @@
 /**
- * What the types of `Session.add`, `Replica.watch` and `Session.run` refuse. Every case is a compile error, so checking the
+ * What the types of `Session.add`, `Replica.add` and `Session.run` refuse. Every case is a compile error, so checking the
  * types is the test: a line under `@ts-expect-error` that starts to compile fails it.
  */
 import { type Context, Effect, type Option, Schema, type Scope } from "effect"
@@ -29,8 +29,8 @@ class Table extends Node.Service<Table>()("Table", {
   })
 }) {}
 const Cards = Node.simulation(Table, { accepts: [Play] })
-const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
-const table = View.project(Cards, { shared: commit => commit.tick, owner: () => [] })
+const View = Replica.Contract("View", { version: 1, input: Pad, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
+const table = Replica.implement(View, Cards, { shared: () => Node.tick, owner: () => [] })
 const props = { stake: 5 }
 
 type Needs<T> = T extends Effect.Effect<any, any, infer R> ? R : never
@@ -43,19 +43,19 @@ lacks<Session.Transport>()(Session.add("Match", Cards, { props }))
 lacks<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.here({ seed: 3 }) }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: Session.room("harbor") }))
 has<Session.Transport>()(Session.add("Match", Cards, { props, at: place }))
-lacks<Session.Transport>()(Replica.watch("Match", table, { props }))
-has<Session.Transport>()(Replica.watch("Match", table, { props, at: place }))
-has<Session.Transport>()(Replica.watch("Match", View, { at: Session.room("harbor") }))
+lacks<Session.Transport>()(Replica.add("Match", table, { props }))
+has<Session.Transport>()(Replica.add("Match", table, { props, at: place }))
+has<Session.Transport>()(Replica.add("Match", View, { at: Session.room("harbor") }))
 export type Both = Needs<ReturnType<typeof Session.room>>
 
 // @ts-expect-error the game needs its props, wherever it runs
 void Session.add("Match", Cards)
 // @ts-expect-error and so does the one behind a view
-void Replica.watch("Match", table)
+void Replica.add("Match", table)
 // @ts-expect-error a view alone has no rules, so nothing can run at home
-void Replica.watch("Match", View, { at: Session.here() })
+void Replica.add("Match", View, { at: Session.here() })
 // @ts-expect-error it has to say which room
-void Replica.watch("Match", View)
+void Replica.add("Match", View)
 // @ts-expect-error a seat is a `Seat.Id`, and not any number
 void Session.add("Match", Cards, { props, playing: Effect.succeed([0]) })
 // @ts-expect-error `playing` says which seats play, and `seats` was how many
@@ -70,7 +70,7 @@ class Fan extends Node.Service<Fan>()("Fan", {
 /** One screen for any place. */
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
-    const match = yield* Replica.watch("Match", table, { props, at })
+    const match = yield* Replica.add("Match", table, { props, at })
     // @ts-expect-error nobody can ask the game behind a view
     void match.read
     // @ts-expect-error a view of a match has no game nodes to follow
@@ -79,15 +79,15 @@ class Screen extends Node.Service<Screen>()("Screen", {
     void Node.follow(Hand, Fan, { in: match })
     void Seat.follow(Hand, Fan, { in: yield* Session.add("Open", Cards, { props }) })
     yield* Seat.each("Hands", Held, { in: match, props: () => ({ match }) })
-    const views: Effect.Effect<readonly Replica.View<number, never, readonly number[]>[]> = match.views
+    const views: Effect.Effect<readonly Replica.View<typeof View>[]> = match.confirmed.all
     // @ts-expect-error whose view it is, only the branch of a player knows
-    const view: Effect.Effect<Option.Option<Replica.View<number, never, readonly number[]>>> = match.view
+    const view: Effect.Effect<Option.Option<Replica.View<typeof View>>> = match.confirmed.own
     return { views, view }
   })
 }) {}
 class Held extends Node.Service<Held>()("Held", {
-  make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Watched<number, never, readonly number[]> }) {
-    yield* Node.process(match.view)
+  make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Match<typeof View> }) {
+    yield* Node.process(match.shown.own)
     return { seat: (yield* Seat.Me).id }
   })
 }) {}

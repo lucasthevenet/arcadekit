@@ -1,0 +1,139 @@
+/**
+ * Where the parts of a replica meet, on the machine that runs the game: a contract, how it is made of the game and how it is
+ * sent. Nothing but `Room.open` and a page that plays at home needs what this makes.
+ */
+import { type Closed, compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
+import type { State } from "../internal/kernel/records.js"
+import type { Current } from "../internal/node/tree.js"
+import type { InMatch, InTick, Settled } from "../Node.js"
+import type { Info, Me } from "../Player.js"
+import type { Showing, Shows } from "../server/showing.js"
+import { type Any, asking } from "./contract.js"
+import type { Viewer } from "./Interest.js"
+import { type Exposed, exposing, type Implementation } from "./projection.js"
+import { type Delivery, delivery, type Publisher } from "./publisher.js"
+import { streamOf } from "./wire.js"
+
+/** What one viewer is sent of the commits of a match. */
+export interface Eye extends Pick<Publisher, "stream" | "control"> {
+  readonly snapshot: (state: State) => string | undefined
+}
+interface Serving {
+  readonly open: (match: string, player: string | null) => Eye
+  /** What one machine is shown: a view for each of its players, or that of a spectator. */
+  readonly begin: (match: string) => Showing
+}
+
+function serving(
+  delivery: { readonly open: (match: string, player: string | null) => Publisher }, expose: (state: State, player: Info | null) => Exposed
+): Serving {
+  const open: Serving["open"] = (match, player) => {
+    const { stream, control, snapshot } = delivery.open(match, player)
+    return {
+      stream, control,
+      snapshot(state) {
+        const found = state.players.find(({ id }) => id === player)
+        // A player the match has not enrolled yet hears nothing. Their first snapshot is the first commit that holds them.
+        if (player !== null && !found) return undefined
+        const info = found ? { id: found.id, slot: found.slot } as Info : null
+        return snapshot(state.tick, info?.slot, () => expose(state, info))
+      }
+    }
+  }
+  return {
+    open,
+    begin(match) {
+      const sights = new Map<string | null, { readonly eye: Eye; shown: number }>()
+      return {
+        due(confirmed, players) {
+          const eyes = players.length === 0 ? [null] : players
+          for (const player of sights.keys()) if (!eyes.some(eye => eye === player)) sights.delete(player)
+          return eyes.flatMap(player => {
+            const sight = sights.get(player) ?? { eye: open(match, player), shown: 0 }
+            sights.set(player, sight)
+            if (sight.shown >= confirmed.tick) return []
+            const packet = sight.eye.snapshot(confirmed)
+            if (packet === undefined) return []
+            sight.shown = confirmed.tick
+            return [packet]
+          })
+        },
+        hear(packet) {
+          const stream = streamOf(packet)
+          if (stream === undefined) return false
+          // One of a player who has left is about nothing any more.
+          for (const { eye } of sights.values()) if (eye.stream === stream) eye.control(packet)
+          return true
+        }
+      }
+    }
+  }
+}
+
+/** A contract with a way to be made of this game. `Room.open` takes it as `shows`, and `Replica.add` in place of the contract. */
+export interface Projection<out C extends Any, out G, out R = never> extends Shows<G, R> {
+  readonly view: C
+  /** How it is sent, as far as `deliver` has said. */
+  readonly delivery: Delivery
+  /** @internal */
+  readonly expose: (state: State, player: Info | null) => Exposed
+  /** @internal */
+  readonly open: Serving["open"]
+}
+
+const projection = (game: Game<any, any>, view: Any, expose: Projection<Any, unknown>["expose"], how: Delivery): Projection<any, any, any> => {
+  const { rate = 60 } = compiledOf(game), { open, begin } = serving(delivery(view, how, rate), expose)
+  return Object.freeze({ game, view, expose, delivery: how, open, begin, name: asking(view), version: view.version })
+}
+
+/** What is left to ask of the program, without what the commit that is read gives by itself. */
+type Left<R> = Settled<Exclude<R, Current | InMatch | InTick | Viewer | Me>>
+
+/**
+ * Say how what a contract exposes is made of a game. Every part is asked with the root of the game and may see all of it, so
+ * this is the one place that says what leaves the server. A part answers with a value or with an Effect, and the services
+ * that it asks for are asked of whoever opens the room, or of the page that plays at home.
+ *
+ * `shared` and `entities.from` run once in a tick, and what they give is the same for everybody, so neither can ask who is
+ * shown it. `owner` runs for each player, who is `Player.Me`. `interest` says which of the entities somebody gets.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Node, Player } from "arcadekit"
+ * import { Replica } from "arcadekit/replication"
+ *
+ * class Dice extends Node.Service<Dice>()("Dice", {
+ *   make: Effect.gen(function*() {
+ *     const rolled = yield* Node.state<readonly number[]>([3, 5])
+ *     return { rolled: rolled.get }
+ *   })
+ * }) {}
+ * const Game = Node.simulation(Dice, { players: 2 })
+ *
+ * class CupView extends Replica.Contract("Cup", { version: 1, shared: Schema.Int, owner: Schema.Int }) {}
+ *
+ * export const cup = Replica.implement(CupView, Game, {
+ *   shared: ({ rolled }) => Effect.map(rolled, all => all.length),
+ *   owner: ({ rolled }) => Effect.zipWith(rolled, Player.Me, (all, { slot }) => all[slot] ?? 0)
+ * })
+ * ```
+ *
+ * @category Rooms
+ * @since 1.0.0-alpha.4
+ */
+export function implement<C extends Any, G extends Shape, R, X = never, RS = never, RO = never, RE = never, RI = never>(
+  view: C, game: Game<G, R>, options: Implementation<C, G["root"], X, RS, RO, RE, RI> & Closed<Left<NoInfer<RS | RO | RE | RI>>>
+): Projection<C, Game<G, R>, Left<RS | RO | RE | RI>> {
+  return projection(game, view, exposing(view, options as never), {})
+}
+
+/**
+ * The same projection, sent in another way: how often, how much at most, and how many views the room remembers of a page.
+ * What is not said stays as it was.
+ *
+ * @category Rooms
+ * @since 1.0.0-alpha.4
+ */
+export const deliver = <C extends Any, G, R>(what: Projection<C, G, R>, how: Delivery): Projection<C, G, R> =>
+  projection(what.game as never, what.view, what.expose, { ...what.delivery, ...how })

@@ -1,8 +1,15 @@
 import * as Schema from "effect/Schema"
 import { capacity } from "../internal/runtime.js"
-import { Failure, type Contract, type Limits } from "./model.js"
+import { strict } from "./codecs.js"
+import { Failure } from "./failure.js"
 
-export const strict = { onExcessProperty: "error" } as const
+export interface Limits {
+  /** Number of published snapshots retained per connection. Defaults to 32. */
+  readonly history?: number
+  readonly maxEntities?: number
+  readonly maxPacketBytes?: number
+}
+
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
 const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const rows = Schema.Array(Schema.Tuple([key, Schema.Json]))
@@ -45,21 +52,6 @@ export function limits(options: Limits) {
     maxEntities: capacity(options.maxEntities ?? 10_000),
     maxPacketBytes: capacity(options.maxPacketBytes ?? 1_048_576)
   }
-}
-
-function codec<A>(schema: Schema.ConstraintCodec<A, unknown>) {
-  const wire = Schema.toCodecJson(schema)
-  return { encode: Schema.encodeUnknownSync(wire, strict), decode: Schema.decodeUnknownSync(wire, strict) }
-}
-
-export function codecs<S, V, O>(contract: Contract<S, V, O>) {
-  return { shared: codec(contract.shared), entity: codec<V>(contract.entity ?? Schema.Never),
-    owner: contract.owner && codec(contract.owner) }
-}
-
-export function attempt<A>(reason: Failure["reason"], f: () => A): A {
-  try { return f() }
-  catch (cause) { throw cause instanceof Failure ? cause : new Failure({ reason, cause }) }
 }
 
 export function retain<A>(history: Map<number, A>, tick: number, value: A, limit: number) {

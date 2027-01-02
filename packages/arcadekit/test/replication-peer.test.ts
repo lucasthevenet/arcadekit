@@ -66,16 +66,16 @@ class Mirror extends Node.Service<Mirror>()("Mirror", {
 /** A page that shows the chart and sends its steering back, with the room on the other end of an in-process pair. */
 class Deck extends Node.Service<Deck>()("Deck", {
   make: Effect.fnUntraced(function*({ mirrored = false }: { readonly mirrored?: boolean }) {
-    const reef = yield* Replica.watch("Reef", ChartView, { at: Session.room(room), lead: 2 })
+    const reef = yield* Replica.add("Reef", ChartView, { at: Session.room(room), lead: 2 })
     if (mirrored) yield* Seat.each("Mirror", Mirror, { in: reef })
-    return { reef, chart: Effect.map(reef.model, Option.getOrUndefined) }
+    return { reef, chart: Effect.map(reef.confirmed.first, Option.getOrUndefined) }
   })
 }) {}
 /** A page that wants no station in the match, which is what the room is asked for. */
 class Watch extends Node.Service<Watch>()("Watch", {
   make: Effect.fnUntraced(function*() {
-    const reef = yield* Replica.watch("Reef", ChartView, { at: Session.room(room), playing: Effect.succeed([]) })
-    return { reef, chart: Effect.map(reef.model, Option.getOrUndefined) }
+    const reef = yield* Replica.add("Reef", ChartView, { at: Session.room(room), playing: Effect.succeed([]) })
+    return { reef, chart: Effect.map(reef.confirmed.first, Option.getOrUndefined) }
   })
 }) {}
 const DeckView = Browser.node(Deck, h => h.div())
@@ -354,14 +354,12 @@ const cardsOf = (player: string) => Effect.fnUntraced(function*({ hand }: Contex
   const mine = yield* hand(player)
   return mine ? yield* mine.cards : []
 })
-const Felt = Replica.define({
-  name: "Felt", version: 1, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int)
-})
-const dealt = Felt.project(TableGame, {
-  shared: ({ read }) => read(table => table.cleared), owner: ({ read }, { member }) => read(cardsOf(member))
+const Felt = Replica.Contract("Felt", { version: 1, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
+const dealt = Replica.implement(Felt, TableGame, {
+  shared: table => table.cleared, owner: table => Effect.flatMap(Player.Me, ({ id }) => cardsOf(id)(table))
 })
 class Place extends Node.Service<Place>()("Place", {
-  make: () => Effect.map(Replica.watch("Table", Felt, { at: Session.room("table"), lead: 2 }), table => ({ table }))
+  make: () => Effect.map(Replica.add("Table", Felt, { at: Session.room("table"), lead: 2 }), table => ({ table }))
 }) {}
 const PlaceView = Browser.node(Place, h => h.div(
   h.button.attr("id", "play").on("click", new Play({ card: 2 })).children("Play"),
@@ -403,7 +401,7 @@ describe("a click in the view of a replicated peer", () => {
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
-      expect((yield* story.read(place => place.table.model)).pipe(Option.map(felt => felt.owner))).toEqual(Option.some([1, 3]))
+      expect((yield* story.read(place => place.table.confirmed.first)).pipe(Option.map(felt => felt.owner))).toEqual(Option.some([1, 3]))
     }))))
 
   it("sends the authority no message its contract does not list", () =>

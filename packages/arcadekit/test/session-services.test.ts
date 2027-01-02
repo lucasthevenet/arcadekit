@@ -1,4 +1,4 @@
-/** A match gets the services around `Session.add` and `Replica.watch`, at home and in a room, and nothing else of the page. */
+/** A match gets the services around `Session.add` and `Replica.add`, at home and in a room, and nothing else of the page. */
 import { Clock, Context, Effect, Layer, Option, Random, Schema, type Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Node, Player, Seat, Session } from "arcadekit"
@@ -26,8 +26,8 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-const Told = Replica.define({ name: "Told", version: 1, shared: Schema.Struct({ name: Schema.String, heard: Schema.NullOr(Schema.String) }) })
-const told = Told.project(Game, { shared: commit => commit.read(cave => Effect.map(cave.all, ({ name, heard }) => ({ name, heard }))) })
+const Told = Replica.Contract("Told", { version: 1, shared: Schema.Struct({ name: Schema.String, heard: Schema.NullOr(Schema.String) }) })
+const told = Replica.implement(Told, Game, { shared: cave => Effect.map(cave.all, ({ name, heard }) => ({ name, heard })) })
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -86,8 +86,8 @@ describe.each([
 it.effect("a match that is seen through a view gets them as well", () => Effect.gen(function*() {
   class Stand extends Node.Service<Stand>()("Stand", {
     make: Effect.gen(function*() {
-      const match = yield* Effect.provideService(Replica.watch("Match", told), Name, "cave")
-      return { views: match.views }
+      const match = yield* Effect.provideService(Replica.add("Match", told), Name, "cave")
+      return { views: match.confirmed.all }
     })
   }) {}
   const story = yield* Story.run(Browser.node(Stand, h => h.main()))

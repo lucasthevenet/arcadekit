@@ -31,7 +31,7 @@ import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
 import { hostOf } from "./host.js"
-import { alone, type Driver, joined, type Look } from "./driver.js"
+import { alone, type Driver, joined, type Known, type Look } from "./driver.js"
 import { unknownSeat } from "./seats.js"
 import { find } from "./views.js"
 
@@ -82,6 +82,8 @@ export interface Match<out S extends Shape = Shape> {
   readonly recording: Effect.Effect<Option.Option<Recording>>
   /** @internal */
   readonly "~arcadekit/Match": Live
+  /** @internal `model` of the tick the player is shown, which the room has not confirmed yet. */
+  readonly "~arcadekit/Shown": Effect.Effect<Option.Option<unknown>>
 }
 
 export interface MatchHost<E, R> {
@@ -139,12 +141,6 @@ export class Matches<E, R> {
   }
 }
 
-/** What a page knows of one moment of a match. The nodes are not in it when the page only looks at the match. */
-export interface Known {
-  readonly tick: number
-  readonly model: unknown
-  readonly game?: Nodes<unknown> | undefined
-}
 /** One commit of a session, for whoever draws it. */
 export interface Moment extends Known {
   readonly game: Nodes<unknown>
@@ -210,7 +206,7 @@ export function held<E, R>(
 
   function look() {
     const { running, sight } = driver ?? {}
-    latest = sight ? { now: sight, confirmed: sight } : running && { now: running.state, confirmed: running.confirmed }
+    latest = sight ?? (running && { now: running.state, confirmed: running.confirmed })
   }
 
   /** The room keeps its answer, so nothing retries by itself. It hears that this peer has gone. */
@@ -369,11 +365,16 @@ export function held<E, R>(
     const commit = moment(at)?.game
     return commit ? Option.some(commit.read(what as never)) : Option.none()
   }) as never
+  const model = (at: "now" | "confirmed") => Effect.sync(() => {
+    if (at === "now") node.tree.suspect()
+    return Option.map(Option.fromUndefinedOr(moment(at)), ({ model }) => model)
+  })
   return {
     link: Effect.sync(() => link),
     read: read("confirmed"),
     predicted: read("now"),
-    model: Effect.sync(() => Option.map(Option.fromUndefinedOr(moment("confirmed")), ({ model }) => model)) as never,
+    model: model("confirmed") as never,
+    "~arcadekit/Shown": model("now"),
     heard(message) {
       if (!compiled?.emits.has(message.tag)) {
         throw new TypeError(`${name} does not list ${message.tag} in emits`)

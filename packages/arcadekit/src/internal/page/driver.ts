@@ -12,13 +12,22 @@ import type { Connection } from "../../transport/Transport.js"
 import type { Mine } from "../kernel/wire.js"
 import type { Paused, State } from "../kernel/records.js"
 import type { Running } from "../kernel/session.js"
+import type { View as Nodes } from "../node/tree.js"
+
+/** What a page knows of one moment of a match. The nodes are not in it when the page only looks at the match. */
+export interface Known {
+  readonly tick: number
+  /** What the match answers with when it is asked for its model. */
+  readonly model: unknown
+  readonly game?: Nodes<unknown> | undefined
+}
 
 /** What a page gets to know of a match that it does not have the nodes of. */
 export interface Sight {
-  readonly tick: number
   readonly players: readonly Info[]
-  /** What the match answers with when it is asked for its model. */
-  readonly model: unknown
+  /** What the page shows. It is the very same as `confirmed` unless something here runs ahead of the room. */
+  readonly now: Known
+  readonly confirmed: Known
 }
 
 /**

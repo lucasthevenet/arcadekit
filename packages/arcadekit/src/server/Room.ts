@@ -61,7 +61,7 @@ export interface Admission {
   readonly wait?: boolean
 }
 
-export interface Options<E = never, R = never, G = any> {
+export interface Options<E = never, R = never, G = any, RS = never> {
   /** What callers ask for. A caller that asks for another room is refused. */
   readonly name: string
   readonly seed?: number
@@ -93,10 +93,10 @@ export interface Options<E = never, R = never, G = any> {
   /** Record every tick, for a replay. */
   readonly record?: boolean
   /**
-   * Show each machine only this of the match, and give nobody the game itself. `Replica.define` of `arcadekit/replication`
-   * makes one.
+   * Show each machine only this of the match, and give nobody the game itself. `Replica.implement` of
+   * `arcadekit/replication` makes one.
    */
-  readonly shows?: Shows<NoInfer<G>>
+  readonly shows?: Shows<NoInfer<G>, RS>
 }
 
 /** A player of the match, as the server knows them. */
@@ -244,9 +244,9 @@ function reserved(places: readonly (string | null)[], fill: number): Saved {
  * @category Rooms
  * @since 1.0.0-alpha.3
  */
-export function open<S extends Shape, GR, E = never, R = never>(
-  game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R, Game<S, GR>>
-): Effect.Effect<Room<E, R, S>, InvalidCheckpoint, ServicesOf<Game<S, GR>> | Scope.Scope> {
+export function open<S extends Shape, GR, E = never, R = never, RS = never>(
+  game: Game<S, GR> & Closed<GR>, options: Placement<S> & Options<E, R, Game<S, GR>, RS>
+): Effect.Effect<Room<E, R, S>, InvalidCheckpoint, ServicesOf<Game<S, GR>> | RS | Scope.Scope> {
   const {
     name, props, seed, fill = 0, grace = 0, reserve = [], resume, maxPrediction, confirmationDelay, pause, policies, record, shows
   } = options as Options<E, R, Game<S, GR>> & { readonly props?: unknown }

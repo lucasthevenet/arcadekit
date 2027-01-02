@@ -1,21 +1,16 @@
 /**
  * High Card: both players lay a card face down, and the higher one takes the trick once both are on the table.
  *
- * The rules are ordinary game code. What is secret is said in one place, the view below: the order of the deck is nobody's,
+ * The rules are ordinary game code. What is secret is said in one place, `dealt` below: the order of the deck is nobody's,
  * a hand is its player's, and a card that lies face down is a fact to the other player but not which one it is.
  */
 import { Effect, Option, Random, Schema } from "effect"
-import { Message, Node, Player } from "arcadekit"
+import { Node, Player } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-
-/** The room that the server opens and the page asks for. */
-export const room = "table", hz = 30
+import { hz, Lay, TableView } from "./cards-contract.ts"
 
 const held = 3
 const cards = Array.from({ length: 12 }, (_, i) => i + 1)
-
-/** Lay a card of the own hand face down. */
-export class Lay extends Message.player("Cards.Lay", { card: Schema.Int }) {}
 
 class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.gen(function*() {
@@ -61,28 +56,16 @@ export class Table extends Node.Service<Table>()("CardTable", {
 
 export const CardGame = Node.simulation(Table, { accepts: [Lay], players: 2, rate: hz })
 
-const mine = Schema.Struct({ cards: Schema.Array(Schema.Int), down: Schema.NullOr(Schema.Int) })
-type Mine = typeof mine.Type
-const seat = Schema.Struct({ id: Schema.String, slot: Schema.Int, cards: Schema.Int, laid: Schema.Boolean, won: Schema.Int })
-
-/** What a page is sent: what lies on the table for everybody, and a hand for the one who holds it. */
-export const TableView = Replica.define({
-  name: "Table", version: 1, accepts: [Lay],
-  shared: Schema.Struct({ left: Schema.Int, trick: Schema.Array(Schema.Int), seats: Schema.Array(seat) }),
-  owner: mine
-})
-export type Seen = Replica.View<typeof TableView.shared.Type, never, Mine>
-
-export const dealt = TableView.project(CardGame, {
-  shared: ({ read }) => read(({ left, trick, hands }) => Effect.all({
+export const dealt = Replica.implement(TableView, CardGame, {
+  shared: ({ left, trick, hands }) => Effect.all({
     left, trick,
     seats: Effect.flatMap(hands, Effect.forEach(({ id, slot, cards, down, won }) => Effect.all({
       id: Effect.succeed<string>(id), slot: Effect.succeed(slot), won,
       cards: Effect.map(cards, all => all.length), laid: Effect.map(down, card => card !== null)
     })))
-  })),
-  owner: ({ read }, { member }) => read(({ of }) => Effect.flatMap(of(member), Option.match({
-    onNone: () => Effect.succeed<Mine>({ cards: [], down: null }),
-    onSome: ({ cards, down }): Effect.Effect<Mine> => Effect.all({ cards, down })
-  })))
+  }),
+  owner: ({ of }) => Effect.gen(function*() {
+    const hand = yield* of((yield* Player.Me).id)
+    return Option.isNone(hand) ? { cards: [], down: null } : { cards: yield* hand.value.cards, down: yield* hand.value.down }
+  })
 })

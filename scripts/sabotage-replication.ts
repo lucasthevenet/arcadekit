@@ -3,6 +3,7 @@
 import { type Sabotage, sabotage } from "./sabotage.ts"
 
 const peer = "replication/peer.ts", authority = "server/authority.ts", match = "internal/page/match.ts"
+const projection = "replication/projection.ts", serving = "replication/serving.ts", presentation = "replication/presentation.ts"
 const cards = "sends the same to a page whatever the other hand", fog = "sends the same to a page whatever moves out of its sight"
 
 const rules: readonly Sabotage[] = [
@@ -27,14 +28,23 @@ const rules: readonly Sabotage[] = [
     edits: [["shows ?? { name: game.name, version }", "{ name: game.name, version }"]] },
 
   // What a view is made of
-  { rule: "the view of one player has what belongs to another", breaks: cards, file: "replication/session.ts",
-    edits: [["publisher: plan.open(match, player), shown: 0", "publisher: plan.open(match, player && \"1\"), shown: 0"]] },
-  { rule: "a page gets every row, whatever its player is interested in", breaks: fog, file: "replication/publisher.ts",
-    edits: [["if (include(item, previous?.entities.has(id) ?? false) !== true) continue", "void include"]] },
-  { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: "replication/session.ts",
-    edits: [["player !== null && !state.roster.includes(player) ? undefined : publisher", "publisher"]] },
-  { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "replication/session.ts",
-    edits: [["=> `view ${name}`", "=> name"]] },
+  { rule: "the view of one player has what belongs to another", breaks: cards, file: serving,
+    edits: [["eye: open(match, player), shown: 0", "eye: open(match, player && \"1\"), shown: 0"]] },
+  { rule: "a page gets every row, whatever its player is interested in", breaks: fog, file: projection,
+    edits: [["if (gets(item, known(id)) === true) take", "gets(item, known(id)); take"]] },
+  { rule: "an id that nobody may know ends the view of a page", breaks: "what is wrong with an id of the things that a viewer does not get", file: projection,
+    edits: [["          const item = items[i], id = idOf(item)\n",
+      "          const item = items[i], id = idOf(item)\n          if (!id) throw new TypeError(\"id\")\n"]] },
+  { rule: "a spectator gets what a player is interested in", breaks: "what anybody gets is said for players and spectators apart", file: "replication/Interest.ts",
+    edits: [["player === null ? Effect.succeed(none) : Effect.provideService(interest, Me, player))", "Effect.provideService(interest, Me, player ?? { id: \"coral\", slot: 0 } as Info))"]] },
+  { rule: "what is the same for everybody is made for each of them", breaks: "what is the same for everybody is asked of the game once", file: projection,
+    edits: [["    commits.set(state, made)\n", ""]] },
+  { rule: "sending a view in another way forgets how it was sent", breaks: "a projection that is sent in another way twice", file: serving,
+    edits: [["{ ...what.delivery, ...how }", "how"]] },
+  { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: serving,
+    edits: [["if (player !== null && !found) return undefined", "void found"]] },
+  { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "replication/contract.ts",
+    edits: [["=> `view ${key}`", "=> key"]] },
 
   // What the page makes of it
   { rule: "a page that is shown a match does not hear why it is out", breaks: "ends when the room closes", file: peer,
@@ -51,10 +61,23 @@ const rules: readonly Sabotage[] = [
     edits: [["play: wish.play, freeze: wish.freeze,", "play: wish.play, freeze: () => {},"]] },
   { rule: "the link says nothing of a pause", breaks: "pauses a replicated one for everybody", file: peer,
     edits: [["get paused() { return wish.paused }", "get paused() { return undefined }"]] },
-  { rule: "a branch sees the view of the first player", breaks: "shows each player their own secrets", file: "replication/watch.ts",
+  { rule: "a branch sees the view of the first player", breaks: "shows each player their own secrets", file: "replication/match.ts",
     edits: [["views.find(({ player }) => player?.id === id)", "views.find(({ player }) => player !== null && id !== \"\")"]] },
   { rule: "a page that only looks at a match at home knows all of it", breaks: "shows each player their own secrets", file: match,
-    edits: [["latest = sight ? { now: sight, confirmed: sight } : running", "latest = sight && !running ? { now: sight, confirmed: sight } : running"]] },
+    edits: [["latest = sight ?? (running &&", "latest = !running && sight ? sight : (running &&"]] },
+
+  // What the page shows
+  { rule: "what a page shows differently is taken for confirmed", breaks: "stays on the page for as long as it says", file: presentation,
+    edits: [["{ ...sight, now: same(shown, confirmed) ? sight.confirmed : known(shown) }", "{ ...sight, now: known(shown), confirmed: known(shown) }"]] },
+  { rule: "what is only shown may be kept as if it were confirmed", breaks: "what a page keeps of what is shown is a guess", file: match,
+    edits: [["  const model = (at: \"now\" | \"confirmed\") => Effect.sync(() => {\n    if (at === \"now\") node.tree.suspect()\n",
+      "  const model = (at: \"now\" | \"confirmed\") => Effect.sync(() => {\n"]] },
+  { rule: "the players of one machine share what is remembered", breaks: "is remembered for the player who saw it", file: presentation,
+    edits: [["const idOf = ({ player }: Seen) => player && player.id", "const idOf = ({ player }: Seen) => player && \"0\""]] },
+  { rule: "a presentation makes a view that of another tick or player", breaks: "runs in order from the first picture on", file: presentation,
+    edits: [["{ ...shown, ...changes, match: view.match, player: view.player, tick: view.tick }", "{ ...shown, ...changes }"]] },
+  { rule: "a page at home shows what is confirmed alone", breaks: "does the same on a page at home", file: "replication/look.ts",
+    edits: [["mirror(projection, presenting(present))", "mirror(projection, presenting([]))"]] },
 
   // What the page sends
   { rule: "a page skips the ticks between its first view and its lead", breaks: "sends a frame for every tick after its first view", file: "replication/sending.ts",
@@ -68,12 +91,14 @@ const rules: readonly Sabotage[] = [
 
   // The core stands without it
   { rule: "the core knows the module", breaks: "only the replication module itself imports replication", file: "server/showing.ts",
-    edits: [["import type { State } from \"../internal/kernel/records.js\"", "import type { State } from \"../internal/kernel/records.js\"\nexport type { Contract } from \"../replication/model.js\""]] }
+    edits: [["import type { State } from \"../internal/kernel/records.js\"", "import type { State } from \"../internal/kernel/records.js\"\nexport type { Contract } from \"../replication/contract.js\""]] },
+  { rule: "a page that has a contract loads what makes the views", breaks: "each part of a replica loads only what it stands on", file: peer,
+    edits: [["import { headOf, streamOf } from \"./wire.js\"", "import { headOf, streamOf } from \"./wire.js\"\nimport \"./projection.js\""]] }
 ]
 
 sabotage({
   name: "replication", rules,
   suites: [
-    "replication", "replication-peer", "replication-leaks", "core-knows-no-views", "room", "page-pause", "session-places", "session-joining"
+    "replication", "replication-peer", "replication-leaks", "replication-present", "core-knows-no-views", "room", "page-pause", "session-places", "session-joining"
   ].map(name => `packages/arcadekit/test/${name}.test.ts`)
 })

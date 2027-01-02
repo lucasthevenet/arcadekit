@@ -1,7 +1,15 @@
 import { freeze } from "../internal/data.js"
 import type * as Player from "../Player.js"
-import { Failure, type Contract, type Limits, type Update, type View } from "./model.js"
-import { attempt, bounded, codecs, limits, readFrame, retain } from "./wire.js"
+import { codecs } from "./codecs.js"
+import type { Any, EntityOf, View } from "./contract.js"
+import { attempt, Failure } from "./failure.js"
+import { bounded, type Limits, limits, readFrame, retain } from "./wire.js"
+
+export interface Update {
+  readonly _tag: "Full" | "Delta" | "Stale" | "Resync"
+  readonly tick: number
+  readonly reply: string
+}
 
 export interface ReceiverOptions extends Limits {
   /** Explicitly pass null for a spectator. */
@@ -9,16 +17,14 @@ export interface ReceiverOptions extends Limits {
   readonly match?: string
 }
 
-export interface Receiver<S, V, O> {
-  readonly latest: View<S, V, O> | undefined
+export interface Receiver<out C extends Any> {
+  readonly latest: View<C> | undefined
   readonly receive: (packet: string) => Update
 }
 
 /** A bounded, synchronous decoder for custom transports. Return each reply to the publisher. */
-export function receiver<S, V, O>(
-  contract: Contract<S, V, O>, options: ReceiverOptions
-): Receiver<S, V, O> {
-  type Point = { view: View<S, V, O>; rows: Map<string, V> }
+export function receiver<C extends Any>(contract: C, options: ReceiverOptions): Receiver<C> {
+  type Point = { view: View<C>; rows: Map<string, EntityOf<C>> }
   const { history, maxEntities, maxPacketBytes } = limits(options)
   const codec = codecs(contract)
   const { player } = options
@@ -36,7 +42,7 @@ export function receiver<S, V, O>(
     const { tick, put } = frame
     if (stream !== undefined && stream !== frame.stream) throw new Failure({ reason: "protocol" })
     if (frame._tag === "Full") {
-      if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
+      if (frame.name !== contract.key || frame.version !== contract.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
           match !== undefined && frame.match !== match) {
         throw new Failure({ reason: "protocol" })
       }
@@ -64,7 +70,7 @@ export function receiver<S, V, O>(
     for (const [id, data] of put) {
       if (!id.trim() || seen.has(id)) throw new Failure({ reason: "malformed" })
       seen.add(id)
-      rows.set(id, codec.entity.decode(data))
+      rows.set(id, codec.entity.decode(data) as never)
     }
     if (rows.size > maxEntities) throw new Failure({ reason: "limit" })
 
@@ -72,10 +78,10 @@ export function receiver<S, V, O>(
     const who = frame._tag === "Full" && player !== null
       ? { id: player as Player.Id, slot: frame.slot! } : whose
     // Publish only after every edit and application codec has succeeded.
-    const view: View<S, V, O> = freeze({
+    const view = freeze({
       match: frame._tag === "Full" ? frame.match : match!, player: who, tick, shared, owner,
       entities: Array.from(rows.keys()).sort().map(id => ({ id, value: rows.get(id)! }))
-    })
+    }) as unknown as View<C>
     if (frame._tag === "Full") {
       whose = who
       match = frame.match

@@ -104,11 +104,11 @@ runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Inpu
 runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Input.layer(DefaultKeys))))
 
 // A match that is only shown.
-const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Boost: Pad.Boost }, accepts: [Pick] })
+const Watch = Replica.Contract("watch", { version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Boost: Pad.Boost }, accepts: [Pick] })
 class Shown extends Node.Service<Shown>()("Shown", {
   make: Effect.gen(function*() {
-    const match = yield* Replica.watch("Race", Watch, { at: Session.room("harbor") })
-    return { model: match.model }
+    const match = yield* Replica.add("Race", Watch, { at: Session.room("harbor") })
+    return { model: match.confirmed.first }
   })
 }) {}
 const ShownView = Browser.node(Shown, h => h.p("race"))

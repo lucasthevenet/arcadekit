@@ -1,10 +1,29 @@
+/** One connection's encoder: which packets a viewer is sent of what they are to know. It knows neither games nor interest. */
 import type * as Schema from "effect/Schema"
-import type * as Player from "../Player.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
 import { diff } from "../internal/values.js"
-import { Failure, type Contract, type Plan, type Projection, type EntityProjection } from "./model.js"
-import { attempt, bounded, codecs, limits, readControl, retain } from "./wire.js"
+import type { Any } from "./contract.js"
+import { attempt, Failure } from "./failure.js"
+import type { Exposed } from "./projection.js"
+import { bounded, type Limits, limits, readControl, retain } from "./wire.js"
+
+/** How a view is sent. None of it changes what a page gets to know. */
+export interface Delivery extends Limits {
+  /** Publish once per N confirmed ticks. The first snapshot is immediate. */
+  readonly every?: number
+  /** Force a full snapshot after this many simulation ticks. Defaults to 120. */
+  readonly keyframeEvery?: number
+}
+
+/** A single connection's encoder. Control packets can acknowledge a sent snapshot or request a full refresh. */
+export interface Publisher {
+  /** Names the snapshots of this encoder. Each control packet for it says the same name. */
+  readonly stream: string
+  /** The next packet, or nothing when none is due. Only then is it asked what the viewer is to know. */
+  readonly snapshot: (tick: number, slot: number | undefined, expose: () => Exposed) => string | undefined
+  readonly control: (packet: string) => void
+}
 
 type Encoded = {
   readonly tick: number
@@ -18,78 +37,37 @@ function checkMatch(match: string) {
   if (!match.trim() || match.length > 256) throw new TypeError("Invalid match identifier")
 }
 
-/**
- * What the encoder needs of the authority behind whatever state it projects: the committed tick, who may receive at all, and where a recipient stands at one commit.
- */
-export interface Source<T> {
-  /** Whether a name can be a recipient of this game at all. Checked once, when the connection opens. */
-  readonly knows: (player: string) => boolean
-  readonly tick: (state: T) => number
-  /** Where a recipient stands at this commit, or `undefined` when nobody holds its place. */
-  readonly seated: (state: T, player: string) => { readonly slot: number; readonly member: Player.Id } | undefined
-  /** Ticks a second. */
-  readonly rate: number
-}
-
-/** Bind projections to the authority. Each connection has a separate visibility set and baseline. */
-export function project<T, P extends string, S, V, O, X>(
-  source: Source<T>, contract: Contract<S, V, O>,
-  options: Projection<T, NoInfer<P>, X, NoInfer<S>, NoInfer<V>, NoInfer<O>>
-): Plan<T, P> {
+export function delivery(contract: Any, options: Delivery, rate: number) {
   const { history, maxEntities, maxPacketBytes } = limits(options)
   const every = capacity(options.every ?? 1), keyframeEvery = capacity(options.keyframeEvery ?? 120)
-  const codec = codecs(contract)
-  if (!!codec.owner !== !!options.owner) throw new TypeError("Owner schema and projection must be supplied together")
-  const rows = options.entities ? options as EntityProjection<T, P, X, V> : undefined
-  if (!!contract.entity !== !!rows) throw new TypeError("Entity schema and projection must be supplied together")
   return {
-    open(match, player) {
+    open(match: string, player: string | null): Publisher {
       checkMatch(match)
-      if (player !== null && (!source.knows(player) || player.length > 256)) throw new Failure({ reason: "protocol" })
-      const stream = randomId()
-      let member: Player.Id | undefined
-      const sent = new Map<number, Encoded>()
+      if (player !== null && (!player || player.length > 256)) throw new Failure({ reason: "protocol" })
+      const stream = randomId(), sent = new Map<number, Encoded>()
       let previous: Encoded | undefined, base: Encoded | undefined
       let lastFull = -Infinity, resetThrough = -1
 
-      function capture(state: T): Encoded {
-        let owner: Schema.Json | undefined
-        const seat = player === null ? undefined : source.seated(state, player)
-        if (player !== null && codec.owner) {
-          if (!seat || (member !== undefined && member !== seat.member)) {
-            throw new Failure({ reason: "protocol" })
-          }
-          member = seat.member
-          owner = codec.owner.encode(options.owner!(state, { player, slot: seat.slot, member }))
-        }
-        const include = rows?.interest(state, player)
+      function capture(tick: number, slot: number | undefined, { shared, owner, rows }: Exposed): Encoded {
         const entities = new Map<string, Schema.Json>()
-        if (rows && include) for (const item of rows.entities(state, player)) {
-          const id = rows.id(item)
-          if (include(item, previous?.entities.has(id) ?? false) !== true) continue
+        rows(id => previous?.entities.has(id) ?? false, (id, value) => {
           if (typeof id !== "string" || !id.trim() || id.length > 256 || entities.has(id)) {
             throw new TypeError("Expected unique, nonempty network IDs up to 256 characters")
           }
           if (entities.size >= maxEntities) throw new Failure({ reason: "limit" })
-          entities.set(id, codec.entity.encode(rows.entity(item, state, player)))
-        }
-        return {
-          tick: source.tick(state), entities, slot: seat?.slot,
-          shared: codec.shared.encode(options.shared(state)),
-          owner
-        }
+          entities.set(id, value)
+        })
+        return { tick, slot, shared, owner, entities }
       }
 
-      function snapshot(state: T) {
-        const tick = source.tick(state)
+      function snapshot(tick: number, slot: number | undefined, expose: () => Exposed) {
         if (!Number.isSafeInteger(tick) || tick < 0 || previous && tick <= previous.tick) {
           throw new Failure({ reason: "protocol" })
         }
         if (previous && tick - previous.tick < every) return
-        const current = capture(state)
-        const { shared, owner, entities, slot } = current
+        const current = capture(tick, slot, expose()), { shared, owner, entities } = current
         const full = () => JSON.stringify({
-          _tag: "Full", stream, protocol: 4, name: contract.name, version: contract.version, rate: source.rate,
+          _tag: "Full", stream, protocol: 4, name: contract.key, version: contract.version, rate,
           match, player, slot, tick, shared, owner, put: Array.from(entities)
         })
         let packet: string, keyframe = false
@@ -141,7 +119,7 @@ export function project<T, P extends string, S, V, O, X>(
 
       return {
         stream,
-        snapshot: (state: T) => attempt("projection", () => snapshot(state)),
+        snapshot: (...given) => attempt("projection", () => snapshot(...given)),
         control: packet => attempt("malformed", () => control(packet))
       }
     }

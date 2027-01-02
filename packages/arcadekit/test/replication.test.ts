@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, References, Schema } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
 import { type Hosted, many, openHost, shared } from "./hosting.ts"
@@ -18,28 +18,39 @@ class Track extends Node.Service<Track>()("Track", {
 const TrackGame = Node.simulation(Track, { shows: { model: Cars, read: cars => cars } })
 const roster = racers.map(id => Player.Id.make(id))
 const session = Effect.runSync(shared(many(TrackGame, { room: match, seats: 2 })))
-const initial = { ...session.confirmed, roster, players: roster.map((id, slot) => ({ id, slot, here: true })) }
+/** The game of a commit with the cars wherever the test wants them. */
+const gameOf = (cars: typeof Cars.Type) => ({
+  read(what: (root: Effect.Effect<typeof Cars.Type>) => unknown) {
+    const answer = what(Effect.succeed(cars))
+    return Effect.isEffect(answer) ? Effect.runSync(answer as Effect.Effect<unknown>) : answer
+  }
+}) as never
+const initial = {
+  ...session.confirmed, game: gameOf({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }),
+  roster, players: roster.map((id, slot) => ({ id, slot, here: true }))
+}
 
-const contract = Replica.define({
-  name: "race", version: 2, shared: Schema.String,
+const contract = Replica.Contract("race", {
+  version: 2, shared: Schema.String,
   owner: Schema.Struct({ secret: Schema.String, ready: Schema.Int }),
   entity: Schema.Struct({ x: Schema.Finite })
 })
-const projection = (options: Replica.Limits & { every?: number; keyframeEvery?: number } = {}) =>
-  contract.project(TrackGame, {
-    ...options,
+const projection = (options: Replica.Delivery = {}) =>
+  Replica.deliver(Replica.implement(contract, TrackGame, {
     shared: () => "cup",
-    owner: ({ model }, { member }) => ({ secret: member + "-only", ready: model.ready[member as string as "coral"] ?? 0 }),
-    entities: ({ model }) => racers.map(id => ({ id, x: model[id], y: 0, hidden: "server-only" })),
-    id: car => car.id,
-    interest: ({ model }, player) => player === null ? () => true :
-      Interest.radius({ x: model[player as string as "coral"] ?? 0, y: 0 }, { enter: 4, exit: 6 }),
-    entity: car => ({ x: car.x })
-  })
-const setup = (options?: Parameters<typeof projection>[0]) => projection(options).bind()
-/** A commit at any tick with the cars wherever the test wants them. */
+    owner: cars => Effect.zipWith(cars, Player.Me, ({ ready }, { id }) => ({ secret: id + "-only", ready: ready[id as string as "coral"] ?? 0 })),
+    entities: {
+      from: cars => Effect.map(cars, cars => racers.map(id => ({ id, x: cars[id], y: 0, hidden: "server-only" }))),
+      id: car => car.id, value: car => ({ x: car.x })
+    },
+    interest: cars => Interest.any(
+      Interest.spectator(() => true),
+      Interest.player(Effect.zipWith(cars, Player.Me, (cars, { id }) =>
+        Interest.radius({ x: cars[id as string as "coral"] ?? 0, y: 0 }, { enter: 4, exit: 6 }))))
+  }), options)
+/** A commit at any tick. */
 const state = (tick: number, coral = tick, mint = 0, ready = { coral: 0, mint: 0 }): typeof initial =>
-  ({ ...initial, tick, model: { coral, mint, ready } })
+  ({ ...initial, tick, game: gameOf({ coral, mint, ready }) })
 const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, history })
 const failure = (reason: Replica.Failure["reason"]) => (e: unknown) => e instanceof Replica.Failure && e.reason === reason
 
@@ -60,7 +71,7 @@ it("interest predicates support 2D and 3D hysteresis, boxes and regions", () => 
 })
 
 it("each connection sees only the selected rows and its own private state, including on the first snapshot", () => {
-  const plan = setup()
+  const plan = projection()
   for (const player of ["coral", "mint", null] as const) {
     const publisher = plan.open(match, player)
     const client = Replica.receiver(contract, { player })
@@ -75,7 +86,7 @@ it("each connection sees only the selected rows and its own private state, inclu
 })
 
 it("ACK-relative deltas recover skipped packets and omit unchanged rows and owner values", () => {
-  const publisher = setup().open(match, "coral")
+  const publisher = projection().open(match, "coral")
   const client = decoder()
   const first = client.receive(publisher.snapshot(initial)!)
   publisher.control(first.reply)
@@ -99,7 +110,7 @@ it("ACK-relative deltas recover skipped packets and omit unchanged rows and owne
 })
 
 it("missing baselines request a full view without partial application or reviving old acknowledgements", () => {
-  const pub = setup().open(match, "coral"), client = decoder(1)
+  const pub = projection().open(match, "coral"), client = decoder(1)
   pub.control(client.receive(pub.snapshot(initial)!).reply)
   const delayed = client.receive(pub.snapshot(state(1))!)
   const update = client.receive(pub.snapshot(state(2))!)
@@ -114,7 +125,7 @@ it("missing baselines request a full view without partial application or revivin
 })
 
 it("rate limits, keyframes and sender history bound dependencies even when acknowledgements stall", () => {
-  const pub = setup({ every: 2, keyframeEvery: 6, history: 2 }).open(match, "coral"), client = decoder()
+  const pub = projection({ every: 2, keyframeEvery: 6, history: 2 }).open(match, "coral"), client = decoder()
   const send = (tick: number) => client.receive(pub.snapshot(state(tick))!)
   pub.control(send(0).reply)
   assert.equal(pub.snapshot(state(1)), undefined)
@@ -128,11 +139,11 @@ it("rate limits, keyframes and sender history bound dependencies even when ackno
   pub.control(sixth.reply)
   assert.equal(send(10)._tag, "Delta")
   assert.throws(() => pub.snapshot(state(10)), failure("protocol"))
-  assert.throws(() => setup({ every: 0 }), RangeError)
+  assert.throws(() => projection({ every: 0 }), RangeError)
 })
 
 it("cross-session, forged or malformed messages cannot mutate a view or select a different audience", () => {
-  const pub = setup().open(match, "coral"), client = decoder()
+  const pub = projection().open(match, "coral"), client = decoder()
   const first = pub.snapshot(initial)!, full = JSON.parse(first)
   for (const patch of [{ version: 1 }, { name: "other" }, { player: "mint" }, { match: "other" },
     { owner: undefined }]) {
@@ -142,7 +153,7 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
     failure("protocol"))
   const ack = client.receive(first).reply
   pub.control(ack)
-  assert.throws(() => setup().open(match, "coral").control(ack), failure("protocol"))
+  assert.throws(() => projection().open(match, "coral").control(ack), failure("protocol"))
   assert.throws(() => pub.control(JSON.stringify({ ...JSON.parse(ack), tick: 3 })), failure("protocol"))
   assert.throws(() => pub.control(JSON.stringify({ ...JSON.parse(ack), player: "mint" })), failure("malformed"))
   const next = pub.snapshot(state(1))!, delta = JSON.parse(next), before = client.latest
@@ -151,21 +162,21 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
     assert.throws(() => client.receive(JSON.stringify({ ...delta, ...patch })), failure("malformed"))
     assert.strictEqual(client.latest, before)
   }
-  assert.throws(() => client.receive(setup().open(match, "coral").snapshot(state(3))!), failure("protocol"))
+  assert.throws(() => client.receive(projection().open(match, "coral").snapshot(state(3))!), failure("protocol"))
   assert.throws(() => client.receive("["), failure("malformed"))
   assert.equal(client.receive(next)._tag, "Delta")
 })
 
 it("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
-  const plain = Replica.define({ name: "x", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
-  const publish = (extra: boolean) => plain.project(TrackGame, {
-    entities: () => [1, 2], interest: () => () => true, id: () => "repeat",
-    shared: () => 0, entity: x => extra ? { x, leak: "unexpected" } : { x }
-  }).bind().open(match, null)
+  const plain = Replica.Contract("x", { version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
+  const publish = (extra: boolean) => Replica.implement(plain, TrackGame, {
+    shared: () => 0, entities: { from: () => [1, 2], id: () => "repeat", value: x => extra ? { x, leak: "unexpected" } : { x } },
+    interest: () => Interest.all
+  }).open(match, null)
   for (const extra of [true, false]) assert.throws(() => publish(extra).snapshot(initial), failure("projection"))
-  assert.throws(() => setup({ maxEntities: 1 }).open(match, null).snapshot(initial), failure("limit"))
-  assert.throws(() => setup({ maxPacketBytes: 5 }).open(match, null).snapshot(initial), failure("limit"))
-  const packet = setup().open(match, "coral").snapshot(initial)!
+  assert.throws(() => projection({ maxEntities: 1 }).open(match, null).snapshot(initial), failure("limit"))
+  assert.throws(() => projection({ maxPacketBytes: 5 }).open(match, null).snapshot(initial), failure("limit"))
+  const packet = projection().open(match, "coral").snapshot(initial)!
   assert.throws(() => Replica.receiver(contract, { player: "coral", maxEntities: 1 }).receive(packet), failure("limit"))
   assert.throws(() => Replica.receiver(contract, { player: "coral", maxPacketBytes: packet.length - 1 }).receive(packet),
     failure("limit"))
@@ -182,18 +193,67 @@ const isView = (packet: Transport.Packet): packet is string => JSON.parse(String
 const viewOf = (link: Transport.Connection): Effect.Effect<string, Transport.Failure> =>
   Effect.flatMap(link.receive, packet => isView(packet) ? Effect.succeed(packet) : viewOf(link))
 /** A match of the players "0" and "1", in which a tick waits one tick for a player who says nothing. */
+it.effect("what is the same for everybody is asked of the game once for a commit, however many look", () => Effect.gen(function*() {
+  let shared = 0, sources = 0, values = 0, looks = 0
+  class Dots extends Node.Service<Dots>()("Dots", { make: Effect.map(Node.state(7), n => ({ n: n.get })) }) {}
+  const Game = Node.simulation(Dots, { players: 4 })
+  const view = Replica.Contract("Dots", { version: 1, shared: Schema.Int, entity: Schema.Int })
+  const shown = Replica.implement(view, Game, {
+    shared: ({ n }) => Effect.map(n, n => (shared++, n)),
+    entities: { from: () => Effect.sync(() => (sources++, [0, 1, 2, 9])), id: String, value: n => (values++, n) },
+    interest: _ => Interest.player(Effect.map(Player.Me, ({ slot }) => (looks++, n => n !== slot && n !== 9)))
+  })
+  const session = yield* Session.run(Game, { people: 4 })
+  yield* session.tick()
+  for (const { id } of session.confirmed.players) shown.open(match, id).snapshot(session.confirmed)
+  shown.open(match, null).snapshot(session.confirmed)
+  // Nobody gets the last one, so nothing is made of it.
+  assert.deepEqual([shared, sources, values, looks], [1, 1, 3, 4])
+}).pipe(Effect.scoped))
+
+/** What a viewer gets of a view that is all entities. */
+const given = <X>(from: readonly X[], id: (item: X) => string, interest: Interest.Interest<X, Interest.Viewer>, player: string | null) => {
+  const view = Replica.Contract("Bare", { version: 1, shared: Schema.Null, entity: Schema.String })
+  const packet = Replica.implement(view, TrackGame, {
+    shared: () => null, entities: { from: () => from, id, value: id }, interest: () => interest
+  }).open(match, player).snapshot(initial)!
+  return (JSON.parse(packet) as { readonly put: readonly (readonly [string, string])[] }).put.map(([id]) => id)
+}
+
+it("what is wrong with an id of the things that a viewer does not get never shows", () => {
+  const hides = Interest.everybody<string>(id => id === "seen")
+  assert.deepEqual(given(["", "seen", "twice", "twice"], id => id, hides, null), ["seen"])
+  assert.throws(() => given(["", "seen"], id => id, Interest.all, null), failure("projection"))
+})
+
+it("what anybody gets is said for players and spectators apart, and together it is all of it", () => {
+  const all = ["open", "played", "watched", "secret"], is = (name: string) => (id: string) => id === name
+  const interest = Interest.any(
+    Interest.everybody(is("open")), Interest.spectator(is("watched")),
+    Interest.player(Effect.map(Player.Me, ({ id }) => (item: string) => id === "coral" && item === "played"))
+  )
+  assert.deepEqual([null, "coral", "mint"].map(player => given(all, id => id, interest, player)), [["open", "watched"], ["open", "played"], ["open"]])
+  assert.deepEqual(given(all, id => id, Interest.all, null), all)
+})
+
+it("a projection that is sent in another way twice keeps what was said before", () => {
+  const publisher = Replica.deliver(Replica.deliver(projection(), { every: 3, maxEntities: 1 }), { maxEntities: 10 }).open(match, "coral")
+  const sent = Array.from({ length: 7 }, (_, tick) => publisher.snapshot(state(tick)) !== undefined)
+  assert.deepEqual(sent, [true, false, false, true, false, false, true])
+})
+
 const open = (replication?: ReturnType<typeof projection>) =>
   openHost(many(TrackGame, { room: match, seats: 2 }), { confirmationDelay: 1, ...(replication && { shows: replication }) })
 
 it.live("a view that cannot be made closes that peer alone and never falls back to the checkpoint", () =>
   Effect.gen(function*() {
-    const host = yield* open(contract.project(TrackGame, {
-      entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
-        owner(commit, { member }) {
-          if (member === "1" || commit.tick > 2) throw new Error("projection")
-          return { secret: member, ready: 0 }
-        }
-      }))
+    const host = yield* open(Replica.implement(contract, TrackGame, {
+      entities: { from: () => [], id: () => "", value: () => ({ x: 0 }) }, interest: () => Interest.all, shared: () => "cup",
+      owner: () => Effect.zipWith(Player.Me, Node.tick, ({ id }, tick) => {
+        if (id === "1" || tick > 2) throw new Error("projection")
+        return { secret: id as string, ready: 0 }
+      })
+    }))
     const mint = yield* connect(host, "1"), coral = yield* connect(host, "0"), watcher = yield* connect(host, null)
     for (let i = 0; i < 2; i++) yield* host.advance()
     assert.equal((yield* Effect.flip(viewOf(mint))).reason, "closed")

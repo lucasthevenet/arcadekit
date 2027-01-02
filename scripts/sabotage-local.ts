@@ -165,8 +165,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a page shows the match of a link that is lost", breaks: "has no game to show once the link is lost", file: match,
     edits: [["    driver = undefined\n    before = undefined\n    latest = undefined\n",
       "    driver = undefined\n    before = undefined\n"],
-      [": running && { now: running.state, confirmed: running.confirmed }",
-      ": running ? { now: running.state, confirmed: running.confirmed } : latest"]] },
+      ["?? (running && { now: running.state, confirmed: running.confirmed })",
+      "?? (running ? { now: running.state, confirmed: running.confirmed } : latest)"]] },
   { rule: "a message that was confirmed goes with the link that breaks",
     breaks: "hears what the room confirmed right before the link broke", file: match,
     edits: [["const facts = now.running ? heard",
@@ -614,7 +614,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what is read of a prediction is taken for a fact", breaks: "does not pass for confirmed: a process that reads it", file: follow,
     edits: [["    followed.match.node.tree.suspect()\n", ""]] },
   { rule: "what the match predicts is taken for a fact", breaks: "does not pass for confirmed: a process that asks the match", file: match,
-    edits: [["    if (at === \"now\") node.tree.suspect()\n", ""]] },
+    edits: [["    if (at === \"now\") node.tree.suspect()\n    const commit", "    const commit"]] },
   { rule: "where a node is predicted to be is taken for a fact", breaks: "does not pass for confirmed: where it is", file: follow,
     edits: [["    this.match.node.tree.suspect()\n", ""]] },
   { rule: "an answer that another node worked out from a prediction is taken for a fact", breaks: "does not pass for confirmed: where a node is that is bound to it",
@@ -672,7 +672,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node that is made after a prediction is a guess", breaks: "is not taken for one: a node that reads the prediction while it is made",
     file: "internal/node/tree.ts", edits: [["!this.agreed && this.making === 0", "!this.agreed"]] },
   { rule: "a confirmed value counts as a prediction", breaks: "is not taken for one: a process that reads the match", file: match,
-    edits: [["if (at === \"now\") node.tree", "node.tree"]] },
+    edits: [["if (at === \"now\") node.tree.suspect()\n    const commit", "node.tree.suspect()\n    const commit"]] },
 
   // What is heard of a sound
   { rule: "a sound plays for a prediction", breaks: "starts no sound, and turns none up", file: "internal/audio/ask.ts",

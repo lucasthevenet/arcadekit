@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Schema } from "effect"
 import { Input, Node, Player, Session } from "arcadekit"
-import { Replica } from "arcadekit/replication"
+import { Interest, Replica } from "arcadekit/replication"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { many, openHost, sessionProtocol } from "./hosting.ts"
@@ -184,10 +184,10 @@ class Reef extends Node.Service<Reef>()("Reef", {
 const Game = Node.simulation(Reef, { input: [Dive] })
 
 /** Where every pilot is, which is the part of a snapshot the test follows. */
-const Chart = Replica.define({ name: "Chart", version: 1, entity: Schema.Struct({ x: Schema.Finite }), shared: Schema.Int })
-const survey = Chart.project(Game, {
-  shared: ({ tick }) => tick, entities: commit => commit.read(reef => reef.chart),
-  id: ({ player }) => player, interest: () => () => true, entity: ({ x }) => ({ x })
+const Chart = Replica.Contract("Chart", { version: 1, entity: Schema.Struct({ x: Schema.Finite }), shared: Schema.Int })
+const survey = Replica.implement(Chart, Game, {
+  shared: () => Node.tick, entities: { from: reef => reef.chart, id: ({ player }) => player, value: ({ x }) => ({ x }) },
+  interest: () => Interest.all
 })
 const pilots = many(Game, { room, seats: 1 })
 const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
@@ -230,7 +230,7 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
     const session = yield* Session.run(Game)
-    const publisher = survey.bind().open(room, Player.Id.make("0"))
+    const publisher = survey.open(room, Player.Id.make("0"))
     const receiver = Replica.receiver(Chart, { player: "0", match: room, history: 2 })
     const truth = [session.confirmed]
     let stale = 0, resync = 0

@@ -1,3 +1,32 @@
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import { type Info, Me } from "../Player.js"
+
+/** Whether whoever is shown the match gets this item. `known` says that they have had it until now. */
+export type Test<in A> = (item: A, known: boolean) => boolean
+/** An Effect that answers for one viewer and one tick which items they get. */
+export type Interest<A, R = never> = Effect.Effect<Test<A>, never, R>
+
+/** Whoever is shown the match: a player, or null for a spectator. */
+export class Viewer extends Context.Service<Viewer, { readonly player: Info | null }>()("arcadekit/Replica/Viewer") {}
+
+/** Lets nothing through. */
+export const none: Test<unknown> = () => false
+/** Ask a test about one part of an item, such as where it is: `Interest.by(beast => beast.at, Interest.radius(me, 50))`. */
+export const by = <A, B>(part: (item: A) => B, test: Test<B>): Test<A> => (item, known) => test(part(item), known)
+/** What a player gets, who is `Player.Me` in here. A spectator gets nothing of it. */
+export const player = <A, R>(interest: Interest<A, R>): Interest<A, Exclude<R, Me> | Viewer> =>
+  Effect.flatMap(Viewer, ({ player }) => player === null ? Effect.succeed(none) : Effect.provideService(interest, Me, player))
+/** What a spectator gets. A player gets nothing of it. */
+export const spectator = <A>(test: Test<A>): Interest<A, Viewer> => Effect.map(Viewer, ({ player }) => player === null ? test : none)
+/** What everybody gets, a spectator included. */
+export const everybody = <A>(test: Test<A>): Interest<A> => Effect.succeed(test)
+/** All there is, for everybody. */
+export const all: Interest<unknown> = Effect.succeed(() => true)
+/** What any of these lets through. */
+export const any = <A, R = never>(...all: readonly Interest<A, R>[]): Interest<A, R> =>
+  Effect.map(Effect.all(all), tests => (item, known) => tests.some(test => test(item, known)))
+
 export interface Point {
   readonly x: number
   readonly y: number

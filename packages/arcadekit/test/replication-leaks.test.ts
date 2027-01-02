@@ -11,8 +11,10 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { CardGame, dealt, hz, Lay, TableView } from "./fixtures/cards/cards.ts"
-import { MoorGame, MoorView, seen, sight, Walk, WalkKeys } from "./fixtures/fog.ts"
+import { CardGame, dealt } from "./fixtures/cards/cards.ts"
+import { hz, Lay, TableView } from "./fixtures/cards/cards-contract.ts"
+import { MoorGame, seen, sight } from "./fixtures/fog.ts"
+import { MoorView, Walk, WalkKeys } from "./fixtures/fog-contract.ts"
 
 /** The streams of a link have random names. Here they are numbered as they come. */
 const readable = (packets: readonly string[]) => {
@@ -67,10 +69,10 @@ const tags = (packets: readonly string[]) => new Set(packets.map(packet => (JSON
 
 class Seated extends Node.Service<Seated>()("Seated", {
   make: Effect.fnUntraced(function*({ plays }: { readonly plays: boolean }) {
-    const table = yield* Replica.watch("Table", TableView, {
+    const table = yield* Replica.add("Table", TableView, {
       at: Session.room("table"), ...(!plays && { playing: Effect.succeed([]) })
     })
-    return { views: table.views }
+    return { views: table.confirmed.all }
   })
 }) {}
 const SeatedView = Browser.node(Seated, h => h.main())
@@ -127,7 +129,7 @@ describe("a card game", () => {
 
 class Lamp extends Node.Service<Lamp>()("Lamp", {
   make: Effect.gen(function*() {
-    return { views: (yield* Replica.watch("Moor", MoorView, { at: Session.room("moor") })).views }
+    return { views: (yield* Replica.add("Moor", MoorView, { at: Session.room("moor") })).confirmed.all }
   })
 }) {}
 const LampView = Browser.node(Lamp, h => h.main())

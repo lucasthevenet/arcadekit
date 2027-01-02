@@ -14,28 +14,25 @@ import type { Driver } from "../internal/page/driver.js"
 import { wishes } from "../server/pause.js"
 import { listen, say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
-import { Failure, type Contract, type View } from "./model.js"
+import { type Any, asking, type View } from "./contract.js"
+import { Failure } from "./failure.js"
+import type { presenting } from "./presentation.js"
 import { receiver, type Receiver } from "./receiver.js"
 import { sending, type SendingOptions } from "./sending.js"
-import { asking } from "./session.js"
 import { headOf, streamOf } from "./wire.js"
 
-type Seen = View<unknown, unknown, unknown>
-
-/** What the page knows of the match when it has these views, which are of one tick or nearly so. */
-export const sightOf = (views: readonly Seen[]) =>
-  ({ tick: views[0]?.tick ?? 0, players: views.flatMap(({ player }) => player ?? []), model: views })
+type Seen = View<Any>
 
 /** What one player of this machine is shown, or its spectator. */
 interface Sight {
   readonly player: string | null
   readonly stream: string
-  readonly decoder: Receiver<unknown, unknown, unknown>
+  readonly decoder: Receiver<Any>
 }
 
 /** Be shown a match over a link that has greeted its room. It answers with the first view, so a page always has something true to draw. */
 export function receive(
-  contract: Contract<unknown, unknown, unknown>, connection: Transport.Connection, options: SendingOptions & { readonly dt: number }
+  contract: Any, connection: Transport.Connection, show: ReturnType<typeof presenting>, options: SendingOptions & { readonly dt: number }
 ): Effect.Effect<Driver<never, never>, Refused | Failure | Transport.Failure, Scope.Scope> {
   return Effect.gen(function*() {
     const { match, dt } = options, rate = Math.max(1, Math.round(1 / dt))
@@ -55,8 +52,7 @@ export function receive(
       const here: readonly (string | null)[] = wish.mine.length === 0 ? [null] : wish.mine.map(({ player }) => player)
       const mine = here.flatMap(player => sights.find(sight => sight.player === player && sight.decoder.latest) ?? [])
       if (mine.length > 0) sights = [...mine, ...sights.filter(({ player, decoder }) => here.includes(player) && !decoder.latest)]
-      const now = (mine.length > 0 ? mine : sights).flatMap(({ decoder }) => decoder.latest ?? [])
-      if (now.length !== views.length || now.some((view, i) => view !== views[i])) views = now
+      views = (mine.length > 0 ? mine : sights).flatMap(({ decoder }) => decoder.latest ?? [])
       known = Math.max(known, ...views.map(({ tick }) => tick))
     }
 
@@ -64,13 +60,13 @@ export function receive(
     const begin = (packet: string, stream: string): Sight | undefined => {
       const head = headOf(packet)
       if (head === undefined) return undefined
-      if (head.name !== contract.name) throw new Refused({ reason: "game", detail: `Expected the view ${contract.name}, not ${head.name}` })
+      if (head.name !== contract.key) throw new Refused({ reason: "game", detail: `Expected the view ${contract.key}, not ${head.name}` })
       if (head.version !== contract.version) {
-        throw new Refused({ reason: "version", detail: `Expected version ${contract.version} of ${contract.name}, not ${head.version}` })
+        throw new Refused({ reason: "version", detail: `Expected version ${contract.version} of ${contract.key}, not ${head.version}` })
       }
       // A page that ticks faster than its room would send more frames than the room takes, and each would wait longer.
       if (Math.abs(dt * head.rate - 1) > 1e-9) {
-        throw new Refused({ reason: "version", detail: `${contract.name} runs at ${head.rate} ticks a second, and this clock at ${rate}` })
+        throw new Refused({ reason: "version", detail: `${contract.key} runs at ${head.rate} ticks a second, and this clock at ${rate}` })
       }
       // Somebody who left while this was on its way has nothing to be shown any more.
       if (head.player !== null && !wish.mine.some(one => one.player === head.player)) return undefined
@@ -124,7 +120,7 @@ export function receive(
     ))
 
     // Packets come between two ticks of the page, so within one the page never sees anything change.
-    let { mine } = wish, shown = views, sight = sightOf(shown)
+    let { mine } = wish, sight = show(views)
     return {
       running: undefined,
       get sight() { return sight },
@@ -135,7 +131,7 @@ export function receive(
         unattended = 0
         if (broken !== undefined) return Effect.failCause(broken)
         mine = wish.mine
-        if (shown !== views) sight = sightOf(shown = views)
+        sight = show(views)
         return speak(frames)
       })
     }

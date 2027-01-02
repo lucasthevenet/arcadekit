@@ -24,8 +24,8 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const Races = Node.simulation(Race)
 /** The same match for a page that is only shown it. */
-const Board = Replica.define({ name: "Board", version: 1, shared: Schema.String })
-const shown = Board.project(Races, { shared: ({ read }) => read(race => race.course) })
+const Board = Replica.Contract("Board", { version: 1, shared: Schema.String })
+const shown = Replica.implement(Board, Races, { shared: race => race.course })
 
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
@@ -44,8 +44,8 @@ class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*({ room, watches }: { readonly room: string; readonly watches: boolean }) {
     yield* Crowd.add("Crowd")
     if (watches) {
-      const { link, model } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
-      return { link, course: Effect.map(model, Option.map(board => board.shared)) }
+      const { link, confirmed } = yield* Replica.add("Match", Board, { at: Session.room(room) })
+      return { link, course: Effect.map(confirmed.first, Option.map(board => board.shared)) }
     }
     const { link, read } = yield* Session.add("Match", Races, asking(room))
     return { link, course: read(race => race.course) }
@@ -240,7 +240,7 @@ describe("what a room is told of the session that joins it", () => {
   })
 
   it("is the view it wants to be shown, and not the game or any props of it", async () => {
-    const page = holding(Replica.watch("Match", Board, { at: Session.room("reef") }))
+    const page = holding(Replica.add("Match", Board, { at: Session.room("reef") }))
     expect((await ask(Story.run(page))).asked).toEqual([{ room: "reef", game: "view Board", props: {}, pass: null, seats: 1 }])
   })
 

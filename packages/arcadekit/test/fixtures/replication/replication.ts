@@ -1,7 +1,7 @@
 /**
  * Lantern Reef: a survey two pilots dive, where neither page is ever told the whole reef.
  *
- * The simulation runs in the room alone. Every page opens it with `Replica.watch`, so what reaches it is a
+ * The simulation runs in the room alone. Every page opens it with `Replica.add`, so what reaches it is a
  * projection of the committed game made for its own member: the public scores, the submarines, the specimens inside
  * its own sonar ring, and its own next order. A pilot's order and its progress toward a set never leave the host for
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
@@ -115,42 +115,43 @@ const entity = Schema.Union([sub, find])
 const score = Schema.Struct({ amber: Schema.Int, aqua: Schema.Int })
 const order = Schema.Struct({ target: kind, count: Schema.Int })
 export type Contact = typeof entity.Type
-export type Chart = Replica.View<typeof score.Type, Contact, typeof order.Type>
+export type Chart = ChartView
 
 /** What every peer is sent: the newest chart made for its member. */
-export const ChartView = Replica.define({ name: "Chart", version: 1, entity, shared: score, owner: order })
+export class ChartView extends Replica.Contract("Chart", { version: 1, entity, shared: score, owner: order }) {}
 
-export const survey = ChartView.project(ReefGame, {
-  keyframeEvery: hz * 5,
+export const survey = Replica.deliver(Replica.implement(ChartView, ReefGame, {
   // Completed sets are public. The order that earns them is not.
-  shared: ({ read }) => read(Effect.fnUntraced(function*({ pilots }) {
+  shared: Effect.fnUntraced(function*({ pilots }) {
     const sets = { amber: 0, aqua: 0 }
     for (const { slot, count } of yield* pilots) sets[slot === 0 ? "amber" : "aqua"] = Math.floor((yield* count) / 5)
     return sets
-  })),
-  owner: ({ read }, { member }) => read(Effect.fnUntraced(function*({ pilots }) {
-    const mine = (yield* pilots).find(pilot => pilot.player === member)
+  }),
+  owner: Effect.fnUntraced(function*({ pilots }) {
+    const { id } = yield* Player.Me, mine = (yield* pilots).find(pilot => pilot.player === id)
     return mine ? { target: yield* mine.target, count: (yield* mine.count) % 5 } : { target: "Starfish" as const, count: 0 }
-  })),
-  entities: ({ read }, player) => read(Effect.fnUntraced(function*({ pilots, specimens }) {
-    const rows: { readonly id: string; readonly value: Contact }[] = []
-    for (const pilot of yield* pilots) {
-      const { x, y } = yield* pilot.at
-      rows.push({ id: pilot.player, value: { _tag: "Sub", x, y, facing: yield* pilot.facing, slot: pilot.slot } })
-    }
-    // A spectator sees the submarines and the scores. The specimens are what the pilots are paid to find.
-    if (player === null) return rows
-    for (const [index, { x, y, kind, there }] of specimens.entries()) {
-      if (yield* there) rows.push({ id: "site-" + index, value: { _tag: "Find", x, y, kind } })
-    }
-    return rows
-  })),
-  id: row => row.id,
-  interest({ read }, player) {
-    const mine = read(({ pilots }) => Effect.flatMap(pilots, all =>
-      all.find(pilot => pilot.player === player)?.at ?? Effect.succeed(undefined)))
-    const nearby = mine && Interest.radius(mine, { enter: range, exit: range + 12 })
-    return ({ value }, known) => value._tag === "Sub" || (nearby !== undefined && nearby(value, known))
+  }),
+  entities: {
+    from: ({ pilots, specimens }) => Effect.gen(function*() {
+      const rows: { readonly id: string; readonly value: Contact }[] = []
+      for (const pilot of yield* pilots) {
+        const { x, y } = yield* pilot.at
+        rows.push({ id: pilot.player, value: { _tag: "Sub", x, y, facing: yield* pilot.facing, slot: pilot.slot } })
+      }
+      for (const [index, { x, y, kind, there }] of specimens.entries()) {
+        if (yield* there) rows.push({ id: "site-" + index, value: { _tag: "Find", x, y, kind } })
+      }
+      return rows
+    }),
+    id: row => row.id, value: row => row.value
   },
-  entity: row => row.value
-})
+  // The submarines are for everybody. The specimens are what the pilots are paid to find.
+  interest: ({ pilots }) => Interest.any(
+    Interest.everybody(({ value }) => value._tag === "Sub"),
+    Interest.player(Effect.gen(function*() {
+      const { id } = yield* Player.Me, mine = (yield* pilots).find(pilot => pilot.player === id)
+      if (!mine) return Interest.none
+      return Interest.by(({ value }) => value, Interest.radius(yield* mine.at, { enter: range, exit: range + 12 }))
+    }))
+  )
+}), { keyframeEvery: hz * 5 })

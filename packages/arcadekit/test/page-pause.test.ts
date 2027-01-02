@@ -70,10 +70,10 @@ class Track extends Node.Service<Track>()("Track", {
 const TrackGame = Node.simulation(Track, { input: [Pad] })
 
 /** What a replicated peer is told: how often everybody dashed, and where its own car is. */
-const Board = Replica.define({ name: "Board", version: 1, input: Pad, shared: Schema.Int, owner: Schema.Finite })
-const board = Board.project(TrackGame, {
-  shared: commit => commit.read(track => track.cars).reduce((total, { dashes }) => total + dashes, 0),
-  owner: (commit, { member }) => commit.read(track => track.cars).find(({ player }) => player === member)?.x ?? 0
+const Board = Replica.Contract("Board", { version: 1, input: Pad, shared: Schema.Int, owner: Schema.Finite })
+const board = Replica.implement(Board, TrackGame, {
+  shared: track => Effect.map(track.cars, cars => cars.reduce((total, { dashes }) => total + dashes, 0)),
+  owner: track => Effect.zipWith(track.cars, Player.Me, (cars, { id }) => cars.find(({ player }) => player === id)?.x ?? 0)
 })
 
 const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [] }
@@ -609,7 +609,7 @@ class Online extends Node.Service<Online>()("Online", {
 }) {}
 class Watching extends Node.Service<Watching>()("Watching", {
   make: Effect.fnUntraced(function*() {
-    return { match: yield* Replica.watch("Match", Board, { at: Session.room("track"), frozen: yield* menu }) }
+    return { match: yield* Replica.add("Match", Board, { at: Session.room("track"), frozen: yield* menu }) }
   })
 }) {}
 const OnlineView = Browser.node(Online, h => h.div())

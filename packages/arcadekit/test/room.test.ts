@@ -60,8 +60,8 @@ const { version } = sessionProtocol({ game: "Club" })
 const hello = (said: Said = {}) => greeting(ClubGame, "club", { rules: 3, ...said })
 
 /** What a page may be shown of a club that does not let it play along. */
-const Door = Replica.define({ name: "Club", version: 5, shared: Schema.Int })
-const door = Door.project(ClubGame, { shared: ({ tick }) => tick })
+const Door = Replica.Contract("Club", { version: 5, shared: Schema.Int })
+const door = Replica.implement(Door, ClubGame, { shared: () => Node.tick })
 
 type Settings = Omit<Room.Options, "name" | "policies">
 /** A room, and the machines that come and go. */

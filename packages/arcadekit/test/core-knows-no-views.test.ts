@@ -28,3 +28,41 @@ it("only the replication module itself imports replication", () => {
   expect(sources.length).toBeGreaterThan(200)
   expect(sources.filter(file => !inside.includes(file) && reaches(file)).map(file => relative(packages, file))).toEqual([])
 })
+
+/** The modules of this folder that a file needs once the types are gone, and what those need in turn. */
+const loads = (start: string) => {
+  const found = new Set<string>()
+  const visit = (file: string) => {
+    const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+    for (const [, what, name] of text.matchAll(/^(?:import|export) (?!type )(?:(\{[^}]*\}|\* as \w+) from )?"(\.[^"]+)"/gm)) {
+      // One that takes nothing but types is gone as well.
+      if (what?.startsWith("{") && what.slice(1, -1).split(",").every(one => one.trim().startsWith("type "))) continue
+      const next = resolve(file, "..", name!.replace(/\.js$/, ".ts"))
+      if (!next.startsWith(resolve(start, "..")) || found.has(next)) continue
+      found.add(next)
+      visit(next)
+    }
+  }
+  visit(start)
+  return Array.from(found, file => relative(resolve(start, ".."), file)).sort()
+}
+
+it("each part of a replica loads only what it stands on", () => {
+  const of = (name: string) => loads(join(views, `${name}.ts`))
+  // What a page may know, who gets it and how it is shown stand alone.
+  expect({ contract: of("contract"), interest: of("Interest"), presentation: of("presentation") }).toEqual({ contract: [], interest: [], presentation: [] })
+  // How a view is made knows no packets, and how it is sent knows neither the game nor who gets what.
+  expect(of("projection")).toEqual(["Interest.ts", "codecs.ts"])
+  expect(of("publisher")).toEqual(["codecs.ts", "failure.ts", "wire.ts"])
+  // A page that has a contract loads nothing that makes a view or that encodes one.
+  for (const name of ["match", "peer"]) expect(of(name).filter(file => /projection|publisher|serving|Interest/.test(file)), name).toEqual([])
+  expect(of("serving")).toEqual(expect.arrayContaining(["projection.ts", "publisher.ts"]))
+})
+
+it("a contract and what a page makes of it load none of the rules", () => {
+  const fixtures = join(import.meta.dirname, "fixtures")
+  expect(loads(join(fixtures, "cards/cards-sorted.ts"))).toEqual(["cards-contract.ts"])
+  expect(loads(join(fixtures, "fog-lingering.ts"))).toEqual(["fog-contract.ts"])
+  // The check finds the rules where they are.
+  expect(loads(join(fixtures, "cards/cards-view.ts"))).toContain("cards.ts")
+})

@@ -4,7 +4,8 @@ import { Effect, FiberSet } from "effect"
 import { WebSocketServer } from "ws"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CardGame, dealt, room } from "./cards.ts"
+import { CardGame, dealt } from "./cards.ts"
+import { room } from "./cards-contract.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/cards.html", "utf8")

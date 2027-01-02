@@ -7,13 +7,15 @@ import { Input, Node, Player, Seat, Session, Tick } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
-import { dealt, hz, Lay, room, type Seen, TableView } from "./cards.ts"
+import { dealt } from "./cards.ts"
+import { hz, Lay, room, TableView } from "./cards-contract.ts"
+import { sorted } from "./cards-sorted.ts"
 
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="card-server"]')?.content
 
 /** The hand of whoever sits at one seat. */
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*({ view }: { readonly view: Effect.Effect<Option.Option<Seen>, never, Player.Me> }) {
+  make: Effect.fnUntraced(function*({ view }: { readonly view: Effect.Effect<Option.Option<TableView>, never, Player.Me> }) {
     const { slot } = yield* Player.Me
     return { slot, view }
   })
@@ -30,10 +32,10 @@ const HandView = Browser.node(Hand, Effect.fnUntraced(function*(h, { slot, view 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
     const table = yield* endpoint === undefined
-      ? Replica.watch("Table", dealt, { at: Session.here() })
-      : Replica.watch("Table", TableView, { at: Session.room(room) })
-    yield* Seat.each("Hands", Hand, { in: table, props: () => ({ view: table.view }) })
-    return { link: table.link, seen: Effect.map(table.model, Option.getOrUndefined) }
+      ? Replica.add("Table", dealt, { at: Session.here(), present: [sorted] })
+      : Replica.add("Table", TableView, { at: Session.room(room), present: [sorted] })
+    yield* Seat.each("Hands", Hand, { in: table, props: () => ({ view: table.shown.own }) })
+    return { link: table.link, seen: Effect.map(table.shown.first, Option.getOrUndefined) }
   })
 }) {}
 const TableScreen = Browser.node(Table, Effect.fnUntraced(function*(h, { link, seen }) {
