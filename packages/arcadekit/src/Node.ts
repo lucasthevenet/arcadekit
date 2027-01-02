@@ -80,6 +80,7 @@ import type { Match } from "./internal/page/match.js"
 import { pagedOf } from "./internal/page/paged.js"
 import { following } from "./internal/page/seats.js"
 import type * as Message from "./Message.js"
+import type { Me } from "./Player.js"
 
 export { NodeFailed, NodeStateError } from "./internal/errors.js"
 export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
@@ -125,7 +126,7 @@ export type Paged<T> = T extends Class<infer Self, any, any, infer R, any, any>
 type Named<R> =
   R extends OnPage ? InScope<"Browser.run">
   : R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
-  : R extends Listens<infer Id> | Announces<infer Id> | Accepts<infer Id> ? InScope<Id>
+  : R extends Listens<infer Id> | Announces<infer Id> | Accepts<infer Id> | Implements<infer Id> ? InScope<Id>
   : R extends Making | Wiring ? InScope<"Node.Making"> : R
 
 /** Asks the game to list an action in `input`, or a page to have it in a layer. */
@@ -163,6 +164,10 @@ export interface Announces<in out Tag extends string> {
 /** Asks the game to list a message in `accepts`. */
 export interface Accepts<in out Tag extends string> {
   readonly "~arcadekit/Node/Accepts": (_: Tag) => Tag
+}
+/** Asks the game to list an implementation of a contract in `nodes`. */
+export interface Implements<in out Id extends string> {
+  readonly "~arcadekit/Node/Implements": (_: Id) => Id
 }
 // A handler may choose between several messages, and then it asks for each one.
 type EachAnnounces<Tag extends string> = Tag extends string ? Announces<Tag> : never
@@ -217,8 +222,6 @@ export type Missable<M> = keyof FieldsOf<M> extends infer K extends keyof Fields
   : never
 
 export interface ContractOptions<Listens extends string = never> {
-  /** Raise it whenever the contract or one of those in it changes. A page with another one is refused. 1 by default. */
-  readonly version?: number
   /** The axes, buttons and vectors of the match. A page that shows it needs them in its layer. */
   readonly input?: Readonly<Record<string, Action<Listens>>>
   /** The messages that a player may send. */
@@ -229,6 +232,16 @@ export interface Described<in out Self, in out Shape, out Id extends string, out
   extends Contract<Self, Shape, Id> {
   readonly members: M
   readonly options: ContractOptions<Listens>
+}
+/**
+ * How a page makes the nodes of a contract. Each is made of what the page is told of one, and offers that as well. The
+ * rules are another implementation of the same contract, and neither side has that of the other.
+ */
+export interface Drawn<in out Self, in out Shape, out Id extends string, out C, out R> extends Context.Service<Self, Shape> {
+  new (_: never): { readonly "~arcadekit/Node": Id }
+  readonly key: Id
+  readonly contract: C
+  readonly "~arcadekit/Node/Draws"?: (_: never) => R
 }
 /** Says of what a node offers which contract it keeps. It is for the types alone. */
 export interface Keeps<out C> {
@@ -306,7 +319,11 @@ export function implement<
 export function implement<Self, Shape, Id extends string, Made extends Shape, R, Props = {}>(
   contract: Contract<Self, Shape, Id>, options: Options<Made, Props, R>
 ): Class<Self, Shape, Props, R, Id, Made>
-export function implement(contract: Contract<any, any>, options: Options<any, any, any>): Class<any, any, any, any> {
+export function implement<Self, Shape, Id extends string, M extends Members, Listens extends string, A, R>(
+  contract: Described<Self, Shape, Id, M, Listens>,
+  options: { readonly make: (told: Sights<Offers<FieldsOf<M>>>) => Effect.Effect<A, never, R>; readonly props?: undefined }
+): Drawn<Self, Shape, Id, Described<Self, Shape, Id, M, Listens>, R>
+export function implement(contract: Contract<any, any>, options: { readonly make: unknown; readonly props?: object | undefined }): any {
   const { make } = options
   const type = Object.assign(Context.Service<any, any>()(contract.key) as object, {
     contract, make: Effect.isEffect(make) ? () => make : make, ...(options.props && { props: options.props }),
@@ -1154,10 +1171,18 @@ type FromOutside = Message.FromAuthority | Message.FromPlayer
 /** Those of a list that this source sends. */
 type By<A extends readonly unknown[], S> = { readonly [K in keyof A]: A[K] extends infer M extends S & { readonly Type: unknown } ? M["Type"] : never }[number]
 
+/** A class of `Node.implement` with rules. */
+export type Implementation = Class<any, any, any, any, string, any>
+/** What the implementations of a list ask for. Whether they are in the branch of a player is for who adds them to know. */
+type Within<I> = I extends Class<infer Self, any, any, infer R, any, any> ? Exclude<Open<Self, R>, Either<Owned | Me>> : never
+type Listed<I> = I extends { readonly key: infer Id extends string } ? Either<Implements<Id>> : never
+
 export interface SimulationOptions<
   Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromOutside[],
-  N extends number = number
+  N extends number = number, I extends readonly Implementation[] = readonly Implementation[]
 > {
+  /** How each contract is made that a node of this game names without saying how, as `Replica.owned(Hand)` does. */
+  readonly nodes?: I
   /** Every group of actions a node of this game reads. */
   readonly input?: G
   /** Every message a node of this game announces. */
@@ -1212,13 +1237,18 @@ export interface Simulated<Shape, Props, Model, Sent, Heard, Plays, Listens exte
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly FromOutside[] = readonly [], const N extends number = number
+  const A extends readonly FromOutside[] = readonly [], const N extends number = number,
+  const I extends readonly Implementation[] = readonly []
 >(
-  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N> = {}
+  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N, I> = {}
 ): Game<
   Simulated<Shape, Props, Model, TypeOf<E>, By<A, Message.FromAuthority>, By<A, Message.FromPlayer>, IdsOf<G[number]>>,
-  Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
+  Settled<Exclude<Open<Self, R | Within<I[number]>>, Listed<I[number]> | Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
     | ([N] extends [1] ? Either<Owned> : never)>>
 > {
-  return gameOf(kindOf(type), options as never) as never
+  const { nodes, ...rest } = options, kind = kindOf(type)
+  if (!nodes) return gameOf(kind, rest as never) as never
+  const byKey = new Map(nodes.map(one => [one.key, kindOf(one)]))
+  if (byKey.size !== nodes.length) throw new TypeError(`${type.key} lists two implementations of one contract`)
+  return gameOf(Object.assign(Object.create(kind) as object, { nodes: byKey }) as unknown as Kind, rest as never) as never
 }

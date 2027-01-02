@@ -3,11 +3,11 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { Lay } from "./fixtures/battle/table-nodes.ts"
-import { cards, CardGame } from "./fixtures/battle/table-rules.ts"
+import { Lay } from "./fixtures/battle/table.ts"
+import { cards, CardGame, Order } from "./fixtures/battle/table-rules.ts"
 
 const play = (order: readonly number[], lay: readonly [number, number]) => Effect.gen(function*() {
-  const session = yield* Session.run(CardGame, { people: 2, seed: 1, props: { order } })
+  const session = yield* Session.run(CardGame, { people: 2, seed: 1 }).pipe(Effect.provideService(Order, order))
   yield* session.tick()
   const eyes = [0, 1, null].map(slot => slot === null ? null : session.confirmed.players[slot]!.id as string).map(player =>
     ({ eye: cards.open("m", player), decoder: Replica.receiver(cards.view, { player, match: "m" }), sent: [] as string[], saw: [] as object[] }))
@@ -31,10 +31,10 @@ it.effect("shows how many cards somebody holds and not which", () => Effect.gen(
   const two = yield* play([1, 2, 3, 12, 5, 9, 6, 4, 7, 8, 10, 11], [1, 12])
   const theirs = (at: number) => one[1]!.saw[at] as readonly object[]
   expect(theirs(8)).toEqual([
-    { left: 6, trick: [], mine: undefined }, { slot: 0, count: 2, laid: true, won: 0, mine: undefined },
+    { left: 6, cards: [], mine: undefined }, { slot: 0, count: 2, laid: true, won: 0, mine: undefined },
     { slot: 1, count: 3, laid: false, won: 0, cards: [12, 5, 9], down: null, mine: true }
   ])
-  expect(theirs(19)[0]).toMatchObject({ left: 4, trick: [3, 12] })
+  expect(theirs(19)[0]).toMatchObject({ left: 4, cards: [3, 12] })
   expect(theirs(19)[2]).toMatchObject({ won: 1, count: 3 })
   // The other hand, the card face down and the rest of the deck differ, and the second player is sent the same until the trick.
   expect(one[1]!.sent.slice(0, 12)).toEqual(two[1]!.sent.slice(0, 12))

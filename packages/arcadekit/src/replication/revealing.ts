@@ -3,12 +3,12 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { State } from "../internal/kernel/records.js"
-import { type Live, Me, pathOf } from "../internal/node/tree.js"
+import { type Live, Me } from "../internal/node/tree.js"
 import type { Info } from "../Player.js"
 import { type Codec, codec } from "./codecs.js"
 import type { Exposed } from "./projection.js"
 import { type AnyNode, fieldsOf, rowOf, type Scene } from "./scene.js"
-import { everybody, type Rule, ruleOf, type See } from "./visible.js"
+import { type Rule, ruleOf, type See } from "./visible.js"
 
 interface Kind { readonly type: AnyNode; readonly names: readonly string[]; readonly codec: Codec }
 interface Scope { readonly by: Live; readonly rule: Rule; readonly kind: Kind; readonly members: { readonly node: Live; readonly above: number | undefined }[] }
@@ -24,9 +24,6 @@ interface Thing {
 }
 interface Group { readonly kind: Kind; readonly see: See<unknown>; readonly only: readonly (readonly [string, See<unknown>])[]; readonly things: readonly Thing[] }
 
-/** What a match says of itself is for everybody who is in it or watches. */
-const open: Rule = { when: everybody, only: [] }
-
 export function revealing(scene: Scene) {
   const kinds = new Map(scene.nodes.map((type): [string, Kind] => [type.key, { type, names: fieldsOf(type).map(([name]) => name), codec: codec(rowOf(type)) }]))
   const commits = new WeakMap<State, readonly Group[]>()
@@ -36,11 +33,8 @@ export function revealing(scene: Scene) {
     /** `around` is the rule of the group that it is a member of. */
     const visit = (node: Live, above: number | undefined, around?: Scope) => {
       if (node.freed) return
-      const { key } = node.join ? node.kind.of! : node.kind, kind = kinds.get(key), rule = ruleOf(node) ?? (node === root ? open : undefined)
-      if (rule && !kind) throw new TypeError(`${pathOf(node)} says who sees ${key}, which the contract of ${scene.key} does not have`)
+      const { key } = node.join ? node.kind.of! : node.kind, kind = kinds.get(key), rule = ruleOf(node)
       const scope: Scope | undefined = rule ? { by: node.parent ?? node, rule, kind: kind!, members: [] } : around
-      // What a contract has and no rule is for would be missing on every page, and nobody would know why.
-      if (kind && !scope) throw new TypeError(`The contract of ${scene.key} has ${key}, and nothing says who sees ${pathOf(node)}`)
       if (rule) scopes.push(scope!)
       if (node.join) for (const child of node.children) visit(child, above, scope)
       else {
@@ -101,7 +95,7 @@ export function revealing(scene: Scene) {
             names.set(id, name)
             name.by.add(whose)
             seen.add(id)
-            take(name.id, row)
+            take(name.id, above === undefined ? row : { ...row as Schema.JsonObject, in: names.get(above)!.id })
           }
         }
         // What comes back later is another one, as far as this machine can tell.

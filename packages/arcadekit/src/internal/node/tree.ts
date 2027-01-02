@@ -124,6 +124,8 @@ export interface Kind {
   readonly of?: Kind
   /** The contract that it keeps, for a class of `Node.implement`. */
   readonly contract?: unknown
+  /** How the contracts of a game are made, by name, on the first node of it. */
+  readonly nodes?: ReadonlyMap<string, Kind>
   /** Set for a node that only holds what another one puts in it. */
   readonly box?: true
   /** Set for a mode. What it declares lasts as long as the mode does, and is of the node that has the mode. */

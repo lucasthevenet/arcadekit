@@ -1,7 +1,8 @@
-/** PROTOTYPE: how the contract of a node goes over the wire, with those of the nodes in it. Both ends have it, and no rule is in it. */
+/** PROTOTYPE: how the nodes of some contracts go over the wire. Both ends have it, and no rule is in it. */
 import * as Schema from "effect/Schema"
-import { capacity } from "../internal/runtime.js"
+import type { Action } from "../input/actions.js"
 import type { Space } from "../internal/node/tree.js"
+import type { FromPlayer } from "../Message.js"
 import type { Described, Many, Members } from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import * as Node3D from "../Node3D.js"
@@ -11,16 +12,15 @@ export type AnyNode = Described<any, any, string, any, any>
 /** One node as somebody is told of it. */
 export interface Row {
   readonly node: string
+  /** The one that it is in, if that is one that somebody is told of too. */
+  readonly in?: string
   /** It belongs to whoever is told. Of others, nobody is told whose it is. */
   readonly mine?: true
   readonly fields: Readonly<Record<string, unknown>>
 }
 export interface Scene<out Id extends string = string> extends Contract<string, null, Row, never, Id> {
-  /** The contract that it began with, and then those of the nodes in it. */
   readonly nodes: readonly AnyNode[]
 }
-type Listening<C> = C extends Described<any, any, any, any, infer Id> ? Id : never
-export type SceneOf<C> = Scene<Listening<C>>
 
 const at = Schema.Finite, placing = <S extends Schema.Top>(pose: S, space: Space<any>): S => Object.assign(pose, { space })
 /** A field that says where the node is. What follows the node on a page is there as well. */
@@ -35,33 +35,36 @@ export const fieldsOf = ({ members }: AnyNode) =>
 export const spaceOf = (field: Schema.Top) => (field as { readonly space?: Space<unknown> }).space
 
 export const rowOf = (node: AnyNode) => Schema.Struct({
-  node: Schema.Literal(node.key), mine: Schema.optionalKey(Schema.Literal(true)), fields: Schema.Struct(Object.fromEntries(fieldsOf(node)))
+  node: Schema.Literal(node.key), in: Schema.optionalKey(Schema.String), mine: Schema.optionalKey(Schema.Literal(true)), fields: Schema.Struct(Object.fromEntries(fieldsOf(node)))
 }) as unknown as Schema.ConstraintCodec<Row, unknown>
 
-function nodesOf(root: AnyNode): readonly AnyNode[] {
+/** The contracts of the nodes that a node of this contract has. */
+export const within = ({ members }: AnyNode) => Object.values(members as Members).flatMap(one =>
+  Schema.isSchema(one) ? [] : [("many" in one ? (one as Many<AnyNode>).many : one) as AnyNode])
+
+function closed(name: string, contracts: readonly AnyNode[]): readonly AnyNode[] {
   const found = new Map<string, AnyNode>()
-  const visit = (node: AnyNode, from: string) => {
-    if (!("members" in node)) throw new TypeError(`${from} has ${(node as AnyNode).key}, whose contract does not say what it has`)
+  const visit = (node: AnyNode) => {
     const had = found.get(node.key)
-    if (had === node) return
-    if (had) throw new TypeError(`${root.key} has two contracts named ${node.key}`)
+    if (had === node || !("members" in node)) return
+    if (had) throw new TypeError(`${name} has two contracts named ${node.key}`)
     if (fieldsOf(node).filter(([, field]) => spaceOf(field)).length > 1) throw new TypeError(`${node.key} is in two places`)
     found.set(node.key, node)
-    for (const one of Object.values(node.members as Members)) {
-      if (!Schema.isSchema(one)) visit(("many" in one ? (one as Many<AnyNode>).many : one) as AnyNode, node.key)
-    }
+    within(node).forEach(visit)
   }
-  visit(root, root.key)
+  contracts.forEach(visit)
   return [...found.values()]
 }
 
-const scenes = new WeakMap<object, Scene>()
-export function sceneOf(root: AnyNode): Scene {
-  const made = scenes.get(root)
-  if (made) return made
-  const nodes = nodesOf(root), { version = 1, ...rest } = root.options
-  const entity = Schema.Union(nodes.map(rowOf) as never) as unknown as Schema.ConstraintCodec<Row, unknown>
-  const scene = Object.assign(Contract(root.key, { ...rest, version: capacity(version), shared: Schema.Null, entity }), { nodes }) as unknown as Scene
-  scenes.set(root, scene)
-  return scene
+/** What goes over the wire of a match, as far as this side knows its contracts. It passes over the nodes of others. */
+export function sceneOf(name: string, contracts: readonly AnyNode[]): Scene {
+  const nodes = closed(name, contracts), known = new Set(nodes.map(({ key }) => key))
+  const other = Schema.Struct({
+    node: Schema.String.check(Schema.makeFilter(key => !known.has(key) || `This is no ${key} of its contract`)),
+    in: Schema.optionalKey(Schema.String), mine: Schema.optionalKey(Schema.Literal(true)), fields: Schema.Json
+  })
+  const input = Object.fromEntries(nodes.flatMap(({ options }) => Object.values((options.input ?? {}) as Readonly<Record<string, Action<string>>>)).map(action => [action.id, action]))
+  const accepts = [...new Set(nodes.flatMap(({ options }) => (options.accepts ?? []) as readonly FromPlayer[]))]
+  const entity = Schema.Union([...nodes.map(rowOf), other] as never) as unknown as Schema.ConstraintCodec<Row, unknown>
+  return Object.assign(Contract(name, { version: 1, shared: Schema.Null, entity, input, accepts }), { nodes }) as unknown as Scene
 }

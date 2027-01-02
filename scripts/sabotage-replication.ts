@@ -77,7 +77,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a presentation makes a view that of another tick or player", breaks: "runs in order from the first picture on", file: presentation,
     edits: [["{ ...shown, ...changes, match: view.match, player: view.player, tick: view.tick }", "{ ...shown, ...changes }"]] },
   { rule: "a page at home shows what is confirmed alone", breaks: "does the same on a page at home", file: "replication/look.ts",
-    edits: [["mirror(projection, show())", "mirror(projection, show([]))"]] },
+    edits: [["mirror(view, projection, show())", "mirror(view, projection, show([]))"]] },
 
   // What the page sends
   { rule: "a page skips the ticks between its first view and its lead", breaks: "sends a frame for every tick after its first view", file: "replication/sending.ts",

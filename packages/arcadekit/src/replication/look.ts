@@ -14,7 +14,7 @@ import { standing } from "./standing.js"
  * What a room would send of a match, for the machine that runs the match itself. Every view goes through the codecs of its
  * contract, so a page that works at home is shown the very same in a room.
  */
-function mirror({ open, machine, view: contract }: Projection<Any, unknown, unknown>, show: ReturnType<typeof presenting>) {
+function mirror(contract: Any, { open, machine }: Projection<Any, unknown, unknown>, show: ReturnType<typeof presenting>) {
   const match = "here", see = machine()
   let sights = new Map<string | null, { readonly eye: Eye; readonly decoder: Receiver<Any> }>()
   return (state: State, players: readonly string[]): Sight => {
@@ -40,6 +40,6 @@ export const looking = (
   name: asking(view), version: view.version,
   accepts: new Map(view.accepts?.map((message): readonly [string, FromPlayer] => [message.tag, message])),
   join: (connection, options) => receive(view, connection, show(), { ...options, lead }),
-  ...(projection && { here: () => mirror(projection, show()) })
+  ...(projection && { here: () => mirror(view, projection, show()) })
   }
 }

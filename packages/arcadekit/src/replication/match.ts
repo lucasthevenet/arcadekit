@@ -1,17 +1,18 @@
 /** A match that a node of a page opens through a view of it. */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import type { Args, Closed, Game, ServicesOf, Shape } from "../internal/kernel/game.js"
-import type { Current, Making } from "../internal/node/tree.js"
+import type { Args, Closed, Game, ServicesOf, Shape as GameShape } from "../internal/kernel/game.js"
+import { adopt, type Current, type Kind, type Making } from "../internal/node/tree.js"
 import { opening } from "../internal/page/opening.js"
-import type { Deferred, OnPage } from "../Node.js"
+import type { Class, Deferred, Described, Drawn, Either, Implementation, Implements, InMatch, Keeps, OnPage, Open, Owned } from "../Node.js"
 import { Me } from "../Player.js"
 import * as Session from "../Session.js"
 import type { Any, ListensOf, View } from "./contract.js"
 import { looking } from "./look.js"
 import type { Presentation } from "./presentation.js"
-import { type AnyNode, type Scene, sceneOf, type SceneOf } from "./scene.js"
+import { type AnyNode, type Scene, sceneOf } from "./scene.js"
 import type { Projection } from "./serving.js"
+import { Drawing } from "./visible.js"
 
 /** The views of this machine at one moment: all confirmed, or all as they are shown. */
 export interface Views<out C extends Any> {
@@ -30,11 +31,27 @@ export interface Match<out C extends Any> extends Pick<Session.Match, "link" | "
   /** What the players see now, which is what to draw. What follows from it is a guess, as with `Session.Match.predicted`. */
   readonly shown: Views<C>
 }
-/** A match whose nodes this page is told of. `Node.follow` and `Seat.follow` find them. */
-export interface Told extends Pick<Session.Match, "link" | "mine" | "tick" | "~arcadekit/Match"> {
+/** A match whose nodes this page is told of. */
+export interface Told<out Shape> extends Pick<Session.Match, "link" | "mine" | "tick" | "~arcadekit/Match"> {
+  /** What its first node offers on this page. */
+  readonly root: Shape
   readonly "~arcadekit/Nodes": true
 }
-type Opened<C extends Any> = C extends Scene ? Told : Match<C>
+type Drawable = Drawn<any, any, string, AnyNode, any> | Class<any, any, any, any, string, any> | AnyNode
+type Hears<N> = N extends Drawn<any, any, string, infer C, any> ? Hears<C> : N extends Class<any, any, any, any, string, infer Made extends Keeps<AnyNode>> ? Hears<ReturnType<Made["~arcadekit/Node/Keeps"]>> : N extends Described<any, any, any, any, infer Id> ? Id : never
+type Draws<N> = N extends Class<infer Self, any, any, infer R, string, any> ? Open<Self, R> : N extends Drawn<infer Self, any, any, any, infer R> ? Open<Self, R> : never
+/** What the nodes of a match ask of a page. What only the rules need is not there. */
+type OnPages<Self, R, N> = Exclude<Open<Self, R | Draws<N>>, Implements<any> | Either<InMatch | Owned | Me>>
+
+export interface Telling<N extends readonly Drawable[]> {
+  /**
+   * How this page makes the nodes that it is told of: a class of `Node.implement` that draws them, or the contract itself
+   * for those that it only reads. It passes over all others.
+   */
+  readonly nodes: N
+  /** How many ticks ahead of the newest view this machine sends what its players do, so that it arrives in time. Eight by default. */
+  readonly lead?: number
+}
 
 interface Looking<C extends Any> {
   /** How many ticks ahead of the newest view this machine sends what its players do, so that it arrives in time. Eight by default. */
@@ -72,30 +89,59 @@ interface Looking<C extends Any> {
  * @since 1.0.0-alpha.4
  */
 export const add: {
-  <C extends Any, S extends Shape, R, RV, P extends Session.Place = Session.Here, R2 = never>(
+  <C extends Any, S extends GameShape, R, RV, P extends Session.Place = Session.Here, R2 = never>(
     name: string, view: Projection<C, Game<S, R>, RV> & Closed<R>,
     ...options: Args<S, Session.Following<R2> & Looking<NoInfer<C>> & { readonly at?: P }>
-  ): Effect.Effect<Opened<C>, never,
+  ): Effect.Effect<Match<C>, never,
     Making | Current | OnPage | Session.Samples<ListensOf<C>> | ServicesOf<Game<S, R>> | RV | Deferred<R2> | Session.Way<P>>
-  <C extends AnyNode, R2 = never>(
-    name: string, contract: C, options: Session.Following<R2> & { readonly lead?: number; readonly at: Session.InRoom }
-  ): Effect.Effect<Told, never, Making | Current | OnPage | Session.Samples<ListensOf<SceneOf<C>>> | Session.Transport | Deferred<R2>>
+  <Self, Offered, Shape extends Offered, R, const N extends readonly Drawable[], S extends GameShape, RG, P extends Session.Place = Session.Here, R2 = never>(
+    name: string, root: Class<Self, Offered, {}, R, string, Shape>,
+    options: Session.Following<R2> & Telling<N> & { readonly at?: P; readonly game: Projection<Scene, Game<S, RG>> & Closed<RG> }
+  ): Effect.Effect<Told<Shape>, never, Making | Current | OnPage | Session.Samples<Hears<N[number]>> | ServicesOf<Game<S, RG>>
+    | OnPages<Self, R, N[number]> | Session.Way<P> | Deferred<R2>>
+  <Self, Offered, Shape extends Offered, R, const N extends readonly Drawable[], R2 = never>(
+    name: string, root: Class<Self, Offered, {}, R, string, Shape>,
+    options: Session.Following<R2> & Telling<N> & { readonly at: Session.InRoom }
+  ): Effect.Effect<Told<Shape>, never, Making | Current | OnPage | Session.Samples<Hears<N[number]>> | Session.Transport
+    | OnPages<Self, R, N[number]> | Deferred<R2>>
   <C extends Any, R2 = never>(
     name: string, view: C, options: Session.Following<R2> & Looking<NoInfer<C>> & { readonly at: Session.InRoom }
-  ): Effect.Effect<Opened<C>, never, Making | Current | OnPage | Session.Samples<ListensOf<C>> | Session.Transport | Deferred<R2>>
+  ): Effect.Effect<Match<C>, never, Making | Current | OnPage | Session.Samples<ListensOf<C>> | Session.Transport | Deferred<R2>>
 } = ((
-  name: string, what: Projection<Any, Game> | Any | AnyNode,
+  name: string, what: Projection<Any, Game> | Any | Implementation,
   options: Session.Following & Looking<any> & { readonly at?: Session.Place; readonly props?: unknown } = {}
 ) => {
+  if ("make" in what) return telling(name, what, options as never)
   const projection = "open" in what ? what : undefined, { at = Session.here() } = options
-  const view = projection?.view ?? ("members" in what ? sceneOf(what) : what as Any)
   // A room has the rules, so this machine needs them only at home.
   const game = at._tag === "Here" ? projection?.game : undefined
-  return Effect.map(opening(name, game, { ...options, at }, looking(view, options, projection)), held => {
+  return Effect.map(opening(name, game, { ...options, at }, looking(projection?.view ?? what as Any, options, projection)), held => {
     const { link, mine, tick, model, "~arcadekit/Match": node, "~arcadekit/Shown": shown } = held as Session.Match
-    return { link, mine, tick, "~arcadekit/Match": node, ...("nodes" in view && { "~arcadekit/Nodes": true }), confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
+    return { link, mine, tick, "~arcadekit/Match": node, confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
   })
 }) as never
+
+/** What a page makes of a node that it is told of, which offers that as well. */
+function drawing(one: Drawable): Kind {
+  if (!("make" in one)) return { key: one.key, make: Effect.succeed }
+  const { key, make } = one as unknown as Kind
+  return { key, make: told => Effect.map(make(told), made => ({ ...told, ...made as object })) }
+}
+
+function telling(
+  name: string, root: Implementation,
+  { game, nodes, ...options }: Session.Following & Telling<readonly Drawable[]> & { readonly at?: Session.Place; readonly game?: Projection<Any, Game> }
+) {
+  const { at = Session.here() } = options, home = at._tag === "Here" ? game?.game : undefined
+  const scene = sceneOf(root.key, nodes.map(one => "contract" in one ? (one as Drawn<any, any, string, AnyNode, any>).contract : one as AnyNode))
+  const opened = opening(name, home, { ...options, at }, looking(scene, options, game))
+  return Effect.flatMap(opened, held => {
+    const { link, mine, tick, "~arcadekit/Match": match } = held as Session.Match
+    const told = { match: match as never, kinds: new Map(nodes.map(one => [one.key, drawing(one)])) }
+    return Effect.map(Effect.provideService(adopt(root as unknown as Kind, `${name} nodes`, {}), Drawing, told),
+      root => ({ link, mine, tick, "~arcadekit/Match": match, "~arcadekit/Nodes": true, root }))
+  })
+}
 
 function viewsOf(model: Effect.Effect<Option.Option<readonly View<Any>[]>>): Views<Any> {
   const all = Effect.map(model, Option.getOrElse((): readonly View<Any>[] => []))
