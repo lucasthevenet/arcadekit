@@ -444,6 +444,13 @@ const play = Browser.run(PracticeView, element).pipe(
 | `post` of `Property`, later `choice` and `maxChoices` | `message` and `maxMessages`. `told` of a `Property.Turn` holds messages |
 | `story.press` with a choice, on a game or a page | `story.tell(player, new Play({ card }))` |
 
+The inspector, the profiler and the collision lines are in a package of their own. Install `@arcadekit/devtools` in the version of your `arcadekit`.
+
+| Before | Now |
+| --- | --- |
+| `import { Collisions, Profiler } from "arcadekit/inspector"` | `import { Collisions, Profiler } from "@arcadekit/devtools"` |
+| `Inspector.mount(handle, options)` | `Effect.provide(DevTools.layer(options))` around `Browser.run`. See [the inspector](/guides/inspector/) |
+
 `Session.run` and `Story.simulate` are Effects, for every game and not only for one with physics. Write `yield*` before the call inside an `Effect.gen`. `story.tick()` is a plain call and `session.tick()` is an Effect.
 
 - Turn a plain `it("...", () => { ... })` into `it.effect("...", () => Effect.gen(function*() { ... }))` from `@effect/vitest`.
@@ -641,6 +648,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | [`Room.open(RaceGame, { name, fill })`](/guides/server/) |
 | `ServerHost.start` | `Room.pace(room)` |
 | `Seats.make`, `server.claim`, `member.serve` | `Room.greet(link)`, then `room.admit(caller, { key })` |
+| `Rooms.open` of `arcadekit/rooms`, with its lobbies, teams and invitations | Removed. Keep the lobbies in your server, and [open a room](/guides/rooms/#start-the-match) for each match that starts. `SessionAuth` stays |
 | `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `at: Session.room(name)`, and a `Session.Transport` layer |
 | `ClientHost` without a page | [`Story.run`](/guides/multiplayer/#try-a-match-over-a-slow-link), which runs a page without a browser |
 | `prediction` and `lead` on a client host | [`match.progress`](/guides/multiplayer/#show-how-the-network-is-doing) on a page |
@@ -690,6 +698,8 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
 | `Session.add("Match", Session.replica(View, { room, lead }))` | `Replica.watch("Match", View, { at: Session.room(room), lead })` of `arcadekit/replication` |
+| `Replica.project(rules, View, { … })`, and `replication` of `ServerHost.open` | [`View.project(RaceGame, { … })`](/guides/replication/), and `shows` of `Room.open` |
+| `Replica.player` and `Replica.spectator`, with `next`, `latest` and `sample` | `Replica.watch` in a node of the page, which reads `views`. `playing: Effect.succeed([])` watches |
 | `messages` on `Replica.define`, and `input` for its choices | `accepts`, with each `Message.player` a player may send |
 | `model` of a replicated match | The same, or `view` in the branch of a seat, or `views` for a node that draws the whole screen |
 | `player` of a `Replica.View` as an id | `{ id, slot }` |
@@ -702,7 +712,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
 | `WorkerHost` | A room in the worker. See [worker simulation](/guides/worker/). |
 
-The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.
+The imports `arcadekit/multiplayer` and `arcadekit/worker` are gone. `Select` and `Ui` of `arcadekit/ui` are gone too, and that import now has [`UI`](/guides/ui/).
 
 `SessionHost` is gone, and so is every other way to run a match that several machines share. A room is on one side and a page is on the other. For a test, [hold both in one program](/guides/multiplayer/#try-a-match-over-a-slow-link).
 

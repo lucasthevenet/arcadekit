@@ -15,11 +15,11 @@ The [fixed group](config.json) keeps `arcadekit`, `@arcadekit/devtools`, `@arcad
 
 - In GitHub **Settings → Actions → General → Workflow permissions**, enable **Allow GitHub Actions to create and approve pull requests** so the workflow can open the release PR.
 - For each existing package on npm, configure [trusted publishing](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions, owner `lucasthevenet`, repository `arcadekit` and workflow `release.yml`. Leave the environment blank and allow direct `npm publish`. Only the publish job can request an OIDC token.
-- For packages that need a first publish before trusted publishing is available, set the Actions secret `NPM_TOKEN` to a short-lived granular npm token with publish access to those packages or their scope and permission to bypass interactive 2FA. Configure trusted publishing after the first release and remove the secret. The token is available only to the publish step.
+- For packages that need a first publish before trusted publishing is available, set the Actions secret `NPM_TOKEN` to a short-lived granular npm token with publish access to those packages or their scope and permission to bypass interactive 2FA. Configure trusted publishing after the first release and remove the secret. The token is available only to the publish step. `1.0.0-alpha.3` is the first release of `@arcadekit/devtools`, `@arcadekit/gpu` and `@arcadekit/jolt`, so it needs the token.
 
 ## Alpha and stable releases
 
-While `.changeset/pre.json` specifies `alpha`, Changesets prepares [prereleases](https://changesets.dev/guide/prereleases). The first release PR proposes `1.0.0-alpha.1`. After it ships, install the core with `pnpm add arcadekit@alpha`. The existing stable core stays on `latest`.
+While `.changeset/pre.json` specifies `alpha`, Changesets prepares [prereleases](https://changesets.dev/guide/prereleases). Install the newest one with `pnpm add arcadekit@alpha`. The existing stable core stays on `latest`.
 
 When ready for 1.0, run `pnpm changeset pre exit`. Review the accumulated release notes in `.changeset/pre/` and commit the exit flag with any edits. Merge that change to `main` and review the resulting stable release PR. Merging that PR publishes `1.0.0` to `latest`.
 

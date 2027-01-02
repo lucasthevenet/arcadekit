@@ -25,7 +25,7 @@ yield* room.admit(caller, { key: account, players: 2 })
 Layer.succeed(Session.Transport, { connect: room => Transport.connect("wss://example.com/" + room) })
 ```
 
-`SessionHost` is gone, and so is `join` of a transport.
+`SessionHost` is gone, and so is `join` of a transport. `Rooms` of `arcadekit/rooms`, the directory of lobbies, is gone as well. Your server keeps its own list of lobbies and opens a `Room` for each match that starts, as [the guide](https://arcadekit.dev/guides/rooms/) shows. `SessionAuth` stays.
 
 What changed for code that exists:
 

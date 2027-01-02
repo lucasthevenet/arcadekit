@@ -6,4 +6,4 @@
 
 A game without a time scale plays as before, and its saves still load. `Node.process` that moves a fixed step on every tick does not slow down. Multiply a speed per second by `Node.delta`.
 
-A physics engine of your own finds the new optional `pace` on each row. Until it uses that, a body with a time scale has the wrong gravity and damping. [Use another solver](https://arcadekit.dev/guides/physics2d/#use-another-solver) says what to do with it.
+A physics engine of your own finds the new optional `pace` on each row. Until it uses that, a body with a time scale has the wrong gravity and damping. [Write a solver](https://arcadekit.dev/guides/physics2d/#write-a-solver) says what to do with it.
