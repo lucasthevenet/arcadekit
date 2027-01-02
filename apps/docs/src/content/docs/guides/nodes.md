@@ -131,8 +131,6 @@ const MatchScene = Node.implement(Match, {
 
 The contract is what the nodes below see. `cars` is not in it, so only the page and the tests of the match can use that.
 
-A contract can also list plain data, with a schema for each field, as in `Node.Contract<Hand>()("Hand", { count: Schema.Int })`. It offers an Effect for each of them. That is a contract which a room can send, so a server can [show each player something else](/guides/replication/) of the same node.
-
 A game that lacks something does not compile. Put a `Turret` in a tree without a `Match` and the error says that `Match` is not in scope.
 
 A node can also provide a service that is not a node. `Effect.provideService(Car.add("Car", props), Surface, ice)` gives it to that car and everything below it. Around `Node.group` it is there for every member, also for one that joins later.

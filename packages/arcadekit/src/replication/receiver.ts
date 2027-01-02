@@ -1,6 +1,6 @@
 import { freeze } from "../internal/data.js"
 import type * as Player from "../Player.js"
-import { Failure, type Contract, type Limits, type Listing, type NodeOf, type Update, type View } from "./model.js"
+import { Failure, type Limits, type Listed, type Listing, type NodeOf, type Update, type View } from "./model.js"
 import { type Added, attempt, bounded, codecs, limits, readFrame, retain } from "./wire.js"
 
 export interface ReceiverOptions extends Limits {
@@ -9,15 +9,15 @@ export interface ReceiverOptions extends Limits {
   readonly match?: string
 }
 
-export interface Receiver<Nodes extends readonly Contract[] = readonly Contract[]> {
+export interface Receiver<Nodes extends readonly Listed[] = readonly Listed[]> {
   /** The newest view. A node that did not change is the same object in the next one. */
   readonly latest: View<Nodes> | undefined
   readonly receive: (packet: string) => Update
 }
 
 /** A bounded, synchronous decoder for custom transports. Return each reply to the {@link publisher}. */
-export function receiver<const Nodes extends readonly Contract[]>(listing: Listing<Nodes>, options: ReceiverOptions): Receiver<Nodes> {
-  type Row = NodeOf<Contract>
+export function receiver<const Nodes extends readonly Listed[]>(listing: Listing<Nodes>, options: ReceiverOptions): Receiver<Nodes> {
+  type Row = NodeOf<Listed>
   type Point = { readonly view: View; readonly rows: ReadonlyMap<number, Row> }
   const { history, maxNodes, maxPacketBytes } = limits({ ...listing, ...options })
   const codec = codecs(listing.nodes)
@@ -31,13 +31,13 @@ export function receiver<const Nodes extends readonly Contract[]>(listing: Listi
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
   }
 
-  /** A node comes with all the fields that the viewer may know, and after the node above it. */
+  /** A node comes with all of its fields, and after the node above it. */
   function read([id, type, above, mine, fields]: Added, rows: ReadonlyMap<number, Row>): Row {
     const own = codec.get(type)
     if (!own || rows.has(id) || above !== null && (above >= id || !rows.has(above)) || mine && player === null) {
       throw new Failure({ reason: "malformed" })
     }
-    return freeze({ id, type, above, mine, data: own.decode(fields, mine, true) })
+    return freeze({ id, type, above, mine, data: own.decode(fields, true) })
   }
 
   function receive(packet: string): Update {
@@ -69,7 +69,7 @@ export function receiver<const Nodes extends readonly Contract[]>(listing: Listi
         const row = rows.get(id)
         if (!row || put.has(id)) throw new Failure({ reason: "malformed" })
         put.add(id)
-        rows.set(id, freeze({ ...row, data: { ...row.data, ...codec.get(row.type)!.decode(fields, row.mine, false) } }))
+        rows.set(id, freeze({ ...row, data: { ...row.data, ...codec.get(row.type)!.decode(fields, false) } }))
       }
     }
     for (const one of add) rows.set(one[0], read(one, rows))

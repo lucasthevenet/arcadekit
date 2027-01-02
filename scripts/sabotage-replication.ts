@@ -32,28 +32,25 @@ const rules: readonly Sabotage[] = [
     edits: [["if (seen === false) place = stop.end\n", "if (seen === false) { place = stop.end; next++ }\n"]] },
   { rule: "a hidden node still shows what is below it", breaks: "a node that somebody may not see is hidden with all below it", file: publisher,
     edits: [["if (seen === false) place = stop.end\n", "if (seen === false) place++\n"]] },
-  { rule: "a node that no contract is for hides nothing", breaks: "hides what is below one that no contract is for", file: board,
-    edits: [["if (codec || rule) {", "if (codec) {"]] },
-  { rule: "of two rules for one node the last one counts", breaks: "a node says once whom it is visible to", file: "replication/audience.ts",
-    edits: [["if (rules.has(node)) throw", "if (rules.has(node) && node.kind.key === \"\") throw"]] },
-  { rule: "everybody is sent what is for the owner alone", breaks: "a field for its owner is not even named", file: board,
-    edits: [["slots } = this, own = mine && secrets", "slots } = this, own = mine || secrets"], ["mine && secrets ? this.all : this.open", "mine || secrets ? this.all : this.open"]] },
-  { rule: "the owner is not sent what is for them alone", breaks: "each connection sees only the nodes and fields", file: board,
-    edits: [["slots } = this, own = mine && secrets", "slots } = this, own = mine && !secrets"], ["mine && secrets ? this.all : this.open", "mine && !secrets ? this.all : this.open"]] },
-  { rule: "a page takes the secret of another player", breaks: "cross-session, forged or malformed messages", file: wire,
-    edits: [["if (!field || field.secret && !mine) throw", "if (!field) throw"]] },
+  { rule: "the others of a node are shown to who is not shown the first one", breaks: "hides what is below a node whose first synchronizer", file: board,
+    edits: [["      if (first) stops[place]!.end = stops.length\n", ""]] },
+  { rule: "the others of a node are beside the first one", breaks: "the first synchronizer of a node stands for it", file: board,
+    edits: [["if (codec) stop(child, codec, place, owner)", "if (codec) stop(child, codec, above, owner)"]] },
+  { rule: "everybody is sent what is for the owner alone", breaks: cards, file: publisher,
+    edits: [["if (visibleTo === \"owner\") seen = isMine(stop)", "if (visibleTo === \"owner\") seen = true"]] },
+  { rule: "a synchronizer is asked in every tick", breaks: "a synchronizer looks for news as often as it was told to", file: board,
+    edits: [["Math.floor(tick / every) === Math.floor(last.tick / every)", "tick === last.tick * Math.sign(every)"]] },
   { rule: "every viewer has the commit read again", breaks: "everybody's publishers read a commit once between them", file: publisher,
     edits: [["ready.get(listing) ?? prepared(listing)", "(listing.version < 0 ? ready.get(listing) : undefined) ?? prepared(listing)"]] },
-  { rule: "a node with the name of a contract passes for it", breaks: "a listing has contracts with fields", file: board,
-    edits: [["if (codec && kind.data !== codec.data)", "if (codec && kind.data !== codec.data && kind.key === \"\")"]] },
+  { rule: "a node with the name of a synchronizer passes for it", breaks: "a listing has synchronizers, each of them once", file: board,
+    edits: [["if (sync?.fields !== codec.said)", "if (sync?.fields !== codec.said && codec.key === \"\")"],
+      ["const { visibleTo, every } = sync, page", "const { visibleTo, every } = sync ?? { visibleTo: undefined, every: 1 }, page"]] },
   { rule: "a page knows a node again that was out of its sight", breaks: "gives a beast that comes back another number", file: publisher,
     edits: [["{ id: next++, type:", "{ id: Math.max(live.id, next++ * 0), type:"]] },
   { rule: "a node that the viewer knows is gone as soon as it is not near", breaks: "a node that leaves and returns is another one", file: publisher,
     edits: [["previous?.nodes.has(live.id) === true", "false"]] },
   { rule: "a player is told that every node is theirs", breaks: "a player is told which nodes are theirs", file: publisher,
     edits: [["owner !== undefined && owner === player", "owner !== undefined && player !== null"]] },
-  { rule: "a room takes a field that is no Effect", breaks: "an answer that is not the contract's is refused", file: board,
-    edits: [["if (!Effect.isEffect(ask)) throw", "if (!Effect.isEffect(ask) && ask === \"\") throw"]] },
   { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: publisher,
     edits: [["player !== null && !state.roster.includes(player) ? undefined : attempt", "attempt"]] },
   { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "server/showing.ts",
@@ -83,10 +80,12 @@ const rules: readonly Sabotage[] = [
   { rule: "a page that only looks at a match at home knows all of it", breaks: "shows each player their own secrets", file: match,
     edits: [["latest = sight ? { now: sight, confirmed: sight } : running", "latest = sight && !running ? { now: sight, confirmed: sight } : running"]] },
 
-  { rule: "a page that runs the match tells its nodes every secret", breaks: "tells the nodes of a page that runs the match no secret", file: follow,
-    edits: [["followed.mine ? Effect.asSome(value) : Effect.succeedNone", "followed.mine || true ? Effect.asSome(value) : Effect.succeedNone"]] },
-  { rule: "a node in the branch of a seat sees with the eyes of the first player", breaks: "tells the nodes of a page that runs the match no secret", file: match,
-    edits: [["eyes: asker => sitting(asker) ?? whose()[0]?.player.id", "eyes: () => whose()[0]?.player.id"]] },
+  { rule: "a page that runs the match has nothing below a synchronizer", breaks: "has the same follower as in a match that the page runs", file: follow,
+    edits: [["live?.stands && live.parent?.last || this.saved", "live?.stands && live.gone && live.parent?.last || this.saved"]] },
+  { rule: "a synchronizer is below itself", breaks: "the first synchronizer has the rest of its node below it", file: follow,
+    edits: [["for (const child of part.children) if (child.id !== above.saved.id) collect", "for (const child of part.children) collect"]] },
+  { rule: "every synchronizer stands for its node", breaks: "the first synchronizer has the rest of its node below it", file: "replication/sync.ts",
+    edits: [["node.stands = !node.parent?.children.some(other => other !== node && synced.has(other))", "node.stands = true"]] },
 
   // What the page sends
   { rule: "a page skips the ticks between its first view and its lead", breaks: "sends a frame for every tick after its first view", file: "replication/sending.ts",
@@ -100,7 +99,7 @@ const rules: readonly Sabotage[] = [
 
   // The core stands without it
   { rule: "the core knows the module", breaks: "only the replication module itself imports replication", file: "server/showing.ts",
-    edits: [["import type { State } from \"../internal/kernel/records.js\"", "import type { State } from \"../internal/kernel/records.js\"\nexport type { Contract } from \"../replication/model.js\""]] }
+    edits: [["import type { State } from \"../internal/kernel/records.js\"", "import type { State } from \"../internal/kernel/records.js\"\nexport type { Listed } from \"../replication/model.js\""]] }
 ]
 
 sabotage({

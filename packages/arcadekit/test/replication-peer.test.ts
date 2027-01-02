@@ -3,14 +3,14 @@
  * its own member, so the test reads every packet each connection receives over a whole match, including the first one
  * and a reconnect's, and asks whether anything private to another member is in any of them.
  */
-import { Effect, Layer, Option, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ChartView, Dive, DiveKeys, Find, hz, Pilot, ReefGame, room, Scores, Submarine } from "./fixtures/replication/replication.ts"
+import { ChartView, Dive, DiveKeys, FindSync, hz, OrderSync, Pilot, ReefGame, room, ScoreSync, SubSync } from "./fixtures/replication/replication.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.Move.x.id]: x }, groups: [] })
@@ -58,7 +58,7 @@ const wholeMatch = (replicated: boolean) =>
  * survey with, and the frames of every member. A packet of a view carries none of them, whichever member it was made
  * for.
  */
-const authorityOnly = ["LanternReef", "Site 0", "Tally", "Pilots", "cells", "random", "checkpoint", "frames", "maxPrediction"]
+const authorityOnly = ["LanternReef", "Site 0", "Specimen", "Pilots", "cells", "random", "checkpoint", "frames", "maxPrediction"]
 
 class Mirror extends Node.Service<Mirror>()("Mirror", {
   make: () => Input.map(Dive, ({ Move }) => Effect.succeed({ Move: { ...Move, x: -Move.x } }))
@@ -66,17 +66,17 @@ class Mirror extends Node.Service<Mirror>()("Mirror", {
 type Reef = Replica.Watched<typeof ChartView.nodes>
 /** All that a page knows of the reef, or nothing while it has no chart. */
 const charted = (reef: Reef) => Effect.gen(function*() {
-  const [scores] = yield* reef.all(Scores)
-  return scores && { tick: yield* reef.tick, scores, subs: yield* reef.all(Submarine), finds: yield* reef.all(Find) }
+  const [scores] = yield* reef.all(ScoreSync)
+  return scores && { tick: yield* reef.tick, scores, subs: yield* reef.all(SubSync), orders: yield* reef.all(OrderSync), finds: yield* reef.all(FindSync) }
 })
 /** Follows each submarine that this page is shown. */
-class Marker extends Node.Service<Marker>()("Marker", { make: ({ x }: Node.Observed<typeof Submarine>) => Effect.succeed({ x }) }) {}
+class Marker extends Node.Service<Marker>()("Marker", { make: ({ x }: Node.Observed<typeof SubSync>) => Effect.succeed({ x }) }) {}
 /** A page that shows the chart and sends its steering back, with the room on the other end of an in-process pair. */
 class Deck extends Node.Service<Deck>()("Deck", {
   make: Effect.fnUntraced(function*({ mirrored = false }: { readonly mirrored?: boolean }) {
     const reef = yield* Replica.watch("Reef", ChartView, { at: Session.room(room), lead: 2 })
     if (mirrored) yield* Seat.each("Mirror", Mirror, { in: reef })
-    yield* Node.follow(Submarine, Marker, { in: reef })
+    yield* Node.follow(SubSync, Marker, { in: reef })
     return { reef, chart: charted(reef), markers: Effect.map(Node.all(Marker), all => all.length) }
   })
 }) {}
@@ -166,13 +166,11 @@ describe("a replicated peer", () => {
         const view = mine.latest!
         expect(view.player?.id ?? null).toBe(player)
         // The order a pilot is working on is its own, and a spectator is sent no order at all.
-        const subs = view.nodes.flatMap(node => node.type === "Submarine" ? [node] : [])
-        expect(subs).toHaveLength(2)
-        for (const { mine, data: { order, slot } } of subs) {
-          expect(mine).toBe(String(slot) === player)
-          expect(Option.isSome(order)).toBe(mine)
-          if (Option.isSome(order)) expect(order.value.count).toBeLessThan(5)
-        }
+        const subs = view.nodes.flatMap(node => node.type === "SubSync" ? [node] : [])
+        const orders = view.nodes.flatMap(node => node.type === "OrderSync" ? [node] : [])
+        expect(subs.map(({ mine, data: { slot } }) => [slot, mine])).toEqual([[0, player === "0"], [1, player === "1"]])
+        expect(orders.map(({ above, data: { slot } }) => [above, String(slot)])).toEqual(player === null ? [] : [[subs.find(({ mine }) => mine)!.id, player]])
+        for (const { data: { count } } of orders) expect(count).toBeLessThan(5)
       }
       // A packet made for one member is refused by another's receiver, so a peer cannot read a neighbour's stream.
       const stranger = reader("1")
@@ -212,7 +210,7 @@ describe("a replicated peer", () => {
       // Its own submarine and the specimens inside its sonar, and no site the ring does not reach.
       expect(first!.subs).toHaveLength(1)
       expect(first!.finds.length).toBeGreaterThan(0)
-      expect(Option.getOrThrow(first!.subs[0]!.order).target).toBe("Starfish")
+      expect(first!.orders).toEqual([{ slot: 0, target: "Starfish", count: 0 }])
 
       // The frames of this machine travel to the authority, which is the only end that moves the submarine.
       const started = sub(first)
@@ -263,7 +261,7 @@ describe("a replicated peer", () => {
       expect(reef.served.asked).toBe(0)
       const chart = yield* story.read(watch => watch.chart)
       // A spectator is sent no order, and holds no station in the match it is watching.
-      expect(chart!.subs.map(({ order }) => order)).toEqual([Option.none()])
+      expect([chart!.subs.length, chart!.orders]).toEqual([1, []])
       expect(chart!.finds).toEqual([])
       expect(yield* story.read(watch => watch.reef.mine)).toEqual([])
     })).pipe(Effect.provide(reef.layer)))
@@ -338,11 +336,11 @@ const Cards = Input.actions("Cards", {
 const CardsKeys = Input.bind(Cards, { Clear: [], Fan: [Input.wheel("y")] })
 class Play extends Message.player("Cards.Play", { card: Schema.Int }) {}
 class Whisper extends Message.player("Cards.Whisper", { text: Schema.String }) {}
-class Cleared extends Node.Contract<Cleared>()("Cleared", { times: Schema.Int }) {}
-class Fan extends Node.Contract<Fan>()("Fan", { cards: Schema.Array(Schema.Int) }) {}
-const Felt = Replica.define({ name: "Felt", version: 1, accepts: [Play], nodes: [Cleared, Fan] })
+class ClearedSync extends Replica.Sync<ClearedSync>()("ClearedSync", { times: Schema.Int }) {}
+class HandSync extends Replica.Sync<HandSync>()("HandSync", { cards: Schema.Array(Schema.Int) }) {}
+const Felt = Replica.define({ name: "Felt", version: 1, accepts: [Play], nodes: [ClearedSync, HandSync] })
 /** Each player is shown their own hand, and nobody else's is there. */
-const Hand = Node.implement(Fan, {
+class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const cards = yield* Node.state<readonly number[]>([1, 2, 3]), fanned = yield* Node.state(0)
     yield* Node.connect(Player.of(player).told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
@@ -350,19 +348,20 @@ const Hand = Node.implement(Fan, {
       const { Fan } = yield* Player.of(player).read(Cards)
       yield* fanned.update(n => n + Fan)
     }))
-    yield* Replica.visibleTo(viewer => viewer.is(player))
+    yield* HandSync.add("Sync", { cards: cards.get }, { visibleTo: viewer => viewer.is(player) })
     return { player, cards: cards.get, fanned: fanned.get }
   })
-})
-const Table = Node.implement(Cleared, {
+}) {}
+class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*() {
     const cleared = yield* Node.state(0), hands = yield* Node.group("Hands", Hand)
     yield* Node.connect(Player.joined, ({ id: player }) => hands.spawn({ player }))
     yield* Node.connect(Player.left, ({ id: left }) => hands.free(({ player }) => player === left))
     yield* Node.connect(Player.anyone.pressed(Cards.Clear), () => cleared.update(n => n + 1))
+    yield* ClearedSync.add("Sync", { times: cleared.get })
     return { times: cleared.get, hand: (player: string) => Effect.map(hands.all, all => all.find(it => it.player === player)) }
   })
-})
+}) {}
 const TableGame = Node.simulation(Table, { input: [Cards], accepts: [Play] })
 /** The cards of one player, and none for a player without a hand. */
 const cardsOf = (player: string) => Effect.fnUntraced(function*({ hand }: Effect.Success<ReturnType<typeof Table.make>>) {
@@ -412,10 +411,10 @@ describe("a click in the view of a replicated peer", () => {
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
-      expect(yield* story.read(place => place.table.all(Fan))).toEqual([{ cards: [1, 3] }])
+      expect(yield* story.read(place => place.table.all(HandSync))).toEqual([{ cards: [1, 3] }])
     }))))
 
-  it("sends the authority no message its contract does not list", () =>
+  it("sends the authority no message its listing does not accept", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, packets } = yield* seated
       yield* story.click(Place, new Whisper({ text: "a secret" }))

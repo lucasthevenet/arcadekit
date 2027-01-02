@@ -15,15 +15,16 @@ const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
 const Pad = Input.actions("Pad", { Fan: Input.button() })
 const PadKeys = Input.bind(Pad, { Fan: [Input.key("Space")] })
 class Play extends Message.player("Pad.Play", { card: Schema.Int }) {}
-class Shown extends Node.Contract<Shown>()("Shown", { cards: Schema.Array(Schema.Int) }) {}
-const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], nodes: [Shown] })
-const Hand = Node.implement(Shown, {
+class HandSync extends Replica.Sync<HandSync>()("HandSync", { cards: Schema.Array(Schema.Int) }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], nodes: [HandSync] })
+class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.gen(function*() {
     const cards = yield* Node.state<readonly number[]>([])
     yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
-    return { cards: cards.get, size: Effect.map(cards.get, all => all.length) }
+    yield* HandSync.add("Sync", { cards: cards.get })
+    return { size: Effect.map(cards.get, all => all.length) }
   })
-})
+}) {}
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.fn(function*({ stake }: { readonly stake: number }) {
     yield* Player.each("Hands", Hand)
@@ -68,7 +69,7 @@ class Fan extends Node.Service<Fan>()("Fan", {
   make: Effect.fnUntraced(function*({ size }: Node.Observed<typeof Hand>) { return { size } })
 }) {}
 class Open extends Node.Service<Open>()("Open", {
-  make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof Shown>) { return { cards } })
+  make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof HandSync>) { return { cards } })
 }) {}
 /** One screen for any place. */
 class Screen extends Node.Service<Screen>()("Screen", {
@@ -80,17 +81,17 @@ class Screen extends Node.Service<Screen>()("Screen", {
     void Seat.follow(Hand, Fan, { in: match })
     // @ts-expect-error and so nobody follows them
     void Node.follow(Hand, Fan, { in: match })
-    void Seat.follow(Shown, Open, { in: match })
-    void Node.follow(Shown, Open, { in: match })
+    void Seat.follow(HandSync, Open, { in: match })
+    void Node.follow(HandSync, Open, { in: match })
     void Seat.follow(Hand, Fan, { in: yield* Session.add("Open", Cards, { props }) })
     yield* Seat.each("Hands", Held, { in: match, props: () => ({ match }) })
-    const hands: Effect.Effect<readonly { readonly cards: readonly number[] }[]> = match.all(Shown)
+    const hands: Effect.Effect<readonly { readonly cards: readonly number[] }[]> = match.all(HandSync)
     return { hands }
   })
 }) {}
 class Held extends Node.Service<Held>()("Held", {
   make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Watched<typeof View.nodes> }) {
-    yield* Node.process(match.all(Shown))
+    yield* Node.process(match.all(HandSync))
     return { seat: (yield* Seat.Me).id }
   })
 }) {}

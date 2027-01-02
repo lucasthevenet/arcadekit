@@ -2,19 +2,19 @@ import * as Data from "effect/Data"
 import type { Action } from "../input/actions.js"
 import type { State } from "../internal/kernel/records.js"
 import type { FromPlayer } from "../Message.js"
-import type { DataContract, DataOf as Plain } from "../Node.js"
 import type * as Player from "../Player.js"
 import type { Shows } from "../server/showing.js"
+import type { Sync, Values } from "./sync.js"
 
 export class Failure extends Data.TaggedError("ReplicationFailure")<{
   readonly reason: "protocol" | "malformed" | "projection" | "limit"
   readonly cause?: unknown
 }> {}
 
-/** A `Node.Contract` with fields, which is all that a page can be shown of a node. */
-export type Contract = DataContract<any, any, string>
-/** What a page knows of one node of a contract, as plain data. A field for its owner alone is an `Option`. */
-export type DataOf<C extends Contract> = Plain<C["data"]>
+/** Any class that `Replica.Sync` made. */
+export type Listed = Sync<any, any, string>
+/** What a synchronizer says, as plain data. */
+export type DataOf<S extends Listed> = Values<S["fields"]>
 
 export interface Limits {
   /** Number of published snapshots retained per connection. Defaults to 32. */
@@ -26,11 +26,11 @@ export interface Limits {
 }
 
 /** What the two ends of a link have in common. */
-export interface Listing<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string> extends Limits {
-  /** Stable application protocol name. Bump version whenever a contract changes. */
+export interface Listing<Nodes extends readonly Listed[] = readonly Listed[], Id extends string = string> extends Limits {
+  /** Stable application protocol name. Bump version whenever what a synchronizer says changes. */
   readonly name: string
   readonly version: number
-  /** Every contract that a page may be shown a node of. Nothing that is in none of them ever leaves the room. */
+  /** Every synchronizer that a page may be shown. Nothing that none of them says ever leaves the room. */
   readonly nodes: Nodes
   /** The axes, buttons and vectors of the match. A page that shows it needs them in its layer. */
   readonly input?: Readonly<Record<string, Action<Id>>>
@@ -43,23 +43,26 @@ export interface Listing<Nodes extends readonly Contract[] = readonly Contract[]
 }
 
 /** A listing that a room can show its machines in place of the match, as `shows` of `Room.open`. */
-export interface Definition<Nodes extends readonly Contract[] = readonly Contract[], Id extends string = string>
+export interface Definition<Nodes extends readonly Listed[] = readonly Listed[], Id extends string = string>
   extends Listing<Nodes, Id>, Shows {}
 
-/** One node as a viewer is shown it. */
-export interface NodeOf<C extends Contract> {
+/** One synchronizer as a viewer is shown it. */
+export interface NodeOf<S extends Listed> {
   /** Counts the nodes in the order in which this viewer got to know them. It says nothing of the node in the game. */
   readonly id: number
-  readonly type: C["key"]
-  /** The nearest node above it that the viewer is shown, or null. */
+  readonly type: S["key"]
+  /**
+   * The one it is below, or null. For the first one of a node that is the first one of the nearest node further up, and for
+   * the others it is that first one.
+   */
   readonly above: number | null
   /** Whether it is in the branch of the viewer. Whose another node is, is not told. */
   readonly mine: boolean
-  readonly data: DataOf<C>
+  readonly data: DataOf<S>
 }
 
 /** All that one viewer knows of a match at one tick. */
-export interface View<Nodes extends readonly Contract[] = readonly Contract[]> {
+export interface View<Nodes extends readonly Listed[] = readonly Listed[]> {
   readonly match: string
   /** Whose view this is, or null for that of a spectator. */
   readonly player: Player.Info | null

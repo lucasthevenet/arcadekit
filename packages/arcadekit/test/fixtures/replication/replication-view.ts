@@ -4,40 +4,41 @@
  * With a `<meta name="reef-server">` the page dives in a room, and never runs the survey: it draws the chart that the room
  * sends for its own pilot, and sends its steering back. Without one the same page runs the survey itself.
  */
-import { Effect, Fiber, Layer, Option } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
-import { ChartView, DiveKeys, Find, height, hz, ReefGame, room, Scores, Submarine, type Treasure, width } from "./replication.ts"
+import {
+  ChartView, DiveKeys, FindSync, height, hz, OrderSync, ReefGame, room, ScoreSync, SubSync, type Treasure, width
+} from "./replication.ts"
 import { find, ocean, sonar, specimen, submarine } from "./replication-art.ts"
 
 interface Charted {
   readonly reef: Replica.Watched<typeof ChartView.nodes>
 }
-/** This page's own submarine, which is the only one that it is told the order of. */
-const own = ({ reef }: Charted) => Effect.map(reef.all(Submarine), all => {
-  for (const { slot, order } of all) if (Option.isSome(order)) return { slot, order: order.value }
-  return undefined
-})
+/** The order of this page's own pilot, which is the only one that it is shown. */
+const own = ({ reef }: Charted) => Effect.map(reef.all(OrderSync), ([order]) => order)
 
-/** What everything in the sonar can ask for: the time on the chart, and what this pilot is looking for. */
+/** What everything in the sonar can ask for: the time on the chart, which pilot this is, and what they are looking for. */
 class Sonar extends Node.Contract<Sonar, {
   readonly time: Effect.Effect<number>
+  readonly own: Effect.Effect<number | undefined>
   readonly target: Effect.Effect<Treasure | undefined>
 }>()("Sonar") {}
 const SonarPanel = Node.implement(Sonar, {
   make: Effect.fnUntraced(function*({ reef }: Charted) {
     const time = Effect.map(reef.tick, tick => tick / hz)
     yield* Canvas.paint(h => Effect.map(time, time => h.paint("reef", ctx => ocean(ctx, time))))
-    yield* Seat.follow(Submarine, Ring, { in: reef })
-    yield* Node.follow(Find, Spotted, { in: reef })
-    yield* Node.follow(Submarine, Diver, { in: reef })
-    return { time, target: Effect.map(own({ reef }), sub => sub?.order.target) }
+    yield* Seat.follow(SubSync, Ring, { in: reef })
+    yield* Node.follow(FindSync, Spotted, { in: reef })
+    yield* Node.follow(SubSync, Diver, { in: reef })
+    const order = own({ reef })
+    return { time, own: Effect.map(order, order => order?.slot), target: Effect.map(order, order => order?.target) }
   })
 })
-type Sub = Node.Observed<typeof Submarine>
+type Sub = Node.Observed<typeof SubSync>
 /** On its way from the last chart to the newest. */
 const placed = ({ x, y }: Sub) => Effect.all({ x: Node.between(x), y: Node.between(y) })
 class Ring extends Node.Service<Ring>()("Ring", {
@@ -47,16 +48,16 @@ class Ring extends Node.Service<Ring>()("Ring", {
   }))
 }) {}
 class Spotted extends Node.Service<Spotted>()("Spotted", {
-  make: ({ x, y, kind }: Node.Observed<typeof Find>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+  make: ({ x, y, kind }: Node.Observed<typeof FindSync>) => Canvas.paint(Effect.fnUntraced(function*(h) {
     const { time, target } = yield* Sonar, at = yield* Effect.all({ x, y }), what = yield* kind, now = yield* time, wanted = yield* target
     return h.paint("find", ctx => find(ctx, at, what, what === wanted, now))
   }))
 }) {}
 class Diver extends Node.Service<Diver>()("Diver", {
   make: (sub: Sub) => Canvas.paint(Effect.fnUntraced(function*(h) {
-    const at = yield* placed(sub), time = yield* (yield* Sonar).time
-    const { slot, facing, order } = yield* Effect.all({ slot: sub.slot, facing: sub.facing, order: sub.order })
-    return h.paint("sub", ctx => submarine(ctx, { slot, facing }, at, Option.isSome(order), time))
+    const at = yield* placed(sub), { time, own } = yield* Sonar, now = yield* time, mine = yield* own
+    const { slot, facing } = yield* Effect.all({ slot: sub.slot, facing: sub.facing })
+    return h.paint("sub", ctx => submarine(ctx, { slot, facing }, at, slot === mine, now))
   }))
 }) {}
 const panel = Browser.surface(SonarPanel, {
@@ -66,7 +67,7 @@ const panel = Browser.surface(SonarPanel, {
 /** The specimen this pilot is looking for, drawn beside its name. */
 class Wanted extends Node.Service<Wanted>()("Wanted", {
   make: (charted: Charted) => Canvas.paint(Effect.fnUntraced(function*(h) {
-    const order = (yield* own(charted))?.order
+    const order = yield* own(charted)
     return order ? h.paint("icon", ctx => {
       ctx.translate(20, 20)
       specimen(ctx, order.target)
@@ -90,9 +91,9 @@ class Dive extends Node.Service<Dive>()("Dive", {
     yield* SonarPanel.add("Sonar", { reef })
     yield* Wanted.add("Wanted", { reef })
     return {
-      watching: watching.get, change: watching.update(now => !now), link: reef.link, pilot: own({ reef }),
-      scores: Effect.map(reef.all(Scores), ([scores]) => scores),
-      visible: Effect.zipWith(reef.all(Submarine), reef.all(Find), (subs, finds) => subs.length + finds.length)
+      watching: watching.get, change: watching.update(now => !now), link: reef.link, order: own({ reef }),
+      scores: Effect.map(reef.all(ScoreSync), ([scores]) => scores),
+      visible: Effect.zipWith(reef.all(SubSync), reef.all(FindSync), (subs, finds) => subs.length + finds.length)
     }
   })
 }) {}
@@ -102,8 +103,8 @@ const DiveScreen = Browser.node(Dive, Effect.fnUntraced(function*(h, dive) {
   if (!scores) {
     return h.p.class("waiting").children((yield* dive.link).status === "lost" ? "Reload to dive again." : "Finding the reef…")
   }
-  const pilot = yield* dive.pilot, order = pilot?.order
-  return h.div.attr("data-role", pilot === undefined ? "spectator" : pilot.slot === 0 ? "amber" : "aqua").children(
+  const order = yield* dive.order
+  return h.div.attr("data-role", order === undefined ? "spectator" : order.slot === 0 ? "amber" : "aqua").children(
     h.div.class("strip").children(
       h.div.attr("id", "mission").children(
         ...h.nodes(wanted),
@@ -138,11 +139,11 @@ class Deck extends Node.Service<Deck>()("Deck", {
 }) {}
 
 const DeckView = Browser.node(Deck, Effect.fnUntraced(function*(h, { dive }) {
-  const link = yield* dive.link, pilot = yield* dive.pilot
+  const link = yield* dive.link, order = yield* dive.order
   const state = link.status === "connecting" ? "Connecting"
     : link.status !== "live" ? "Disconnected"
-    : pilot === undefined ? "Spectating"
-    : pilot.slot === 0 ? "Amber pilot"
+    : order === undefined ? "Spectating"
+    : order.slot === 0 ? "Amber pilot"
     : "Aqua pilot"
   return h.div.children(
     h.header(

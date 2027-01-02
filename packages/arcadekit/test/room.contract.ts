@@ -11,8 +11,8 @@ import type { Transport } from "arcadekit/transport"
 const Pad = Input.actions("Pad", { Go: Input.button() })
 class Whistle extends Message.authority("Whistle", { by: Schema.String }) {}
 class Other extends Message.authority("Other") {}
-class Course extends Node.Contract<Course>()("Course", { laps: Schema.Int }) {}
-const View = Replica.define({ name: "View", version: 1, input: Pad, nodes: [Course] })
+class CourseSync extends Replica.Sync<CourseSync>()("CourseSync", { laps: Schema.Int }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, nodes: [CourseSync] })
 
 class Track extends Node.Service<Track>()("Track", {
   props: Schema.Struct({ laps: Schema.Int }),
@@ -63,8 +63,8 @@ export type Checks = [
 void Room.open(Race, { name: "harbor" })
 // @ts-expect-error callers ask for a room by its name
 void Room.open(Chess, {})
-// @ts-expect-error a contract alone is no listing of them
-void Room.open(Chess, { name: "board", shows: Course })
+// @ts-expect-error a synchronizer alone is no listing of them
+void Room.open(Chess, { name: "board", shows: CourseSync })
 // @ts-expect-error `Lost` is a part of a track, so it is no game by itself
 void Room.open(LostGame, { name: "lost" })
 // @ts-expect-error the rate is that of the game

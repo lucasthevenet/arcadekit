@@ -63,12 +63,12 @@ test("two pilots and a spectator are each told their own survey, and the authori
     assert.equal(await watch.page.textContent("#status"), "Spectating")
     // Each pilot is sent its own order and its own sonar: neither is told what the other is looking for or can see.
     const nodes = ({ first }, name) => first.add.filter(([, type]) => type === name)
-    const orders = page => nodes(page, "Submarine").map(([, , , mine, { order }]) => [mine, order?.target])
+    const orders = page => nodes(page, "OrderSync").map(([, , , , { target }]) => target)
     // The first pilot is there before the second one.
-    assert.deepEqual(orders(a), [[true, "Starfish"]])
-    assert.deepEqual(orders(b), [[false, undefined], [true, "Scallop"]])
+    assert.deepEqual([a, b, watch].map(page => nodes(page, "SubSync").map(([, , , mine]) => mine)), [[true], [false, true], [false, false]])
+    assert.deepEqual([a, b, watch].map(orders), [["Starfish"], ["Scallop"], []])
     assert.equal(new Set([a.first.stream, b.first.stream, watch.first.stream]).size, 3)
-    const finds = page => nodes(page, "Find").map(([, , , , { x, y }]) => [x, y])
+    const finds = page => nodes(page, "FindSync").map(([, , , , { x, y }]) => [x, y])
     assert.notDeepEqual(finds(a), finds(b))
     assert.ok(finds(a).length > 0)
     assert.deepEqual(finds(watch), [])
@@ -80,7 +80,7 @@ test("two pilots and a spectator are each told their own survey, and the authori
     await b.page.waitForFunction(() => Number(document.querySelector("#visible").textContent) > 0)
     assert.equal(await b.page.textContent("#progress"), "0/5")
     const counts = page => page.charts().flatMap(({ add, put = [] }) => [...add.map(one => one[4]), ...put.map(one => one[1])])
-      .flatMap(({ order }) => order ? [order.count] : [])
+      .flatMap(({ count }) => count ?? [])
     assert.ok(counts(a).includes(1))
     assert.ok(counts(b).every(count => count === 0))
     assert.deepEqual((await Effect.runPromise(room.members)).map(({ id, here }) => [id, here]), [["0", true], ["1", true]])
@@ -90,7 +90,7 @@ test("two pilots and a spectator are each told their own survey, and the authori
       const frames = charts()
       assert.ok(frames.some(frame => frame._tag === "Delta"))
       assert.ok(frames.every(frame => frame._tag === "Full" || frame._tag === "Delta"))
-      assert.doesNotMatch(packets.join(""), /checkpoint|cells|children|random|roster|players|frames|seed|Site|Tally|Pilot|LanternReef/)
+      assert.doesNotMatch(packets.join(""), /checkpoint|cells|children|random|roster|players|frames|seed|Site|Specimen|Pilot|LanternReef/)
     }
     // A spectator is told the submarines and the scores, and nothing of either pilot's orders.
     assert.doesNotMatch(watch.packets.join(""), /target|count|Find|Starfish|Scallop|Pearl/)

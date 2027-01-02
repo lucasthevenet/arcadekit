@@ -1,25 +1,22 @@
 /**
  * The nodes that a machine is shown, as a tree that its page can follow.
  *
- * They are the nodes of their contracts, with a cell for each field and nothing that runs. Below the root there is a part
+ * They are its synchronizers, with a cell for each field and nothing that runs. Below the root there is a part
  * for each viewer at this machine, because two of them may know something else of the same node. Each view becomes a
  * commit of that tree, so a page follows, compares and blends these nodes in the way it does those of a game.
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import type { Sight } from "../internal/page/driver.js"
 import { cellOf } from "../internal/node/cell.js"
-import { isOwnerOnly } from "../internal/node/fields.js"
 import { type Born, type Kind, type Live, Making, opened, type Owner, type Saved, type Tree, View as Commit } from "../internal/node/tree.js"
-import type { Fields } from "../Node.js"
-import type { Contract, Listing, NodeOf, View } from "./model.js"
+import type { Listed, Listing, NodeOf, View } from "./model.js"
 import type { Receiver } from "./receiver.js"
 
-type Row = NodeOf<Contract>
+type Row = NodeOf<Listed>
 /** What a page asks of a match that it is shown. */
 export interface Known {
-  /** The data of each node of a contract that a player knows, or without a player the first viewer here. */
+  /** What each synchronizer of a class says that a player is shown, or without a player the first viewer here. */
   readonly all: (player: string | undefined, type: string) => readonly unknown[]
 }
 interface Entry {
@@ -40,12 +37,12 @@ const holds = (node: Live, of: (props: unknown) => Kind) => {
 }
 const unchanged = (a: readonly Saved[], b: readonly Saved[]) => a.length === b.length && a.every((one, i) => one === b[i])
 
-function planted(nodes: readonly Contract[]): { readonly tree: Tree; readonly props: ReadonlyMap<string, unknown> } {
+function planted(nodes: readonly Listed[]): { readonly tree: Tree; readonly props: ReadonlyMap<string, unknown> } {
   const props = new Map(nodes.map(({ key }) => [key, Object.freeze({ type: key })]))
-  const shown = new Map(nodes.map(({ key, data }): readonly [unknown, Kind] => [props.get(key), {
+  const shown = new Map(nodes.map(({ key, fields }): readonly [unknown, Kind] => [props.get(key), {
     key, make: () => Effect.map(Making, node => {
       holds(node, kind)
-      return Object.fromEntries(Object.keys(data).map(name => [name, cellOf<unknown>(node, null).get]))
+      return Object.fromEntries(Object.keys(fields).map(name => [name, cellOf<unknown>(node, null).get]))
     })
   }]))
   const kind = (props: unknown) => shown.get(props)!
@@ -58,7 +55,7 @@ function planted(nodes: readonly Contract[]): { readonly tree: Tree; readonly pr
 /** Begin to put views in a tree. What comes back takes the newest one of each viewer here, and answers the same until one of them has another. */
 export function staging({ nodes }: Listing): (viewers: readonly Receiver[]) => Sight {
   const { tree, props } = planted(nodes), bare = tree.save()
-  const fields = new Map(nodes.map(({ key, data }) => [key, Object.entries(data as Fields)]))
+  const fields = new Map(nodes.map(({ key, fields }) => [key, Object.keys(fields)]))
   let parts = new Map<Receiver, Part>(), next = bare.next
   const born = (tick: number): { readonly id: number; readonly born: Born } => {
     const id = next++
@@ -77,11 +74,7 @@ export function staging({ nodes }: Listing): (viewers: readonly Receiver[]) => S
       const entry = had?.row === row && unchanged(had.saved.children, children) ? had : {
         row, saved: Object.freeze<Saved>({
           id: own.get(id)!.id, born: own.get(id)!.born, type, name: "#", props: props.get(type), children,
-          // Whether it is the viewer's own says what is there, so the cell of a secret needs no Option.
-          cells: Object.freeze(fields.get(type)!.map(([name, field]) => {
-            const value = (data as Readonly<Record<string, unknown>>)[name]
-            return isOwnerOnly(field) ? Option.getOrNull(value as Option.Option<unknown>) : value
-          })),
+          cells: Object.freeze(fields.get(type)!.map(name => (data as Readonly<Record<string, unknown>>)[name])),
           ...(mine && owner && { owner })
         })
       }

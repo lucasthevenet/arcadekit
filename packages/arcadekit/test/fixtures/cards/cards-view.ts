@@ -2,25 +2,23 @@
  * The page of High Card. With a `<meta name="card-server">` it sits at a table in a room and holds no rules at work: it draws
  * what the room shows it and sends the card its player lays. Without one the same screen runs the game for two people here.
  *
- * The nodes of this page follow the contracts of the game. What they make of them is all that a player sees.
+ * The nodes of this page follow the synchronizers of the game. What they make of them is all that a player sees.
  */
-import { Effect, Fiber, Layer, Option } from "effect"
-import { Input, Node, Seat, Session, Tick } from "arcadekit"
+import { Effect, Fiber, Layer } from "effect"
+import { Input, Node, Player, Seat, Session, Tick } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
-import { CardGame, Felt, Hand, hz, Lay, room, TableView } from "./cards.ts"
+import { CardGame, CardsSync, FeltSync, HandSync, hz, Lay, room, TableView } from "./cards.ts"
 
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="card-server"]')?.content
 
-/** The hand of whoever sits at one seat, which is theirs, so they know what is in it. */
+/** The cards of whoever sits at one seat. Nobody else is shown them. */
 class Held extends Node.Service<Held>()("Held", {
-  make: ({ slot, cards, down }: Node.Observed<typeof Hand>) => Effect.succeed({
-    slot, cards: Effect.map(cards, Option.getOrElse(() => [])), down: Effect.map(down, Option.getOrNull)
-  })
+  make: (held: Node.Observed<typeof CardsSync>) => Effect.map(Player.Me, ({ slot }) => ({ ...held, slot }))
 }) {}
 const HeldView = Browser.node(Held, Effect.fnUntraced(function*(h, hand) {
-  const slot = yield* hand.slot, down = yield* hand.down
+  const { slot } = hand, down = yield* hand.down
   return h.section.attrs({ "aria-label": `Hand ${slot + 1}`, "data-slot": String(slot) }).children(
     h.p.class("down").children(down === null ? "Lay a card" : `You laid ${down}`),
     ...(yield* hand.cards).map(card =>
@@ -29,7 +27,7 @@ const HeldView = Browser.node(Held, Effect.fnUntraced(function*(h, hand) {
 }))
 
 /** What everybody sees of a player. */
-class Place extends Node.Service<Place>()("Place", { make: (hand: Node.Observed<typeof Hand>) => Effect.succeed(hand) }) {}
+class Place extends Node.Service<Place>()("Place", { make: (hand: Node.Observed<typeof HandSync>) => Effect.succeed(hand) }) {}
 const PlaceView = Browser.node(Place, Effect.fnUntraced(function*(h, hand) {
   const slot = yield* hand.slot
   return h.li.attr("data-player", String(slot)).children(
@@ -37,7 +35,7 @@ const PlaceView = Browser.node(Place, Effect.fnUntraced(function*(h, hand) {
   )
 }))
 
-class Middle extends Node.Service<Middle>()("Middle", { make: (felt: Node.Observed<typeof Felt>) => Effect.succeed(felt) }) {}
+class Middle extends Node.Service<Middle>()("Middle", { make: (felt: Node.Observed<typeof FeltSync>) => Effect.succeed(felt) }) {}
 const MiddleView = Browser.node(Middle, Effect.fnUntraced(function*(h, { left, trick }) {
   const last = yield* trick
   return h.div(
@@ -51,9 +49,9 @@ class Table extends Node.Service<Table>()("Table", {
     const table = yield* endpoint === undefined
       ? Replica.watch("Table", TableView, { game: CardGame })
       : Replica.watch("Table", TableView, { at: Session.room(room) })
-    yield* Node.follow(Felt, Middle, { in: table })
-    yield* Node.follow(Hand, Place, { in: table })
-    yield* Seat.follow(Hand, Held, { in: table })
+    yield* Node.follow(FeltSync, Middle, { in: table })
+    yield* Node.follow(HandSync, Place, { in: table })
+    yield* Seat.follow(CardsSync, Held, { in: table })
     return { link: table.link, mine: table.mine }
   })
 }) {}

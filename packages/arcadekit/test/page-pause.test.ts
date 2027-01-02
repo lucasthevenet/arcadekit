@@ -24,11 +24,12 @@ const Pad = Input.actions("Pause", {
 const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Dash: [Input.key("Space")] })
 
 /** What a replicated peer is told: how often each car dashed, and where its own one is. */
-class Spot extends Node.Contract<Spot>()("Spot", { dashes: Schema.Int, x: Replica.owner(Schema.Finite) }) {}
-const Board = Replica.define({ name: "Board", version: 1, input: Pad, nodes: [Spot] })
+class DashSync extends Replica.Sync<DashSync>()("DashSync", { dashes: Schema.Int }) {}
+class SpotSync extends Replica.Sync<SpotSync>()("SpotSync", { x: Schema.Finite }) {}
+const Board = Replica.define({ name: "Board", version: 1, input: Pad, nodes: [DashSync, SpotSync] })
 
 /** A dash moves the car once, and then has to cool down for sixty ticks. */
-const Car = Node.implement(Spot, {
+class Car extends Node.Service<Car>()("Car", {
   make: Effect.gen(function*() {
     const { id: player } = yield* Player.Me
     const x = yield* Node.state(0), dashes = yield* Node.state(0)
@@ -42,11 +43,11 @@ const Car = Node.implement(Spot, {
       const { Move } = yield* Player.of(player).read(Pad)
       yield* x.update(x => x + Move)
     }))
-    return {
-      player, x: x.get, dashes: dashes.get, seen: Effect.all({ x: x.get, dashes: dashes.get, cooling: cooling.left })
-    }
+    yield* DashSync.add("Sync", { dashes: dashes.get })
+    yield* SpotSync.add("Spot", { x: x.get }, { visibleTo: "owner" })
+    return { player, seen: Effect.all({ x: x.get, dashes: dashes.get, cooling: cooling.left }) }
   })
-})
+}) {}
 /** A timer that ends at tick 100. It remembers what the clock of the match said then. */
 class Fuse extends Node.Service<Fuse>()("Fuse", {
   make: Effect.fnUntraced(function*() {
@@ -587,7 +588,7 @@ describe("whoever comes and goes during a pause", () => {
       yield* holder.client.send(host.wire.ask("track", { order: 2, frozen: false }))
       yield* beat(20)
       const views = (yield* heard(second)).filter(({ _tag }) => _tag !== "Link")
-      expect(views[0]).toMatchObject({ _tag: "Full", add: [[1, "Spot", null, false, {}], [2, "Spot", null, true, { x: 0 }]] })
+      expect(views[0]).toMatchObject({ _tag: "Full", add: [[1, "DashSync", null, false, {}], [2, "DashSync", null, true, {}], [3, "SpotSync", 2, true, { x: 0 }]] })
       expect(JSON.stringify(views[0]).match(/"x":/g)).toHaveLength(1)
       expect(views[0]!.tick).toBeGreaterThan(at)
     }))

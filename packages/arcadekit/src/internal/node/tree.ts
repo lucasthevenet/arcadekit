@@ -120,8 +120,6 @@ export interface Kind {
   readonly make: (props: any) => Run<unknown>
   /** The schema of its props, for a node that joins a group and is saved with them. */
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
-  /** The fields of the contract it implements, when that has some. They are the very same object. */
-  readonly data?: object
   /** The class of the members, for a group. */
   readonly of?: Kind
   /** Set for a node that only holds what another one puts in it. */
@@ -292,6 +290,8 @@ export class Live {
   scaled: Scaled | undefined
   /** Whether what it declares right now goes with the time around it, and not with its own. */
   apart = false
+  /** Whether it stands for the node that holds it. To whoever follows it, all that is below that one is below this one. */
+  stands = false
   /** Whether it goes with the time around its parent. */
   readonly beside: boolean
   /** Its time, and the time around it. Each is there once somebody asked. */

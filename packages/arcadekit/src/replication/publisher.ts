@@ -5,9 +5,9 @@ import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
 import { diff } from "../internal/values.js"
 import * as Player from "../Player.js"
-import { type Viewer, viewerOf } from "./audience.js"
-import { type Board, boards, type Fields, type Stop } from "./board.js"
+import { type Board, boards, type Said, type Stop } from "./board.js"
 import { Failure, type Listing, type Publisher } from "./model.js"
+import { type Viewer, viewerOf } from "./sync.js"
 import { type Added, attempt, bounded, codecs, limits, protocol, readControl, retain } from "./wire.js"
 
 /** One node as the viewer knows it. The number of the game's own node stays here. */
@@ -16,7 +16,7 @@ interface Known {
   readonly type: string
   readonly above: number | null
   readonly mine: boolean
-  readonly fields: Fields
+  readonly said: Said
 }
 interface Encoded {
   readonly tick: number
@@ -37,9 +37,9 @@ function checkMatch(match: string) {
   if (!match.trim() || match.length > 256) throw new TypeError("Invalid match identifier")
 }
 
-const added = ({ id, type, above, mine, fields }: Known): Added => [id, type, above, mine, fields]
+const added = ({ id, type, above, mine, said }: Known): Added => [id, type, above, mine, said]
 /** The fields that differ, or nothing when all are the same. */
-function changed(before: Fields, now: Fields): Fields | undefined {
+function changed(before: Said, now: Said): Said | undefined {
   if (before === now) return undefined
   const fields = Object.entries(now).filter(([name, value]) => diff(before[name], value))
   return fields.length > 0 ? Object.fromEntries(fields) : undefined
@@ -76,19 +76,16 @@ export function publisher(listing: Listing, { player, match, rate = 60 }: Publis
   const isMine = ({ owner }: Stop) => owner !== undefined && owner === player
 
   /** Go through the nodes of the commit, from the root down. Nobody looks below one that the viewer does not see. */
-  function look({ tree, stops, at }: Board, viewer: Viewer): Map<number, Known> {
+  function look({ tree, stops, at }: Board, viewer: Viewer, tick: number): Map<number, Known> {
     const found = new Map<number, Known>()
-    /** By the place of a stop: the number that the viewer knows it by, or else the nearest one above it. */
-    const numbers: (number | null)[] = []
+    /** By the place of a stop: the number that the viewer knows it by. */
+    const numbers: number[] = []
     let place = 0, seen: boolean | undefined
-    const take = (stop: Stop) => {
-      const { live, page, above } = stop
-      const over = above < 0 ? null : numbers[above]!
-      numbers[place] = over
-      if (!page) return
-      const mine = isMine(stop), fields = page.known(at, mine)!, had = previous?.nodes.get(live.id)
+    const take = (stop: Stop, said: Said) => {
+      const { live, page, above } = stop, had = previous?.nodes.get(live.id)
       // One that was out of sight gets another number, or its viewer could tell that it is the same one.
-      const now = !had ? { id: next++, type: page.codec.key, above: over, mine, fields } : had.fields === fields ? had : { ...had, fields }
+      const now = !had ? { id: next++, type: page.codec.key, above: above < 0 ? null : numbers[above]!, mine: isMine(stop), said }
+        : had.said === said ? had : { ...had, said }
       found.set(live.id, now)
       numbers[place] = now.id
     }
@@ -96,17 +93,18 @@ export function publisher(listing: Listing, { player, match, rate = 60 }: Publis
     const walk = (): { readonly live: Live; readonly ask: () => Run } | undefined => {
       // One too many is enough to know that they are.
       while (place < stops.length && found.size <= maxNodes) {
-        const stop = stops[place]!, { live, rule, page } = stop
-        if (rule && seen === undefined) {
-          const answer = rule(viewer, previous?.nodes.has(live.id) === true)
+        const stop = stops[place]!, { live, visibleTo, page } = stop
+        if (visibleTo === "owner") seen = isMine(stop)
+        else if (visibleTo && seen === undefined) {
+          const answer = visibleTo(viewer, previous?.nodes.has(live.id) === true)
           if (Effect.isEffect(answer)) return { live, ask: () => Effect.map(answer as Run<unknown>, answer => { seen = answer === true }) }
           seen = answer === true
         }
         if (seen === false) place = stop.end
         else {
-          const mine = isMine(stop)
-          if (page && !page.known(at, mine)) return { live, ask: () => page.read(live, at, mine) }
-          take(stop)
+          const said = page.known(at, tick)
+          if (!said) return { live, ask: () => page.read(live, at, tick) }
+          take(stop, said)
           place++
         }
         seen = undefined
@@ -126,7 +124,7 @@ export function publisher(listing: Listing, { player, match, rate = 60 }: Publis
     const seat = player === null ? undefined : players.find(({ id }) => id === player)
     if (player !== null && !seat) throw new Failure({ reason: "protocol" })
     const viewer = viewerOf(seat ? Object.freeze({ id: Player.Id.make(seat.id), slot: seat.slot }) : null)
-    return { tick, slot: seat?.slot, nodes: look(board(game, players), viewer) }
+    return { tick, slot: seat?.slot, nodes: look(board(game, players), viewer, tick) }
   }
 
   function snapshot(state: State) {
@@ -144,15 +142,15 @@ export function publisher(listing: Listing, { player, match, rate = 60 }: Publis
       packet = full()
       keyframe = true
     } else {
-      const add: Added[] = [], put: (readonly [number, Fields])[] = [], remove: number[] = []
+      const add: Added[] = [], put: (readonly [number, Said])[] = [], remove: number[] = []
       for (const [node, one] of nodes) {
         const before = base.nodes.get(node)
         if (before?.id !== one.id) {
           add.push(added(one))
           continue
         }
-        const fields = changed(before.fields, one.fields)
-        if (fields) put.push([one.id, fields])
+        const said = changed(before.said, one.said)
+        if (said) put.push([one.id, said])
       }
       // One that was away in between has another number by now, so the one that it had goes.
       for (const [node, { id }] of base.nodes) if (nodes.get(node)?.id !== id) remove.push(id)

@@ -49,18 +49,19 @@ const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(x
 const kind = Schema.Literals(kinds)
 
 /** Completed sets are public. The orders that earn them are not. */
-export class Scores extends Node.Contract<Scores>()("Scores", { amber: Schema.Int, aqua: Schema.Int }) {}
-/** Only its own pilot knows the order, and how far that has come. */
-export class Submarine extends Node.Contract<Submarine>()("Submarine", {
-  x: Schema.Finite, y: Schema.Finite, facing: Schema.Finite, slot: Schema.Int,
-  order: Replica.owner(Schema.Struct({ target: kind, count: Schema.Int }))
+export class ScoreSync extends Replica.Sync<ScoreSync>()("ScoreSync", { amber: Schema.Int, aqua: Schema.Int }) {}
+/** Where a submarine is. Everybody sees both of them. */
+export class SubSync extends Replica.Sync<SubSync>()("SubSync", {
+  x: Schema.Finite, y: Schema.Finite, facing: Schema.Finite, slot: Schema.Int
 }) {}
+/** What its pilot is after, and how far that has come. Nobody else is told. */
+export class OrderSync extends Replica.Sync<OrderSync>()("OrderSync", { slot: Schema.Int, target: kind, count: Schema.Int }) {}
 /** Something to find inside the sonar ring. */
-export class Find extends Node.Contract<Find>()("Find", { x: Schema.Finite, y: Schema.Finite, kind }) {}
+export class FindSync extends Replica.Sync<FindSync>()("FindSync", { x: Schema.Finite, y: Schema.Finite, kind }) {}
 
-/** What every page is shown nodes of. */
+/** What a page may be shown of the reef. */
 export const ChartView = Replica.define({
-  name: "Chart", version: 2, nodes: [Scores, Submarine, Find], keyframeEvery: hz * 5
+  name: "Chart", version: 2, nodes: [ScoreSync, SubSync, OrderSync, FindSync], keyframeEvery: hz * 5
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -69,29 +70,31 @@ export const ChartView = Replica.define({
 
 /** What is inside the ring of a viewer. A spectator has none, because the finds are what the pilots are paid for. */
 const ring = Replica.perViewer(Effect.fnUntraced(function*({ player }) {
-  for (const sub of yield* Node.all(Submarine)) {
+  for (const sub of yield* Node.all(SubSync)) {
     if ((yield* sub.slot) === player?.slot) return Interest.radius({ x: yield* sub.x, y: yield* sub.y }, { enter: range, exit: range + 12 })
   }
   return () => false
 }))
 
 /** One thing to find. Once a pilot took it, its site stays empty for ten seconds, and nobody is shown it. */
-export const Specimen = Node.implement(Find, {
+export class Specimen extends Node.Service<Specimen>()("Specimen", {
   make: Effect.fnUntraced(function*(at: { readonly x: number; readonly y: number; readonly kind: Treasure }) {
     const empty = yield* Node.timer("10 seconds"), there = Effect.map(empty.left, left => left === 0)
-    yield* Replica.visibleTo(Effect.fnUntraced(function*(viewer, known) {
-      const near = yield* ring(viewer)
-      return near(at, known) && (yield* there)
-    }))
-    return { x: Effect.succeed(at.x), y: Effect.succeed(at.y), kind: Effect.succeed(at.kind), at, there, take: empty.start() }
+    yield* FindSync.add("Sync", at, {
+      visibleTo: Effect.fnUntraced(function*(viewer, known) {
+        const near = yield* ring(viewer)
+        return near(at, known) && (yield* there)
+      })
+    })
+    return { at, there, take: empty.start() }
   })
-})
+}) {}
 
 /**
  * One pilot in its submarine. Its order and its progress are state of its own, which is exactly the part no other member
  * may know.
  */
-export const Pilot = Node.implement(Submarine, {
+export class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.gen(function*() {
     const { slot } = yield* Player.Me
     // Each seat dives on its own side of the reef, with a first order of its own.
@@ -121,24 +124,12 @@ export const Pilot = Node.implement(Submarine, {
         return yield* target.set(kinds[next % kinds.length]!)
       }
     }))
-    return {
-      x: Effect.map(place.get, ({ x }) => x), y: Effect.map(place.get, ({ y }) => y), facing: facing.get, slot: Effect.succeed(slot),
-      order: Effect.all({ target: target.get, count: Effect.map(count.get, count => count % 5) }),
-      sets: Effect.map(count.get, count => Math.floor(count / 5))
-    }
+    const at = { x: Effect.map(place.get, ({ x }) => x), y: Effect.map(place.get, ({ y }) => y) }
+    yield* SubSync.add("Sync", { ...at, facing: facing.get, slot })
+    yield* OrderSync.add("Order", { slot, target: target.get, count: Effect.map(count.get, count => count % 5) }, { visibleTo: "owner" })
+    return { ...at, slot, sets: Effect.map(count.get, count => Math.floor(count / 5)) }
   })
-})
-
-/** What both pilots have earned. */
-const Tally = Node.implement(Scores, {
-  make({ pilots }: { readonly pilots: Effect.Effect<readonly { readonly slot: Effect.Effect<number>; readonly sets: Effect.Effect<number> }[]> }) {
-    const of = (slot: number) => Effect.gen(function*() {
-      for (const pilot of yield* pilots) if ((yield* pilot.slot) === slot) return yield* pilot.sets
-      return 0
-    })
-    return Effect.succeed({ amber: of(0), aqua: of(1) })
-  }
-})
+}) {}
 
 /** The reef itself: where the specimens are, and who dives for them. */
 export class Reef extends Node.Service<Reef>()("LanternReef", {
@@ -148,7 +139,9 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
       yield* Specimen.add("Site " + i, { x: x + dx, y: y + dy, kind: kinds[i % kinds.length]! })
     }))
     const pilots = yield* Player.each("Pilots", Pilot)
-    yield* Tally.add("Tally", { pilots: pilots.all })
+    /** What a pilot has earned. */
+    const sets = (slot: number) => Effect.flatMap(pilots.all, all => all.find(pilot => pilot.slot === slot)?.sets ?? Effect.succeed(0))
+    yield* ScoreSync.add("Scores", { amber: sets(0), aqua: sets(1) })
   })
 }) {}
 

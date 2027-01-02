@@ -60,8 +60,8 @@ const { version } = sessionProtocol({ game: "Club" })
 const hello = (said: Said = {}) => greeting(ClubGame, "club", { rules: 3, ...said })
 
 /** What a page may be shown of a club that does not let it play along. */
-class Plaque extends Node.Contract<Plaque>()("Plaque", { age: Schema.Int }) {}
-const Door = Replica.define({ name: "Club", version: 5, nodes: [Plaque] })
+class PlaqueSync extends Replica.Sync<PlaqueSync>()("PlaqueSync", { age: Schema.Int }) {}
+const Door = Replica.define({ name: "Club", version: 5, nodes: [PlaqueSync] })
 
 type Settings = Omit<Room.Options, "name" | "policies">
 /** A room, and the machines that come and go. */

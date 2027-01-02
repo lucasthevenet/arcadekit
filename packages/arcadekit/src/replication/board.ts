@@ -1,87 +1,73 @@
 /**
  * What a commit has for the viewers of a match, read and encoded once for all of them. What is different for each of them,
- * such as who knows of a node and by which number, is for their own publisher.
+ * such as who is shown a node and by which number, is for their own publisher.
  */
 import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import { type Live, type Run, type Tree, type View } from "../internal/node/tree.js"
 import { diff } from "../internal/values.js"
-import { type Rule, ruleOf } from "./audience.js"
+import { type Synced, syncOf } from "./sync.js"
 import type { Codec } from "./wire.js"
 
-export type Fields = Readonly<Record<string, Schema.Json>>
+export type Said = Readonly<Record<string, Schema.Json>>
 
 /** One field as it was last read. */
 interface Slot {
-  value: unknown
-  json: Schema.Json
+  readonly value: unknown
+  readonly json: Schema.Json
 }
 
 /** Whether the same value is sure to hold the same as before. */
 const settled = (value: unknown) => typeof value !== "object" || value === null || Object.isFrozen(value)
 
-/** What is sent of one node. Nothing is read before a viewer wants it, because it may be that nobody does. */
+/** What one synchronizer says. Nothing is read before a viewer wants it, because it may be that nobody does. */
 class Page {
-  private readonly slots = new Map<string, Slot>()
-  /** The commit that each of the two was read from, and what it was. Nothing new is made while that stays the same. */
-  private open: { at: View<unknown>; fields: Fields } | undefined
-  private all: typeof this.open
-  constructor(readonly codec: Codec) {}
+  private readonly slots: Slot[] = []
+  private last: { readonly at: View<unknown>; readonly tick: number; readonly said: Said } | undefined
+  constructor(readonly codec: Codec, readonly every: number) {}
 
-  /** What a viewer gets to know of the node in this commit, if that has been read. */
-  known(at: View<unknown>, mine: boolean): Fields | undefined {
-    const { secrets } = this, known = mine && secrets ? this.all : this.open
-    return known?.at === at ? known.fields : undefined
-  }
-  private get secrets() {
-    return this.codec.all.length > this.codec.open.length
+  /** What it says in this commit, if that has been read. Between two looks for news it says what it did before. */
+  known(at: View<unknown>, tick: number): Said | undefined {
+    const { last, every } = this
+    return last && (last.at === at || tick >= last.tick && Math.floor(tick / every) === Math.floor(last.tick / every)) ? last.said : undefined
   }
 
   /** Read that. It is for the node to run. */
-  read(node: Live, at: View<unknown>, mine: boolean): Run {
-    const { codec, secrets, slots } = this, own = mine && secrets, last = own ? this.all : this.open
-    const offered = node.shape!.of as Readonly<Record<string, unknown>>
-    const fields = own ? codec.all : codec.open, values: unknown[] = []
-    let i = 0
+  read(node: Live, at: View<unknown>, tick: number): Run {
+    const { codec: { fields }, slots } = this, offered = node.shape!.of as Readonly<Record<string, Run<unknown>>>
+    const before = this.last?.said
+    let i = 0, same = before !== undefined
     return Effect.map(Effect.whileLoop({
       while: () => i < fields.length,
-      body() {
-        const { name } = fields[i]!, ask = offered[name]
-        if (!Effect.isEffect(ask)) throw new TypeError(`${codec.key} offers no Effect for its field ${name}`)
-        return ask as Run<unknown>
-      },
-      step(value) { values[i++] = value }
-    }), () => {
-      let same = last !== undefined
-      for (const [i, { name, encode }] of fields.entries()) {
-        const value = values[i], slot = slots.get(name)
-        if (!slot) slots.set(name, { value, json: encode(value) })
-        else if (slot.value !== value || !settled(value)) {
-          const json = encode(value)
-          slot.value = value
-          if (diff(slot.json, json)) slot.json = json
+      body: () => offered[fields[i]!.name]!,
+      step(value) {
+        const { encode } = fields[i]!, slot = slots[i]
+        if (!slot || slot.value !== value || !settled(value)) {
+          const json = encode(value), moved = !slot || diff(slot.json, json)
+          slots[i] = { value, json: moved ? json : slot.json }
+          if (moved) same = false
         }
-        same &&= last!.fields[name] === slots.get(name)!.json
+        i++
       }
-      const now = { at, fields: same ? last!.fields : Object.fromEntries(fields.map(({ name }) => [name, slots.get(name)!.json])) }
-      if (own) this.all = now
-      else this.open = now
+    }), () => {
+      // Nothing new is made while it stays the same.
+      const said = same ? before! : Object.fromEntries(fields.map(({ name }, i) => [name, slots[i]!.json]))
+      this.last = { at, tick, said }
     })
   }
 }
 
-/** A node that a viewer may be shown, or that says who is shown what is below it. */
+/** A synchronizer that a viewer may be shown. */
 export interface Stop {
   readonly live: Live
-  /** The place of the nearest stop above it, or -1. */
+  /** The place of the one that it is below, or -1. */
   readonly above: number
-  /** The place of the first stop after it that is not below it. */
+  /** The place of the first one after it that is not below it. */
   end: number
   /** The player in whose branch it is. */
   readonly owner: string | undefined
-  readonly rule: Rule | undefined
-  /** Nothing for a node that is on no list. */
-  readonly page: Page | undefined
+  readonly visibleTo: Synced["visibleTo"]
+  readonly page: Page
 }
 
 /** All of them in one commit, each before those below it. */
@@ -91,7 +77,7 @@ export interface Board {
   readonly stops: readonly Stop[]
 }
 
-/** Lay out the commits of any match for the contracts of one listing. */
+/** Lay out the commits of any match for the synchronizers of one listing. */
 export function boards(codecs: ReadonlyMap<string, Codec>): (at: View<unknown>, players: readonly { readonly id: string }[]) => Board {
   const last = new WeakMap<Tree, Board>()
   return (at, players) => {
@@ -100,19 +86,29 @@ export function boards(codecs: ReadonlyMap<string, Codec>): (at: View<unknown>, 
     if (before?.at === at && before.tree === tree && before.stops.every(({ live }) => !live.freed)) return before
     const had = new Map(before?.stops.map(({ live, page }) => [live.id, page]))
     const stops: Stop[] = []
+    const stop = (live: Live, codec: Codec, above: number, owner: string | undefined) => {
+      const sync = syncOf(live)
+      if (sync?.fields !== codec.said) {
+        throw new TypeError(`The game has a node named ${codec.key} that is not the listed synchronizer. Give one of them another name`)
+      }
+      const { visibleTo, every } = sync, page = had.get(live.id)
+      return stops.push({
+        live, above, end: stops.length + 1, owner, visibleTo, page: page?.codec === codec && page.every === every ? page : new Page(codec, every)
+      }) - 1
+    }
+    const listed = (live: Live) => live.freed ? undefined : codecs.get(live.kind.key)
     const visit = (live: Live, above: number, around: string | undefined) => {
       if (live.freed) return
-      const { kind } = live, codec = codecs.get(kind.key), rule = ruleOf(live), owner = live.owner?.id ?? around
-      if (codec && kind.data !== codec.data) {
-        throw new TypeError(`The game has a ${kind.key} that does not implement the listed contract. Make it with Node.implement(${kind.key}, …)`)
+      const owner = live.owner?.id ?? around
+      // The first one stands for this node, so all others that are somewhere in it are below that.
+      const first = live.children.find(listed), place = first ? stop(first, listed(first)!, above, owner) : above
+      for (const child of live.children) {
+        if (child === first) continue
+        const codec = listed(child)
+        if (codec) stop(child, codec, place, owner)
+        else visit(child, place, owner)
       }
-      let place = above
-      if (codec || rule) {
-        const page = had.get(live.id)
-        place = stops.push({ live, above, end: 0, owner, rule, page: page && page.codec === codec ? page : codec && new Page(codec) }) - 1
-      }
-      for (const child of live.children) visit(child, place, owner)
-      if (place !== above) stops[place]!.end = stops.length
+      if (first) stops[place]!.end = stops.length
     }
     // All of a game for one player is in the branch of that player.
     visit(tree.root, -1, tree.solo ? players[0]?.id : undefined)

@@ -168,15 +168,16 @@ const room = "reef"
 const Dive = Input.actions("Dive", { X: Input.axis() })
 
 /** Where every pilot is, which is the part of a snapshot the test follows. */
-class Spot extends Node.Contract<Spot>()("Spot", { x: Schema.Finite }) {}
-const Chart = Replica.define({ name: "Chart", version: 1, nodes: [Spot] })
-const Pilot = Node.implement(Spot, {
+class SpotSync extends Replica.Sync<SpotSync>()("SpotSync", { x: Schema.Finite }) {}
+const Chart = Replica.define({ name: "Chart", version: 1, nodes: [SpotSync] })
+class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
     yield* Node.process(Effect.flatMap(Player.of(player).read(Dive), ({ X }) => x.update(x => x + X * 6)))
+    yield* SpotSync.add("Sync", { x: x.get })
     return { player, x: x.get }
   })
-})
+}) {}
 class Reef extends Node.Service<Reef>()("Reef", {
   make: Effect.fnUntraced(function*() {
     const pilots = yield* Node.group("Pilots", Pilot)

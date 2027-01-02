@@ -8,12 +8,10 @@
 import * as Effect from "effect/Effect"
 import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
-import { isOwnerOnly } from "../node/fields.js"
 import { placeOf } from "../node/look.js"
 import {
   bornOf, Channel, type Echo, type Live, type Owner, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
-import type { Fields } from "../../Node.js"
 import type { Follow, Host } from "./host.js"
 import type { Driven, Matches, Playing } from "./match.js"
 import { pagedOf } from "./paged.js"
@@ -74,11 +72,9 @@ export class Followed {
   private rest: { readonly at: View<unknown>; readonly space: Space<any>; readonly pose: unknown } | undefined
   /** The last commit that was asked whether it has the node, and the answer. */
   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
-  /** Whether it is in the branch of the player whose eyes the page sees it with. */
-  mine = false
   constructor(
     readonly match: Driven<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
-    public saved: Saved, public origin: Origin, readonly owner: Owner | undefined,
+    public saved: Saved, public origin: Origin,
     /** Its number in the commit before it got the one it has. Without one it was not there. */
     public was: { readonly at: View<unknown> | undefined; readonly id: number | undefined }
   ) {}
@@ -88,6 +84,11 @@ export class Followed {
   }
   last(): View<unknown> | undefined {
     return this.match.past ? undefined : this.end ?? this.above?.last()
+  }
+  /** The node whose children are below this one: itself, or the one that it stands for. */
+  holds(): Saved {
+    const live = find(this.at(), this.saved.id)?.live
+    return live?.stands && live.parent?.last || this.saved
   }
   /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
   drawn(): boolean {
@@ -230,14 +231,6 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
     } else made[key] = isPlain(value) ? observe(followed, value, pick) : value
   }
   return made
-}
-
-/** What the contract of a node offers. What is for its owner alone is there only for that player. */
-function told(followed: Followed, fields: Fields): object {
-  return Object.fromEntries(Object.entries(fields).map(([name, field]) => {
-    const value = asked(followed, shape => shape[name])
-    return [name, isOwnerOnly(field) ? Effect.suspend(() => followed.mine ? Effect.asSome(value) : Effect.succeedNone) : value]
-  }))
 }
 
 function asked(followed: Followed, pick: (shape: never) => unknown) {
@@ -407,9 +400,6 @@ interface Group extends Follow {
   part: Saved | undefined
   /** Who sat here then, for a group that is about them. */
   sat: readonly Playing[] | undefined
-  /** Whether its contract has something for the owner alone, and the player who looked at it then. */
-  readonly secret: boolean
-  eyes: string | undefined
   readonly members: Map<number, Followed>
   /** The nodes that still play their end. */
   readonly leaving: Set<Followed>
@@ -433,8 +423,7 @@ export class Followers {
     const ears = this.ears.get(match) ?? new Ears(match)
     this.ears.set(match, ears)
     const group: Group = {
-      ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, eyes: undefined,
-      secret: follow.fields !== undefined && Object.values(follow.fields).some(isOwnerOnly), members: new Map(), leaving: new Set(), gone: []
+      ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, members: new Map(), leaving: new Set(), gone: []
     }
     this.groups.add(group)
     holder.undo.push(() => this.groups.delete(group))
@@ -460,23 +449,20 @@ export class Followers {
       // What is held by a node that is gone goes with it, and until then it stays as it was.
       if (holder.freed || above?.last()) return Effect.void
       const view = group.match.shown()?.now.game, last = group.view
-      const part = above ? above.saved : group.mine ? view?.image.root : group.match.part(holder)
+      const part = above ? above.holds() : group.mine ? view?.image.root : group.match.part(holder)
       group.view = view
       const sat = group.mine ? group.match.mine : undefined
-      const eyes = group.secret ? group.match.eyes(holder) : undefined
-      if (part === group.part && sat === group.sat && eyes === group.eyes) return Effect.void
+      if (part === group.part && sat === group.sat) return Effect.void
       group.part = part
       group.sat = sat
-      group.eyes = eyes
       let found: Found[] = []
       const fresh: Found[] = []
-      if (part && above) for (const child of part.children) collect(child, group.type, above.origin, found, above.owner)
-      // All of a game for one player is in the branch of that player, and nothing in the commit says so.
-      else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
+      if (part && above) {
+        for (const child of part.children) if (child.id !== above.saved.id) collect(child, group.type, above.origin, found)
+        // All of a game for one player is in the branch of that player, and nothing in the commit says so.
+      } else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
       const sitter = ({ owner }: Found) => sat?.find(({ player }) => player.id === owner?.id)
       if (sat) found = found.filter(one => sitter(one) !== undefined)
-      // What belongs to somebody who sits here is in the branch of their seat.
-      const isMine = (one: Found) => sat !== undefined || eyes !== undefined && one.owner?.id === eyes
       const there = new Set<Followed>(), next = new Map<number, Followed>()
       const keep = (known: Followed, one: Found) => {
         const by = one.saved.id - known.saved.id
@@ -484,7 +470,6 @@ export class Followers {
           known.was = { at: last, id: known.saved.id }
           known.heard.move(known, by)
         }
-        known.mine = isMine(one)
         next.set(one.saved.id, known)
         known.saved = one.saved
         known.origin = one.origin
@@ -520,11 +505,9 @@ export class Followers {
       }
       if (moved.length === 0) return Effect.void
       return Effect.andThen(
-        Effect.forEach(fresh, one => {
-          const followed = new Followed(group.match, group.ears, above, one.saved, one.origin, one.owner, { at: last, id: undefined })
-          followed.mine = isMine(one)
-          return this.come(group, followed, sitter(one))
-        }, { discard: true }),
+        Effect.forEach(fresh, one => this.come(
+          group, new Followed(group.match, group.ears, above, one.saved, one.origin, { at: last, id: undefined }), sitter(one)
+        ), { discard: true }),
         Effect.sync(() => {
           // One that is drawn later is in front, so what came late because of a correction takes the place it always had.
           const at = (node: Live) => followedOf(node)!.saved.id
@@ -540,7 +523,7 @@ export class Followers {
     return Effect.suspend(() => {
       const { saved } = followed, found = find(followed.at(), saved.id)
       if (!found) return Effect.void
-      const props = group.fields ? told(followed, group.fields) : observe(followed, found.live.shape!.of, shape => shape)
+      const props = observe(followed, found.live.shape!.of, shape => shape)
       seen.set(props, followed)
       group.members.set(saved.id, followed)
       return Effect.map(group.holder.join!(props, sitter && { ...sitter, match: group.match.node }), live => {

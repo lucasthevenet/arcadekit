@@ -10,8 +10,8 @@ import { receiver, type Receiver } from "./receiver.js"
 import { staging } from "./stage.js"
 
 /**
- * What a room would send of a match, for the machine that runs the match itself. Every view goes through the codecs of its
- * contracts, so a page that works at home is shown the very same in a room.
+ * What a room would send of a match, for the machine that runs the match itself. Every view is written and read as there,
+ * so a page that works at home is shown the very same in a room.
  */
 function mirror(view: Listing) {
   const match = "here", stage = staging(view)

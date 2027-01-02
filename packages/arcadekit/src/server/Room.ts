@@ -94,7 +94,7 @@ export interface Options<E = never, R = never> {
   readonly record?: boolean
   /**
    * Show each machine only this of the match, and give nobody the game itself. `Replica.define` of `arcadekit/replication`
-   * makes one. The nodes of the game that implement its contracts are what a machine is shown.
+   * makes one. The synchronizers in it are what a machine is shown.
    */
   readonly shows?: Shows
 }

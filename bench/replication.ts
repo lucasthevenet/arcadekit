@@ -3,23 +3,22 @@ import { Effect, Schema } from "effect"
 import { Node, Session } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-class Spot extends Node.Contract<Spot>()("Spot", { x: Schema.Int, y: Schema.Int }) {}
-const listing = Replica.define({ name: "grid", version: 1, nodes: [Spot] })
+class SpotSync extends Replica.Sync<SpotSync>()("SpotSync", { x: Schema.Int, y: Schema.Int }) {}
+const listing = Replica.define({ name: "grid", version: 1, nodes: [SpotSync] })
 
 const visible = Interest.box({ x: 0, y: 0 }, { x: 15, y: 15 })
 /** A grid in which the first rows move. Without a `box` everybody sees all of it. */
 const grid = (moving: number, box?: typeof visible) => {
-  const Rules = Node.implement(Spot, {
+  class Spot extends Node.Service<Spot>()("Spot", {
     make: Effect.fnUntraced(function*({ x, y }: { readonly x: number; readonly y: number }) {
       const steps = yield* Node.state(0)
       if (y < moving) yield* Node.process(steps.update(n => (n + 1) % 20))
-      if (box) yield* Replica.visibleTo(() => box({ x, y }))
-      return { x: y < moving ? Effect.map(steps.get, steps => x + steps) : Effect.succeed(x), y: Effect.succeed(y) }
+      yield* SpotSync.add("Sync", { x: y < moving ? Effect.map(steps.get, steps => x + steps) : x, y }, box && { visibleTo: () => box({ x, y }) })
     })
-  })
+  }) {}
   class Grid extends Node.Service<Grid>()("Grid", {
     make: () => Effect.forEach(Array.from({ length: 1024 }, (_, i) => i), i =>
-      Rules.add(`Spot ${i}`, { x: i % 32, y: i >> 5 }), { discard: true })
+      Spot.add(`Spot ${i}`, { x: i % 32, y: i >> 5 }), { discard: true })
   }) {}
   return Node.simulation(Grid)
 }

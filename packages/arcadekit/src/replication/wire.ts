@@ -1,9 +1,7 @@
-import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { isOwnerOnly, schemaOf } from "../internal/node/fields.js"
-import type { Fields } from "../Node.js"
 import { capacity } from "../internal/runtime.js"
-import { Failure, type Contract, type Limits } from "./model.js"
+import { Failure, type Limits } from "./model.js"
+import type { Fields, Sync } from "./sync.js"
 
 export const strict = { onExcessProperty: "error" } as const
 /** Goes up when packets change, so that two ends of different releases part at once. */
@@ -12,7 +10,7 @@ const tick = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX
 const id = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const fields = Schema.Record(Schema.String, Schema.Json)
-/** The id of a node, its contract, the node above it, whether it is the viewer's own, and those of its fields that the viewer may know. */
+/** The id of a node, its class, the node above it, whether it is the viewer's own, and what it says. */
 const added = Schema.Array(Schema.Tuple([id, key, Schema.NullOr(id), Schema.Boolean, fields]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
@@ -58,33 +56,25 @@ export function limits(options: Limits) {
 /** How one field is written. */
 export interface Field {
   readonly name: string
-  /** Whether only the owner of a node gets to know it. */
-  readonly secret: boolean
   readonly encode: (value: unknown) => Schema.Json
   readonly decode: (json: Schema.Json) => unknown
 }
 
-/** How each field of a contract is written. */
+/** How what a synchronizer says is written. */
 export interface Codec {
   readonly key: string
-  /** The fields as the contract has them. The rules that implement it have the very same object. */
-  readonly data: Contract["data"]
-  /** What everybody who knows of a node gets, and what its owner gets. */
-  readonly open: readonly Field[]
-  readonly all: readonly Field[]
-  /**
-   * The fields that are there, as a page has them. A secret is an `Option`. It is an error when it comes with a node that is
-   * not the viewer's own, and with a `whole` node every field that the viewer may know has to come.
-   */
-  readonly decode: (json: Readonly<Record<string, Schema.Json>>, mine: boolean, whole: boolean) => Readonly<Record<string, unknown>>
+  /** The schemas as its class has them. Each node of that class has the very same object. */
+  readonly said: Fields
+  readonly fields: readonly Field[]
+  /** The fields that are there. With a `whole` node every one of them has to come. */
+  readonly decode: (json: Readonly<Record<string, Schema.Json>>, whole: boolean) => Readonly<Record<string, unknown>>
 }
 
-function codec({ key, data }: Contract): Codec {
-  const all = Object.entries(data as Fields).map(([name, field]): Field => {
-    const wire = Schema.toCodecJson(schemaOf(field)), write = Schema.encodeUnknownSync(wire, strict), secret = isOwnerOnly(field)
-    const read = Schema.decodeUnknownSync(wire, strict)
+function codec({ key, fields: said }: Sync<any, Fields>): Codec {
+  const fields = Object.entries(said).map(([name, schema]): Field => {
+    const wire = Schema.toCodecJson(schema), write = Schema.encodeUnknownSync(wire, strict)
     return {
-      name, secret, decode: json => secret ? Option.some(read(json)) : read(json),
+      name, decode: Schema.decodeUnknownSync(wire, strict),
       encode(value) {
         const json = write(value) as Schema.Json | undefined
         if (json === undefined) throw new TypeError(`${name} of ${key} is undefined, which cannot be sent. Use null or an Option`)
@@ -92,25 +82,23 @@ function codec({ key, data }: Contract): Codec {
       }
     }
   })
-  const open = all.filter(({ secret }) => !secret), byName = new Map(all.map(field => [field.name, field]))
-  const hidden = Object.fromEntries(all.filter(({ secret }) => secret).map(({ name }) => [name, Option.none()]))
+  const byName = new Map(fields.map(field => [field.name, field]))
   return {
-    key, data, all, open,
-    decode(json, mine, whole) {
+    key, said, fields,
+    decode(json, whole) {
       const names = Object.keys(json)
-      if (whole && names.length !== (mine ? all : open).length) throw new Failure({ reason: "malformed" })
-      const read = Object.fromEntries(names.map(name => {
+      if (whole && names.length !== fields.length) throw new Failure({ reason: "malformed" })
+      return Object.fromEntries(names.map(name => {
         const field = byName.get(name)
-        if (!field || field.secret && !mine) throw new Failure({ reason: "malformed" })
+        if (!field) throw new Failure({ reason: "malformed" })
         return [name, field.decode(json[name]!)]
       }))
-      return whole && !mine ? { ...hidden, ...read } : read
     }
   }
 }
 
-/** How the nodes of each contract are written, by its name. */
-export const codecs = (nodes: readonly Contract[]): ReadonlyMap<string, Codec> => new Map(nodes.map(node => [node.key, codec(node)]))
+/** How the nodes of each listed class are written, by its name. */
+export const codecs = (nodes: readonly Sync<any, any>[]): ReadonlyMap<string, Codec> => new Map(nodes.map(node => [node.key, codec(node)]))
 
 export function attempt<A>(reason: Failure["reason"], f: () => A): A {
   try { return f() }
