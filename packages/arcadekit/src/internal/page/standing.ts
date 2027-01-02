@@ -4,8 +4,9 @@ import * as Mat3 from "../../math/Mat3.js"
 import * as Vec2 from "../../math/Vec2.js"
 import type * as Node2D from "../../Node2D.js"
 import { seenAt } from "../node/place.js"
-import type { Drawing, Live, Places, Space } from "../node/tree.js"
+import type { Live, Places, Space } from "../node/tree.js"
 import { type Followed, followedBy, followedOf } from "./follow.js"
+import { type Drawing, pagedOf } from "./paged.js"
 
 /** How a node gets into its picture when something scales it, which only happens in the plane. */
 export interface Frame {
@@ -56,7 +57,7 @@ export const bend = (matrix: Mat3.Mat3, moved: unknown, scale: Mat3.Mat3 | undef
 /** What scales a node itself, in the order in which it was said. */
 function scaleOf(space: Space<any>, node: Live): Mat3.Mat3 | undefined {
   let all: Mat3.Mat3 | undefined
-  for (const drawing of node.drawings) {
+  for (const drawing of pagedOf(node).drawings) {
     if (drawing._tag !== "Scale" || drawing.by.renderer.stage.space !== space) continue
     const own = drawing.own(node)
     if (own) all = all ? Mat3.multiply(all, own) : own
@@ -82,7 +83,7 @@ export interface Standing<P> extends Spot<P> {
 }
 
 /** What makes a picture of its own out of what a node draws in one space. */
-export const layerOf = (space: Space<any>, node: Live) => node.drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Layer" }> =>
+export const layerOf = (space: Space<any>, node: Live) => pagedOf(node).drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Layer" }> =>
   drawing._tag === "Layer" && drawing.by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
@@ -114,7 +115,7 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     if (placed === undefined) return undefined
     moved = moved ? space.compose(moved, placed) : placed
   }
-  const layer = layerOf(space, node) !== undefined, control = node.control?.space === space ? node.control : undefined
+  const layer = layerOf(space, node) !== undefined, laid = pagedOf(node).control, control = laid?.space === space ? laid : undefined
   // Nothing carries a picture of its own or scales it, so its node is at the origin of it.
   const above: Spot<P> = layer ? { here: space.identity, frame: undefined } : around, arranged = control?.arranges ?? (!layer && around.arranged)
   if (layer) moved = undefined

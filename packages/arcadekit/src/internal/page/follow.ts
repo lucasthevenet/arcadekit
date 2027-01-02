@@ -13,6 +13,7 @@ import {
   bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
 import type { Driven, Matches, Playing } from "./match.js"
+import { pagedOf } from "./paged.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -527,7 +528,7 @@ export class Followers {
   }
 
   private leave(group: Group, followed: Followed) {
-    const live = followed.live!, { tree, ending } = live
+    const live = followed.live!, { tree } = live, { ending } = pagedOf(live)
     if (live.freed) return
     if (!ending) return tree.free(live)
     group.leaving.add(followed)

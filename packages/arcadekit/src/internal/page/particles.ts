@@ -6,9 +6,10 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { Bound, Content } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
-import { type Live, Making, pageOf, type Run, type Seen, touch } from "../node/tree.js"
+import { type Live, Making, pageOf, type Run, touch } from "../node/tree.js"
 import { timeIn } from "../node/time.js"
 import { type Drawer, drawing, reading } from "./drawing.js"
+import type { Seen } from "./paged.js"
 import { leaving, spotted } from "./standing.js"
 
 /** What a node that emits particles offers. */

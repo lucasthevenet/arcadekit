@@ -26,8 +26,6 @@ import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw, hash } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
-import type { Box } from "../../browser/Canvas.js"
-import type { Mat3 } from "../../math/Mat3.js"
 import type { Vec2 } from "../../math/Vec2.js"
 import type { Pose } from "../../Node2D.js"
 import type { State, SystemClock } from "../kernel/records.js"
@@ -35,6 +33,7 @@ import type { Attention } from "../page/attention.js"
 import type { Cursors } from "../page/cursors.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
+import type { Screen } from "../page/paged.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import { namesOf } from "./look.js"
@@ -235,17 +234,6 @@ export function answering<A>(asked: { asking?: boolean }, ask: () => A, without:
   }
 }
 
-/** Something with a size, which a layout puts somewhere before a page is drawn. */
-export interface Control<P = any> {
-  readonly space: Space<P>
-  /** Whether it says where the controls below it go. */
-  readonly arranges: boolean
-  /** Where the last layout put it, from what holds it. Nothing, while it is not shown. */
-  at: P | undefined
-  /** Whether what it is scrolled in shows nothing of it, so that it need not be drawn. */
-  away?: boolean
-}
-
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -285,7 +273,6 @@ export class Live {
   readonly shows: (((value: any) => unknown) | undefined)[] = []
   children: Live[] = []
   place: Place | undefined
-  control: Control | undefined
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
@@ -295,16 +282,8 @@ export class Live {
   readonly turns: Turn[] = []
   /** How many signals it declared. */
   signals = 0
-  /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
-  readonly drawings: Drawing[] = []
-  /** What runs before each displayed frame, with the seconds since the last one. */
-  readonly frames: ((seconds: number) => Run)[] = []
-  /** What a node that follows another one still plays when that one is gone. */
-  ending: Run | undefined
-  /** What a page node does right before it goes, while it still knows where it is. */
-  parting: (() => void)[] | undefined
-  /** The surface it was last drawn on, with all below it. */
-  screen: Screen | undefined
+  /** What a page keeps for this node, which only the page knows. In a room nothing does. */
+  paged: unknown
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
   /** Geometry that its `make` gives a server. A checkpoint only names it, because `make` gives the same whenever it runs. */
@@ -338,61 +317,6 @@ export class Live {
     this.guessed = tree.guess
     this.beside = parent?.apart ?? false
   }
-}
-
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, how large they are, or what is around them. */
-export type Drawing = { readonly by: By } & (
-  /** Draws something around the shapes of all that is below the node, such as what cuts them. */
-  | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
-  /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
-  /**
-   * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
-   * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
-   */
-  | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown; readonly pose: Run<unknown> }
-  /** A picture of its own, which fills the surface. */
-  | { readonly _tag: "Layer"; readonly box?: undefined }
-  /** One that fills only `box` of the surface. `clip` cuts shapes to that, with the renderer that the node asked for. */
-  | { readonly _tag: "Layer"; readonly box: Run<Box>; readonly clip: Clip }
-  /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
-  | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
-  /**
-   * For the node and all below it, after its place. `own` gives its matrix, and nothing while it is being asked.
-   * `put` draws shapes through a matrix.
-   */
-  | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
-)
-/** Show only what lies in the box. */
-export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown
-/** The renderer that a node draws with, and the name that a program provides it under. */
-export interface By<R = any> {
-  readonly name: string
-  readonly renderer: R
-}
-/** The surface that is drawn, and how far the display is from the last tick to this one. */
-export interface Seen {
-  readonly alpha: number
-  readonly size: readonly [number, number]
-}
-
-/** What a node can know of the surface it is drawn on. */
-export interface Screen {
-  /**
-   * Its logical size. For a surface that fills its element it is the size of that element now, in CSS pixels, which can
-   * have a fraction.
-   */
-  readonly size: readonly [number, number]
-  /**
-   * Milliseconds of processor time that the last draw of it took. Time on the graphics card is not in it. It is zero
-   * before the first draw.
-   */
-  readonly cost: number
-  /**
-   * Milliseconds the graphics card needed for a recent draw of it. The number arrives some frames after that draw, and
-   * stays until a newer one does. Not every draw is timed, and Canvas 2D never is.
-   */
-  readonly gpuCost: number | undefined
 }
 
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
@@ -739,6 +663,8 @@ export interface Page {
   readonly moment: () => { readonly time: number; readonly since: number }
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
+  /** Told right before a node goes with all below it, while they still know where they are. */
+  readonly parting: (node: Live) => void
   /** Told when a change to the tree is done. */
   readonly settled: () => void
 }
@@ -987,12 +913,7 @@ export class Tree {
     // A node can end in its own `make`, which may not change its group. That was touched when the node joined it.
     if (this.making === 0 || this.maker !== node.id || this.wiring !== undefined) touch(node.parent)
     this.order = undefined
-    const part = (at: Live) => {
-      if (at.freed) return
-      at.parting?.forEach(last => last())
-      at.children.forEach(part)
-    }
-    if (this.page) part(node)
+    this.page?.parting(node)
     const mark = (at: Live) => {
       at.freed = true
       at.touched = true

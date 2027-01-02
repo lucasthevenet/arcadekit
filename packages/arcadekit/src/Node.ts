@@ -76,6 +76,7 @@ import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
+import { pagedOf } from "./internal/page/paged.js"
 import { following } from "./internal/page/seats.js"
 import type * as Message from "./Message.js"
 
@@ -916,7 +917,7 @@ export const ending = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effe
   Effect.map(Making, node => {
     pageOf(node)
     if (node.kind.mode) throw new TypeError(`${pathOf(node)} is a mode, and Node.ending is for when the whole node goes. Declare it outside`)
-    node.ending = Effect.asVoid(effect) as Effect.Effect<void>
+    pagedOf(node).ending = Effect.asVoid(effect) as Effect.Effect<void>
   }) as never
 
 /**
@@ -948,7 +949,7 @@ export const frame = <R>(
 ): Effect.Effect<void, never, Making | OnPage | Deferred<R>> => Effect.map(Making, node => {
   pageOf(node)
   const time = timeIn(node)
-  node.frames.push(seconds => Effect.suspend(() => time.pace === 0 ? Effect.void : Effect.asVoid(effect(seconds * time.pace)) as Effect.Effect<void>))
+  pagedOf(node).frames.push(seconds => Effect.suspend(() => time.pace === 0 ? Effect.void : Effect.asVoid(effect(seconds * time.pace)) as Effect.Effect<void>))
 }) as never
 
 /**

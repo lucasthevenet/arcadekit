@@ -35,6 +35,7 @@ import { Followers } from "./follow.js"
 import { type Caused, Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
 import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import { leave, pagedOf } from "./paged.js"
 import { Pointing } from "./pointing.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
@@ -205,7 +206,7 @@ export function page<E = never, R = never>(
   const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing(), attention = new Attention(options.presence), cursors = new Cursors()
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, places, hands, holding, pointing, attention, cursors, settled, follow: followers.add,
+    fork, act, places, hands, holding, pointing, attention, cursors, parting: leave, settled, follow: followers.add,
     moment() {
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
       return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }
@@ -304,8 +305,8 @@ export function page<E = never, R = never>(
         }
       })
     },
-    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
-      Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
+    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => pagedOf(node).frames.length > 0), node =>
+      Effect.forEach(pagedOf(node).frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
     frame(past) {
       const { modal } = route(tree, last, tree.spent, globals)
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }

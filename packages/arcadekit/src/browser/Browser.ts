@@ -18,10 +18,11 @@ import { type Args, type Closed, compiledOf, type Game, type InScope, type Place
 import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
 import type { Heard } from "../internal/node/cell.js"
-import { type Channel, Current, type Kind, type Listener, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import { type Channel, Current, type Kind, type Listener, type Live, pageOf } from "../internal/node/tree.js"
 import { lastBeats } from "../internal/page/attention.js"
 import { Keys } from "../internal/page/hands.js"
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
+import { pagedOf, type Screen } from "../internal/page/paged.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
 import { layerOf } from "../internal/page/standing.js"
@@ -39,7 +40,7 @@ import { live } from "./devices.js"
 import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
 export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
-export type { Screen } from "../internal/node/tree.js"
+export type { Screen } from "../internal/page/paged.js"
 export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
@@ -133,7 +134,10 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
   pageOf(node)
   // Two surfaces can show one node, and then it is the one that is drawn now.
   if (node.tree.screen) return node.tree.screen
-  for (let at: Live | undefined = node; at; at = at.parent) if (at.screen) return at.screen
+  for (let at: Live | undefined = node; at; at = at.parent) {
+    const { screen } = pagedOf(at)
+    if (screen) return screen
+  }
   return blank
 })
 
@@ -171,7 +175,7 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
 export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | undefined> = Effect.flatMap(Current, node => {
   const { pointing } = pageOf(node)
   let root: Live | undefined = node
-  while (root && !root.screen) root = root.parent
+  while (root && !pagedOf(root).screen) root = root.parent
   const at = root && pointing.on(root)
   let picture = node
   while (picture.parent && !layerOf(Node2D.space, picture)) picture = picture.parent

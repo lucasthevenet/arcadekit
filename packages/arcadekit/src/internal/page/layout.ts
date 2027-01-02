@@ -4,12 +4,13 @@
  */
 import type { Size } from "../../browser/Renderer.js"
 import * as Node2D from "../../Node2D.js"
-import type { Control, Live, Run, Seen } from "../node/tree.js"
+import type { Live, Run } from "../node/tree.js"
 import type { View2D } from "./camera2d.js"
 import type { Sight } from "./cameras.js"
 import type { Holds } from "./holding.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
+import { type Control, pagedOf, type Seen } from "./paged.js"
 import type { HtmlView } from "./screen.js"
 import { layerOf, outside, type Spot, stand, type Standing, through } from "./standing.js"
 
@@ -116,6 +117,8 @@ export interface Dimensions {
   readonly width: number
   readonly height: number
 }
+/** The control that a node is, if it is one. */
+const laidOf = (node: Live) => pagedOf(node).control as Laid | undefined
 
 /** One control where it is drawn. */
 export interface Settled extends About {
@@ -261,7 +264,7 @@ function wayTo(node: Live, end: Live | undefined, root: Live, ask: Ask): "cell" 
     const { place } = at, followed = followedOf(at) ?? (at === root ? followedBy(at) : undefined)
     if (followed && !followed.drawn()) return undefined
     if (place?.space === space && place.own() === undefined) return undefined
-    for (const drawing of at.drawings) {
+    for (const drawing of pagedOf(at).drawings) {
       if (drawing._tag === "Item" && drawing.by.renderer.stage.space === space && ask(at, drawing.opacity) === undefined) return undefined
     }
     // Nothing carries a picture of its own.
@@ -275,7 +278,7 @@ function wayTo(node: Live, end: Live | undefined, root: Live, ask: Ask): "cell" 
 function opacityOf(node: Live, root: Live, ask: Ask): number {
   let all = 1
   for (let at: Live | undefined = node; at; at = at === root ? undefined : at.parent) {
-    for (const drawing of at.drawings) {
+    for (const drawing of pagedOf(at).drawings) {
       if (drawing._tag === "Item" && drawing.by.renderer.stage.space === space) all *= ask<number | undefined>(at, drawing.opacity) ?? 0
     }
   }
@@ -287,11 +290,11 @@ const clear = 8
 
 /** Scroll whatever a control is in, so that it is in sight. It is true if anything had to move. */
 function reveal(node: Live): boolean {
-  let own = node.control as Laid, moved = false
+  let own = laidOf(node)!, moved = false
   const { width, height } = own.size, at = { x: 0, y: 0 }, long = { x: width, y: height }
   // A picture of its own lies over what is around it, and is not scrolled with that.
   for (let one = node; one.parent && !layerOf(space, one); one = one.parent) {
-    const next = one.parent.control as Laid | undefined
+    const next = laidOf(one.parent)
     if (!next) continue
     at.x += own.at!.x
     at.y += own.at!.y
@@ -320,7 +323,7 @@ export function lay(root: Live, [width, height]: Size, ask: Ask, keep?: Live) {
   const tops: Top[] = []
   const visit = (node: Live, above: { readonly item: Item; readonly node: Live } | undefined, room: Dimensions) => {
     if (node.freed) return
-    const control = node.control as Laid | undefined, layer = layerOf(space, node)
+    const control = laidOf(node), layer = layerOf(space, node)
     let around = layer ? undefined : above
     // What is in a part of the surface has only that part.
     if (layer) room = layer.box ? ask<Rect>(node, () => layer.box) : { width, height }
@@ -346,7 +349,7 @@ export function lay(root: Live, [width, height]: Size, ask: Ask, keep?: Live) {
     }
   }
   place(false)
-  if (keep && !keep.freed && (keep.control as Laid | undefined)?.at && reveal(keep)) place(true)
+  if (keep && !keep.freed && laidOf(keep)?.at && reveal(keep)) place(true)
 }
 
 /** The part of one that is in the other. */
@@ -366,14 +369,14 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
   const pictures: Picture[] = [{ found: [] }]
   let order = 0
   const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, holder: Live | undefined, around: Live | undefined) => {
-    const control = node.control as Laid | undefined
+    const control = laidOf(node)
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
     if (!own) return
     const layer = layerOf(space, node), picture: Picture = layer ? { found: [], box: layer.box && ask<Rect>(node, () => layer.box) } : outer
     const scroller = picture === outer ? around : undefined
     if (picture !== outer) pictures.push(picture)
-    for (const drawing of node.drawings) {
+    for (const drawing of pagedOf(node).drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
       const chosen = drawing.chosen()
       if (!picture.camera || chosen > picture.camera.chosen) picture.camera = { chosen, view: ask<Sight<View2D>>(node, drawing.look).view }

@@ -6,6 +6,7 @@ import * as Node2D from "../../Node2D.js"
 import * as Node3D from "../../Node3D.js"
 import { type Channel, type Current, type Live, type Making, making, pageOf, type Run, type Space, type Tree, within } from "../node/tree.js"
 import { followedBy, isAbsent, speakerOf } from "../page/follow.js"
+import { pagedOf } from "../page/paged.js"
 import { gainOf, guessed, looking } from "./ask.js"
 import { type Desk, Mixer } from "./desk.js"
 import { type Bus, type Clip, master } from "./device.js"
@@ -102,7 +103,7 @@ export const cueing = (
     // The last word of a game node is confirmed when this node is gone. The signal lasts until then, and this with it.
     node.undo.push(() => { if (!speaker?.maySpeak()) leave() })
   }
-  ;(node.parting ??= []).push(() => { was = spots(desk, node, shot) })
+  ;(pagedOf(node).parting ??= []).push(() => { was = spots(desk, node, shot) })
   if (followed) node.processes.push(Effect.sync(() => followed.look()))
   if (!Effect.isEffect(signal)) return join(signal)
   yield* tree.later(() => tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Heard<unknown>>, join))))

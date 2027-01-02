@@ -107,7 +107,7 @@ const rules: readonly Sabotage[] = [
     edits: [["    if (place?.space === space && place.own() === undefined) return undefined\n", ""]] },
   // What is drawn
   { rule: "a control that is left out is drawn", breaks: "draws nothing of what is not visible", file: scene,
-    edits: [["if (node.freed || node.control?.space === space && node.control.at === undefined) return", "if (node.freed) return"]] },
+    edits: [["if (control?.space === space && control.at === undefined) return", ""]] },
   { rule: "a control on a picture of its own is drawn in the one around it", breaks: "draws a menu in its own picture, where its layout says",
     file: scene, edits: [["if (moved && !around && inner.length > 0) base.push(", "if (moved && !around && inner.length > 0) into.push("]] },
   { rule: "the space at the end of a line is counted", breaks: broken, file: letters,

@@ -61,6 +61,7 @@ import type { Now as Used } from "../internal/page/hands.js"
 import type { Holds } from "../internal/page/holding.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
+import { pagedOf } from "../internal/page/paged.js"
 import { type Drawn as Content, type HtmlHelper, type HtmlNeeds, htmlViews } from "../internal/page/screen.js"
 import type * as Vec2 from "../math/Vec2.js"
 import * as Node from "../Node.js"
@@ -342,7 +343,7 @@ const sides = (name: string, edges: Edges): Record<Layout.Axis, Layout.Sides> =>
 /** Make the node that is being made a control. */
 const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, never, Drawn> => Effect.gen(function*() {
   const renderer = yield* Draw2D.Renderer2D, node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
-  if (node.control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
+  if (pagedOf(node).control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
   const { align, scale, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
   let now = {} as Said<P>, fixed: Layout.Asked | undefined
   const asked = (all: Said<Omit<Cell, "align">> & { readonly alignX?: Align; readonly alignY?: Align }): Layout.Asked => {
@@ -366,7 +367,7 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
       return Effect.isEffect(made) ? Effect.map(made as Effect.Effect<never>, asked) : fixed = asked(made as never)
     }
   }
-  node.control = control
+  pagedOf(node).control = control
   if (scale !== undefined) {
     yield* Draw2D.item({ scale, pivot: Effect.sync(() => ({ x: control.size.width / 2, y: control.size.height / 2 })) })
   }
@@ -380,7 +381,7 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
     return state.focused ? [...Array.isArray(made) ? made : [made], around(renderer.draw, `${key}/focus`, control.size, focus)] : made
   })
   const { around: surround } = kind, { key: name } = Draw2D.Renderer2D
-  if (surround) node.drawings.push({
+  if (surround) pagedOf(node).drawings.push({
     _tag: "Around", by: { name, renderer }, around: (key, shapes) => surround(renderer.draw as Draw, key, shapes, control.size)
   })
   return {

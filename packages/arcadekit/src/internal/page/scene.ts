@@ -11,10 +11,11 @@ import * as Node2D from "../../Node2D.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Bound, Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { answering, type By, type Clip, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+import { answering, type Live, Making, pageOf, type Tree } from "../node/tree.js"
 import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
+import { type By, type Clip, type Drawing, pagedOf, type Screen, type Seen } from "./paged.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
 import { areaOf, bend, layerOf, outside, type Spot, spotted, stand, type Standing } from "./standing.js"
 
@@ -63,7 +64,7 @@ function painters(root: Live): readonly (Painter & { readonly holds: boolean })[
   const found = new Map<unknown, { readonly by: Painter; readonly node: Live; holds: boolean }>()
   const visit = (node: Live) => {
     if (node.freed) return
-    for (const { by } of node.drawings) {
+    for (const { by } of pagedOf(node).drawings) {
       const { stage } = (by as Painter).renderer, other = found.get(stage.space)
       const holds = (by as Painter).renderer.draw?.element !== undefined
       if (!other) found.set(stage.space, { by, node, holds })
@@ -100,7 +101,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
   /** What a node says of itself multiplies with what is said around it. */
   const seeing = (node: Live, around: Seeing) => {
     let seen = around
-    for (const drawing of node.drawings) {
+    for (const drawing of pagedOf(node).drawings) {
       if (drawing._tag !== "Item" || drawing.by.renderer.stage !== stage) continue
       const own = ask<number | undefined>(node, drawing.opacity)
       seen = { opacity: seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own, fade: drawing.fade }
@@ -108,7 +109,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     return seen
   }
   /** What draws shapes through a matrix, from the nearest node that is scaled. */
-  const putOf = (node: Live): Scaling["put"] => node.drawings.find((drawing): drawing is Scaling =>
+  const putOf = (node: Live): Scaling["put"] => pagedOf(node).drawings.find((drawing): drawing is Scaling =>
     drawing._tag === "Scale" && drawing.by.renderer.stage.space === space)?.put ?? putOf(node.parent!)
   /** Take back where a list is, for what stays where it is on the page. That keeps its place among what the others draw. */
   const staying = (node: Live, shapes: readonly unknown[], list: Spot<unknown> | undefined) => {
@@ -154,16 +155,18 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
   /** Begin to scale at a node, whose list is where it would be without its own scale. */
   const scaling = (node: Live, matrix: Mat3.Mat3): Bent => ({ matrix, put: putOf(node), list: () => spotted(space, node, at.alpha)?.carried })
   const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing, held: Bent | undefined) => {
+    if (node.freed) return
+    const { drawings, control } = pagedOf(node)
     // A control that the layout left out has no place.
-    if (node.freed || node.control?.space === space && node.control.at === undefined) return
+    if (control?.space === space && control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
     const { moved, scale } = own, layer = layerOf(space, node)
     const picture = layer ? open(String(node.id), layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
     const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
-    const cut = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
+    if (!control?.away) drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
+    const cut = drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
     // The list of what is cut is at the node itself, with its scale.
     const below: unknown[] = cut ? [] : inner, inside = cut && bent ? { ...bent, matrix: Mat3.identity, list: () => spotted(space, node, at.alpha) } : bent
     for (const child of node.children) visit(child, own, picture, below, seen, inside)
@@ -233,7 +236,7 @@ export function sheets(
 function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
   const { tree } = root
   tree.alpha = at.alpha
-  tree.screen = root.screen = screen
+  tree.screen = pagedOf(root).screen = screen
   try {
     return what()
   } finally {
@@ -306,7 +309,7 @@ type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) => Drawing) => Effect.gen(function*() {
   const renderer = yield* service, node = yield* Making
   pageOf(node)
-  node.drawings.push(drawing({ name: service.key, renderer }))
+  pagedOf(node).drawings.push(drawing({ name: service.key, renderer }))
 }) as Effect.Effect<void, never, Making | OnPage | I>
 
 /** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */

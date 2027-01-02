@@ -360,7 +360,7 @@ const rules: readonly Sabotage[] = [
     edits: [["seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own", "own === undefined ? undefined : (seen.opacity ?? 1) * own"]] },
   { rule: "a node fades only what it says after that", breaks: hides, file: scene,
     edits: [["seen = seeing(node, shown)", "seen = seeing(node, shown), first = shown"],
-      ["picture, inner, seen, bent))\n", "picture, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first, bent))\n"]] },
+      ["picture, inner, seen, bent))\n", "picture, inner, drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first, bent))\n"]] },
   { rule: "a hidden node is asked what it draws", breaks: hides, file: scene,
     edits: [["        if (opacity === undefined) return\n", ""], ["opacity === 1 ? all : all.map(", "opacity === undefined ? [] : opacity === 1 ? all : all.map("]] },
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
