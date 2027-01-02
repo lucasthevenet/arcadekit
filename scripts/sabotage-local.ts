@@ -142,7 +142,7 @@ const rules: readonly Sabotage[] = [
     edits: [["find(shown.confirmed.game, node)", "find(shown.now.game, node)"]] },
   { rule: "an earlier tick is shown with the newest commit of its session",
     breaks: "shows a tool an earlier tick of a session as it was kept",
-    file: match, edits: [["past ? { seats, now: past, confirmed: past }", "past ? { seats, ...latest }"]] },
+    file: match, edits: [["past ? { seats, now: past, confirmed: past }", "past ? { seats, ...latest } as Shown"]] },
   { rule: "a tick without news moves the last step again", breaks: "stands still in a tick it skips for the room",
     file: match,
     edits: [["    before = latest\n    const now = driver",
