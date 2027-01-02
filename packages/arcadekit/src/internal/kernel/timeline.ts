@@ -9,7 +9,7 @@
  * to the next. The input of a tick is what it took, so a peer and a replay that are given it need not know of the rest.
  */
 import { type Frame, merge, neutral, predict } from "../../input/frame.js"
-import { hash } from "../../replay/values.js"
+import { hash } from "../values.js"
 import { Desync, WindowExceeded } from "../errors.js"
 import { fit, said } from "../input.js"
 import { named, save } from "./checkpoint.js"

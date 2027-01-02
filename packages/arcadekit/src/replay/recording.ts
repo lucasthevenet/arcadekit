@@ -21,7 +21,7 @@ import { replay as replayFormat } from "../internal/formats.js"
 import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../internal/geometry.js"
 import { freeze } from "../internal/data.js"
 import * as Snapshot from "./Snapshot.js"
-import * as Values from "./values.js"
+import * as Values from "../internal/values.js"
 
 export class InvalidReplay extends Data.TaggedError("InvalidReplay")<{
   readonly tick?: number
