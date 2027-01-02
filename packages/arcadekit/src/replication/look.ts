@@ -6,7 +6,7 @@ import { type Any, asking } from "./contract.js"
 import { receive } from "./peer.js"
 import { type Presentation, presenting } from "./presentation.js"
 import { receiver, type Receiver } from "./receiver.js"
-import type { AnyScene } from "./scene.js"
+import type { Scene } from "./scene.js"
 import type { Eye, Projection } from "./serving.js"
 import { standing } from "./standing.js"
 
@@ -35,7 +35,7 @@ export const looking = (
   view: Any, { lead, present = [] }: { readonly lead?: number | undefined; readonly present?: readonly Presentation<any>[] | undefined },
   projection?: Projection<Any, unknown, unknown>
 ): Look => {
-  const show = (list = present) => "nodes" in view ? standing(view as AnyScene, presenting(list)) : presenting(list)
+  const show = (list = present) => "nodes" in view ? standing(view as Scene, presenting(list)) : presenting(list)
   return {
   name: asking(view), version: view.version,
   accepts: new Map(view.accepts?.map((message): readonly [string, FromPlayer] => [message.tag, message])),

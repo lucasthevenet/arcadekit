@@ -67,7 +67,7 @@ import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
   actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, inPlace, Into, type Kind, type Live, Making, pathOf, reach, rest,
-  type Space, Wiring, within
+  Wiring, within
 } from "./internal/node/tree.js"
 import { Clock, deltaOf, paced, paceAt, ticksIn, timeAround, timed, timeIn, timeOf } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
@@ -197,24 +197,42 @@ export interface Contract<in out Self, in out Shape, out Id extends string = str
   readonly key: Id
 }
 
-/** What a node of these fields offers: an Effect for each. One with an optional key may have nothing to say. */
-export type Offers<F extends Schema.Struct.Fields> = {
-  readonly [K in keyof F]: Effect.Effect<F[K]["Type"] | (K extends Missable<F> ? undefined : never)>
+/** Many nodes of one contract, which come and go or belong to the players. */
+export interface Many<out C> {
+  readonly many: C
+}
+/** What a contract can say that a node has: data, by its schema, and other nodes, by their contracts. */
+export type Members = Readonly<Record<string, Schema.Top | Contract<any, any> | Many<Contract<any, any>>>>
+/** Those of them that are data. */
+export type FieldsOf<M> = { readonly [K in keyof M as M[K] extends Schema.Top ? K : never]: Extract<M[K], Schema.Top> }
+type Offering<C> = C extends Context.Service<any, infer Shape> ? Shape : never
+/** What a node of these members offers: an Effect for each field, a node as it is, and `all` of many. */
+export type Offers<M> = {
+  readonly [K in keyof M]: M[K] extends Schema.Top ? Effect.Effect<M[K]["Type"] | (K extends Missable<M> ? undefined : never)>
+    : M[K] extends Many<infer C> ? { readonly all: Effect.Effect<readonly Offering<C>[]> } : Offering<M[K]>
 }
 /** The fields that somebody may know a node without. */
-export type Missable<F extends Schema.Struct.Fields> = {
-  [K in keyof F]-?: {} extends Pick<Schema.Struct.Type<F>, K & keyof Schema.Struct.Type<F>> ? K : never
-}[keyof F]
-/** A dimension in which a node is somewhere, with the schema of a pose. */
-export interface Placing<P = any> {
-  readonly space: Space<P>
-  readonly pose: Schema.ConstraintCodec<P, unknown>
+export type Missable<M> = keyof FieldsOf<M> extends infer K extends keyof FieldsOf<M>
+  ? K extends unknown ? {} extends Pick<Schema.Struct.Type<FieldsOf<M>>, K & keyof Schema.Struct.Type<FieldsOf<M>>> ? K : never : never
+  : never
+
+export interface ContractOptions<Listens extends string = never> {
+  /** Raise it whenever the contract or one of those in it changes. A page with another one is refused. 1 by default. */
+  readonly version?: number
+  /** The axes, buttons and vectors of the match. A page that shows it needs them in its layer. */
+  readonly input?: Readonly<Record<string, Action<Listens>>>
+  /** The messages that a player may send. */
+  readonly accepts?: readonly Message.FromPlayer[]
 }
-/** A contract that says what its fields are, so they can be told to a machine that does not have the node. */
-export interface Fielded<in out Self, in out Shape, out Id extends string, out F extends Schema.Struct.Fields> extends Contract<Self, Shape, Id> {
-  readonly fields: F
-  /** Set when where the node is may be told as well. */
-  readonly place?: Placing | undefined
+/** A contract that says what the node has, so a machine without the rules can be told of it. */
+export interface Described<in out Self, in out Shape, out Id extends string, out M extends Members, out Listens extends string = never>
+  extends Contract<Self, Shape, Id> {
+  readonly members: M
+  readonly options: ContractOptions<Listens>
+}
+/** Says of what a node offers which contract it keeps. It is for the types alone. */
+export interface Keeps<out C> {
+  readonly "~arcadekit/Node/Keeps": () => C
 }
 
 export interface Options<Shape, Props, R> {
@@ -256,14 +274,22 @@ export interface Options<Shape, Props, R> {
  */
 export const Contract = <Self, Shape = {}>(): {
   <const Id extends string>(id: Id): Contract<Self, Shape, Id>
-  <const Id extends string, const F extends Schema.Struct.Fields>(
-    id: Id, fields: F, options?: { readonly place?: Placing }
-  ): Fielded<Self, Shape & Offers<F>, Id, F>
-} => (id: string, fields?: Schema.Struct.Fields, options?: { readonly place?: Placing }) => {
+  <const Id extends string, const M extends Members, const Listens extends string = never>(
+    id: Id, members: M, options?: ContractOptions<Listens>
+  ): Described<Self, Shape & Offers<M>, Id, M, Listens>
+} => (id: string, members?: Members, options: ContractOptions<string> = {}) => {
   if (!id.trim()) throw new TypeError("A node needs a name")
   const type = Context.Service<Self, Shape>()(id)
-  return (fields ? Object.assign(type, { fields, place: options?.place }) : type) as never
+  return (members ? Object.assign(type, { members, options }) : type) as never
 }
+
+/**
+ * Say in a contract that a node has many of another one. `Player.each`, `Player.group` and {@link group} make them.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.4
+ */
+export const many = <C extends Contract<any, any>>(contract: C): Many<C> => ({ many: contract })
 
 /**
  * Give a contract a way to be made. `make` may return more than the contract says, for the node that adds this one and
@@ -272,14 +298,20 @@ export const Contract = <Self, Shape = {}>(): {
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
+export function implement<
+  Self, Shape, Id extends string, M extends Members, Listens extends string, Made extends Shape, R, Props = {}
+>(
+  contract: Described<Self, Shape, Id, M, Listens>, options: Options<Made, Props, R>
+): Class<Self, Shape, Props, R, Id, Made & Keeps<Described<Self, Shape, Id, M, Listens>>>
 export function implement<Self, Shape, Id extends string, Made extends Shape, R, Props = {}>(
   contract: Contract<Self, Shape, Id>, options: Options<Made, Props, R>
-): Class<Self, Shape, Props, R, Id, Made> {
+): Class<Self, Shape, Props, R, Id, Made>
+export function implement(contract: Contract<any, any>, options: Options<any, any, any>): Class<any, any, any, any> {
   const { make } = options
-  const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
-    make: Effect.isEffect(make) ? () => make : make, ...(options.props && { props: options.props }),
-    add: (name: string, props?: Props) => adopt(kindOf(type), name, props ?? {})
-  }) as unknown as Class<Self, Shape, Props, R, Id, Made>
+  const type = Object.assign(Context.Service<any, any>()(contract.key) as object, {
+    contract, make: Effect.isEffect(make) ? () => make : make, ...(options.props && { props: options.props }),
+    add: (name: string, props?: unknown) => adopt(kindOf(type), name, props ?? {})
+  }) as unknown as Class<any, any, any, any>
   return type
 }
 
@@ -794,10 +826,10 @@ export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] ex
  * `bodies: Effect.map(world.view, view => view.rows(moving))`.
  */
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
-  : T extends Fielded<any, any, any, infer F> ? Sights<Offers<F>>
+  : T extends Described<any, any, any, infer M, any> ? Sights<Offers<FieldsOf<M>>>
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
 
-/** A match whose nodes a page can follow: one that it knows all of, or a scene of `Replica.add`. */
+/** A match whose nodes a page can follow: one that it knows all of, or one that `Replica.add` opens by a contract. */
 export type Followable = Pick<Match<any>, "~arcadekit/Match" | "read"> | Pick<Match<any>, "~arcadekit/Match"> & { readonly "~arcadekit/Nodes": true }
 
 /**

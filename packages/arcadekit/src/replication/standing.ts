@@ -11,28 +11,29 @@ import { adopt, type Kind, Making, opened, type Owner, type Saved, View } from "
 import type { Info } from "../Player.js"
 import type { Any, View as Seen } from "./contract.js"
 import type { presenting } from "./presentation.js"
-import type { AnyNode, AnyScene, Row } from "./scene.js"
+import { type AnyNode, fieldsOf, type Row, type Scene, spaceOf } from "./scene.js"
 
 const none = Object.freeze({}), born = Object.freeze({ tick: 0, random: 0 })
 
 /** A node that holds what was told of one, and does nothing. */
-const standIn = ({ key, fields, place }: AnyNode): Kind => ({
-  key,
+const standIn = (type: AnyNode): Kind => ({
+  key: type.key,
   make: () => Effect.map(Making, node => {
-    if (place) placeOf(node, place.space, place.space.identity, true)
-    return Object.fromEntries(Object.keys(fields).map(name => [name, cellOf<unknown>(node, null).get]))
+    return Object.fromEntries(fieldsOf(type).map(([name, field]) => {
+      const space = spaceOf(field)
+      return [name, (space ? placeOf(node, space, space.identity, true) : cellOf<unknown>(node, null)).get]
+    }))
   })
 })
 
-export function standing(scene: AnyScene, show: ReturnType<typeof presenting>): ReturnType<typeof presenting> {
+export function standing(scene: Scene, show: ReturnType<typeof presenting>): ReturnType<typeof presenting> {
   const kinds = scene.nodes.map((type, i) => {
     const of = standIn(type), name = type.key.replaceAll("/", ".")
     const group: Kind = {
       key: `Replica/${type.key}`, of,
       make: () => Effect.map(Making, holder => { holder.join = (props, whose) => holder.tree.mount(of, "#", props, holder, whose) })
     }
-    const { key, place, fields } = type
-    return { key, place, names: Object.keys(fields), group, name, id: i + 2 }
+    return { key: type.key, names: fieldsOf(type).map(([name]) => name), group, name, id: i + 2 }
   })
   const root: Kind = {
     key: `Replica/${scene.key}`, make: () => Effect.forEach(kinds, ({ group, name }) => adopt<void>(group, name, none), { discard: true })
@@ -44,12 +45,12 @@ export function standing(scene: AnyScene, show: ReturnType<typeof presenting>): 
   function savedOf(id: string, told: readonly Told[]): Saved {
     const had = kept.get(id)
     if (had && had.told.length === told.length && told.every(({ row, player }, i) => row === had.told[i]!.row && player?.id === had.told[i]!.player?.id)) return had.saved
-    const { key, names, place } = kinds.find(({ key }) => key === told[0]!.row.node)!, own = told.find(({ row }) => row.mine)
+    const { key, names } = kinds.find(({ key }) => key === told[0]!.row.node)!, own = told.find(({ row }) => row.mine)
     // Players at one machine may know different things of one node.
     const fields: Record<string, unknown> = Object.assign({}, ...told.map(({ row }) => row.fields))
     return Object.freeze({
       id: first + Number(id), type: key, name: "#", props: none, children: [], born: Object.freeze({ tick: 0, random: Number(id) }),
-      cells: Object.freeze([...place ? [told[0]!.row.place] : [], ...names.map(name => fields[name])]),
+      cells: Object.freeze(names.map(name => fields[name])),
       ...(own && { owner: Object.freeze({ id: own.player!.id, slot: own.player!.slot }) as Owner })
     })
   }

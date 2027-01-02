@@ -122,6 +122,8 @@ export interface Kind {
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
   /** The class of the members, for a group. */
   readonly of?: Kind
+  /** The contract that it keeps, for a class of `Node.implement`. */
+  readonly contract?: unknown
   /** Set for a node that only holds what another one puts in it. */
   readonly box?: true
   /** Set for a mode. What it declares lasts as long as the mode does, and is of the node that has the mode. */

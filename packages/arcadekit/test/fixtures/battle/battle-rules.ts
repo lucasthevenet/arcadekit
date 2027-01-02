@@ -2,7 +2,7 @@
 import { Effect, Random, Schema } from "effect"
 import { Input, Node, Node2D, Player } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { Battle, Hand, Mine, Score, Soldier, Walk } from "./battle-nodes.ts"
+import { Battlefield, Hand, Mine, Score, Soldier, Walk } from "./battle-nodes.ts"
 
 const ScoreRules = Node.implement(Score, { make: Effect.map(Node.state(1), round => ({ round: round.get })) })
 
@@ -47,29 +47,32 @@ const TeamVision = Effect.fnUntraced(function*(soldiers: readonly Trooper[]) {
 })
 const SameTeam = (): Replica.See<Trooper> => viewer => ({ team }) => viewer !== null && viewer.slot % 2 === team
 
-/** Soldiers live below the barracks, and the rule for them is said further up. */
+/** The soldiers live in the barracks, of which no page knows. */
 class Barracks extends Node.Service<Barracks>()("Barracks", {
-  props: Props, make: (props: typeof Props.Type) => Player.each("Soldiers", SoldierRules, { props: () => props })
+  props: Props,
+  make: (props: typeof Props.Type) => Replica.visible(Player.each("Soldiers", SoldierRules, { props: () => props }), {
+    when: TeamVision,
+    only: { cooldown: SameTeam }
+  })
 }) {}
 const MineRules = Node.implement(Mine, { make: Effect.map(Node.state(true), armed => ({ armed: armed.get })) })
+const OddTeam = (): Replica.See<unknown> => viewer => () => viewer !== null && viewer.slot % 2 === 1
 
-class Battlefield extends Node.Service<Battlefield>()("Battlefield", {
+const BattlefieldRules = Node.implement(Battlefield, {
   props: Props,
-  make: Effect.fnUntraced(function*(props) {
+  make: Effect.fnUntraced(function*(props: typeof Props.Type) {
     const deck = yield* Deck.add("Deck")
-    yield* ScoreRules.add("Score")
-    for (let i = 0; i < props.mines; i++) yield* MineRules.add(`Mine ${i}`)
-    const hands = yield* Player.each("Hands", HandRules)
-    yield* Barracks.add("Barracks", props)
+    const score = yield* Replica.shared(ScoreRules.add("Score"))
+    const mines = yield* Replica.visible(Node.group("Mines", MineRules), { when: OddTeam })
+    const hands = yield* Replica.owned(Player.each("Hands", HandRules))
+    const soldiers = yield* Barracks.add("Barracks", props)
+
+    for (let i = 0; i < props.mines; i++) yield* mines.spawn()
     yield* Node.process(Effect.flatMap(hands.all, Effect.forEach(Effect.fnUntraced(function*(hand) {
       if ((yield* hand.cards).length === 0) yield* hand.take(yield* deck.draw)
     }))))
-
-    yield* Replica.shared(ScoreRules)
-    yield* Replica.owned(HandRules)
-    yield* Replica.visible(Mine, { when: () => viewer => () => viewer !== null && viewer.slot % 2 === 1 })
-    yield* Replica.visible(SoldierRules, { when: TeamVision, only: { cooldown: SameTeam } })
+    return { score, mines, hands, soldiers }
   })
-}) {}
-export const BattleGame = Node.simulation(Battlefield, { input: [Walk], players: 4 })
-export const battle = Replica.reveal(Battle, BattleGame)
+})
+export const BattleGame = Node.simulation(BattlefieldRules, { input: [Walk], players: 4 })
+export const battle = Replica.reveal(BattleGame)

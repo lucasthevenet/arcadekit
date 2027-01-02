@@ -3,14 +3,14 @@ import { Effect } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { Cards, Lay } from "./fixtures/battle/table-nodes.ts"
+import { Lay } from "./fixtures/battle/table-nodes.ts"
 import { cards, CardGame } from "./fixtures/battle/table-rules.ts"
 
 const play = (order: readonly number[], lay: readonly [number, number]) => Effect.gen(function*() {
   const session = yield* Session.run(CardGame, { people: 2, seed: 1, props: { order } })
   yield* session.tick()
   const eyes = [0, 1, null].map(slot => slot === null ? null : session.confirmed.players[slot]!.id as string).map(player =>
-    ({ eye: cards.open("m", player), decoder: Replica.receiver(Cards, { player, match: "m" }), sent: [] as string[], saw: [] as object[] }))
+    ({ eye: cards.open("m", player), decoder: Replica.receiver(cards.view, { player, match: "m" }), sent: [] as string[], saw: [] as object[] }))
   for (let i = 0; i < 20; i++) {
     for (const { eye, decoder, sent, saw } of eyes) {
       const packet = eye.snapshot(session.confirmed)!

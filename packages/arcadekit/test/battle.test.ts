@@ -7,7 +7,7 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Battle, Hand, Score, Soldier, WalkKeys } from "./fixtures/battle/battle-nodes.ts"
+import { Hand, Score, Soldier, WalkKeys } from "./fixtures/battle/battle-nodes.ts"
 import { battle, BattleGame, looked } from "./fixtures/battle/battle-rules.ts"
 
 // ---- The page. It knows the contracts, and not whether the match is here or in a room.
@@ -161,7 +161,7 @@ describe("nodes that a page is told of", () => {
     const session = yield* Session.run(BattleGame, { people: 4, seed: 1, props: { ...still, xs: [0, -100, 200, 900], steps: [0, 8, 0, 0] } })
     yield* session.tick()
     const player = session.confirmed.players[0]!.id
-    const eye = battle.open("m", player), decoder = Replica.receiver(Battle, { player, match: "m" }), ids: (string | undefined)[] = []
+    const eye = battle.open("m", player), decoder = Replica.receiver(battle.view, { player, match: "m" }), ids: (string | undefined)[] = []
     for (let i = 0; i < 40; i++) {
       eye.control(decoder.receive(eye.snapshot(session.confirmed)!).reply)
       ids.push(decoder.latest!.entities.find(({ value }) => value.node === "Soldier" && !("cooldown" in value.fields))?.id)

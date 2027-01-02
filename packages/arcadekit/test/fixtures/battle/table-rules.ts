@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import { Node, Player } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { Cards, Hand, Lay, Table } from "./table-nodes.ts"
+import { Hand, Lay, Table } from "./table-nodes.ts"
 
 const HandRules = Node.implement(Hand, {
   make: Effect.gen(function*() {
@@ -24,7 +24,10 @@ const TableRules = Node.implement(Table, {
   props: Schema.Struct({ order: Schema.Array(Schema.Int) }),
   make: Effect.fnUntraced(function*({ order }: { readonly order: readonly number[] }) {
     const deck = yield* Node.state(order), trick = yield* Node.state<readonly number[]>([])
-    const hands = yield* Player.each("Hands", HandRules)
+    const hands = yield* Replica.visible(Player.each("Hands", HandRules), {
+      when: Replica.everybody,
+      only: { cards: Replica.owner, down: Replica.owner }
+    })
     yield* Node.process(Effect.gen(function*() {
       const all = yield* hands.all, laid = (yield* Effect.forEach(all, hand => hand.down)).flatMap(card => card ?? [])
       if (laid.length === 2) {
@@ -37,12 +40,8 @@ const TableRules = Node.implement(Table, {
         yield* deck.update(all => all.slice(top.length))
       }
     }))
-
-    // A node that shows itself goes by its contract.
-    yield* Replica.shared(Table)
-    yield* Replica.visible(HandRules, { when: Replica.everybody, only: { cards: Replica.owner, down: Replica.owner } })
-    return { left: Effect.map(deck.get, all => all.length), trick: trick.get }
+    return { left: Effect.map(deck.get, all => all.length), trick: trick.get, hands }
   })
 })
 export const CardGame = Node.simulation(TableRules, { accepts: [Lay], players: 2 })
-export const cards = Replica.reveal(Cards, CardGame)
+export const cards = Replica.reveal(CardGame)

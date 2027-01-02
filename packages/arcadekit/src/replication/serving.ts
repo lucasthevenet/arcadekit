@@ -5,7 +5,7 @@
 import { type Closed, compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Current } from "../internal/node/tree.js"
-import type { InMatch, InTick, Settled } from "../Node.js"
+import type { InMatch, InTick, Keeps, Settled } from "../Node.js"
 import type { Info, Me } from "../Player.js"
 import type { Showing, Shows } from "../server/showing.js"
 import { type Any, asking } from "./contract.js"
@@ -13,7 +13,7 @@ import type { Viewer } from "./Interest.js"
 import { type Exposed, exposing, type Implementation } from "./projection.js"
 import { type Delivery, delivery, type Publisher } from "./publisher.js"
 import { revealing } from "./revealing.js"
-import type { AnyScene } from "./scene.js"
+import { type AnyNode, sceneOf, type SceneOf } from "./scene.js"
 import { streamOf } from "./wire.js"
 
 /** What one viewer is sent of the commits of a match. */
@@ -91,9 +91,18 @@ const projection = (game: Game<any, any>, view: Any, machine: () => Expose, how:
 
 const once = (expose: Expose) => () => expose
 
-/** PROTOTYPE: show the nodes of a game that `visible`, `owned` and `shared` in it let somebody see. */
-export const reveal = <C extends AnyScene, G extends Shape, R>(scene: C, game: Game<G, R>): Projection<C, Game<G, R>> =>
-  projection(game, scene, revealing(scene), {}) as never
+/**
+ * PROTOTYPE: show a game to each player as far as `visible`, `owned` and `shared` in it say. What a page may know at all is
+ * what the contract of its first node has.
+ */
+export const reveal = <C extends AnyNode, G extends Shape & { readonly root: Keeps<C> }, R>(game: Game<G, R>): Projection<SceneOf<C>, Game<G, R>> => {
+  const { kind: { contract }, plays, actions } = compiledOf(game)
+  if (!contract || !("members" in (contract as object))) throw new TypeError(`${game.name} is not made of a contract that says what it has`)
+  const scene = sceneOf(contract as AnyNode)
+  for (const { tag } of scene.accepts ?? []) if (!plays.has(tag)) throw new TypeError(`The contract of ${game.name} accepts ${tag}, and the game does not`)
+  for (const { id } of Object.values(scene.input ?? {})) if (!actions.has(id)) throw new TypeError(`The contract of ${game.name} takes ${id}, and the game does not`)
+  return projection(game, scene, revealing(scene), {}) as never
+}
 
 /** What is left to ask of the program, without what the commit that is read gives by itself. */
 type Left<R> = Settled<Exclude<R, Current | InMatch | InTick | Viewer | Me>>

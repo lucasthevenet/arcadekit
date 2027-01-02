@@ -10,7 +10,7 @@ import * as Session from "../Session.js"
 import type { Any, ListensOf, View } from "./contract.js"
 import { looking } from "./look.js"
 import type { Presentation } from "./presentation.js"
-import type { AnyScene } from "./scene.js"
+import { type AnyNode, type Scene, sceneOf, type SceneOf } from "./scene.js"
 import type { Projection } from "./serving.js"
 
 /** The views of this machine at one moment: all confirmed, or all as they are shown. */
@@ -30,8 +30,11 @@ export interface Match<out C extends Any> extends Pick<Session.Match, "link" | "
   /** What the players see now, which is what to draw. What follows from it is a guess, as with `Session.Match.predicted`. */
   readonly shown: Views<C>
 }
-/** A scene has nodes, which `Node.follow` and `Seat.follow` find. */
-export type Opened<C extends Any> = Match<C> & (C extends AnyScene ? { readonly "~arcadekit/Nodes": true } : unknown)
+/** A match whose nodes this page is told of. `Node.follow` and `Seat.follow` find them. */
+export interface Told extends Pick<Session.Match, "link" | "mine" | "tick" | "~arcadekit/Match"> {
+  readonly "~arcadekit/Nodes": true
+}
+type Opened<C extends Any> = C extends Scene ? Told : Match<C>
 
 interface Looking<C extends Any> {
   /** How many ticks ahead of the newest view this machine sends what its players do, so that it arrives in time. Eight by default. */
@@ -74,19 +77,23 @@ export const add: {
     ...options: Args<S, Session.Following<R2> & Looking<NoInfer<C>> & { readonly at?: P }>
   ): Effect.Effect<Opened<C>, never,
     Making | Current | OnPage | Session.Samples<ListensOf<C>> | ServicesOf<Game<S, R>> | RV | Deferred<R2> | Session.Way<P>>
+  <C extends AnyNode, R2 = never>(
+    name: string, contract: C, options: Session.Following<R2> & { readonly lead?: number; readonly at: Session.InRoom }
+  ): Effect.Effect<Told, never, Making | Current | OnPage | Session.Samples<ListensOf<SceneOf<C>>> | Session.Transport | Deferred<R2>>
   <C extends Any, R2 = never>(
     name: string, view: C, options: Session.Following<R2> & Looking<NoInfer<C>> & { readonly at: Session.InRoom }
   ): Effect.Effect<Opened<C>, never, Making | Current | OnPage | Session.Samples<ListensOf<C>> | Session.Transport | Deferred<R2>>
 } = ((
-  name: string, what: Projection<Any, Game> | Any,
+  name: string, what: Projection<Any, Game> | Any | AnyNode,
   options: Session.Following & Looking<any> & { readonly at?: Session.Place; readonly props?: unknown } = {}
 ) => {
   const projection = "open" in what ? what : undefined, { at = Session.here() } = options
+  const view = projection?.view ?? ("members" in what ? sceneOf(what) : what as Any)
   // A room has the rules, so this machine needs them only at home.
   const game = at._tag === "Here" ? projection?.game : undefined
-  return Effect.map(opening(name, game, { ...options, at }, looking(projection?.view ?? what as Any, options, projection)), held => {
+  return Effect.map(opening(name, game, { ...options, at }, looking(view, options, projection)), held => {
     const { link, mine, tick, model, "~arcadekit/Match": node, "~arcadekit/Shown": shown } = held as Session.Match
-    return { link, mine, tick, "~arcadekit/Match": node, "~arcadekit/Nodes": true, confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
+    return { link, mine, tick, "~arcadekit/Match": node, ...("nodes" in view && { "~arcadekit/Nodes": true }), confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
   })
 }) as never
 
