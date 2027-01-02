@@ -3,7 +3,8 @@ import * as Option from "effect/Option"
 import * as Mat3 from "../../math/Mat3.js"
 import * as Vec2 from "../../math/Vec2.js"
 import type * as Node2D from "../../Node2D.js"
-import type { Drawing, Live, Space } from "../node/tree.js"
+import { seenAt } from "../node/place.js"
+import type { Drawing, Live, Places, Space } from "../node/tree.js"
 import { type Followed, followedBy, followedOf } from "./follow.js"
 
 /** How a node gets into its picture when something scales it, which only happens in the plane. */
@@ -145,23 +146,22 @@ export function viewpoint<P>(space: Space<P>, node: Live, alpha: number): P | un
 }
 
 /** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
-export function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
+function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
   const spot = spotted(space, node, node.tree.alpha)
   return spot ?? (node.parent ? spotOn(space, node.parent) : { here: space.identity, frame: undefined })
 }
 
 /** A point as it is seen from a spot. Nothing, while that has no size. */
-export function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
+function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
   if (frame) return Option.getOrUndefined(Option.map(Mat3.inverse(frame.matrix), back => Mat3.transformPoint(back, point)))
-  const { x, y } = space.relative(here, { x: point.x, y: point.y, angle: 0 })
-  return Vec2.make(x, y)
+  return seenAt(space, here, point)
 }
 
 /**
  * Where a node is that another one of a page knows by its number: one of the game which that one follows, or else one of
  * the page. It is in the picture of the one that asks. Nothing, when it is gone or nowhere.
  */
-export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
+function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
   const { tree } = asker, followed = followedBy(asker)
   if (!followed) {
     const node = tree.find(id)
@@ -171,4 +171,11 @@ export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undef
   if (!above) return undefined
   // The place of the asker is not read, because it can be what asks.
   return through(space, originOf(space, asker, step(space, followedOf(asker), above, tree.alpha)), pose).here
+}
+
+/** What a page tells the tree of this, which only knows where the nodes of a game are. */
+export const places: Places = {
+  here: (space, node) => spotOn(space, node).here,
+  other: poseFrom,
+  seen: (space, node, point) => seenFrom(space, spotOn(space, node), point)
 }

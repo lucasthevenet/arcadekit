@@ -28,6 +28,8 @@ import { byText, draw, hash } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Box } from "../../browser/Canvas.js"
 import type { Mat3 } from "../../math/Mat3.js"
+import type { Vec2 } from "../../math/Vec2.js"
+import type { Pose } from "../../Node2D.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Attention } from "../page/attention.js"
 import type { Cursors } from "../page/cursors.js"
@@ -696,6 +698,16 @@ export interface Follow {
   readonly mine: boolean
 }
 
+/** Where a page draws its nodes, which only the page knows. Each answer is in the picture of the node that asks. */
+export interface Places {
+  /** Where a node is. While it is nowhere, that is where the nearest one above it is. */
+  readonly here: <P>(space: Space<P>, node: Live) => P
+  /** Where another node is, by its number. Nothing, when it is gone or nowhere. */
+  readonly other: <P>(space: Space<P>, asker: Live, id: number) => P | undefined
+  /** A point as a node sees it. Nothing, while that has no size. */
+  readonly seen: (space: Space<Pose>, node: Live, point: Vec2) => Vec2 | undefined
+}
+
 /** What a page can do and a game cannot, because a game has to run the same way everywhere. */
 export interface Page {
   /** Run something that may wait, for as long as the node lives or until it is stopped. */
@@ -708,6 +720,8 @@ export interface Page {
   readonly seats: readonly number[]
   /** The seats that play in the match a node holds, and whom. It is the same list until that changes. */
   readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
+  /** Where its nodes are drawn. */
+  readonly places: Places
   /** What the players do with the controls. */
   readonly hands: Hands
   /** What they hold with an element or a control. */

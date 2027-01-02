@@ -366,7 +366,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
     edits: [["(earlier && before ? before : latest)", "(earlier && !before ? before : latest)"]] },
   { rule: "a node does not know where it is drawn", breaks: "is where it is drawn, with what it follows", file: place,
-    edits: [["rest(node).page ? spotOn(space, actor(node)).here : poseOf(actor(node), space)", "rest(node).page && !node.shape ? spotOn(space, actor(node)).here : poseOf(actor(node), space)"]] },
+    edits: [["page ? page.places.here(space, actor(node))", "page && !node.shape ? page.places.here(space, actor(node))"]] },
   { rule: "another node of the game is where the game has it, wherever the page draws that game",
     breaks: "gives the place of another node of the game where", file: standing,
     edits: [["origin: inside ? origin : { here, frame }", "origin: inside ? origin : { here: here && space.identity, frame }"]] },
@@ -451,7 +451,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node that is asked for its place is scaled already", breaks: "lets a node turn to a point", file: standing,
     edits: [["node.place?.asking ? undefined : scaleOf(space, node)", "scaleOf(space, node)"]] },
   { rule: "a node of a game sees a point from the origin", breaks: "says so in a game too", file: place,
-    edits: [["{ here: poseOf(actor(node), space), frame: undefined }", "{ here: poseOf(undefined, space), frame: undefined }"]] },
+    edits: [["seenAt(space, poseOf(actor(node), space), point)", "seenAt(space, poseOf(undefined, space), point)"]] },
   { rule: "a mirrored slider counts from its left", breaks: "begins at the right when it is mirrored", file: "internal/page/hands.ts",
     edits: [["x: flips.x ? 1 - at.x : at.x", "x: at.x"]] },
   { rule: "a slider that is turned round counts from its left", breaks: "begins at the right when it is mirrored", file: "internal/page/layout.ts",
@@ -484,6 +484,8 @@ const rules: readonly Sabotage[] = [
 
   { rule: "a node of a game is where an effect says", breaks: placedOnce, file: "internal/node/place.ts",
     edits: [["    pageOf(node)\n    open(node)\n", "    if (node.tree.page) pageOf(node)\n    open(node)\n"]] },
+  { rule: "a room loads the page", breaks: "a room loads no module of the page", file: place,
+    edits: [["import { cellOf, type Ref, type State } from \"./cell.js\"\n", "import \"../page/standing.js\"\nimport { cellOf, type Ref, type State } from \"./cell.js\"\n"]] },
   { rule: "a node has two places", breaks: placedOnce, file: "internal/node/place.ts",
     edits: [["    pageOf(node)\n    open(node)\n", "    pageOf(node)\n"]] },
   { rule: "a node that follows is not given what the page provides", breaks: nowhere, file: "internal/node/tree.ts",
@@ -931,7 +933,7 @@ const suites = [
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
-  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts"
+  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts", "packages/arcadekit/test/room-loads-no-page.test.ts"
 ]
 
 const pages = [

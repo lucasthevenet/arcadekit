@@ -38,6 +38,7 @@ import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } f
 import { Pointing } from "./pointing.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
+import { places } from "./standing.js"
 import type { Commits, Frame as Drawn, Spot } from "./views.js"
 
 export interface Options<E = never, R = never> {
@@ -204,7 +205,7 @@ export function page<E = never, R = never>(
   const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing(), attention = new Attention(options.presence), cursors = new Cursors()
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, hands, holding, pointing, attention, cursors, settled, follow: followers.add,
+    fork, act, places, hands, holding, pointing, attention, cursors, settled, follow: followers.add,
     moment() {
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
       return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }
