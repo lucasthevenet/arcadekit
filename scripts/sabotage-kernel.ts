@@ -24,7 +24,7 @@ const outline = "physics/internal/outline.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
 const geometry = "internal/geometry.ts"
-const recording = "replay/recording.ts"
+const recorder = "internal/kernel/recorder.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -798,8 +798,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh in a save may have half a triangle", breaks: "is refused when a mesh has half a triangle", file: mesh, edits: [["rest <= 0 || rest % 3)", "rest <= 0)"]] },
   { rule: "a copy of the fields of a mesh is saved", breaks: "does not save a mesh that is only a copy", file: tree, edits: [["else bare.set(name, node)", "else if (node === \"\") bare.set(name, node)"]] },
   { rule: "an error of a sphere speaks of meshes", breaks: "goes into JSON as its name and its box", file: "physics/3d/Shape.ts", edits: [["Make it with Shape.mesh\", \"~sentinels\": [{ key: \"kind\", literal: \"mesh\" }]", "Make it with Shape.mesh\""]] },
-  { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recording, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
-  { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recording, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
+  { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recorder, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
+  { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recorder, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
   { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
   { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: client, edits: [["checkpoint: start.checkpoint, geometry, ", "checkpoint: start.checkpoint, "]] },
   { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },

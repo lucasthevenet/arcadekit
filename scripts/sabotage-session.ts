@@ -165,13 +165,13 @@ const rules: readonly Sabotage[] = [
 
   // Recording and replay
   { rule: "a recording leaves out the roster changes", breaks: "carries the roster changes a replay needs",
-    file: "replay/recording.ts",
+    file: "internal/kernel/recorder.ts",
     edits: [[
       "      if (last === undefined || !alike(last, input.players)) changes",
       "      if (last === undefined || alike(last, [])) changes"
     ]] },
   { rule: "a recording is one tick out of step", breaks: "replays a recorded race",
-    file: "replay/recording.ts",
+    file: "internal/kernel/recorder.ts",
     edits: [["        frames: input.frames,", "        frames: ticks.at(-1)?.frames ?? input.frames,"]] },
   { rule: "a replay ignores the recorded roster", breaks: "carries the roster changes a replay needs",
     file: "replay/recording.ts",
@@ -180,7 +180,7 @@ const rules: readonly Sabotage[] = [
       "  recording.players.find(item => item.at <= tick)?.players ?? recording.players[0].players"
     ]] },
   { rule: "an anchor holds a state of the wrong tick", breaks: "replays a recorded race",
-    file: "replay/recording.ts",
+    file: "internal/kernel/recorder.ts",
     edits: [["hash: fingerprint(program, state), checkpoint: mark(state)",
       "hash: fingerprint(program, state), checkpoint: anchor"]] },
 

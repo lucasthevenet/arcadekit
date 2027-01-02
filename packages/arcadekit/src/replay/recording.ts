@@ -12,13 +12,13 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Frame as FrameCodec } from "../input/frame.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
-import { load, named, save, written } from "../internal/kernel/checkpoint.js"
-import { alike, type Member, Members, members } from "../internal/kernel/players.js"
+import { load, save } from "../internal/kernel/checkpoint.js"
+import { type Member, Members } from "../internal/kernel/players.js"
 import { program, type Program } from "../internal/kernel/program.js"
+import { fingerprint } from "../internal/kernel/recorder.js"
 import { type Fact, type Input, Notes, type State } from "../internal/kernel/records.js"
-import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
-import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../internal/geometry.js"
+import { readTable, Shelf, Table } from "../internal/geometry.js"
 import { freeze } from "../internal/data.js"
 import * as Snapshot from "./Snapshot.js"
 import * as Values from "../internal/values.js"
@@ -80,76 +80,6 @@ const format = Schema.Struct({
 })
 
 export type Recording = typeof format.Type
-
-/**
- * The fingerprint of a commit, read from its checkpoint.
- *
- * @category Replay
- * @since 1.0.0-alpha.3
- */
-export const fingerprint = (program: Program, state: State): string =>
-  Values.hash(JSON.parse(named(program, state)) as Values.Json)
-
-export interface RecorderOptions {
-  /** The root's props as JSON. Asked for with each snapshot, so props that have no JSON form stop no session. */
-  readonly props?: () => Schema.Json
-  /** Fingerprint and anchor every nth tick. Zero records neither. */
-  readonly checkpointInterval?: number
-}
-
-export interface Recorder {
-  /** Add one confirmed tick. Ticks must arrive in order, starting at the tick after the recorder's start. */
-  readonly add: (confirmed: Pick<Confirmed, "tick" | "state" | "input">) => void
-  readonly snapshot: () => Recording
-}
-
-/**
- * Record a session from a committed state. The session adds each confirmed tick as the timeline settles it.
- *
- * @category Replay
- * @since 1.0.0-alpha.3
- */
-export function recorder(program: Program, start: State, options: RecorderOptions = {}): Recorder {
-  const { props = () => ({}), checkpointInterval = 60 } = options
-  if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 0) {
-    throw new RangeError("Expected a nonnegative checkpoint interval")
-  }
-  const brought = new Map<string, Geometry>()
-  const keep = (all: readonly Geometry[]) => { for (const one of all) brought.set(one.name, one) }
-  /** A checkpoint, whose geometry goes with that of all others. */
-  const mark = (state: State) => {
-    const { text, geometry } = written(program, state)
-    keep(geometry)
-    return text
-  }
-  const anchor = mark(start)
-  const changes: (typeof change.Type)[] = []
-  const ticks: (typeof entry.Type)[] = []
-  let last: readonly Member[] | undefined
-  return {
-    add({ tick, state, input }) {
-      if (tick !== start.tick + ticks.length + 1) throw new RangeError(`Expected tick ${start.tick + ticks.length + 1}`)
-      if (last === undefined || !alike(last, input.players)) changes.push({ at: tick, players: input.players })
-      last = input.players
-      const marked = checkpointInterval > 0 && (tick - start.tick) % checkpointInterval === 0
-      ticks.push({
-        frames: input.frames,
-        ...(input.told && { told: input.told }),
-        ...(marked && { hash: fingerprint(program, state), checkpoint: mark(state) })
-      })
-    },
-    snapshot(): Recording {
-      const [first = { at: start.tick + 1, players: members(start.players) }, ...rest] = changes, given = props()
-      keep(geometryIn(given))
-      return freeze({
-        format: replayFormat, game: program.name, seed: start.seed, props: given,
-        start: start.tick, checkpoint: anchor, ...table(brought.values()),
-        players: [first, ...rest],
-        ticks: ticks.slice()
-      })
-    }
-  }
-}
 
 /**
  * Write a recording.
