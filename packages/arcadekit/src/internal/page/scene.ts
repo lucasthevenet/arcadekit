@@ -18,7 +18,7 @@ import { type Host, hostIn } from "./host.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type By, type Clip, type Drawing, pagedOf, type Screen, type Seen } from "./paged.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
-import { areaOf, bend, layerOf, outside, type Spot, spotted, stand, type Standing } from "./standing.js"
+import { areaOf, bend, outside, type Spot, spotted, stand, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
 type Painter = By<Drawer<unknown, unknown> & {
@@ -100,9 +100,9 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
   }
   const ask = asking(tree, at)
   /** What a node says of itself multiplies with what is said around it. */
-  const seeing = (node: Live, around: Seeing) => {
+  const seeing = (node: Live, drawings: readonly Drawing[], around: Seeing) => {
     let seen = around
-    for (const drawing of pagedOf(node).drawings) {
+    for (const drawing of drawings) {
       if (drawing._tag !== "Item" || drawing.by.renderer.stage !== stage) continue
       const own = ask<number | undefined>(node, drawing.opacity)
       seen = { opacity: seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own, fade: drawing.fade }
@@ -162,10 +162,10 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     if (control?.space === space && control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
-    const { moved, scale } = own, layer = layerOf(space, node)
+    const { moved, scale, layer } = own
     const picture = layer ? open(String(node.id), layer.box && { box: ask<Box>(node, () => layer.box), clip: layer.clip }) : outer
     const around = layer ? undefined : held, bent = around ? { ...around, matrix: bend(around.matrix, moved, scale) } : scale && scaling(node, scale)
-    const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, shown)
+    const base = picture === outer ? into : picture.nodes, inner = moved && !around ? [] : base, seen = seeing(node, drawings, shown)
     if (!control?.away) drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen, bent))
     const cut = drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
     // The list of what is cut is at the node itself, with its scale.

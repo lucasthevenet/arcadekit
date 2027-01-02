@@ -373,7 +373,7 @@ export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
     if (!own) return
-    const layer = layerOf(space, node), picture: Picture = layer ? { found: [], box: layer.box && ask<Rect>(node, () => layer.box) } : outer
+    const { layer } = own, picture: Picture = layer ? { found: [], box: layer.box && ask<Rect>(node, () => layer.box) } : outer
     const scroller = picture === outer ? around : undefined
     if (picture !== outer) pictures.push(picture)
     for (const drawing of pagedOf(node).drawings) {
