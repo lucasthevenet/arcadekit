@@ -3,7 +3,7 @@ import type { Any } from "./contract.js"
 
 export const strict = { onExcessProperty: "error" } as const
 
-function codec(schema: Schema.ConstraintCodec<any, unknown>) {
+export function codec(schema: Schema.ConstraintCodec<any, unknown>) {
   const wire = Schema.toCodecJson(schema)
   return { encode: Schema.encodeUnknownSync(wire, strict) as (value: unknown) => Schema.Json, decode: Schema.decodeUnknownSync(wire, strict) }
 }

@@ -29,7 +29,7 @@ const rules: readonly Sabotage[] = [
 
   // What a view is made of
   { rule: "the view of one player has what belongs to another", breaks: cards, file: serving,
-    edits: [["eye: open(match, player), shown: 0", "eye: open(match, player && \"1\"), shown: 0"]] },
+    edits: [["eye: open(match, player, see), shown: 0", "eye: open(match, player && \"1\", see), shown: 0"]] },
   { rule: "a page gets every row, whatever its player is interested in", breaks: fog, file: projection,
     edits: [["if (gets(item, known(id)) === true) take", "gets(item, known(id)); take"]] },
   { rule: "an id that nobody may know ends the view of a page", breaks: "what is wrong with an id of the things that a viewer does not get", file: projection,
@@ -77,7 +77,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a presentation makes a view that of another tick or player", breaks: "runs in order from the first picture on", file: presentation,
     edits: [["{ ...shown, ...changes, match: view.match, player: view.player, tick: view.tick }", "{ ...shown, ...changes }"]] },
   { rule: "a page at home shows what is confirmed alone", breaks: "does the same on a page at home", file: "replication/look.ts",
-    edits: [["mirror(projection, presenting(present))", "mirror(projection, presenting([]))"]] },
+    edits: [["mirror(projection, show())", "mirror(projection, show([]))"]] },
 
   // What the page sends
   { rule: "a page skips the ticks between its first view and its lead", breaks: "sends a frame for every tick after its first view", file: "replication/sending.ts",

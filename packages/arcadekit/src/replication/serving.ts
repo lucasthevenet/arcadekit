@@ -12,22 +12,25 @@ import { type Any, asking } from "./contract.js"
 import type { Viewer } from "./Interest.js"
 import { type Exposed, exposing, type Implementation } from "./projection.js"
 import { type Delivery, delivery, type Publisher } from "./publisher.js"
+import { revealing } from "./revealing.js"
+import type { AnyScene } from "./scene.js"
 import { streamOf } from "./wire.js"
 
 /** What one viewer is sent of the commits of a match. */
 export interface Eye extends Pick<Publisher, "stream" | "control"> {
   readonly snapshot: (state: State) => string | undefined
 }
+type Expose = (state: State, player: Info | null) => Exposed
 interface Serving {
-  readonly open: (match: string, player: string | null) => Eye
+  readonly open: (match: string, player: string | null, see?: Expose) => Eye
   /** What one machine is shown: a view for each of its players, or that of a spectator. */
   readonly begin: (match: string) => Showing
 }
 
 function serving(
-  delivery: { readonly open: (match: string, player: string | null) => Publisher }, expose: (state: State, player: Info | null) => Exposed
+  delivery: { readonly open: (match: string, player: string | null) => Publisher }, machine: () => Expose
 ): Serving {
-  const open: Serving["open"] = (match, player) => {
+  const open: Serving["open"] = (match, player, expose = machine()) => {
     const { stream, control, snapshot } = delivery.open(match, player)
     return {
       stream, control,
@@ -43,13 +46,13 @@ function serving(
   return {
     open,
     begin(match) {
-      const sights = new Map<string | null, { readonly eye: Eye; shown: number }>()
+      const see = machine(), sights = new Map<string | null, { readonly eye: Eye; shown: number }>()
       return {
         due(confirmed, players) {
           const eyes = players.length === 0 ? [null] : players
           for (const player of sights.keys()) if (!eyes.some(eye => eye === player)) sights.delete(player)
           return eyes.flatMap(player => {
-            const sight = sights.get(player) ?? { eye: open(match, player), shown: 0 }
+            const sight = sights.get(player) ?? { eye: open(match, player, see), shown: 0 }
             sights.set(player, sight)
             if (sight.shown >= confirmed.tick) return []
             const packet = sight.eye.snapshot(confirmed)
@@ -76,15 +79,21 @@ export interface Projection<out C extends Any, out G, out R = never> extends Sho
   /** How it is sent, as far as `deliver` has said. */
   readonly delivery: Delivery
   /** @internal */
-  readonly expose: (state: State, player: Info | null) => Exposed
+  readonly machine: () => Expose
   /** @internal */
   readonly open: Serving["open"]
 }
 
-const projection = (game: Game<any, any>, view: Any, expose: Projection<Any, unknown>["expose"], how: Delivery): Projection<any, any, any> => {
-  const { rate = 60 } = compiledOf(game), { open, begin } = serving(delivery(view, how, rate), expose)
-  return Object.freeze({ game, view, expose, delivery: how, open, begin, name: asking(view), version: view.version })
+const projection = (game: Game<any, any>, view: Any, machine: () => Expose, how: Delivery): Projection<any, any, any> => {
+  const { rate = 60 } = compiledOf(game), { open, begin } = serving(delivery(view, how, rate), machine)
+  return Object.freeze({ game, view, machine, delivery: how, open, begin, name: asking(view), version: view.version })
 }
+
+const once = (expose: Expose) => () => expose
+
+/** PROTOTYPE: show the nodes of a game that `visible`, `owned` and `shared` in it let somebody see. */
+export const reveal = <C extends AnyScene, G extends Shape, R>(scene: C, game: Game<G, R>): Projection<C, Game<G, R>> =>
+  projection(game, scene, revealing(scene), {}) as never
 
 /** What is left to ask of the program, without what the commit that is read gives by itself. */
 type Left<R> = Settled<Exclude<R, Current | InMatch | InTick | Viewer | Me>>
@@ -125,7 +134,7 @@ type Left<R> = Settled<Exclude<R, Current | InMatch | InTick | Viewer | Me>>
 export function implement<C extends Any, G extends Shape, R, X = never, RS = never, RO = never, RE = never, RI = never>(
   view: C, game: Game<G, R>, options: Implementation<C, G["root"], X, RS, RO, RE, RI> & Closed<Left<NoInfer<RS | RO | RE | RI>>>
 ): Projection<C, Game<G, R>, Left<RS | RO | RE | RI>> {
-  return projection(game, view, exposing(view, options as never), {})
+  return projection(game, view, once(exposing(view, options as never)), {})
 }
 
 /**
@@ -136,4 +145,4 @@ export function implement<C extends Any, G extends Shape, R, X = never, RS = nev
  * @since 1.0.0-alpha.4
  */
 export const deliver = <C extends Any, G, R>(what: Projection<C, G, R>, how: Delivery): Projection<C, G, R> =>
-  projection(what.game as never, what.view, what.expose, { ...what.delivery, ...how })
+  projection(what.game as never, what.view, what.machine, { ...what.delivery, ...how })

@@ -339,8 +339,8 @@ export function held<E, R>(
     },
     get past() { return hostOf(node).past?.get(path) },
     shown(past = match.past) {
-      // There is nothing to draw of a match that the page only looks at. Its nodes draw what they know of it.
-      if (!latest || through) return undefined
+      // Of a match that the page only looks at there may be no nodes. Those of the page draw what they know of it then.
+      if (!latest || through && !latest.now.game) return undefined
       const seats = seatsNow()
       return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before } as Shown
     }

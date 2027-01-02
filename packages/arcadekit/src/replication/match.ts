@@ -10,6 +10,7 @@ import * as Session from "../Session.js"
 import type { Any, ListensOf, View } from "./contract.js"
 import { looking } from "./look.js"
 import type { Presentation } from "./presentation.js"
+import type { AnyScene } from "./scene.js"
 import type { Projection } from "./serving.js"
 
 /** The views of this machine at one moment: all confirmed, or all as they are shown. */
@@ -29,6 +30,8 @@ export interface Match<out C extends Any> extends Pick<Session.Match, "link" | "
   /** What the players see now, which is what to draw. What follows from it is a guess, as with `Session.Match.predicted`. */
   readonly shown: Views<C>
 }
+/** A scene has nodes, which `Node.follow` and `Seat.follow` find. */
+export type Opened<C extends Any> = Match<C> & (C extends AnyScene ? { readonly "~arcadekit/Nodes": true } : unknown)
 
 interface Looking<C extends Any> {
   /** How many ticks ahead of the newest view this machine sends what its players do, so that it arrives in time. Eight by default. */
@@ -69,11 +72,11 @@ export const add: {
   <C extends Any, S extends Shape, R, RV, P extends Session.Place = Session.Here, R2 = never>(
     name: string, view: Projection<C, Game<S, R>, RV> & Closed<R>,
     ...options: Args<S, Session.Following<R2> & Looking<NoInfer<C>> & { readonly at?: P }>
-  ): Effect.Effect<Match<C>, never,
+  ): Effect.Effect<Opened<C>, never,
     Making | Current | OnPage | Session.Samples<ListensOf<C>> | ServicesOf<Game<S, R>> | RV | Deferred<R2> | Session.Way<P>>
   <C extends Any, R2 = never>(
     name: string, view: C, options: Session.Following<R2> & Looking<NoInfer<C>> & { readonly at: Session.InRoom }
-  ): Effect.Effect<Match<C>, never, Making | Current | OnPage | Session.Samples<ListensOf<C>> | Session.Transport | Deferred<R2>>
+  ): Effect.Effect<Opened<C>, never, Making | Current | OnPage | Session.Samples<ListensOf<C>> | Session.Transport | Deferred<R2>>
 } = ((
   name: string, what: Projection<Any, Game> | Any,
   options: Session.Following & Looking<any> & { readonly at?: Session.Place; readonly props?: unknown } = {}
@@ -83,7 +86,7 @@ export const add: {
   const game = at._tag === "Here" ? projection?.game : undefined
   return Effect.map(opening(name, game, { ...options, at }, looking(projection?.view ?? what as Any, options, projection)), held => {
     const { link, mine, tick, model, "~arcadekit/Match": node, "~arcadekit/Shown": shown } = held as Session.Match
-    return { link, mine, tick, "~arcadekit/Match": node, confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
+    return { link, mine, tick, "~arcadekit/Match": node, "~arcadekit/Nodes": true, confirmed: viewsOf(model as never), shown: viewsOf(shown as never) }
   })
 }) as never
 
