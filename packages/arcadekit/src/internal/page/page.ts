@@ -207,6 +207,7 @@ export function page<E = never, R = never>(
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
     fork, act, places, hands, holding, pointing, attention, cursors, parting: leave, settled, follow: followers.add,
+    get claim() { return hands.claim },
     moment() {
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
       return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }

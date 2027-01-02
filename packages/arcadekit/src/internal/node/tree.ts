@@ -40,7 +40,7 @@ import { namesOf } from "./look.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
-import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
+import { type Capture, type Claim, inside, nobody, type Routing, route } from "./routing.js"
 import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -646,6 +646,8 @@ export interface Page {
   readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
   /** Where its nodes are drawn. */
   readonly places: Places
+  /** The keys that it takes for one of its nodes right now. */
+  readonly claim: Claim | undefined
   /** What the players do with the controls. */
   readonly hands: Hands
   /** What they hold with an element or a control. */
@@ -667,18 +669,6 @@ export interface Page {
   readonly parting: (node: Live) => void
   /** Told when a change to the tree is done. */
   readonly settled: () => void
-}
-
-/** The control of a page that has the focus. */
-export interface Focus {
-  readonly node: Live
-  /** The player whose keys it hears. Without one it is everybody. */
-  readonly player: string | undefined
-  /** The node that the focus stays in, if one holds it. */
-  readonly scope: Live | undefined
-  /** The actions that the control takes, and those that move the focus in `scope`. */
-  readonly uses: ReadonlySet<string>
-  readonly moves: ReadonlySet<string>
 }
 
 export class Tree {
@@ -726,7 +716,6 @@ export class Tree {
   seq = 0
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
-  focus: Focus | undefined
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */
@@ -1065,8 +1054,7 @@ export class Tree {
 
   /** Whether somebody in or below a node waits for this player to press a button. */
   waits(node: Live, player: string, action: string) {
-    const { focus } = this
-    if (focus && (focus.node === node && focus.uses.has(action) || focus.scope === node && focus.moves.has(action))) return true
+    if (this.page?.claim?.waiting.some(one => one.node === node && one.actions.has(action))) return true
     return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 

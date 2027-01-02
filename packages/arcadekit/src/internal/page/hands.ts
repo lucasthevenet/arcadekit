@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import { actions, button, key, pad } from "../../input/actions.js"
 import type { Pointer } from "../../input/Devices.js"
 import { bind } from "../../input/layer.js"
-import { holderOf, inside, modalOf } from "../node/routing.js"
+import { type Claim, holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
 import type { Held, Place } from "./holding.js"
 import { meet, type Rect, type Settled } from "./layout.js"
@@ -162,6 +162,8 @@ export class Hands {
   scrolling: ReadonlySet<Live> = new Set()
   /** The control that has the focus. */
   focused: Live | undefined
+  /** The keys that it takes from everything else, also when it is in no menu, and those that move the focus in `scope`. */
+  claim: Claim | undefined
   /** Whether a player did anything here, so that the page may take the focus of the browser. */
   used = false
 
@@ -302,9 +304,9 @@ export class Hands {
     if (found) this.kept.set(place, { node: found.node, rect: found.rect })
     else if (before && before.node !== this.fresh) this.kept.delete(place)
     this.focused = found?.node
-    tree.focus = found && {
-      node: found.node, player: holder?.player, scope: this.scope, uses: found.scrolled ? moves : found.acts!.value ? turns : presses, moves
-    }
+    if (!found) return void (this.claim = undefined)
+    const { node } = found, actions = found.scrolled ? moves : found.acts!.value ? turns : presses
+    this.claim = { node, actions, player: holder?.player, waiting: [{ node, actions }, ...this.scope ? [{ node: this.scope, actions: moves }] : []] }
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -516,12 +518,12 @@ export class Hands {
       return Effect.ensuring(within(node, what), Effect.sync(() => { this.caused.time = undefined }))
     })
     const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run, one.time), { discard: true })
-    const { events, players, level } = tree.beat!, { focus } = tree
+    const { events, players, level } = tree.beat!, { claim, scope } = this
     this.glide(tree.dt)
     if (!players.some(({ id }) => level(id, accept) > 0)) this.release()
     return Effect.andThen(clicked, Effect.forEach(events, ({ player, action, data }) => {
-      if (!focus || focus.player !== undefined && focus.player !== player) return Effect.void
-      if (action !== accept && !ways.has(action) || !tree.hears(focus.node, player, action)) return Effect.void
+      if (!claim || claim.player !== undefined && claim.player !== player) return Effect.void
+      if (action !== accept && !ways.has(action) || !tree.hears(claim.node, player, action)) return Effect.void
       const node = this.focused, one = node && this.record(node), acts = one?.acts, way = ways.get(action)
       if (!node || !one) return Effect.void
       if (way && one.scrolled && this.slide(one, { x: 0, y: 0, [way.axis]: way.by * stride })) {
@@ -529,7 +531,7 @@ export class Hands {
         return Effect.void
       }
       if (way && !(acts?.value && way.axis === "x")) {
-        if (!focus.scope) return Effect.void
+        if (!scope) return Effect.void
         const to = this.toward(one, way)
         if (to) this.focus(to.node)
         this.shows = this.used = true
