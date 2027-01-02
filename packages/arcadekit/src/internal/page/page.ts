@@ -26,7 +26,7 @@ import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { acting } from "../said.js"
-import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { contextOf, type Kind, type Live, pathOf, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
 import { raiseAt } from "./acted.js"
 import { Attention, type Presence } from "./attention.js"
@@ -34,6 +34,7 @@ import { Cursors } from "./cursors.js"
 import { Followers } from "./follow.js"
 import { type Caused, Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
+import type { Host } from "./host.js"
 import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import { leave, pagedOf } from "./paged.js"
 import { Pointing } from "./pointing.js"
@@ -207,6 +208,7 @@ export function page<E = never, R = never>(
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
     fork, act, places, hands, holding, pointing, attention, cursors, parting: leave, settled, follow: followers.add,
+    controls: false, screen: undefined, elements: undefined, past: undefined,
     get claim() { return hands.claim },
     moment() {
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()

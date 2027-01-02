@@ -54,11 +54,12 @@ import * as Renderer from "../browser/Renderer.js"
 import { pieces } from "../browser/sprites.js"
 import type { Action, Axis, Pressable, Vector } from "../input/actions.js"
 import { refOf } from "../internal/node/cell.js"
-import { Channel, Making, pageOf, pathOf, type Run } from "../internal/node/tree.js"
+import { Channel, Making, pathOf, type Run } from "../internal/node/tree.js"
 import { reading } from "../internal/page/drawing.js"
 import { cursor as menuCursor } from "../internal/page/cursors.js"
 import type { Now as Used } from "../internal/page/hands.js"
 import type { Holds } from "../internal/page/holding.js"
+import { hostOf } from "../internal/page/host.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
 import { pagedOf } from "../internal/page/paged.js"
@@ -300,7 +301,7 @@ export interface Settled {
 }
 /** For a test or a tool, which gets the nodes themselves from the layout. */
 export const settledOf = ({ node, role, name, value, rect, seen, disabled = false }: Layout.Settled): Settled => ({
-  node: refOf(node), role, name, ...(value !== undefined && { value }), rect, seen, now: pageOf(node).hands.now(node, disabled)
+  node: refOf(node), role, name, ...(value !== undefined && { value }), rect, seen, now: hostOf(node).hands.now(node, disabled)
 })
 
 /** The props of a control when each has been asked for. */
@@ -342,7 +343,7 @@ const sides = (name: string, edges: Edges): Record<Layout.Axis, Layout.Sides> =>
 
 /** Make the node that is being made a control. */
 const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, never, Drawn> => Effect.gen(function*() {
-  const renderer = yield* Draw2D.Renderer2D, node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
+  const renderer = yield* Draw2D.Renderer2D, node = yield* Making, host = hostOf(node), { hands } = host, { focus } = yield* Theme, pressed = new Channel<Player.Id>()
   if (pagedOf(node).control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
   const { align, scale, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
   let now = {} as Said<P>, fixed: Layout.Asked | undefined
@@ -371,11 +372,11 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   if (scale !== undefined) {
     yield* Draw2D.item({ scale, pivot: Effect.sync(() => ({ x: control.size.width / 2, y: control.size.height / 2 })) })
   }
-  node.tree.controls = true
+  host.controls = true
   const { draw } = kind, used = () => hands.now(node, kind.about(now).disabled === true)
   // The layout has asked for the props just before, so what is drawn is what was laid out.
   if (draw || kind.acts || kind.scrolled || kind.native) yield* drawings.draw((renderer, key) => {
-    const state = used(), own = draw?.(renderer.draw, key, now, control.size, state) ?? [], element = kind.native && node.tree.elements?.(node)
+    const state = used(), own = draw?.(renderer.draw, key, now, control.size, state) ?? [], element = kind.native && host.elements?.(node)
     const made = element && renderer.draw.element
       ? [...Array.isArray(own) ? own : [own], renderer.draw.element(`${key}/element`, { x: 0, y: 0, ...control.size, element })] : own
     return state.focused ? [...Array.isArray(made) ? made : [made], around(renderer.draw, `${key}/focus`, control.size, focus)] : made

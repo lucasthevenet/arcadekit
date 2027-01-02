@@ -75,6 +75,7 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
 import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
+import { hostOf } from "./internal/page/host.js"
 import type { Match } from "./internal/page/match.js"
 import { pagedOf } from "./internal/page/paged.js"
 import { following } from "./internal/page/seats.js"
@@ -708,7 +709,7 @@ export const announce = <T extends string>(
 export const fork = <R>(
   effect: Effect.Effect<unknown, never, R>
 ): Effect.Effect<void, never, Current | OnPage | Forked<R>> =>
-  Effect.map(Current, node => pageOf(node).fork(node, effect)) as never
+  Effect.map(Current, node => hostOf(node).fork(node, effect)) as never
 type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
 
 /**
@@ -738,7 +739,7 @@ type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
 export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undefined>, never, Making | OnPage | Deferred<Store>> =>
   Effect.map(Making, node => {
     let loaded: Exit.Exit<A, LoadError> | undefined
-    pageOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
+    hostOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
       loaded = exit
       return Exit.isSuccess(exit) ? Effect.never : Effect.void
     }))

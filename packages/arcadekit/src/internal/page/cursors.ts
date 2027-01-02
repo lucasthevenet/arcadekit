@@ -11,7 +11,8 @@ import type { IdsOf } from "../../input/actions.js"
 import type { EachListens } from "../../input/controls.js"
 import { cellOf, type Heard, signalOf } from "../node/cell.js"
 import { captured, pressed, pressedAny } from "../node/controls.js"
-import { Channel, type Live, making, pageOf, pathOf, type Run, within } from "../node/tree.js"
+import { Channel, type Live, making, pathOf, type Run, within } from "../node/tree.js"
+import { hostOf } from "./host.js"
 import { Keys } from "./hands.js"
 import { seatOf } from "./seats.js"
 
@@ -92,14 +93,14 @@ function stood(rows: Items["rows"], was: Stand): Stand | undefined {
 }
 
 /** The player of the branch it is in. A menu that is in none is for everybody, as is any on a page with one seat. */
-const playerOf = (node: Live) => pageOf(node).seats.length === 1 ? undefined : seatOf(node)?.toString()
+const playerOf = (node: Live) => hostOf(node).seats.length === 1 ? undefined : seatOf(node)?.toString()
 
 export const mark = (node: Live, id: string) => JSON.stringify([node.id, id])
 
 export const cursor = <const Id extends string, R = never>(
   items: Rows<Id> | Effect.Effect<Rows<Id>, never, R>, { start }: { readonly start?: NoInfer<Id> | undefined } = {}
 ): Effect.Effect<Cursor<Id>, never, Making | Current | OnPage | Wiring | Deferred<R> | EachListens<IdsOf<typeof Keys>>> => Effect.gen(function*() {
-  const node = yield* making("UI.cursor"), { cursors, seats } = pageOf(node), own = (seatOf(node) ?? seats[0]) as SeatId
+  const node = yield* making("UI.cursor"), { cursors, seats } = hostOf(node), own = (seatOf(node) ?? seats[0]) as SeatId
   /** Nothing, until there was an item to be at. */
   const stand = cellOf<Stand | undefined>(node, undefined)
   const heard = <A>() => signalOf<A>(new Channel({ node, at: node.signals++ }))
@@ -174,7 +175,7 @@ export class Cursors {
     if (means === "game") this.fresh ??= means
     else {
       this.fresh = means
-      pageOf(node).hands.used = true
+      hostOf(node).hands.used = true
     }
   }
   /** Whether a node has one, and so uses `Keys` itself. */
@@ -188,7 +189,7 @@ export class Cursors {
   /** The mark of the item that the focus belongs to: that of the cursor used last, among those that get their keys. */
   front(): string | undefined {
     const [front] = [...this.all.values()].filter(({ inner: { node } }) => {
-      const player = playerOf(node), players = player === undefined ? pageOf(node).seats.map(String) : [player]
+      const player = playerOf(node), players = player === undefined ? hostOf(node).seats.map(String) : [player]
       return players.some(player => Object.values(Keys).some(({ id }) => node.tree.hears(node, player, id)))
     }).toSorted((a, b) => b.touched - a.touched)
     const at = front?.inner.now().at

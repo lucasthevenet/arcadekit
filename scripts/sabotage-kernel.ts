@@ -537,7 +537,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the data of a mode may be anything", breaks: "takes data that can be saved", file: mode,
     edits: [["{ data: freezeState(data) }", "{ data: [data, freezeState][0] }"]] },
   { rule: "what a mode forks lasts as long as the node", breaks: "a page has screens as modes", file: "Node.ts",
-    edits: [["pageOf(node).fork(node, effect)", "pageOf(node).fork(actor(node), effect)"]] },
+    edits: [["hostOf(node).fork(node, effect)", "hostOf(node).fork(actor(node), effect)"]] },
   { rule: "a mode captures for itself alone", breaks: "a page has screens as modes", file: tree,
     edits: [["({ ...one, node: actor(node) })", "({ ...one, node })"]] },
 

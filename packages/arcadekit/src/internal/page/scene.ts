@@ -14,6 +14,7 @@ import type { Deferred, OnPage } from "../../Node.js"
 import { answering, type Live, Making, pageOf, type Tree } from "../node/tree.js"
 import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
+import { type Host, hostIn } from "./host.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type By, type Clip, type Drawing, pagedOf, type Screen, type Seen } from "./paged.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
@@ -211,12 +212,13 @@ export interface Sheet {
  * a control, when the canvas holds it.
  */
 export function sheets(
-  root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void, elements?: Tree["elements"]
+  root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void, elements?: Host["elements"]
 ): readonly Sheet[] {
   const made: Sheet[] = []
   return looking(root, at, screen, () => {
-    root.tree.elements = elements
-    if (ready && root.tree.controls) placed(layOut(root, at))
+    const host = hostIn(root.tree)
+    if (host) host.elements = elements
+    if (ready && host?.controls) placed(layOut(root, at))
     for (const painter of painters(root)) {
       const { holds } = painter, { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
       if (below && !over && opaque) {
@@ -234,21 +236,22 @@ export function sheets(
 
 /** Run something for which the display is at this moment, on this surface. */
 function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
-  const { tree } = root
+  const { tree } = root, host = hostIn(tree)
   tree.alpha = at.alpha
-  tree.screen = pagedOf(root).screen = screen
+  pagedOf(root).screen = screen
+  if (host) host.screen = screen
   try {
     return what()
   } finally {
     tree.alpha = 1
-    tree.screen = tree.elements = undefined
+    if (host) host.screen = host.elements = undefined
   }
 }
 
 /** Put every control where it goes, and say where that is. */
 const layOut = (root: Live, at: Seen): readonly Settled[] => {
   const ask = asking(root.tree, at)
-  lay(root, at.size, ask, root.tree.page?.hands.keep)
+  lay(root, at.size, ask, hostIn(root.tree)?.hands.keep)
   return settled(root, at, ask)
 }
 

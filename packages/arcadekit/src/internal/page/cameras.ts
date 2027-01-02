@@ -8,8 +8,9 @@ import * as Effect from "effect/Effect"
 import type { Box } from "../../browser/Canvas.js"
 import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
-import { type Live, Making, pageOf, type Run, type Space, touch } from "../node/tree.js"
+import { type Live, Making, type Run, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
+import { hostOf } from "./host.js"
 import { type Drawing, pagedOf, type Seen } from "./paged.js"
 import { layerOf, standing, viewpoint } from "./standing.js"
 
@@ -90,8 +91,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
   <P, Look extends object, State, View extends { readonly pose: P }, Answers extends object>(
     optics: Optics<P, Look, State, View, Answers>
   ) => (props: Props<Look>): Effect.Effect<Looking<P> & Answers, never, Making | OnPage | I> => Effect.gen(function*() {
-    const renderer = yield* service, node: Live = yield* Making, { tree } = node, space: Space<P> = renderer.stage.space
-    pageOf(node)
+    const renderer = yield* service, node: Live = yield* Making, { tree } = node, host = hostOf(node), space: Space<P> = renderer.stage.space
     const all = reading(props), some = reading(Object.fromEntries(optics.moves.filter(name => name in props).map(name => [name, props[name]])) as Props<Look>)
     const asked = (read: () => Look | Effect.Effect<Look>) => Effect.suspend(() => {
       const now = read()
@@ -137,7 +137,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
 
     // While something is drawn this is about that picture, and a handler hears about the one that the player saw.
     const view: Run<View> = Effect.suspend(() => {
-      const { screen, alpha } = tree
+      const { alpha } = tree, { screen } = host
       if (!screen && seen) return Effect.succeed(seen)
       return Effect.map(sight(screen ? { alpha, size: screen.size } : { alpha: 1, size }), ({ view }) => view)
     })

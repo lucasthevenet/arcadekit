@@ -1,5 +1,6 @@
 /** A page is built on the tree of nodes, and a room has only the tree. So a server loads nothing that draws, lays out or has a focus. */
 import { execFileSync } from "node:child_process"
+import { readdirSync, readFileSync } from "node:fs"
 import { relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { expect, it } from "vitest"
@@ -26,4 +27,11 @@ it("a room loads no module of the page", () => {
   const room = loadedBy("server/Room.js")
   expect(room).toContain("internal/node/tree.js")
   expect(ofPage(room)).toEqual([])
+})
+
+it("the tree names nothing of the page, also where only a type is asked for", () => {
+  const nodes = resolve(import.meta.dirname, "../src/internal/node"), files = readdirSync(nodes).filter(file => file.endsWith(".ts"))
+  const named = (file: string) => [...readFileSync(resolve(nodes, file), "utf8").matchAll(/(?:from|import\()\s*"([^"]+)"/g)].map(([, from]) => from!)
+  expect(files.flatMap(named)).toContain("./tree.js")
+  expect(files.flatMap(file => named(file).filter(from => /\/(?:page|browser|ui|audio)\//.test(from)).map(from => `${file} takes ${from}`))).toEqual([])
 })

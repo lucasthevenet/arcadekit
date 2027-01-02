@@ -30,6 +30,7 @@ import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
+import { hostOf } from "./host.js"
 import { alone, type Driver, joined, type Look } from "./driver.js"
 import { unknownSeat } from "./seats.js"
 import { find } from "./views.js"
@@ -340,7 +341,7 @@ export function held<E, R>(
       const now = seatsNow()
       return ((at && now.find(({ player }) => player === at.owner!.id)) ?? now[0] ?? stations[0]!).seat as SeatId
     },
-    get past() { return node.tree.past?.get(path) },
+    get past() { return hostOf(node).past?.get(path) },
     shown(past = match.past) {
       // There is nothing to draw of a match that the page only looks at. Its nodes draw what they know of it.
       if (!latest || through) return undefined

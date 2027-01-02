@@ -3,7 +3,8 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import { gather, offered } from "../node/branches.js"
-import { adopt, Here, type Kind, type Live, Making, pageOf, type Run } from "../node/tree.js"
+import { adopt, Here, type Kind, type Live, Making, type Run } from "../node/tree.js"
+import { hostOf } from "./host.js"
 
 /** The seat whose branch a node is in, if it is in one. */
 export const seatOf = ({ services }: Live): number | undefined =>
@@ -18,7 +19,7 @@ export const sat = <Shape>(
   wire: ((branch: never, seat: number) => Run) | undefined, match: Live | undefined
 ): Run<{ readonly all: Effect.Effect<readonly Shape[]>; readonly of: (seat: number) => Effect.Effect<Option.Option<Shape>> }> => Effect.flatMap(
   gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, { living }, parent) => {
-    const page = pageOf(parent)
+    const page = hostOf(parent)
     const give = (seat: number) =>
       Effect.asVoid(holder.join!(props?.(seat) ?? {}, { seat, player: undefined }))
     const branches = {
@@ -50,7 +51,7 @@ export const sat = <Shape>(
 /** Branches for seats that a node picks itself. */
 export const chosen = (name: string, kind: Kind) =>
   gather(name, `Seats/${kind.key}`, kind, undefined, (holder, { living, end }, parent) => {
-    const { seats } = pageOf(parent)
+    const { seats } = hostOf(parent)
     return {
       all: Effect.sync(() => living().map(offered)),
       spawn: (seat: number, props: unknown = {}): Run => Effect.suspend(() => {
@@ -67,7 +68,7 @@ export const chosen = (name: string, kind: Kind) =>
  */
 export const following = (type: string, kind: Kind, from: Live | undefined, mine: boolean): Run =>
   Effect.flatMap(Making, parent => {
-    const page = pageOf(parent)
+    const page = hostOf(parent)
     const make = () => Effect.flatMap(Making, holder => {
       holder.join = (props, whose) => holder.tree.mount(kind, "#", props, holder, whose)
       return page.follow({ holder, type, from, mine })
@@ -78,7 +79,7 @@ export const following = (type: string, kind: Kind, from: Live | undefined, mine
 
 /** A seat that a node names, as the player that the page knows it by. Alone at a machine it is everybody. */
 export const named = (seat: number) => (node: Live): string | undefined => {
-  const { seats } = pageOf(node)
+  const { seats } = hostOf(node)
   if (!seats.includes(seat)) throw unknownSeat(seat, seats.length)
   return seats.length === 1 ? undefined : String(seat)
 }

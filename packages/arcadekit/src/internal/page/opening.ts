@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect"
 import type { Place } from "../../Session.js"
 import { compiledOf, type Game } from "../kernel/game.js"
 import { declare, planned } from "../kernel/session.js"
-import { adopt, type Kind, type Live, Making, pageOf } from "../node/tree.js"
+import { adopt, type Kind, type Live, Making } from "../node/tree.js"
+import { hostOf } from "./host.js"
 import type { Look } from "./driver.js"
 import type { Following, Opened } from "./match.js"
 
@@ -13,7 +14,7 @@ export interface Asked extends Following {
 }
 
 function opened(node: Live, game: Game | undefined, look: Look | undefined, { at, props, playing }: Asked): Opened {
-  const { _tag, ...place } = at, { length } = pageOf(node).seats
+  const { _tag, ...place } = at, { length } = hostOf(node).seats
   if (!game) {
     if (_tag === "Here") throw new TypeError(`${look!.name} does not hold the rules of its game, so its match has to be in a room`)
     return { session: planned("online", { ...place, seats: length }), look }
@@ -26,5 +27,5 @@ function opened(node: Live, game: Game | undefined, look: Look | undefined, { at
 
 /** Open a match as a child of this node. With a look the page knows only what that says, and without a game it has to be in a room. */
 export const opening = (name: string, game: Game | undefined, asked: Asked, look?: Look) => adopt({
-  key: "Session", make: () => Effect.map(Making, node => pageOf(node).hold(node, opened(node, game, look, asked), asked))
+  key: "Session", make: () => Effect.map(Making, node => hostOf(node).hold(node, opened(node, game, look, asked), asked))
 } satisfies Kind, name, {})

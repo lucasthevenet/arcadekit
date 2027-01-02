@@ -28,13 +28,7 @@ import { byText, draw, hash } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { Vec2 } from "../../math/Vec2.js"
 import type { Pose } from "../../Node2D.js"
-import type { State, SystemClock } from "../kernel/records.js"
-import type { Attention } from "../page/attention.js"
-import type { Cursors } from "../page/cursors.js"
-import type { Hands } from "../page/hands.js"
-import type { Holding } from "../page/holding.js"
-import type { Screen } from "../page/paged.js"
-import type { Pointing } from "../page/pointing.js"
+import type { SystemClock } from "../kernel/records.js"
 import { type Drive, driven } from "./bots.js"
 import { namesOf } from "./look.js"
 import type { Pieces } from "./pieces.js"
@@ -611,17 +605,6 @@ export interface Beat {
   readonly timer?: SystemClock | undefined
 }
 
-/** A group of a page whose members come and go with the nodes of a game. */
-export interface Follow {
-  readonly holder: Live
-  /** The class of the nodes to follow. */
-  readonly type: string
-  /** The node that holds the session. Without one it is the game node that the nearest node above follows. */
-  readonly from: Live | undefined
-  /** Only the nodes in the branch of a player who sits at this machine. */
-  readonly mine: boolean
-}
-
 /** Where a page draws its nodes, which only the page knows. Each answer is in the picture of the node that asks. */
 export interface Places {
   /** Where a node is. While it is nowhere, that is where the nearest one above it is. */
@@ -632,39 +615,16 @@ export interface Places {
   readonly seen: (space: Space<Pose>, node: Live, point: Vec2) => Vec2 | undefined
 }
 
-/** What a page can do and a game cannot, because a game has to run the same way everywhere. */
+/** What a tree asks of the page that it is of. The page itself can do more, and a game has none. */
 export interface Page {
-  /** Run something that may wait, for as long as the node lives or until it is stopped. */
-  readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => () => void
-  /** Keep the members of a group those nodes of a game that are of one class. */
-  readonly follow: (follow: Follow) => Run
-  /** Press a button or send a message for a player in the next beat. */
-  readonly act: (act: Act, player: string | undefined) => void
   /** The seats of this machine, which never change. */
   readonly seats: readonly number[]
-  /** The seats that play in the match a node holds, and whom. It is the same list until that changes. */
-  readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
+  /** Press a button or send a message for a player in the next beat. */
+  readonly act: (act: Act, player: string | undefined) => void
   /** Where its nodes are drawn. */
   readonly places: Places
   /** The keys that it takes for one of its nodes right now. */
   readonly claim: Claim | undefined
-  /** What the players do with the controls. */
-  readonly hands: Hands
-  /** What they hold with an element or a control. */
-  readonly holding: Holding
-  /** Where they point. */
-  readonly pointing: Pointing
-  /** The cursors of its menus. */
-  readonly cursors: Cursors
-  /** Whether they are there. */
-  readonly attention: Attention
-  /**
-   * The moment that whoever asks now means, on the clock of the page in milliseconds: the end of the tick that runs, the
-   * displayed frame that is drawn, or the click that is handled. `since` is how many seconds that is after the last tick.
-   */
-  readonly moment: () => { readonly time: number; readonly since: number }
-  /** Open a session that lives as long as the node. */
-  readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told right before a node goes with all below it, while they still know where they are. */
   readonly parting: (node: Live) => void
   /** Told when a change to the tree is done. */
@@ -714,8 +674,6 @@ export class Tree {
   depth = 0
   /** Counts what a node connects, so that its handlers keep their order. */
   seq = 0
-  /** Whether any node ever was a control, so that there is something to lay out. */
-  controls = false
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */
@@ -1187,12 +1145,6 @@ export class Tree {
   readonly image = Object.freeze({}) as Image
   /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
   alpha = 1
-  /** The surface that is drawn right now. */
-  screen: Screen | undefined
-  /** The element that the page has for a node on that surface, if its canvas holds it. */
-  elements: ((node: Live) => HTMLElement | undefined) | undefined
-  /** The earlier commits that a development tool wants drawn, by the path of their session, while a page is drawn. */
-  past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
   /**

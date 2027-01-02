@@ -10,6 +10,7 @@ import { bind } from "../../input/layer.js"
 import { type Claim, holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
 import type { Held, Place } from "./holding.js"
+import { hostIn } from "./host.js"
 import { meet, type Rect, type Settled } from "./layout.js"
 import { seatOf } from "./seats.js"
 
@@ -169,6 +170,10 @@ export class Hands {
 
   constructor(private readonly tree: () => Tree, private readonly player: string, private readonly caused: Caused) {}
 
+  /** The page that these are the hands of. */
+  private get host() {
+    return hostIn(this.tree())!
+  }
   /** The control of a node as it was drawn last. */
   private record(node: Live): Settled | undefined {
     for (const { byNode } of this.pictures.values()) {
@@ -188,7 +193,7 @@ export class Hands {
   }
   /** Whether the node that holds back `Keys` uses them itself, for the cursor of a menu in HTML. */
   private get taken() {
-    return this.scope !== undefined && this.tree().page!.cursors.has(this.scope)
+    return this.scope !== undefined && this.host.cursors.has(this.scope)
   }
   /** Whether Tab stops at a control. Beside a cursor that is only a field. */
   stops({ node, acts }: Settled) {
@@ -198,11 +203,11 @@ export class Hands {
 
   /** What the element of a control says to hold what the control does. */
   mark({ node, holds }: Settled): string | undefined {
-    return holds && this.tree().page!.holding.mark({ source: "", node: node.id }, holds)
+    return holds && this.host.holding.mark({ source: "", node: node.id }, holds)
   }
   /** Start to hold what a control holds, for a pointer at this place on it or for a key of this player. */
   private begin({ node, holds, disabled }: Settled, at?: Place, by?: string, time?: number): Held | undefined {
-    return holds && !disabled ? this.tree().page!.holding.begin({ source: "", node: node.id }, holds, at, by, time) : undefined
+    return holds && !disabled ? this.host.holding.begin({ source: "", node: node.id }, holds, at, by, time) : undefined
   }
   private drop(id: number) {
     this.hands.get(id)?.holds?.end()
@@ -214,7 +219,7 @@ export class Hands {
     return {
       focused: this.focused === node && (this.shows || this.writing === node),
       hovered: hands.some(({ device, on }) => device !== "touch" && (on === undefined || on === node)) && !this.inert(node),
-      held: !disabled && (this.keyed === node || this.tree().page!.holding.has(node.id) || hands.some(({ on, first }) => first && on === node)) && !this.inert(node),
+      held: !disabled && (this.keyed === node || this.host.holding.has(node.id) || hands.some(({ on, first }) => first && on === node)) && !this.inert(node),
       disabled
     }
   }
@@ -286,7 +291,7 @@ export class Hands {
   settle() {
     const tree = this.tree()
     // The page can be in the making still.
-    if (!tree.controls || !tree.root) return
+    if (!this.host.controls || !tree.root) return
     const holder = holderOf(tree, accept)
     this.modal = modalOf(tree)
     for (const { on, holds } of this.hands.values()) if (holds && on && (this.record(on)?.disabled ?? !this.record(on))) holds.end()
@@ -510,7 +515,7 @@ export class Hands {
   /** Do what the players did since the last beat, and then what their keys say in this one. */
   readonly beat: Run = Effect.suspend(() => {
     const tree = this.tree()
-    if (!tree.controls) return Effect.void
+    if (!this.host.controls) return Effect.void
     const run = (node: Live, what: () => Run, time?: number) => Effect.suspend(() => {
       const one = this.record(node)
       if (!one || !this.usable(one)) return Effect.void
