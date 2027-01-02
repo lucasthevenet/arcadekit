@@ -5,6 +5,8 @@ topics: [core, server]
 
 A multiplayer game is an ordinary game that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The nodes are the same ones you play on one machine. Only the way the page opens the match changes.
 
+Every page holds the whole match, so a player can read all of it. A game with something to hide, such as a hand of cards or a fog of war, keeps the same rules, and its room [shows each page a view](/guides/replication/) instead.
+
 `Player.each` gives each player a car of their own. `Input` in a car means the controls of its player, so nobody can dash for somebody else.
 
 ```ts
@@ -179,7 +181,7 @@ const rallies = Effect.gen(function*() {
 
 - **The props of the room win.** Every machine plays a match with the props its room was opened with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map that `match.read(rally => rally.map)` gives, not the one the page asked for.
 - **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
-- **A page that only sees a view** asks with the name of its view and `{}`, because a view has no props.
+- **A page that [only sees a view](/guides/replication/)** asks for `view` and the name of its view, such as `view Duel`. Its props are `{}`, because a view has none.
 - **A match stays open** in this example until the server stops. A real server also closes the ones that everybody has left.
 
 ## Show what is confirmed or predicted
@@ -408,7 +410,6 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 ## Define the rules
 
 - `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is `refused`, and `detail` of its link says which.
-
 - Declare what a player can do as [input](/guides/input/), and [what carries data](/guides/input/#send-what-carries-data) as a `Message.player`. That is all a client can send. It cannot call a method, emit a signal or speak for the authority.
 - Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
@@ -658,6 +659,7 @@ Some networks allow no direct link at all. A TURN server relays the packets ther
 
 The authority runs in the browser of one of the players, and that player can change the code in it. The guest cannot check what the host does. A hosting player could:
 
+- **Read everything in the match.** The whole game runs in their page. A [view](/guides/replication/) hides things from the guest and never from the host, so a card game needs a server.
 - **Change, delay or drop the guest's input.** The host decides which input belongs to each tick. The guest sees a correction, the same as on a slow link.
 - **Wait for the guest's input** for a tick before choosing their own.
 - **Choose the start.** The host sends the seed and the first state of the match.

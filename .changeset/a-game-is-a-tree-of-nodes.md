@@ -43,4 +43,4 @@ A node that joins during a tick processes from the next tick on, whatever spawne
 
 **Tests.** `Story.simulate` drives a game or a single node, and `Story.run` a whole page. `DevTools.layer` from `@arcadekit/devtools` shows the whole tree, its worlds and its history.
 
-Remove `Scene`, `BrowserHost`, `BrowserInput`, `Game`, `Roster`, `Multiplayer`, `ServerHost`, `ClientHost`, `WorkerHost`, `Select`, `Ui` and `Presentation`, and the imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui`.
+Remove `Scene`, `BrowserHost`, `BrowserInput`, `Game`, `Roster`, `Multiplayer`, `ServerHost`, `ClientHost`, `WorkerHost`, `Select`, `Ui` and `Presentation`, and the imports `arcadekit/multiplayer` and `arcadekit/worker`. `arcadekit/ui` now has `UI`, which lays out menus and controls as nodes.

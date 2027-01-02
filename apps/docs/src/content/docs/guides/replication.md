@@ -171,7 +171,7 @@ export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView)))
 
 ## Show only what is near
 
-For a fog of war, or for a world with many moving things, give the definition an `entity` codec and the projection an `entities` source to send many moving things. The host sends the rows that are new or changed and the IDs of the rows that went.
+For a fog of war, or for a world with many moving things, give the definition an `entity` codec and the projection an `entities` source. The room sends the rows that are new or changed and the IDs of the rows that went.
 
 ```ts
 class Boat extends Node.Service<Boat>()("Boat", {
@@ -216,7 +216,7 @@ const nearby = BayView.project(BayGame, {
 
 ## Delivery and limits
 
-Each connection starts with a full snapshot. Later packets are deltas against a snapshot the client acknowledged. When a link falls behind, the host skips views and sends the newest one next. A client that lost its baseline asks for a full snapshot. A reconnect starts over with one. Change `version` whenever the shape of the view changes.
+Each connection starts with a full snapshot. Later packets are deltas against a snapshot the client acknowledged. When a link falls behind, the room skips views and sends the newest one next. A client that lost its baseline asks for a full snapshot. A reconnect starts over with one. Change `version` whenever the shape of the view changes.
 
 | Option | Default | Applies to |
 | --- | --- | --- |

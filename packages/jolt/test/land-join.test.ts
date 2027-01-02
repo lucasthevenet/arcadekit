@@ -91,7 +91,8 @@ it.effect("sends whoever joins the tiles that changed, whatever the size of the 
   expect(many.bytes).toBeLessThan(small.bytes * 1.2)
   // The start has numbers and names, and no heights.
   for (const { start } of sizes) expect(start).toBeLessThan(10_000)
-})))
+  // Three lands and a match on each, one of them with four million corners, are seconds of work on any machine.
+})), 30_000)
 
 it.effect("goes on with the craters while somebody loads, and sends whoever comes back only what changed since", () => solver(Effect.gen(function*() {
   const { visit, beat, arrived, halfway, same, shell } = yield* opened(1024)

@@ -95,7 +95,7 @@ Any number of tools can watch the same game, and `arcadekit/inspect` has what th
 
 The panel holds the last `maxTicks` ticks of each game (default 300), their commits and their timings, even when minimized. Lower it for memory-heavy worlds or many games. **Clear** starts a new window at the live tick, drops the logs of that game and leaves a paused game paused. Nothing is measured while no tool watches, so a page without the panel pays one call per tick and allocates nothing.
 
-- **Checkpoint** downloads the selected tick of the selected match, or of the first one while **Page** is selected. `yield* devtools.checkpoint` returns the same JSON, which `Session.local` accepts as `resume`.
+- **Checkpoint** downloads the selected tick of the selected match, or of the first one while **Page** is selected. `yield* devtools.checkpoint` returns the same JSON, which `Session.here` accepts as `resume`.
 - **Replay** downloads what the match recorded. `yield* devtools.recording` returns a `Replay.Recording` for `Replay.verify` or `Replay.run`. A match only records when the page was started with `record: true`.
 - **Open** reads a checkpoint or a recording from disk and browses it with the rules of the selected match, without touching the live game. Select a match first. The live edge is one click away.
 
