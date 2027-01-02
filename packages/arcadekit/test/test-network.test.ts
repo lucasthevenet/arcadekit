@@ -184,11 +184,9 @@ class Reef extends Node.Service<Reef>()("Reef", {
 const Game = Node.simulation(Reef, { input: [Dive] })
 
 /** Where every pilot is, which is the part of a snapshot the test follows. */
-const Chart = Replica.define({ name: "Chart", version: 1, entity: Schema.Struct({ x: Schema.Finite }), shared: Schema.Int })
-const survey = Chart.project(Game, {
-  shared: ({ tick }) => tick, entities: commit => commit.read(reef => reef.chart),
-  id: ({ player }) => player, interest: () => () => true, entity: ({ x }) => ({ x })
-})
+class Spot extends Node.Contract<Spot>()("Spot", { x: Schema.Finite }) {}
+const Chart = Replica.define({ name: "Chart", version: 1, nodes: [Spot] })
+const survey = Chart.project(Game, [Replica.implement(Spot, Pilot, ({ x }) => ({ x }))])
 const pilots = many(Game, { room, seats: 1 })
 const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
 
@@ -210,7 +208,7 @@ it.effect("a server, a replica and player input use the link through the public 
     while (!link.downstream.inFlight) yield* Effect.yieldNow
     link.advance(2)
     const opening = (yield* read)!
-    const at = opening.entities.find(row => row.id === "0")!.value.x
+    const at = opening.nodes[0]!.data.x
     for (let tick = 1; tick <= 12; tick++) {
       yield* link.client.send(wire.input(room, opening.tick + tick, { "0": pushing(1) }))
       link.advance()
@@ -222,7 +220,7 @@ it.effect("a server, a replica and player input use the link through the public 
     link.advance(2)
     const view = (yield* read)!
     assert.ok(view.tick > opening.tick)
-    assert.ok(view.entities.find(row => row.id === "0")!.value.x > at)
+    assert.ok(view.nodes[0]!.data.x > at)
     assert.ok(host.peers[0]!.received > 0)
   }), 4000)
 
@@ -248,7 +246,7 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
         yield* link.client.send(update.reply)
         const latest = receiver.latest!
         const [mine] = truth[latest.tick]!.game.read(reef => reef.chart)
-        assert.equal(latest.entities.find(row => row.id === "0")!.value.x, mine!.x)
+        assert.equal(latest.nodes[0]!.data.x, mine!.x)
       }
     }
     assert.ok(receiver.latest!.tick > 570)

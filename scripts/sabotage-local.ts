@@ -522,7 +522,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a surface shows the newest tick while a tool looks at an earlier one", breaks: "draws the game as it was, for a tool that shows an earlier tick",
     page: true, file: "internal/page/surface.ts", edits: [["host.past = frame.past", "host.past = undefined"]] },
   { rule: "a value is the newest one in an earlier tick", breaks: "draws the game as it was, for a tool that shows an earlier tick",
-    page: true, file: match, edits: [["return !through && match.past || (", "return ("]] },
+    page: true, file: match, edits: [["return match.past || (", "return ("]] },
   { rule: "a node is drawn in a tick before it came", breaks: "draws the game as it was, for a tool that shows an earlier tick",
     page: true, file: standing, edits: [["if (own && !own.drawn()) return undefined\n", ""]] },
   { rule: "a picture sticks out of its round corners", breaks: "lets the page round its corners", page: true,

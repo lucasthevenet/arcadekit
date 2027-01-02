@@ -29,7 +29,7 @@ import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
+import { Channel, givenTo, Here, type Live, Plays, type Saved, type View as Nodes } from "../node/tree.js"
 import { hostOf } from "./host.js"
 import { alone, type Driver, joined, type Look } from "./driver.js"
 import { unknownSeat } from "./seats.js"
@@ -117,10 +117,17 @@ export interface Driven<E = never, R = never> {
   readonly speaker: (node: number) => SeatId
   /** What a view draws, or nothing while there is no game. */
   readonly shown: (past?: State) => Shown | undefined
+  /** Whether nodes of this class can be in it. A match that the page is only shown has those of its view. */
+  readonly has: (type: string) => boolean
+  /**
+   * The part of what is shown that a node of the page looks at. Players who are shown a match each know something else of
+   * it, so in the branch of a seat it is what the player there knows, and elsewhere what the first one does.
+   */
+  readonly part: (asker: Live) => Saved | undefined
   /** The earlier commit that is drawn right now, when a development tool asked for one. */
   readonly past: State | undefined
   /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
-  readonly asked: (what: "now" | "confirmed") => Known | undefined
+  readonly asked: (what: "now" | "confirmed") => Moment | undefined
 }
 
 /** A match that a node opens. Without the game it is in a room, and the page knows what the look says of it. */
@@ -139,14 +146,10 @@ export class Matches<E, R> {
   }
 }
 
-/** What a page knows of one moment of a match. The nodes are not in it when the page only looks at the match. */
-export interface Known {
+/** One moment of a match: a commit of its session, or what the page is shown of one. */
+export interface Moment {
   readonly tick: number
   readonly model: unknown
-  readonly game?: Nodes<unknown> | undefined
-}
-/** One commit of a session, for whoever draws it. */
-export interface Moment extends Known {
   readonly game: Nodes<unknown>
 }
 /** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
@@ -181,7 +184,7 @@ export function held<E, R>(
   let driver: Driver<E, R> | undefined
   /** Done once the link has ended, which is what leaves the room. */
   const over = Deferred.makeUnsafe<void>()
-  type Both = { readonly now: Known; readonly confirmed: Known }
+  type Both = { readonly now: Moment; readonly confirmed: Moment }
   let before: Both | undefined
   let latest: Both | undefined
   const { kept } = matches
@@ -315,7 +318,7 @@ export function held<E, R>(
 
   const moment: Driven<E, R>["asked"] = what => {
     const { earlier, agreed } = node.tree
-    return !through && match.past || (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
+    return match.past || (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
   const match: Driven<E, R> = {
@@ -341,12 +344,19 @@ export function held<E, R>(
       const now = seatsNow()
       return ((at && now.find(({ player }) => player === at.owner!.id)) ?? now[0] ?? stations[0]!).seat as SeatId
     },
-    get past() { return hostOf(node).past?.get(path) },
-    shown(past = match.past) {
-      // There is nothing to draw of a match that the page only looks at. Its nodes draw what they know of it.
-      if (!latest || through) return undefined
-      const seats = seatsNow()
-      return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before } as Shown
+    // An earlier commit has more in it than this page is shown, so it draws none of a match that it only looks at.
+    get past() { return through ? undefined : hostOf(node).past?.get(path) },
+    shown(asked) {
+      if (!latest) return undefined
+      const past = through ? undefined : asked ?? match.past, seats = seatsNow()
+      return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before }
+    },
+    has: type => through?.shows.has(type) !== false,
+    part({ services }) {
+      const sight = driver?.sight
+      if (!sight) return match.shown()?.now.game.image.root
+      const around = services as Context.Context<any>, plays = Context.getOrUndefined(around, Plays)
+      return sight.of(plays?.match === node ? Context.getOrUndefined(around, Me)?.id : undefined)
     }
   }
 

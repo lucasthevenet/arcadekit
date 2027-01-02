@@ -156,7 +156,7 @@ A map is part of the match while its section is there. It is in checkpoints, in 
 
 ### Know what each player loads
 
-Every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. With many players far apart, each page holds the maps of all of them. If that is too much, let the room [show each page a view](/guides/replication/) that names the sections near its player. The page loads those with `Node.load`, and runs none of the game.
+Every machine of a room runs the whole game, so it gets the maps around every player. That suits a few friends. With many players far apart, each page holds the maps of all of them. If that is too much, let the room [show each page only some nodes](/guides/replication/), with one that names the sections near its player. The page loads those with `Node.load`, and runs none of the game.
 
 ## Fill an ECS world
 

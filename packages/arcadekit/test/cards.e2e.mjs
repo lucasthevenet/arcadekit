@@ -51,7 +51,7 @@ test("two players and a spectator play cards over WebSockets, and nobody is sent
     // The card is on the table, and only the page that laid it has been sent which one it is.
     assert.doesNotMatch(ada.packets.join(""), /9000\d\d\d/)
     assert.doesNotMatch(bo.packets.join(""), /5000\d\d\d/)
-    assert.doesNotMatch(watcher.packets.join(""), /9000\d\d\d|"owner"/)
+    assert.doesNotMatch(watcher.packets.join(""), /5000\d\d\d|9000\d\d\d/)
 
     await ada.page.click("text=5000102")
     for (const { page } of [ada, bo, watcher]) {

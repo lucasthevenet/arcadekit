@@ -1,23 +1,32 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { Args, Closed, Game, ServicesOf, Shape } from "../internal/kernel/game.js"
-import type { Current, Making } from "../internal/node/tree.js"
+import { type Current, type Making, Plays } from "../internal/node/tree.js"
 import { opening } from "../internal/page/opening.js"
-import type { Deferred, OnPage } from "../Node.js"
+import type { Deferred, Followable, OnPage } from "../Node.js"
 import { Me } from "../Player.js"
 import * as Session from "../Session.js"
 import { looking } from "./look.js"
-import type { Contract, View } from "./model.js"
+import type { Contract, DataOf, Listing } from "./model.js"
 import type { Projector } from "./session.js"
+import type { Known } from "./stage.js"
 
-/** A match that a page sees only through a view of it. All of it is confirmed, so no rollback takes it back. */
-export interface Watched<out S, out V, out O> extends Pick<Session.Match, "link" | "mine" | "tick" | "~arcadekit/Match"> {
-  /** What the player of this branch may know. Nothing, while the room has not answered or once the link is lost. */
-  readonly view: Effect.Effect<Option.Option<View<S, V, O>>, never, Me>
-  /** One for each player of this machine, or that of a spectator. For a node that draws the whole screen. */
-  readonly views: Effect.Effect<readonly View<S, V, O>[]>
-  /** The first of `views`. */
-  readonly model: Effect.Effect<Option.Option<View<S, V, O>>>
+/**
+ * A match that this machine is only shown. It has nodes of the contracts that the room lists, which `Node.follow`,
+ * `Seat.follow` and `Seat.each` take as they do those of a game. All of it is confirmed, so no rollback takes it back.
+ *
+ * In the branch of a seat it is what the player there knows. Elsewhere it is what the first player of this machine does,
+ * or a spectator.
+ */
+export interface Watched<Nodes extends readonly Contract[] = readonly Contract[]>
+  extends Pick<Session.Match, "link" | "mine" | "tick">, Required<Followable<Nodes[number]>>
+{
+  /**
+   * What each node of a contract holds, in the order in which they were first shown. Empty, while the room has not
+   * answered or once the link is lost.
+   */
+  readonly all: <C extends Nodes[number]>(contract: C) => Effect.Effect<readonly DataOf<C>[]>
 }
 
 interface Looking {
@@ -26,12 +35,12 @@ interface Looking {
 }
 
 /**
- * Open a match that this page sees only through a view of `Replica.define`, such as a game with a hidden hand. `view` of
- * the match is what the player of a branch may know, and `views` are those of everybody at this machine.
+ * Open a match of which this page is only shown some nodes, such as a game with a hidden hand. What they are is listed in
+ * `Replica.define`, and the server decides what each player sees of them.
  *
- * With the view alone the match has to be in a room, and this machine never holds its rules. With the projection, which
- * `project` makes, it can also be at home, which is where it is without `at`. The machine runs the game then, so a screen
- * for a room works for practice as well, and nothing is hidden from whoever owns the machine.
+ * With the listing alone the match has to be in a room, and this machine never holds its rules. With what `project` makes
+ * it can also be at home, which is where it is without `at`. The machine runs the game then, so a screen for a room works
+ * for practice as well, and nothing is hidden from whoever owns the machine.
  *
  * @example
  * ```ts
@@ -39,12 +48,18 @@ interface Looking {
  * import { Node, Session } from "arcadekit"
  * import { Replica } from "arcadekit/replication"
  *
- * const Standings = Replica.define({ name: "Standings", version: 1, shared: Schema.Int })
+ * class Score extends Node.Contract<Score>()("Score", { points: Schema.Int }) {}
+ * const Scoreboard = Replica.define({ name: "Scoreboard", version: 1, nodes: [Score] })
+ *
+ * class ScoreView extends Node.Service<ScoreView>()("ScoreView", {
+ *   make: (score: Node.Observed<typeof Score>) => Effect.succeed({ points: score.points })
+ * }) {}
  *
  * export class Stand extends Node.Service<Stand>()("Stand", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Replica.watch("Match", Standings, { at: Session.room("harbor") })
- *     return { match }
+ *     const match = yield* Replica.watch("Match", Scoreboard, { at: Session.room("harbor") })
+ *     yield* Node.follow(Score, ScoreView, { in: match })
+ *     return { link: match.link }
  *   })
  * }) {}
  * ```
@@ -53,28 +68,30 @@ interface Looking {
  * @since 1.0.0-alpha.3
  */
 export const watch: {
-  <S extends Shape, R, V1, V, O, Id extends string, P extends Session.Place = Session.Here, R2 = never>(
-    name: string, view: Projector<Game<S, R>, V1, V, O, Id> & Closed<R>,
+  <S extends Shape, R, const Nodes extends readonly Contract[], Id extends string, P extends Session.Place = Session.Here, R2 = never>(
+    name: string, view: Projector<Game<S, R>, Nodes, Id> & Closed<R>,
     ...options: Args<S, Session.Following<R2> & Looking & { readonly at?: P }>
-  ): Effect.Effect<Watched<V1, V, O>, never,
+  ): Effect.Effect<Watched<Nodes>, never,
     Making | Current | OnPage | Session.Samples<Id> | ServicesOf<Game<S, R>> | Deferred<R2> | Session.Way<P>>
-  <S, V, O, Id extends string = string, R2 = never>(
-    name: string, view: Contract<S, V, O, Id>, options: Session.Following<R2> & Looking & { readonly at: Session.InRoom }
-  ): Effect.Effect<Watched<S, V, O>, never, Making | Current | OnPage | Session.Samples<Id> | Session.Transport | Deferred<R2>>
+  <const Nodes extends readonly Contract[], Id extends string = string, R2 = never>(
+    name: string, view: Listing<Nodes, Id>, options: Session.Following<R2> & Looking & { readonly at: Session.InRoom }
+  ): Effect.Effect<Watched<Nodes>, never, Making | Current | OnPage | Session.Samples<Id> | Session.Transport | Deferred<R2>>
 } = ((
-  name: string, what: Projector<Game> | Contract<unknown, unknown, unknown>,
+  name: string, what: Projector<Game> | Listing,
   options: Session.Following & Looking & { readonly at?: Session.Place; readonly props?: unknown } = {}
 ) => {
   const projector = "bind" in what ? what : undefined, { lead, at = Session.here() } = options
   // A room has the rules, so this machine needs them only at home.
   const game = at._tag === "Here" ? projector?.game : undefined
-  return Effect.map(opening(name, game, { ...options, at }, looking(projector?.view ?? what as Contract<unknown, unknown, unknown>, lead, projector)), held => {
-    const { link, mine, tick, model, "~arcadekit/Match": node } = held as Session.Match<Shape & { model: readonly View<unknown, unknown, unknown>[] }>
-    const views = Effect.map(model, Option.getOrElse((): readonly View<unknown, unknown, unknown>[] => []))
+  return Effect.map(opening(name, game, { ...options, at }, looking(projector?.view ?? what as Listing, lead, projector)), held => {
+    const { link, mine, tick, model, "~arcadekit/Match": node } = held as Session.Match<Shape & { readonly model: Known }>
     return {
-      link, mine, tick, views, "~arcadekit/Match": node,
-      model: Effect.map(views, ([first]) => Option.fromUndefinedOr(first)),
-      view: Effect.zipWith(Me, views, ({ id }, views) => Option.fromUndefinedOr(views.find(({ player }) => player?.id === id)))
+      link, mine, tick, "~arcadekit/Match": node,
+      all: ({ key }: Contract) => Effect.contextWith((around: Context.Context<never>) => {
+        const inside = around as Context.Context<any>, player = Context.getOrUndefined(inside, Plays)?.match === node
+          ? Context.getOrUndefined(inside, Me)?.id : undefined
+        return Effect.map(model, Option.match({ onNone: () => [], onSome: known => known.all(player, key) }))
+      })
     }
   })
 }) as never

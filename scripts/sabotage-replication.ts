@@ -2,7 +2,7 @@
 /** Break each rule of `arcadekit/replication`, and of the two places where the core lets it in, and confirm that a test fails. */
 import { type Sabotage, sabotage } from "./sabotage.ts"
 
-const peer = "replication/peer.ts", authority = "server/authority.ts", match = "internal/page/match.ts"
+const peer = "replication/peer.ts", publisher = "replication/publisher.ts", authority = "server/authority.ts", match = "internal/page/match.ts"
 const cards = "sends the same to a page whatever the other hand", fog = "sends the same to a page whatever moves out of its sight"
 
 const rules: readonly Sabotage[] = [
@@ -29,10 +29,20 @@ const rules: readonly Sabotage[] = [
   // What a view is made of
   { rule: "the view of one player has what belongs to another", breaks: cards, file: "replication/session.ts",
     edits: [["publisher: plan.open(match, player), shown: 0", "publisher: plan.open(match, player && \"1\"), shown: 0"]] },
-  { rule: "a page gets every row, whatever its player is interested in", breaks: fog, file: "replication/publisher.ts",
-    edits: [["if (include(item, previous?.entities.has(id) ?? false) !== true) continue", "void include"]] },
-  { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: "replication/session.ts",
-    edits: [["player !== null && !state.roster.includes(player) ? undefined : publisher", "publisher"]] },
+  { rule: "a page can count the nodes that it does not see", breaks: fog, file: publisher,
+    edits: [["if (data === null) return\n", "if (data === null) return void next++\n"]] },
+  { rule: "a hidden node still shows what is below it", breaks: "null hides a node with all below it", file: publisher,
+    edits: [["if (data === null) return\n", "if (data === null) return below(spot, spot.above, own(spot))\n"]] },
+  { rule: "a page knows a node again that was out of its sight", breaks: "gives a beast that comes back another number", file: publisher,
+    edits: [["{ id: next++, type,", "{ id: Math.max(live.id, next++ * 0), type,"]] },
+  { rule: "a node that the viewer knows is gone as soon as it is not near", breaks: "a node that leaves and returns is another one", file: publisher,
+    edits: [["previous?.nodes.has(live.id) === true", "false"]] },
+  { rule: "a player is told that every node is theirs", breaks: "a player is told which nodes are theirs", file: publisher,
+    edits: [["owner.id === player : own", "player !== null : own"]] },
+  { rule: "a room drops what the contract does not have without a word", breaks: "an answer that is not the contract's is refused", file: "replication/implement.ts",
+    edits: [["if (!Object.hasOwn(fields, name)) throw", "if (!Object.hasOwn(fields, name) && name === \"\") throw"]] },
+  { rule: "a player who joins is shown the tick before they came", breaks: "is shown the paused tick by a host", file: publisher,
+    edits: [["player !== null && !state.roster.includes(player) ? undefined : attempt", "attempt"]] },
   { rule: "a view has the name of its game", breaks: "is the view it wants to be shown", file: "replication/session.ts",
     edits: [["=> `view ${name}`", "=> name"]] },
 
@@ -52,7 +62,11 @@ const rules: readonly Sabotage[] = [
   { rule: "the link says nothing of a pause", breaks: "pauses a replicated one for everybody", file: peer,
     edits: [["get paused() { return wish.paused }", "get paused() { return undefined }"]] },
   { rule: "a branch sees the view of the first player", breaks: "shows each player their own secrets", file: "replication/watch.ts",
-    edits: [["views.find(({ player }) => player?.id === id)", "views.find(({ player }) => player !== null && id !== \"\")"]] },
+    edits: [["? Context.getOrUndefined(inside, Me)?.id : undefined", "? void Context.getOrUndefined(inside, Me) : undefined"]] },
+  { rule: "a node in the branch of a seat follows what the first player knows", breaks: "shows each player their own secrets", file: "replication/stage.ts",
+    edits: [["of: player => find(player)?.saved", "of: () => find(undefined)?.saved"]] },
+  { rule: "a match that is only shown is asked for nodes it never has", breaks: "follows no class that the match does not list", file: "internal/page/follow.ts",
+    edits: [["if (!match.has(follow.type))", "if (!match.has(follow.type) && follow.type === \"\")"]] },
   { rule: "a page that only looks at a match at home knows all of it", breaks: "shows each player their own secrets", file: match,
     edits: [["latest = sight ? { now: sight, confirmed: sight } : running", "latest = sight && !running ? { now: sight, confirmed: sight } : running"]] },
 
@@ -74,6 +88,6 @@ const rules: readonly Sabotage[] = [
 sabotage({
   name: "replication", rules,
   suites: [
-    "replication", "replication-peer", "replication-leaks", "core-knows-no-views", "room", "page-pause", "session-places", "session-joining"
+    "replication", "replication-nodes", "replication-peer", "replication-leaks", "core-knows-no-views", "room", "page-pause", "session-places", "session-joining"
   ].map(name => `packages/arcadekit/test/${name}.test.ts`)
 })

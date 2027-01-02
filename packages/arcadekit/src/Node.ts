@@ -197,6 +197,23 @@ export interface Contract<in out Self, in out Shape, out Id extends string = str
   readonly key: Id
 }
 
+/** The fields of a node that offers data, each with the schema of what it holds. */
+export type Fields = Readonly<Record<string, Schema.ConstraintCodec<any, unknown>>>
+/** The data of a contract that was given fields, as plain values. */
+export type DataOf<F extends Fields> = { readonly [K in keyof F]: F[K]["Type"] }
+/** What a node with these fields offers: an Effect for each, which answers with what it holds now. */
+export type Answers<F extends Fields> = { readonly [K in keyof F]: Effect.Effect<F[K]["Type"]> }
+
+/**
+ * A contract that says what the data of a node is. So the node can also be somewhere else than where its rules run: what
+ * it offers can be written down, sent and read again.
+ */
+export interface DataContract<in out Self, in out F extends Fields, out Id extends string = string>
+  extends Contract<Self, Answers<F>, Id>
+{
+  readonly data: F
+}
+
 export interface Options<Shape, Props, R> {
   /** Runs once, when a node joins the tree. A node without props can give the Effect itself. */
   readonly make: Effect.Effect<Shape, never, R> | ((props: Props) => Effect.Effect<Shape, never, R>)
@@ -210,6 +227,10 @@ export interface Options<Shape, Props, R> {
 /**
  * Say what a node offers without saying how it is made. Two nodes that know each other need one of these: a match adds
  * cars, and a car in it asks for the match.
+ *
+ * A node that offers data and nothing else can say so with a schema for each field: `Node.Contract<Hand>()("Hand", {
+ * count: Schema.Int })`. It offers an Effect for each of them. `Replica` of `arcadekit/replication` shows the players of a
+ * match such nodes, and decides for each player what is in them.
  *
  * @example
  * ```ts
@@ -234,9 +255,13 @@ export interface Options<Shape, Props, R> {
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export const Contract = <Self, Shape>() => <const Id extends string>(id: Id): Contract<Self, Shape, Id> => {
+export const Contract: {
+  <Self>(): <const Id extends string, const F extends Fields>(id: Id, data: F) => DataContract<Self, F, Id>
+  <Self, Shape>(): <const Id extends string>(id: Id) => Contract<Self, Shape, Id>
+} = () => (id: string, data?: Fields): never => {
   if (!id.trim()) throw new TypeError("A node needs a name")
-  return Context.Service<Self, Shape>()(id) as unknown as Contract<Self, Shape, Id>
+  const type = Context.Service<unknown, unknown>()(id)
+  return (data ? Object.assign(type, { data: Object.freeze({ ...data }) }) : type) as never
 }
 
 /**
@@ -770,10 +795,18 @@ export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] ex
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
 
+/** A match with nodes that a page can follow: all of a game, or those that this machine is shown of it. */
+export interface Followable<in T> extends Pick<Match<any>, "~arcadekit/Match"> {
+  /** Set for a match that has nodes of these classes and no others. */
+  readonly "~arcadekit/Shows"?: (type: T) => void
+}
+
 /**
  * Add a child whose members follow the nodes of a game that are of one class. A member is made when its game node comes,
  * and ends when that one is gone. It is an ordinary node of the page, so it holds state, plays and waits as any other.
  * Its props are what the page sees of the game node.
+ *
+ * A match of `Replica.watch` has the nodes that this machine is shown, so a page follows their contracts in the same way.
  *
  * It looks below the game node that this node follows itself, or, with `in`, in a whole match. What is drawn for the
  * members is in front of what this node added before, and behind what it adds after.
@@ -814,7 +847,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match" | "read"> } = {}
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Followable<NoInfer<T>> } = {}
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> =>
   following(type.key, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
 

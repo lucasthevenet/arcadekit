@@ -3,19 +3,24 @@ import { capacity } from "../internal/runtime.js"
 import { Failure, type Contract, type Limits } from "./model.js"
 
 export const strict = { onExcessProperty: "error" } as const
+/** Goes up when packets change, so that two ends of different releases part at once. */
+export const protocol = 5
 const tick = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
+const id = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }))
 const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
-const rows = Schema.Array(Schema.Tuple([key, Schema.Json]))
+const fields = Schema.Record(Schema.String, Schema.Json)
+/** The id of a node, its contract, the node above it, whether it is the viewer's own, and its fields. */
+const added = Schema.Array(Schema.Tuple([id, key, Schema.NullOr(id), Schema.Boolean, fields]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
-  ...header, protocol: Schema.Literal(4), name: key, version: tick, rate: Schema.Finite,
-  match: key, player: Schema.NullOr(key), slot: Schema.optionalKey(tick), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows
+  ...header, protocol: Schema.Literal(protocol), name: key, version: tick, rate: Schema.Finite,
+  match: key, player: Schema.NullOr(key), slot: Schema.optionalKey(tick), add: added
 })
 const delta = Schema.TaggedStruct("Delta", {
-  ...header, base: tick, shared: Schema.optionalKey(Schema.Json), owner: Schema.optionalKey(Schema.Json),
-  put: rows, remove: Schema.Array(key)
+  ...header, base: tick, add: added, put: Schema.Array(Schema.Tuple([id, fields])), remove: Schema.Array(id)
 })
 export const readFrame = Schema.decodeUnknownSync(Schema.Union([full, delta]), strict)
+export type Added = typeof added.Type[number]
 export const readControl = Schema.decodeUnknownSync(Schema.Union([
   Schema.TaggedStruct("Ack", header), Schema.TaggedStruct("Resync", header)
 ]), strict)
@@ -42,20 +47,44 @@ export function bounded(text: string, limit: number) {
 export function limits(options: Limits) {
   return {
     history: capacity(options.history ?? 32),
-    maxEntities: capacity(options.maxEntities ?? 10_000),
+    maxNodes: capacity(options.maxNodes ?? 10_000),
     maxPacketBytes: capacity(options.maxPacketBytes ?? 1_048_576)
   }
 }
 
-function codec<A>(schema: Schema.ConstraintCodec<A, unknown>) {
-  const wire = Schema.toCodecJson(schema)
-  return { encode: Schema.encodeUnknownSync(wire, strict), decode: Schema.decodeUnknownSync(wire, strict) }
+/** How each field of a contract is written. */
+export interface Codec {
+  readonly names: readonly string[]
+  /** All fields, and none besides. */
+  readonly encode: (data: Readonly<Record<string, unknown>>) => Readonly<Record<string, Schema.Json>>
+  /** Those fields that are there. */
+  readonly decode: (json: Readonly<Record<string, Schema.Json>>) => Readonly<Record<string, unknown>>
 }
 
-export function codecs<S, V, O>(contract: Contract<S, V, O>) {
-  return { shared: codec(contract.shared), entity: codec<V>(contract.entity ?? Schema.Never),
-    owner: contract.owner && codec(contract.owner) }
+function codec({ key, data }: Contract): Codec {
+  const fields = new Map(Object.entries(data).map(([name, schema]) => {
+    const wire = Schema.toCodecJson(schema as Schema.ConstraintCodec<unknown, unknown>)
+    return [name, { encode: Schema.encodeUnknownSync(wire, strict), decode: Schema.decodeUnknownSync(wire, strict) }] as const
+  }))
+  const names = [...fields.keys()]
+  return {
+    names,
+    encode: data => Object.fromEntries(names.map(name => {
+      if (!Object.hasOwn(data, name)) throw new TypeError(`${key} is shown without its field ${name}`)
+      const json = fields.get(name)!.encode(data[name]) as Schema.Json | undefined
+      if (json === undefined) throw new TypeError(`${name} of ${key} is undefined, which cannot be sent. Use null or an Option`)
+      return [name, json]
+    })),
+    decode: json => Object.fromEntries(Object.entries(json).map(([name, value]) => {
+      const field = fields.get(name)
+      if (!field) throw new Failure({ reason: "malformed" })
+      return [name, field.decode(value)]
+    }))
+  }
 }
+
+/** How the nodes of each contract are written, by its name. */
+export const codecs = (nodes: readonly Contract[]): ReadonlyMap<string, Codec> => new Map(nodes.map(node => [node.key, codec(node)]))
 
 export function attempt<A>(reason: Failure["reason"], f: () => A): A {
   try { return f() }

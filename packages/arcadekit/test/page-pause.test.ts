@@ -69,12 +69,13 @@ class Track extends Node.Service<Track>()("Track", {
 }) {}
 const TrackGame = Node.simulation(Track, { input: [Pad] })
 
-/** What a replicated peer is told: how often everybody dashed, and where its own car is. */
-const Board = Replica.define({ name: "Board", version: 1, input: Pad, shared: Schema.Int, owner: Schema.Finite })
-const board = Board.project(TrackGame, {
-  shared: commit => commit.read(track => track.cars).reduce((total, { dashes }) => total + dashes, 0),
-  owner: (commit, { member }) => commit.read(track => track.cars).find(({ player }) => player === member)?.x ?? 0
-})
+/** What a replicated peer is told: how often each car dashed, and where its own one is. */
+class Spot extends Node.Contract<Spot>()("Spot", { dashes: Schema.Int, x: Schema.NullOr(Schema.Finite) }) {}
+const Board = Replica.define({ name: "Board", version: 1, input: Pad, nodes: [Spot] })
+const board = Board.project(TrackGame, [
+  Replica.implement(Spot, Car, ({ player, seen }, viewer) =>
+    Effect.map(seen, ({ x, dashes }) => ({ dashes, x: viewer.is(player) ? x : null })))
+])
 
 const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [] }
 const dash: Input.Frame = { ...go, actions: { ...go.actions, ...pressing(Pad.Dash).actions } }
@@ -589,7 +590,7 @@ describe("whoever comes and goes during a pause", () => {
       yield* holder.client.send(host.wire.ask("track", { order: 2, frozen: false }))
       yield* beat(20)
       const views = (yield* heard(second)).filter(({ _tag }) => _tag !== "Link")
-      expect(views[0]).toMatchObject({ _tag: "Full", owner: 0 })
+      expect(views[0]).toMatchObject({ _tag: "Full", add: [[1, "Spot", null, false, { x: null }], [2, "Spot", null, false, { x: 0 }]] })
       expect(views[0]!.tick).toBeGreaterThan(at)
     }))
 })

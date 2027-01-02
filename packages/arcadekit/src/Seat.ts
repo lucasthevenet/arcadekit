@@ -11,7 +11,7 @@ import { hostOf } from "./internal/page/host.js"
 import type { Match } from "./internal/page/match.js"
 import { chosen, following, named, sat } from "./internal/page/seats.js"
 import type { Sent } from "./Message.js"
-import type { Class, Connects, Either, Making, Observed, OnPage, Open, Owned } from "./Node.js"
+import type { Class, Connects, Either, Followable, Making, Observed, OnPage, Open, Owned } from "./Node.js"
 import type * as Player from "./Player.js"
 
 /**
@@ -160,7 +160,7 @@ type Alone = { readonly in?: never }
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played & Pick<Match<any>, "read"> }
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played & Followable<NoInfer<T>> }
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Playing<Self, R>, OnPage>> =>
   following(type.key, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
 

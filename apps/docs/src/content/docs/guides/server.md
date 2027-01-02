@@ -79,7 +79,7 @@ The places wait `grace` for them, as after a broken link. A null leaves the plac
 
 ## Hide something from the players
 
-A page that runs the match holds all of it. Give the room `shows`, and it sends each page a view in place of the match, with what its players may know and nothing else. The rules of the game stay as they are, and so does everything else on this page. [Hide things from players](/guides/replication/) shows how to say what a view has in it.
+A page that runs the match holds all of it. Give the room `shows`, and it sends each page the nodes that its players may know of in place of the match, and nothing else. The rules of the game stay as they are, and so does everything else on this page. [Hide things from players](/guides/replication/) shows how to say what a view has in it.
 
 ## Save a match and go on later
 

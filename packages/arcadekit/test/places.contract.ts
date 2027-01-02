@@ -2,7 +2,7 @@
  * What the types of `Session.add`, `Replica.watch` and `Session.run` refuse. Every case is a compile error, so checking the
  * types is the test: a line under `@ts-expect-error` that starts to compile fails it.
  */
-import { type Context, Effect, type Option, Schema, type Scope } from "effect"
+import { type Context, Effect, Schema, type Scope } from "effect"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
@@ -29,8 +29,9 @@ class Table extends Node.Service<Table>()("Table", {
   })
 }) {}
 const Cards = Node.simulation(Table, { accepts: [Play] })
-const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
-const table = View.project(Cards, { shared: commit => commit.tick, owner: () => [] })
+class Shown extends Node.Contract<Shown>()("Shown", { cards: Schema.Array(Schema.Int) }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], nodes: [Shown] })
+const table = View.project(Cards, [Replica.implement(Shown, Hand, ({ cards }) => ({ cards }))])
 const props = { stake: 5 }
 
 type Needs<T> = T extends Effect.Effect<any, any, infer R> ? R : never
@@ -67,27 +68,30 @@ void Session.add("Match", Cards, { props, playing: Effect.succeed([Seat.first]) 
 class Fan extends Node.Service<Fan>()("Fan", {
   make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof Hand>) { return { cards } })
 }) {}
+class Open extends Node.Service<Open>()("Open", {
+  make: Effect.fnUntraced(function*({ cards }: Node.Observed<typeof Shown>) { return { cards } })
+}) {}
 /** One screen for any place. */
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
     const match = yield* Replica.watch("Match", table, { props, at })
     // @ts-expect-error nobody can ask the game behind a view
     void match.read
-    // @ts-expect-error a view of a match has no game nodes to follow
+    // @ts-expect-error a match that is only shown has none of the nodes of the game
     void Seat.follow(Hand, Fan, { in: match })
-    // @ts-expect-error and neither has a page
+    // @ts-expect-error and so nobody follows them
     void Node.follow(Hand, Fan, { in: match })
+    void Seat.follow(Shown, Open, { in: match })
+    void Node.follow(Shown, Open, { in: match })
     void Seat.follow(Hand, Fan, { in: yield* Session.add("Open", Cards, { props }) })
     yield* Seat.each("Hands", Held, { in: match, props: () => ({ match }) })
-    const views: Effect.Effect<readonly Replica.View<number, never, readonly number[]>[]> = match.views
-    // @ts-expect-error whose view it is, only the branch of a player knows
-    const view: Effect.Effect<Option.Option<Replica.View<number, never, readonly number[]>>> = match.view
-    return { views, view }
+    const hands: Effect.Effect<readonly { readonly cards: readonly number[] }[]> = match.all(Shown)
+    return { hands }
   })
 }) {}
 class Held extends Node.Service<Held>()("Held", {
-  make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Watched<number, never, readonly number[]> }) {
-    yield* Node.process(match.view)
+  make: Effect.fnUntraced(function*({ match }: { readonly match: Replica.Watched<typeof View.nodes> }) {
+    yield* Node.process(match.all(Shown))
     return { seat: (yield* Seat.Me).id }
   })
 }) {}

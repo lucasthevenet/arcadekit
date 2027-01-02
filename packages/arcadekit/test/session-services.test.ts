@@ -26,8 +26,9 @@ class Cave extends Node.Service<Cave>()("Cave", {
 const ofPage = (): Effect.Effect<readonly boolean[]> => Effect.contextWith((around: Context.Context<never>) =>
   Effect.succeed([Page.key, Seat.Me.key, Player.Me.key].map(key => around.mapUnsafe.has(key))))
 const Game = Node.simulation(Cave, { players: 2 })
-const Told = Replica.define({ name: "Told", version: 1, shared: Schema.Struct({ name: Schema.String, heard: Schema.NullOr(Schema.String) }) })
-const told = Told.project(Game, { shared: commit => commit.read(cave => Effect.map(cave.all, ({ name, heard }) => ({ name, heard }))) })
+class Echo extends Node.Contract<Echo>()("Echo", { name: Schema.String, heard: Schema.NullOr(Schema.String) }) {}
+const Told = Replica.define({ name: "Told", version: 1, nodes: [Echo] })
+const told = Told.project(Game, [Replica.implement(Echo, Cave, ({ all }) => Effect.map(all, ({ name, heard }) => ({ name, heard })))])
 
 class Lobby extends Node.Service<Lobby>()("Lobby", { make: Effect.succeed({}) }) {}
 interface Where {
@@ -87,12 +88,12 @@ it.effect("a match that is seen through a view gets them as well", () => Effect.
   class Stand extends Node.Service<Stand>()("Stand", {
     make: Effect.gen(function*() {
       const match = yield* Effect.provideService(Replica.watch("Match", told), Name, "cave")
-      return { views: match.views }
+      return { echoes: match.all(Echo) }
     })
   }) {}
   const story = yield* Story.run(Browser.node(Stand, h => h.main()))
   yield* story.tick(2)
-  expect((yield* story.read(stand => stand.views)).map(({ shared }) => shared)).toEqual([{ name: "cave", heard: "cave" }])
+  expect(yield* story.read(stand => stand.echoes)).toEqual([{ name: "cave", heard: "cave" }])
 }).pipe(Effect.scoped))
 
 it.effect("a match keeps its own time and chance", () => Effect.gen(function*() {

@@ -12,13 +12,18 @@ import type { Connection } from "../../transport/Transport.js"
 import type { Mine } from "../kernel/wire.js"
 import type { Paused, State } from "../kernel/records.js"
 import type { Running } from "../kernel/session.js"
+import type { Saved, View } from "../node/tree.js"
 
-/** What a page gets to know of a match that it does not have the nodes of. */
+/** What a page gets to know of a match that it is only shown. */
 export interface Sight {
   readonly tick: number
   readonly players: readonly Info[]
   /** What the match answers with when it is asked for its model. */
   readonly model: unknown
+  /** The nodes that this machine is shown, with what each of its players knows in a part of its own. */
+  readonly game: View<unknown>
+  /** The part of one player, or without one that of the first. Nothing, when there is none. */
+  readonly of: (player: string | undefined) => Saved | undefined
 }
 
 /**
@@ -31,6 +36,8 @@ export interface Look {
   readonly version: number
   /** The messages that the match takes from a player, by tag. */
   readonly accepts: ReadonlyMap<string, FromPlayer>
+  /** The classes of the nodes that it may show. */
+  readonly shows: { readonly has: (type: string) => boolean }
   /** Take part in a match of a room, over a link that has greeted it. It answers once there is something to see. */
   readonly join: (
     connection: Connection, options: { readonly match: string; readonly dt: number }

@@ -23,8 +23,9 @@ const Chess = Node.simulation(Board)
 class Lost extends Node.Service<Lost>()("Lost", { make: Effect.map(Track, ({ laps }) => ({ laps })) }) {}
 const LostGame = Node.simulation(Lost)
 
-const View = Replica.define({ name: "View", version: 1, input: Pad, shared: Schema.Int })
-const raced = View.project(Race, { shared: ({ tick }) => tick })
+class Course extends Node.Contract<Course>()("Course", { laps: Schema.Int }) {}
+const View = Replica.define({ name: "View", version: 1, input: Pad, nodes: [Course] })
+const raced = View.project(Race, [Replica.implement(Course, Track, ({ laps }) => ({ laps }))])
 
 interface Unavailable { readonly _tag: "Unavailable" }
 interface Scores { readonly scores: unique symbol }

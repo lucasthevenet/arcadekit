@@ -24,8 +24,9 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const Races = Node.simulation(Race)
 /** The same match for a page that is only shown it. */
-const Board = Replica.define({ name: "Board", version: 1, shared: Schema.String })
-const shown = Board.project(Races, { shared: ({ read }) => read(race => race.course) })
+class Course extends Node.Contract<Course>()("Course", { name: Schema.String }) {}
+const Board = Replica.define({ name: "Board", version: 1, nodes: [Course] })
+const shown = Board.project(Races, [Replica.implement(Course, Race, ({ course }) => ({ name: course }))])
 
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
@@ -44,8 +45,8 @@ class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*({ room, watches }: { readonly room: string; readonly watches: boolean }) {
     yield* Crowd.add("Crowd")
     if (watches) {
-      const { link, model } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
-      return { link, course: Effect.map(model, Option.map(board => board.shared)) }
+      const { link, all } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
+      return { link, course: Effect.map(all(Course), ([course]) => Option.map(Option.fromUndefinedOr(course), ({ name }) => name)) }
     }
     const { link, read } = yield* Session.add("Match", Races, asking(room))
     return { link, course: read(race => race.course) }

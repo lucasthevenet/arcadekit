@@ -3,14 +3,14 @@
  * its own member, so the test reads every packet each connection receives over a whole match, including the first one
  * and a reconnect's, and asks whether anything private to another member is in any of them.
  */
-import { type Context, Effect, Layer, Option, Schema } from "effect"
+import { type Context, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive, DiveKeys, hz, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
+import { ChartView, Dive, DiveKeys, Find, hz, Pilot, ReefGame, room, Scores, Submarine, survey } from "./fixtures/replication/replication.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.Move.x.id]: x }, groups: [] })
@@ -63,19 +63,28 @@ const authorityOnly = ["LanternReef", "Specimen", "Pilots", "cells", "random", "
 class Mirror extends Node.Service<Mirror>()("Mirror", {
   make: () => Input.map(Dive, ({ Move }) => Effect.succeed({ Move: { ...Move, x: -Move.x } }))
 }) {}
+type Reef = Replica.Watched<typeof ChartView.nodes>
+/** All that a page knows of the reef, or nothing while it has no chart. */
+const charted = (reef: Reef) => Effect.gen(function*() {
+  const [scores] = yield* reef.all(Scores)
+  return scores && { tick: yield* reef.tick, scores, subs: yield* reef.all(Submarine), finds: yield* reef.all(Find) }
+})
+/** Follows each submarine that this page is shown. */
+class Marker extends Node.Service<Marker>()("Marker", { make: ({ x }: Node.Observed<typeof Submarine>) => Effect.succeed({ x }) }) {}
 /** A page that shows the chart and sends its steering back, with the room on the other end of an in-process pair. */
 class Deck extends Node.Service<Deck>()("Deck", {
   make: Effect.fnUntraced(function*({ mirrored = false }: { readonly mirrored?: boolean }) {
     const reef = yield* Replica.watch("Reef", ChartView, { at: Session.room(room), lead: 2 })
     if (mirrored) yield* Seat.each("Mirror", Mirror, { in: reef })
-    return { reef, chart: Effect.map(reef.model, Option.getOrUndefined) }
+    yield* Node.follow(Submarine, Marker, { in: reef })
+    return { reef, chart: charted(reef), markers: Effect.map(Node.all(Marker), all => all.length) }
   })
 }) {}
 /** A page that wants no station in the match, which is what the room is asked for. */
 class Watch extends Node.Service<Watch>()("Watch", {
   make: Effect.fnUntraced(function*() {
     const reef = yield* Replica.watch("Reef", ChartView, { at: Session.room(room), playing: Effect.succeed([]) })
-    return { reef, chart: Effect.map(reef.model, Option.getOrUndefined) }
+    return { reef, chart: charted(reef) }
   })
 }) {}
 const DeckView = Browser.node(Deck, h => h.div())
@@ -125,7 +134,7 @@ function reefRoom() {
 }
 
 /** How far to the right the only submarine of a chart is. */
-const sub = (chart: Chart | undefined) => chart!.entities.find(row => row.value._tag === "Sub")!.value.x
+const sub = (chart: Effect.Success<ReturnType<typeof charted>>) => chart!.subs[0]!.x
 
 /** The packets that a projection sent. */
 const views = (seen: readonly string[]) =>
@@ -157,11 +166,12 @@ describe("a replicated peer", () => {
         const view = mine.latest!
         expect(view.player?.id ?? null).toBe(player)
         // The order a pilot is working on is its own, and a spectator is sent no order at all.
-        expect(view.owner === undefined).toBe(player === null)
-        if (player !== null) expect(view.owner!.count).toBeLessThan(5)
-        // No row of the chart carries a field of the private model.
-        for (const row of view.entities) {
-          expect(Object.keys(row.value).some(key => key === "target" || key === "count")).toBe(false)
+        const subs = view.nodes.flatMap(node => node.type === "Submarine" ? [node] : [])
+        expect(subs).toHaveLength(2)
+        for (const { mine, data: { order, slot } } of subs) {
+          expect(mine).toBe(String(slot) === player)
+          expect(order === null).toBe(!mine)
+          if (order) expect(order.count).toBeLessThan(5)
         }
       }
       // A packet made for one member is refused by another's receiver, so a peer cannot read a neighbour's stream.
@@ -196,14 +206,13 @@ describe("a replicated peer", () => {
       yield* reef.answer(story)
       expect(yield* status).toBe("live")
       const first = yield* chart
-      expect(first?.player).toEqual({ id: "0", slot: 0 })
       expect(reef.served.asked).toBe(1)
       // The session holds this machine's station in the match.
       expect(yield* story.read(deck => deck.reef.mine)).toEqual([{ seat: 0, player: { id: "0", slot: 0 } }])
       // Its own submarine and the specimens inside its sonar, and no site the ring does not reach.
-      expect(first!.entities.filter(row => row.value._tag === "Sub").length).toBe(1)
-      expect(first!.entities.filter(row => row.value._tag === "Find").length).toBeGreaterThan(0)
-      expect(first!.owner?.target).toBe("Starfish")
+      expect(first!.subs).toHaveLength(1)
+      expect(first!.finds.length).toBeGreaterThan(0)
+      expect(first!.subs[0]!.order?.target).toBe("Starfish")
 
       // The frames of this machine travel to the authority, which is the only end that moves the submarine.
       const started = sub(first)
@@ -253,10 +262,9 @@ describe("a replicated peer", () => {
       yield* reef.answer(story)
       expect(reef.served.asked).toBe(0)
       const chart = yield* story.read(watch => watch.chart)
-      expect(chart?.player).toBe(null)
       // A spectator is sent no order, and holds no station in the match it is watching.
-      expect(chart?.owner).toBeUndefined()
-      expect(chart!.entities.every(row => row.value._tag === "Sub")).toBe(true)
+      expect(chart!.subs.map(({ order }) => order)).toEqual([null])
+      expect(chart!.finds).toEqual([])
       expect(yield* story.read(watch => watch.reef.mine)).toEqual([])
     })).pipe(Effect.provide(reef.layer)))
   }, 20_000)
@@ -302,10 +310,12 @@ describe("the link of a page that is shown a match", () => {
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, link, chart } = yield* deck(reef)
       expect(yield* link).toMatchObject({ status: "live", member: "0" })
+      expect(yield* story.read(deck => deck.markers)).toBe(1)
       yield* reef.served.current!.close
       yield* Effect.sleep("10 millis")
       yield* story.tick(2)
       expect(yield* link).toMatchObject({ status: "refused", reason: "closed" })
+      expect(yield* story.read(deck => deck.markers)).toBe(0)
       expect(yield* chart).toBeUndefined()
     })).pipe(Effect.provide(reef.layer)))
   }, 20_000)
@@ -354,12 +364,13 @@ const cardsOf = (player: string) => Effect.fnUntraced(function*({ hand }: Contex
   const mine = yield* hand(player)
   return mine ? yield* mine.cards : []
 })
-const Felt = Replica.define({
-  name: "Felt", version: 1, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int)
-})
-const dealt = Felt.project(TableGame, {
-  shared: ({ read }) => read(table => table.cleared), owner: ({ read }, { member }) => read(cardsOf(member))
-})
+class Cleared extends Node.Contract<Cleared>()("Cleared", { times: Schema.Int }) {}
+class Fan extends Node.Contract<Fan>()("Fan", { cards: Schema.Array(Schema.Int) }) {}
+const Felt = Replica.define({ name: "Felt", version: 1, accepts: [Play], nodes: [Cleared, Fan] })
+const dealt = Felt.project(TableGame, [
+  Replica.implement(Cleared, Table, ({ cleared }) => ({ times: cleared })),
+  Replica.implement(Fan, Hand, ({ player, cards }, viewer) => viewer.is(player) ? { cards } : null)
+])
 class Place extends Node.Service<Place>()("Place", {
   make: () => Effect.map(Replica.watch("Table", Felt, { at: Session.room("table"), lead: 2 }), table => ({ table }))
 }) {}
@@ -403,7 +414,7 @@ describe("a click in the view of a replicated peer", () => {
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
-      expect((yield* story.read(place => place.table.model)).pipe(Option.map(felt => felt.owner))).toEqual(Option.some([1, 3]))
+      expect(yield* story.read(place => place.table.all(Fan))).toEqual([{ cards: [1, 3] }])
     }))))
 
   it("sends the authority no message its contract does not list", () =>
@@ -446,21 +457,22 @@ it("holds still on a tick that brought no news instead of moving again", () => {
     const drawn: number[] = []
     class Plot extends Node.Service<Plot>()("Plot", {
       make: Effect.fnUntraced(function*() {
-        const deck = yield* Deck.add("Deck", {}), tick = Effect.map(deck.chart, chart => chart?.tick ?? 0)
-        yield* Canvas.paint(() => Effect.map(Node.between(tick), tick => (drawn.push(tick), null)))
-        return { tick }
+        const deck = yield* Deck.add("Deck", {}), x = Effect.map(deck.chart, chart => chart ? sub(chart) : 0)
+        yield* Canvas.paint(() => Effect.map(Node.between(x), x => (drawn.push(x), null)))
+        return { x }
       })
     }) {}
     const Chart = Browser.surface(Plot, { size: [10, 10] })
     const story = yield* Story.run(Chart, { dt: 1 / hz }).pipe(Effect.provide(Input.layer(DiveKeys)))
-    const at = story.read(plot => plot.tick)
-    /** The tick of the chart as it is drawn, this far from the last tick of the page to the newest. */
+    const at = story.read(plot => plot.x)
+    /** Where the submarine is drawn, this far from the last tick of the page to the newest. */
     const seen = (alpha: number) => {
       story.paint(Chart, { alpha })
       return drawn.at(-1)
     }
     yield* story.tick()
     yield* Effect.sleep("30 millis")
+    yield* story.hold(0, Dive.Move.x, 1)
     // A view is one tick of the authority at least, so play until a tick of the page brings another one.
     let before = yield* at, now = before
     for (let i = 0; i < 60 && (before === 0 || before === now); i++) {

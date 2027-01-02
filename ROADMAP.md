@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 16 | [Server and transport](apps/docs/src/content/docs/guides/server.md) | Dedicated server host, WebSockets, transport abstraction and backpressure |
 | 17 | [Rooms and matchmaking](apps/docs/src/content/docs/guides/rooms.md) | Authentication, lobbies, invitations, teams, spectators and reconnection |
-| 18 | [Hidden information](apps/docs/src/content/docs/guides/replication.md) | Private player state, what each player can see and delta snapshots, as a module beside the core. A page that is shown a match does not predict its own player yet. |
+| 18 | [Hidden information](apps/docs/src/content/docs/guides/replication.md) | Contracts for what a page may know, an implementation that says what each player sees, and delta snapshots, as a module beside the core. A page that is shown a match does not predict its own player yet. |
 | 21 | [Advanced testing](apps/docs/src/content/docs/guides/advanced.md) | Property-based testing, simulated networks, virtual devices and resource leak detection |
 | 22 | [Inspector and profiling](apps/docs/src/content/docs/guides/profiling.md) | Performance timelines, system timings, collision overlays, memory and network diagnostics |
 | 25 | [Production validation](apps/docs/src/content/docs/guides/validation.md) | [GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml) checks browser compatibility, mobile emulation, sustained performance and failure recovery. Physical device verification remains open. |
