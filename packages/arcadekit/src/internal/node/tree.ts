@@ -29,7 +29,7 @@ import type { Act, Frame } from "../../input/frame.js"
 import type { Vec2 } from "../../math/Vec2.js"
 import type { Pose } from "../../Node2D.js"
 import type { SystemClock } from "../kernel/records.js"
-import { type Drive, driven } from "./bots.js"
+import { type Drive, think } from "./bots.js"
 import { namesOf } from "./look.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
@@ -982,32 +982,10 @@ export class Tree {
   }
 
   /** The bots, in the order in which they joined. */
-  private bots() {
+  bots(): readonly (Drive & { readonly node: Live })[] {
     if (this.order && this.driving) return this.driving
     return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.id - b.id)
       .flatMap(node => node.drives.map(one => ({ ...one, node })))
-  }
-
-  /**
-   * Let the bots do what they do in this tick. They see the match as the last tick left it, with who is here now, and
-   * `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
-   */
-  private think(sent: Readonly<Record<string, Frame>>): Run<Readonly<Record<string, Frame>>> {
-    return Effect.gen({ self: this }, function*() {
-      const said = []
-      for (const { node, down, think, player = this.players[0]?.id } of this.bots()) {
-        // The branch of somebody who has left ends in this tick.
-        if (player === undefined || !this.players.some(({ id }) => id === player)) continue
-        const was = node.cells[down.at] as readonly string[]
-        said.push({ node, down, player, was, doing: (yield* within(node, () => think)) ?? undefined })
-      }
-      const { frames, down } = driven(sent, said)
-      for (const [i, { node, down: cell, was }] of said.entries()) {
-        const now = down[i]!
-        if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
-      }
-      return frames
-    })
   }
 
   /** Whether somebody in or below a node waits for this player to press a button. */
@@ -1068,7 +1046,7 @@ export class Tree {
       this.now(Effect.gen({ self: this }, function*() {
         for (const node of clocks) yield* this.wind(node)
         if (this.bots().length > 0) {
-          const frames = yield* this.think(sent)
+          const frames = yield* think(this, sent)
           done = beat.read(frames)
           routing = this.routing = route(this, frames, this.spent, this.globals)
           this.beat = { ...beat, ...done }
