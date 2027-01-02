@@ -5,7 +5,8 @@ import type * as Scope from "effect/Scope"
 import type { Content, Device, Props, Size } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import type { Unavailable } from "../errors.js"
-import { type By, Making, pageOf, type Seen, type Space } from "../node/tree.js"
+import { Making, pageOf, type Space } from "../node/tree.js"
+import { type By, pagedOf, type Seen } from "./paged.js"
 
 /** How a renderer puts shapes somewhere. */
 export interface Stage<N, P> {
@@ -55,6 +56,6 @@ export const drawing = <I, S>(service: Context.Service<I, S>, stays = false) => 
 ): Effect.Effect<void, never, Making | OnPage | I | Deferred<R>> => Effect.gen(function*() {
   const renderer = yield* service, node = yield* Making, by: By = { name: service.key, renderer }
   pageOf(node)
-  const key = `${node.id}/${node.drawings.length}`
-  node.drawings.push({ _tag: "Shapes", by, stays, draw: at => make(renderer, key, at) })
+  const { drawings } = pagedOf(node), key = `${node.id}/${drawings.length}`
+  drawings.push({ _tag: "Shapes", by, stays, draw: at => make(renderer, key, at) })
 }) as never

@@ -10,9 +10,11 @@ import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import {
-  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
+  bornOf, Channel, type Echo, type Live, type Owner, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
+import type { Follow, Host } from "./host.js"
 import type { Driven, Matches, Playing } from "./match.js"
+import { pagedOf } from "./paged.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -403,7 +405,7 @@ interface Group extends Follow {
 export class Followers {
   private readonly groups = new Set<Group>()
   private readonly ears = new Map<Driven<any, any>, Ears>()
-  constructor(private readonly matches: Matches<any, any>, private readonly fork: Page["fork"]) {}
+  constructor(private readonly matches: Matches<any, any>, private readonly fork: Host["fork"]) {}
 
   readonly add = (follow: Follow): Run => Effect.suspend(() => {
     const { holder, from } = follow, above = from ? undefined : followedBy(holder)
@@ -527,7 +529,7 @@ export class Followers {
   }
 
   private leave(group: Group, followed: Followed) {
-    const live = followed.live!, { tree, ending } = live
+    const live = followed.live!, { tree } = live, { ending } = pagedOf(live)
     if (live.freed) return
     if (!ending) return tree.free(live)
     group.leaving.add(followed)

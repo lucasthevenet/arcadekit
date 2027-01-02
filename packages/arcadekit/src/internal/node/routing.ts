@@ -25,6 +25,12 @@ interface Captor extends Capture {
   readonly node: Live
 }
 
+/** Keys that a page takes for one of its nodes, beside what nodes hold back themselves. */
+export interface Claim extends Captor {
+  /** Where the page itself waits for which actions, as a handler there would. */
+  readonly waiting: readonly { readonly node: Live; readonly actions: ReadonlySet<string> }[]
+}
+
 export const nobody: Routing["spent"] = Object.freeze({})
 const open: Routing = Object.freeze({ hears: () => true, modal: undefined, spent: nobody })
 
@@ -60,9 +66,7 @@ export const modalOf = (tree: Tree): Live | undefined =>
 export function route(
   tree: Tree, frames: Readonly<Record<string, Frame>>, spent: Routing["spent"], globals: ReadonlySet<string>
 ): Routing {
-  const { focus } = tree
-  // The control that has the focus takes its keys from everything else, also when it is in no menu.
-  const captors = focus ? [...tree.captors(), { node: focus.node, actions: focus.uses, player: focus.player }] : tree.captors()
+  const claim = tree.page?.claim, captors = claim ? [...tree.captors(), claim] : tree.captors()
   if (captors.length === 0 && spent === nobody) return open
   const captor = (player: string, action: string) => globals.has(action) ? undefined
     : front(captors.filter(one =>

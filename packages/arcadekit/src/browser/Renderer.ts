@@ -1,4 +1,4 @@
-import type { Seen } from "../internal/node/tree.js"
+import type { Seen } from "../internal/page/paged.js"
 import type { Reading } from "../Node.js"
 
 export { Unavailable } from "../internal/errors.js"

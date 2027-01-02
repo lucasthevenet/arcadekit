@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { KeyValueStore } from "effect/persistence"
 import { Current, Here, type Kind, type Live, Making, type Tree } from "../internal/node/tree.js"
+import { hostOf } from "../internal/page/host.js"
 import { partsOf } from "../internal/parts.js"
 import * as Node from "../Node.js"
 import type { Me } from "../Seat.js"
@@ -280,7 +281,7 @@ export const above = (
       yield* cancel(seat)
       if (bindings === (yield* changed.get)) return
       yield* changed.set(bindings)
-      self.tree.page!.fork(self, store.save(bindings))
+      hostOf(self).fork(self, store.save(bindings))
     })
     /** What has keys of its own: an axis, a button, and each axis of a vector. */
     const parts = actions.flatMap(partsOf)

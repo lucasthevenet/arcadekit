@@ -3,8 +3,10 @@ import * as Option from "effect/Option"
 import * as Mat3 from "../../math/Mat3.js"
 import * as Vec2 from "../../math/Vec2.js"
 import type * as Node2D from "../../Node2D.js"
-import type { Drawing, Live, Space } from "../node/tree.js"
+import { seenAt } from "../node/place.js"
+import type { Live, Places, Space } from "../node/tree.js"
 import { type Followed, followedBy, followedOf } from "./follow.js"
+import { type Drawing, pagedOf } from "./paged.js"
 
 /** How a node gets into its picture when something scales it, which only happens in the plane. */
 export interface Frame {
@@ -53,9 +55,9 @@ export const bend = (matrix: Mat3.Mat3, moved: unknown, scale: Mat3.Mat3 | undef
 }
 
 /** What scales a node itself, in the order in which it was said. */
-function scaleOf(space: Space<any>, node: Live): Mat3.Mat3 | undefined {
+function scaleOf(space: Space<any>, node: Live, drawings: readonly Drawing[]): Mat3.Mat3 | undefined {
   let all: Mat3.Mat3 | undefined
-  for (const drawing of node.drawings) {
+  for (const drawing of drawings) {
     if (drawing._tag !== "Scale" || drawing.by.renderer.stage.space !== space) continue
     const own = drawing.own(node)
     if (own) all = all ? Mat3.multiply(all, own) : own
@@ -78,16 +80,20 @@ export interface Standing<P> extends Spot<P> {
   readonly followed: Followed | undefined
   /** Whether the nearest control above it says where controls go. What such a one holds does not go with a game node. */
   readonly arranged: boolean
+  /** What makes a picture of its own out of what it draws, if anything does. */
+  readonly layer: Layer | undefined
 }
 
 /** What makes a picture of its own out of what a node draws in one space. */
-export const layerOf = (space: Space<any>, node: Live) => node.drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Layer" }> =>
+type Layer = Extract<Drawing, { readonly _tag: "Layer" }>
+const layerIn = (space: Space<any>, drawings: readonly Drawing[]) => drawings.find((drawing): drawing is Layer =>
   drawing._tag === "Layer" && drawing.by.renderer.stage.space === space)
+export const layerOf = (space: Space<any>, node: Live) => layerIn(space, pagedOf(node).drawings)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({
     here: identity, frame: undefined, carried: { here: identity, frame: undefined }, scale: undefined, moved: undefined, stands: identity,
-    origin: { here: identity, frame: undefined }, followed: undefined, arranged: false
+    origin: { here: identity, frame: undefined }, followed: undefined, arranged: false, layer: undefined
   })
 
 /** What following a game node changes for a node, whatever place it has itself. */
@@ -99,28 +105,30 @@ function step<P>(space: Space<P>, own: Followed | undefined, { here, frame, stan
   }
 }
 /** Where the origin of the game is in the picture of a node. A layer is a picture of its own. */
-const originOf = <P>(space: Space<P>, node: Live, { stands, origin }: Pick<Standing<P>, "stands" | "origin">): Spot<P> =>
-  layerOf(space, node) ? { here: space.relative(stands, space.identity), frame: undefined } : origin
+const originOf = <P>(space: Space<P>, layer: boolean, { stands, origin }: Pick<Standing<P>, "stands" | "origin">): Spot<P> =>
+  layer ? { here: space.relative(stands, space.identity), frame: undefined } : origin
 
 /** Take the step from what is around a node to that node. The `first` one that is looked at may follow with one above it. */
 export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha: number, first: boolean): Standing<P> | undefined {
   const own = followedOf(node) ?? (first ? followedBy(node) : undefined), followed = own ?? around.followed
   if (own && !own.drawn()) return undefined
-  const stepped = step(space, own, around, alpha), { stands } = stepped, origin = originOf(space, node, stepped)
+  // Every node of a picture comes through here in each frame, so what the page keeps for it is looked up once.
+  const { drawings, control: laid } = pagedOf(node), layer = layerIn(space, drawings)
+  const stepped = step(space, own, around, alpha), { stands } = stepped, origin = originOf(space, layer !== undefined, stepped)
   let { moved } = stepped
   if (node.place?.space === space) {
     const placed = node.place.own() as P | undefined
     if (placed === undefined) return undefined
     moved = moved ? space.compose(moved, placed) : placed
   }
-  const layer = layerOf(space, node) !== undefined, control = node.control?.space === space ? node.control : undefined
+  const control = laid?.space === space ? laid : undefined
   // Nothing carries a picture of its own or scales it, so its node is at the origin of it.
   const above: Spot<P> = layer ? { here: space.identity, frame: undefined } : around, arranged = control?.arranges ?? (!layer && around.arranged)
   if (layer) moved = undefined
   if (control?.at !== undefined) moved = moved ? space.compose(moved, control.at) : control.at as P
-  const carried = moved ? through(space, above, moved) : above, scale = node.place?.asking ? undefined : scaleOf(space, node), { here, frame } = carried
+  const carried = moved ? through(space, above, moved) : above, scale = node.place?.asking ? undefined : scaleOf(space, node, drawings), { here, frame } = carried
   const spot = scale ? framed<P>(Mat3.multiply(frame?.matrix ?? matrixOf(here), scale), frame?.turn ?? (here as Node2D.Pose).angle) : { here, frame }
-  return { ...spot, carried, scale, moved, stands, origin, followed, arranged }
+  return { ...spot, carried, scale, moved, stands, origin, followed, arranged, layer }
 }
 
 /** What is around a node in one space, whatever places the nodes above it have in another one. */
@@ -145,23 +153,22 @@ export function viewpoint<P>(space: Space<P>, node: Live, alpha: number): P | un
 }
 
 /** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
-export function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
+function spotOn<P>(space: Space<P>, node: Live): Spot<P> {
   const spot = spotted(space, node, node.tree.alpha)
   return spot ?? (node.parent ? spotOn(space, node.parent) : { here: space.identity, frame: undefined })
 }
 
 /** A point as it is seen from a spot. Nothing, while that has no size. */
-export function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
+function seenFrom(space: Space<Node2D.Pose>, { here, frame }: Spot<Node2D.Pose>, point: Vec2.Vec2): Vec2.Vec2 | undefined {
   if (frame) return Option.getOrUndefined(Option.map(Mat3.inverse(frame.matrix), back => Mat3.transformPoint(back, point)))
-  const { x, y } = space.relative(here, { x: point.x, y: point.y, angle: 0 })
-  return Vec2.make(x, y)
+  return seenAt(space, here, point)
 }
 
 /**
  * Where a node is that another one of a page knows by its number: one of the game which that one follows, or else one of
  * the page. It is in the picture of the one that asks. Nothing, when it is gone or nowhere.
  */
-export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
+function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
   const { tree } = asker, followed = followedBy(asker)
   if (!followed) {
     const node = tree.find(id)
@@ -170,5 +177,12 @@ export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undef
   const pose = followed.other(space, tree.alpha, id), above = pose && around(space, asker, tree.alpha)
   if (!above) return undefined
   // The place of the asker is not read, because it can be what asks.
-  return through(space, originOf(space, asker, step(space, followedOf(asker), above, tree.alpha)), pose).here
+  return through(space, originOf(space, layerOf(space, asker) !== undefined, step(space, followedOf(asker), above, tree.alpha)), pose).here
+}
+
+/** What a page tells the tree of this, which only knows where the nodes of a game are. */
+export const places: Places = {
+  here: (space, node) => spotOn(space, node).here,
+  other: poseFrom,
+  seen: (space, node, point) => seenFrom(space, spotOn(space, node), point)
 }

@@ -1,8 +1,7 @@
 /** Where nodes are: each relative to its parent, or by itself when it is a body. */
 import * as Effect from "effect/Effect"
-import type { Vec2 } from "../../math/Vec2.js"
+import * as Vec2 from "../../math/Vec2.js"
 import type { Pose } from "../../Node2D.js"
-import { poseFrom, seenFrom, spotOn } from "../page/standing.js"
 import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import { actor, answering, Current, type Live, Making, pageOf, pathOf, recall, rest, type Space, valueOf } from "./tree.js"
@@ -68,15 +67,26 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
     }
     node.place = place
   }) as never,
-  pose: Effect.map(Current, node => rest(node).page ? spotOn(space, actor(node)).here : poseOf(actor(node), space)),
+  pose: Effect.map(Current, node => {
+    const { page } = rest(node)
+    return page ? page.places.here(space, actor(node)) : poseOf(actor(node), space)
+  }),
   poseOf: ref => Effect.map(Current, asker => {
     const tree = rest(asker)
-    if (tree.page) return poseFrom(space, asker, ref.node)
+    if (tree.page) return tree.page.places.other(space, asker, ref.node)
     const node = tree.find(ref.node)
     return node && poseOf(node, space)
   })
 })
 
+/** A point as it is seen from a pose. */
+export function seenAt(space: Space<Pose>, here: Pose, point: Vec2.Vec2): Vec2.Vec2 {
+  const { x, y } = space.relative(here, { x: point.x, y: point.y, angle: 0 })
+  return Vec2.make(x, y)
+}
+
 /** A point as the node that asks sees it, or nothing while that has no size. */
-export const localTo = (space: Space<Pose>, point: Vec2): Effect.Effect<Vec2 | undefined, never, Current> => Effect.map(Current, node =>
-  seenFrom(space, rest(node).page ? spotOn(space, actor(node)) : { here: poseOf(actor(node), space), frame: undefined }, point))
+export const localTo = (space: Space<Pose>, point: Vec2.Vec2): Effect.Effect<Vec2.Vec2 | undefined, never, Current> => Effect.map(Current, node => {
+  const { page } = rest(node)
+  return page ? page.places.seen(space, actor(node), point) : seenAt(space, poseOf(actor(node), space), point)
+})

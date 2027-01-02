@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect"
 import type { Box } from "../../browser/Canvas.js"
 import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
-import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
+import { type Live, Making, type Run, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
+import { hostOf } from "./host.js"
+import { type Drawing, pagedOf, type Seen } from "./paged.js"
 import { layerOf, standing, viewpoint } from "./standing.js"
 
 /** What every camera offers. */
@@ -53,15 +55,15 @@ function areaOf(space: Space<any>, node: Live, [width, height]: Seen["size"]): R
 /** The node whose picture this one is in: the nearest layer, or the root of a surface. */
 export function pictureOf(space: Space<any>, node: Live): Live {
   let at = node
-  while (at.parent && !at.screen && !layerOf(space, at)) at = at.parent
+  while (at.parent && !pagedOf(at).screen && !layerOf(space, at)) at = at.parent
   return at
 }
 
 /** The part of its surface that a picture fills. Before the surface was drawn it has no size. */
 export const partOf = (space: Space<any>, picture: Live): Run<Box> => {
   let at = picture
-  while (at.parent && !at.screen) at = at.parent
-  return areaOf(space, picture, at.screen?.size ?? [0, 0])
+  while (at.parent && !pagedOf(at).screen) at = at.parent
+  return areaOf(space, picture, pagedOf(at).screen?.size ?? [0, 0])
 }
 
 type Eye = Extract<Drawing, { readonly _tag: "Camera" }>
@@ -70,7 +72,7 @@ export function cameraIn(space: Space<any>, picture: Live): { readonly node: Liv
   let found: { readonly node: Live; readonly pose: Eye["pose"] } | undefined, last = -1
   const visit = (node: Live) => {
     if (node.freed || node !== picture && layerOf(space, node)) return
-    for (const drawing of node.drawings) {
+    for (const drawing of pagedOf(node).drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space || drawing.chosen() <= last) continue
       if (!standing(space, node, node.tree.alpha)) continue
       last = drawing.chosen()
@@ -89,8 +91,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
   <P, Look extends object, State, View extends { readonly pose: P }, Answers extends object>(
     optics: Optics<P, Look, State, View, Answers>
   ) => (props: Props<Look>): Effect.Effect<Looking<P> & Answers, never, Making | OnPage | I> => Effect.gen(function*() {
-    const renderer = yield* service, node: Live = yield* Making, { tree } = node, space: Space<P> = renderer.stage.space
-    pageOf(node)
+    const renderer = yield* service, node: Live = yield* Making, { tree } = node, host = hostOf(node), space: Space<P> = renderer.stage.space
     const all = reading(props), some = reading(Object.fromEntries(optics.moves.filter(name => name in props).map(name => [name, props[name]])) as Props<Look>)
     const asked = (read: () => Look | Effect.Effect<Look>) => Effect.suspend(() => {
       const now = read()
@@ -121,7 +122,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
         return { look, view: optics.view(was ?? still, still, alpha, here, look, area) }
       }), Effect.sync(() => { asking = false }))
     })
-    node.drawings.push({
+    pagedOf(node).drawings.push({
       _tag: "Camera", by: { name: service.key, renderer }, chosen: () => chosen,
       look: moment => Effect.map(sight(moment), sight => {
         size = moment.size
@@ -136,7 +137,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
 
     // While something is drawn this is about that picture, and a handler hears about the one that the player saw.
     const view: Run<View> = Effect.suspend(() => {
-      const { screen, alpha } = tree
+      const { alpha } = tree, { screen } = host
       if (!screen && seen) return Effect.succeed(seen)
       return Effect.map(sight(screen ? { alpha, size: screen.size } : { alpha: 1, size }), ({ view }) => view)
     })

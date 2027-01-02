@@ -20,7 +20,7 @@ import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
 import { type Refusal, Refused } from "../errors.js"
 import { type Geometry, geometryIn, readTable, Shelf, Table, table } from "../geometry.js"
-import { hash } from "../../replay/values.js"
+import { hash } from "../values.js"
 import { Members } from "./players.js"
 import { Notes } from "./records.js"
 

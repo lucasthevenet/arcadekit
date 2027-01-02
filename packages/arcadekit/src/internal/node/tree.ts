@@ -26,20 +26,15 @@ import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw, hash } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
-import type { Box } from "../../browser/Canvas.js"
-import type { Mat3 } from "../../math/Mat3.js"
-import type { State, SystemClock } from "../kernel/records.js"
-import type { Attention } from "../page/attention.js"
-import type { Cursors } from "../page/cursors.js"
-import type { Hands } from "../page/hands.js"
-import type { Holding } from "../page/holding.js"
-import type { Pointing } from "../page/pointing.js"
-import { type Drive, driven } from "./bots.js"
+import type { Vec2 } from "../../math/Vec2.js"
+import type { Pose } from "../../Node2D.js"
+import type { SystemClock } from "../kernel/records.js"
+import { type Drive, think } from "./bots.js"
 import { namesOf } from "./look.js"
 import type { Pieces } from "./pieces.js"
 import type { Turn } from "./maps.js"
 import { canName, unnameable } from "./name.js"
-import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
+import { type Capture, type Claim, inside, nobody, type Routing, route } from "./routing.js"
 import { type Clock as Kept, clockAt, exact, paceAt, type Scaled, Ticks, type Time, timeAround } from "./time.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -233,17 +228,6 @@ export function answering<A>(asked: { asking?: boolean }, ask: () => A, without:
   }
 }
 
-/** Something with a size, which a layout puts somewhere before a page is drawn. */
-export interface Control<P = any> {
-  readonly space: Space<P>
-  /** Whether it says where the controls below it go. */
-  readonly arranges: boolean
-  /** Where the last layout put it, from what holds it. Nothing, while it is not shown. */
-  at: P | undefined
-  /** Whether what it is scrolled in shows nothing of it, so that it need not be drawn. */
-  away?: boolean
-}
-
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -283,7 +267,6 @@ export class Live {
   readonly shows: (((value: any) => unknown) | undefined)[] = []
   children: Live[] = []
   place: Place | undefined
-  control: Control | undefined
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
@@ -293,16 +276,8 @@ export class Live {
   readonly turns: Turn[] = []
   /** How many signals it declared. */
   signals = 0
-  /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
-  readonly drawings: Drawing[] = []
-  /** What runs before each displayed frame, with the seconds since the last one. */
-  readonly frames: ((seconds: number) => Run)[] = []
-  /** What a node that follows another one still plays when that one is gone. */
-  ending: Run | undefined
-  /** What a page node does right before it goes, while it still knows where it is. */
-  parting: (() => void)[] | undefined
-  /** The surface it was last drawn on, with all below it. */
-  screen: Screen | undefined
+  /** What a page keeps for this node, which only the page knows. In a room nothing does. */
+  paged: unknown
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
   /** Geometry that its `make` gives a server. A checkpoint only names it, because `make` gives the same whenever it runs. */
@@ -336,61 +311,6 @@ export class Live {
     this.guessed = tree.guess
     this.beside = parent?.apart ?? false
   }
-}
-
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, how large they are, or what is around them. */
-export type Drawing = { readonly by: By } & (
-  /** Draws something around the shapes of all that is below the node, such as what cuts them. */
-  | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
-  /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
-  | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
-  /**
-   * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
-   * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
-   */
-  | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown; readonly pose: Run<unknown> }
-  /** A picture of its own, which fills the surface. */
-  | { readonly _tag: "Layer"; readonly box?: undefined }
-  /** One that fills only `box` of the surface. `clip` cuts shapes to that, with the renderer that the node asked for. */
-  | { readonly _tag: "Layer"; readonly box: Run<Box>; readonly clip: Clip }
-  /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
-  | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
-  /**
-   * For the node and all below it, after its place. `own` gives its matrix, and nothing while it is being asked.
-   * `put` draws shapes through a matrix.
-   */
-  | { readonly _tag: "Scale"; readonly own: (node: Live) => Mat3 | undefined; readonly put: (key: string, matrix: Mat3, shapes: readonly any[]) => unknown }
-)
-/** Show only what lies in the box. */
-export type Clip = (key: string, box: Box, shapes: readonly any[]) => unknown
-/** The renderer that a node draws with, and the name that a program provides it under. */
-export interface By<R = any> {
-  readonly name: string
-  readonly renderer: R
-}
-/** The surface that is drawn, and how far the display is from the last tick to this one. */
-export interface Seen {
-  readonly alpha: number
-  readonly size: readonly [number, number]
-}
-
-/** What a node can know of the surface it is drawn on. */
-export interface Screen {
-  /**
-   * Its logical size. For a surface that fills its element it is the size of that element now, in CSS pixels, which can
-   * have a fraction.
-   */
-  readonly size: readonly [number, number]
-  /**
-   * Milliseconds of processor time that the last draw of it took. Time on the graphics card is not in it. It is zero
-   * before the first draw.
-   */
-  readonly cost: number
-  /**
-   * Milliseconds the graphics card needed for a recent draw of it. The number arrives some frames after that draw, and
-   * stays until a newer one does. Not every draw is timed, and Canvas 2D never is.
-   */
-  readonly gpuCost: number | undefined
 }
 
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
@@ -685,60 +605,30 @@ export interface Beat {
   readonly timer?: SystemClock | undefined
 }
 
-/** A group of a page whose members come and go with the nodes of a game. */
-export interface Follow {
-  readonly holder: Live
-  /** The class of the nodes to follow. */
-  readonly type: string
-  /** The node that holds the session. Without one it is the game node that the nearest node above follows. */
-  readonly from: Live | undefined
-  /** Only the nodes in the branch of a player who sits at this machine. */
-  readonly mine: boolean
+/** Where a page draws its nodes, which only the page knows. Each answer is in the picture of the node that asks. */
+export interface Places {
+  /** Where a node is. While it is nowhere, that is where the nearest one above it is. */
+  readonly here: <P>(space: Space<P>, node: Live) => P
+  /** Where another node is, by its number. Nothing, when it is gone or nowhere. */
+  readonly other: <P>(space: Space<P>, asker: Live, id: number) => P | undefined
+  /** A point as a node sees it. Nothing, while that has no size. */
+  readonly seen: (space: Space<Pose>, node: Live, point: Vec2) => Vec2 | undefined
 }
 
-/** What a page can do and a game cannot, because a game has to run the same way everywhere. */
+/** What a tree asks of the page that it is of. The page itself can do more, and a game has none. */
 export interface Page {
-  /** Run something that may wait, for as long as the node lives or until it is stopped. */
-  readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => () => void
-  /** Keep the members of a group those nodes of a game that are of one class. */
-  readonly follow: (follow: Follow) => Run
-  /** Press a button or send a message for a player in the next beat. */
-  readonly act: (act: Act, player: string | undefined) => void
   /** The seats of this machine, which never change. */
   readonly seats: readonly number[]
-  /** The seats that play in the match a node holds, and whom. It is the same list until that changes. */
-  readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
-  /** What the players do with the controls. */
-  readonly hands: Hands
-  /** What they hold with an element or a control. */
-  readonly holding: Holding
-  /** Where they point. */
-  readonly pointing: Pointing
-  /** The cursors of its menus. */
-  readonly cursors: Cursors
-  /** Whether they are there. */
-  readonly attention: Attention
-  /**
-   * The moment that whoever asks now means, on the clock of the page in milliseconds: the end of the tick that runs, the
-   * displayed frame that is drawn, or the click that is handled. `since` is how many seconds that is after the last tick.
-   */
-  readonly moment: () => { readonly time: number; readonly since: number }
-  /** Open a session that lives as long as the node. */
-  readonly hold: (node: Live, child: unknown, live: unknown) => unknown
+  /** Press a button or send a message for a player in the next beat. */
+  readonly act: (act: Act, player: string | undefined) => void
+  /** Where its nodes are drawn. */
+  readonly places: Places
+  /** The keys that it takes for one of its nodes right now. */
+  readonly claim: Claim | undefined
+  /** Told right before a node goes with all below it, while they still know where they are. */
+  readonly parting: (node: Live) => void
   /** Told when a change to the tree is done. */
   readonly settled: () => void
-}
-
-/** The control of a page that has the focus. */
-export interface Focus {
-  readonly node: Live
-  /** The player whose keys it hears. Without one it is everybody. */
-  readonly player: string | undefined
-  /** The node that the focus stays in, if one holds it. */
-  readonly scope: Live | undefined
-  /** The actions that the control takes, and those that move the focus in `scope`. */
-  readonly uses: ReadonlySet<string>
-  readonly moves: ReadonlySet<string>
 }
 
 export class Tree {
@@ -784,9 +674,6 @@ export class Tree {
   depth = 0
   /** Counts what a node connects, so that its handlers keep their order. */
   seq = 0
-  /** Whether any node ever was a control, so that there is something to lay out. */
-  controls = false
-  focus: Focus | undefined
   /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
   restoring = false
   /** How many nodes are being made, each inside the one before. */
@@ -973,12 +860,7 @@ export class Tree {
     // A node can end in its own `make`, which may not change its group. That was touched when the node joined it.
     if (this.making === 0 || this.maker !== node.id || this.wiring !== undefined) touch(node.parent)
     this.order = undefined
-    const part = (at: Live) => {
-      if (at.freed) return
-      at.parting?.forEach(last => last())
-      at.children.forEach(part)
-    }
-    if (this.page) part(node)
+    this.page?.parting(node)
     const mark = (at: Live) => {
       at.freed = true
       at.touched = true
@@ -1100,38 +982,15 @@ export class Tree {
   }
 
   /** The bots, in the order in which they joined. */
-  private bots() {
+  bots(): readonly (Drive & { readonly node: Live })[] {
     if (this.order && this.driving) return this.driving
     return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.id - b.id)
       .flatMap(node => node.drives.map(one => ({ ...one, node })))
   }
 
-  /**
-   * Let the bots do what they do in this tick. They see the match as the last tick left it, with who is here now, and
-   * `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
-   */
-  private think(sent: Readonly<Record<string, Frame>>): Run<Readonly<Record<string, Frame>>> {
-    return Effect.gen({ self: this }, function*() {
-      const said = []
-      for (const { node, down, think, player = this.players[0]?.id } of this.bots()) {
-        // The branch of somebody who has left ends in this tick.
-        if (player === undefined || !this.players.some(({ id }) => id === player)) continue
-        const was = node.cells[down.at] as readonly string[]
-        said.push({ node, down, player, was, doing: (yield* within(node, () => think)) ?? undefined })
-      }
-      const { frames, down } = driven(sent, said)
-      for (const [i, { node, down: cell, was }] of said.entries()) {
-        const now = down[i]!
-        if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
-      }
-      return frames
-    })
-  }
-
   /** Whether somebody in or below a node waits for this player to press a button. */
   waits(node: Live, player: string, action: string) {
-    const { focus } = this
-    if (focus && (focus.node === node && focus.uses.has(action) || focus.scope === node && focus.moves.has(action))) return true
+    if (this.page?.claim?.waiting.some(one => one.node === node && one.actions.has(action))) return true
     return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 
@@ -1187,7 +1046,7 @@ export class Tree {
       this.now(Effect.gen({ self: this }, function*() {
         for (const node of clocks) yield* this.wind(node)
         if (this.bots().length > 0) {
-          const frames = yield* this.think(sent)
+          const frames = yield* think(this, sent)
           done = beat.read(frames)
           routing = this.routing = route(this, frames, this.spent, this.globals)
           this.beat = { ...beat, ...done }
@@ -1264,12 +1123,6 @@ export class Tree {
   readonly image = Object.freeze({}) as Image
   /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
   alpha = 1
-  /** The surface that is drawn right now. */
-  screen: Screen | undefined
-  /** The element that the page has for a node on that surface, if its canvas holds it. */
-  elements: ((node: Live) => HTMLElement | undefined) | undefined
-  /** The earlier commits that a development tool wants drawn, by the path of their session, while a page is drawn. */
-  past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
   /**

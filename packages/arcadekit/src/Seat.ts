@@ -7,6 +7,7 @@ import type { Controls } from "./input/controls.js"
 import { type Bindings, seatBindings } from "./input/rebinding.js"
 import { acts, captured, own, pressed, pressedAny, valuesOf } from "./internal/node/controls.js"
 import { Current, Here, type Kind, pageOf } from "./internal/node/tree.js"
+import { hostOf } from "./internal/page/host.js"
 import type { Match } from "./internal/page/match.js"
 import { chosen, following, named, sat } from "./internal/page/seats.js"
 import type { Sent } from "./Message.js"
@@ -48,7 +49,7 @@ export const Me: Context.Service<Me, { readonly id: Id }> = Here as never
  * @since 1.0.0-alpha.3
  */
 export const all: Effect.Effect<readonly Id[], never, Current | OnPage> =
-  Effect.map(Current, node => pageOf(node).seats as readonly Id[])
+  Effect.map(Current, node => hostOf(node).seats as readonly Id[])
 
 /** A match that says whom the seats of this machine play. */
 type Played = Pick<Match<any>, "~arcadekit/Match" | "mine">

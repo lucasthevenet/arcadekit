@@ -5,6 +5,7 @@ import type { Bound } from "../../browser/Renderer.js"
 import { type Heard, type OnPage, signal } from "../../Node.js"
 import { deltaOf } from "../node/time.js"
 import { Current, type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
+import { hostOf } from "../page/host.js"
 import { reading } from "../page/drawing.js"
 import { followedBy } from "../page/follow.js"
 import { gainOf, guessed, looking, pathIn, secondsOf, surely } from "./ask.js"
@@ -20,7 +21,7 @@ const slack = 0.001
 /** Load for as long as a node lives. */
 export function loaded(node: Live, load: Effect.Effect<Track, unknown, any>) {
   let answer: { readonly track: Track } | { readonly error: unknown } | undefined
-  pageOf(node).fork(node, Effect.matchEffect(load, {
+  hostOf(node).fork(node, Effect.matchEffect(load, {
     onFailure: error => Effect.sync(() => { answer = { error } }),
     onSuccess: track => Effect.suspend(() => {
       answer = { track }
@@ -122,7 +123,7 @@ export interface Playing {
 /** The moment that a node means, this many of its seconds ago. Where time goes slowly for it, that is longer ago. */
 export function momentOf(node: Live, ago: number): Moment {
   if (!Number.isFinite(ago)) throw new RangeError(`\`ago\` is ${ago}, and has to be a number of seconds`)
-  const { time, since } = pageOf(node).moment(), pace = deltaOf(node) / node.tree.dt, real = pace > 0 ? ago / pace : 0
+  const { time, since } = hostOf(node).moment(), pace = deltaOf(node) / node.tree.dt, real = pace > 0 ? ago / pace : 0
   return { time: time / 1000 - real, since: since - real }
 }
 

@@ -12,11 +12,13 @@ import { Mount, type View as UiView } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
-import { contextOf, type Live, type Screen, type Seen, type Tree } from "../node/tree.js"
+import { contextOf, type Live } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
 import { checked, control, failing, opened, Painting, type Shows, surfaced, type Timing } from "./painting.js"
 import { elements, type Mounts } from "./elements.js"
+import { type Host, hostIn } from "./host.js"
 import type { Settled } from "./layout.js"
+import type { Screen, Seen } from "./paged.js"
 import { controls, type Sheet, sheets } from "./scene.js"
 import { Shading } from "./shading.js"
 import { type Given, type HtmlView, type Labelled, Props, Raised, type Showing, type Shower } from "./screen.js"
@@ -56,19 +58,19 @@ function looked<A>(
 ): A | undefined {
   const found = find(frame.sources.get(source)?.now.game, node)
   if (!found) return undefined
-  const { tree, live } = found
-  tree.past = frame.past
+  const { tree, live } = found, host = hostIn(tree)
+  if (host) host.past = frame.past
   try {
     return what(live, { alpha, size }, { size, cost, gpuCost })
   } finally {
-    tree.past = undefined
+    if (host) host.past = undefined
   }
 }
 
 /** What a surface draws, for the canvases of `on`. Without a page to use its controls it is only drawn. */
-const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Tree["elements"]) =>
+const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Host["elements"]) =>
   looked(frame, spot, at, size, (live, at, screen) => {
-    const ready = starts(live), { page } = live.tree, hands = page?.hands
+    const ready = starts(live), page = hostIn(live.tree), hands = page?.hands
     if (on) page?.pointing.shows(on, live, size)
     let controls: readonly Settled[] = []
     const placed = (all: readonly Settled[]) => {
@@ -196,7 +198,7 @@ export function surface<const T extends Drawable>(
     controls: (frame: Frame, spot: Spot, at = {}, on = fixed) =>
       looked(frame, spot, at, on, (live, at, screen) => {
         const all = live.tree.read(live, () => controls(live, at, screen))
-        live.tree.page?.hands.show(live, live, on, all)
+        hostIn(live.tree)?.hands.show(live, live, on, all)
         return all
       }) ?? []
   })

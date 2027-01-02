@@ -26,7 +26,7 @@ import { placeOf } from "../node/look.js"
 import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { acting } from "../said.js"
-import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { contextOf, type Kind, type Live, pathOf, type Start, Tree, View, within } from "../node/tree.js"
 import { clockOf, join, type Watchers } from "../watchers.js"
 import { raiseAt } from "./acted.js"
 import { Attention, type Presence } from "./attention.js"
@@ -34,10 +34,13 @@ import { Cursors } from "./cursors.js"
 import { Followers } from "./follow.js"
 import { type Caused, Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
+import type { Host } from "./host.js"
 import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import { leave, pagedOf } from "./paged.js"
 import { Pointing } from "./pointing.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
+import { places } from "./standing.js"
 import type { Commits, Frame as Drawn, Spot } from "./views.js"
 
 export interface Options<E = never, R = never> {
@@ -204,7 +207,9 @@ export function page<E = never, R = never>(
   const hands = new Hands(() => tree, players[0]!, caused), pointing = new Pointing(), attention = new Attention(options.presence), cursors = new Cursors()
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, hands, holding, pointing, attention, cursors, settled, follow: followers.add,
+    fork, act, places, hands, holding, pointing, attention, cursors, parting: leave, settled, follow: followers.add,
+    controls: false, screen: undefined, elements: undefined, past: undefined,
+    get claim() { return hands.claim },
     moment() {
       const time = caused.time ?? shown ?? (tree.beat && ending) ?? performance.now()
       return { time, since: ending === undefined ? 0 : (time - ending) / 1000 }
@@ -303,8 +308,8 @@ export function page<E = never, R = never>(
         }
       })
     },
-    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
-      Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
+    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => pagedOf(node).frames.length > 0), node =>
+      Effect.forEach(pagedOf(node).frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
     frame(past) {
       const { modal } = route(tree, last, tree.spent, globals)
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }

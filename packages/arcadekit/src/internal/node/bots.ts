@@ -1,4 +1,5 @@
 /** What bots do with the controls of a player, in place of the devices of that player. */
+import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { Action, Group, LevelOf } from "../../input/actions.js"
 import { type Entry, type Frame, neutral } from "../../input/frame.js"
@@ -8,7 +9,7 @@ import { scalar } from "../input.js"
 import { levels } from "../parts.js"
 import { said } from "../said.js"
 import type { State } from "./cell.js"
-import type { Run } from "./tree.js"
+import { type Run, type Tree, within } from "./tree.js"
 
 /**
  * What a bot does in one tick, by id or tag: where an axis is, whether a button is down, the data of the messages it sends.
@@ -59,7 +60,7 @@ const none: readonly string[] = freeze([])
  * The frames of a tick once the bots have their hands on the controls, and what each bot holds down now. They come in the
  * order in which they joined. The last one that wants an action has it, and for the others it stays up.
  */
-export function driven(sent: Readonly<Record<string, Frame>>, bots: readonly {
+function driven(sent: Readonly<Record<string, Frame>>, bots: readonly {
   readonly player: string
   readonly was: readonly string[]
   readonly doing: Doing | undefined
@@ -86,3 +87,24 @@ export function driven(sent: Readonly<Record<string, Frame>>, bots: readonly {
   }))
   return { frames: { ...sent, ...frames }, down }
 }
+
+/**
+ * Let the bots of a game do what they do in this tick. They see the match as the last tick left it, with who is here now,
+ * and `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
+ */
+export const think = (tree: Tree, sent: Readonly<Record<string, Frame>>): Run<Readonly<Record<string, Frame>>> =>
+  Effect.gen(function*() {
+    const asked = []
+    for (const { node, down, think: own, player = tree.players[0]?.id } of tree.bots()) {
+      // The branch of somebody who has left ends in this tick.
+      if (player === undefined || !tree.players.some(({ id }) => id === player)) continue
+      const was = node.cells[down.at] as readonly string[]
+      asked.push({ node, down, player, was, doing: (yield* within(node, () => own)) ?? undefined })
+    }
+    const { frames, down } = driven(sent, asked)
+    for (const [i, { node, down: cell, was }] of asked.entries()) {
+      const now = down[i]!
+      if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
+    }
+    return frames
+  })

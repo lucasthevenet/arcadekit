@@ -23,6 +23,7 @@ import { stations } from "../internal/kernel/station.js"
 import { inside } from "../internal/node/routing.js"
 import type { Kind, Live } from "../internal/node/tree.js"
 import { lastBeats, type Presence } from "../internal/page/attention.js"
+import { hostIn } from "../internal/page/host.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
 import type { Painting, Timing } from "../internal/page/painting.js"
 import type { Surfaced } from "../internal/page/surface.js"
@@ -416,7 +417,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
         .flatMap(live => view.controls(frame, { source: "", node: live.id }, at, size).map(one => ({ live, one })))
     }
     const beat = Effect.gen(function*() {
-      if (tree.controls) for (const view of looked.keys()) layOut(view)
+      if (hostIn(tree)!.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
         seats.seats.forEach(seat => use(seat, source, true))
       }

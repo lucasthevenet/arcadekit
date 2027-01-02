@@ -18,10 +18,12 @@ import { type Args, type Closed, compiledOf, type Game, type InScope, type Place
 import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
 import type { Heard } from "../internal/node/cell.js"
-import { type Channel, Current, type Kind, type Listener, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import { type Channel, Current, type Kind, type Listener, type Live } from "../internal/node/tree.js"
 import { lastBeats } from "../internal/page/attention.js"
 import { Keys } from "../internal/page/hands.js"
+import { hostOf } from "../internal/page/host.js"
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
+import { pagedOf, type Screen } from "../internal/page/paged.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
 import { layerOf } from "../internal/page/standing.js"
@@ -39,7 +41,7 @@ import { live } from "./devices.js"
 import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
 export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
-export type { Screen } from "../internal/node/tree.js"
+export type { Screen } from "../internal/page/paged.js"
 export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
@@ -130,10 +132,13 @@ const blank: Screen = Object.freeze({ size: [0, 0] as const, cost: 0, gpuCost: u
  * @since 1.0.0-alpha.3
  */
 export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
-  pageOf(node)
+  const host = hostOf(node)
   // Two surfaces can show one node, and then it is the one that is drawn now.
-  if (node.tree.screen) return node.tree.screen
-  for (let at: Live | undefined = node; at; at = at.parent) if (at.screen) return at.screen
+  if (host.screen) return host.screen
+  for (let at: Live | undefined = node; at; at = at.parent) {
+    const { screen } = pagedOf(at)
+    if (screen) return screen
+  }
   return blank
 })
 
@@ -169,9 +174,9 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
  * @since 1.0.0-alpha.3
  */
 export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | undefined> = Effect.flatMap(Current, node => {
-  const { pointing } = pageOf(node)
+  const { pointing } = hostOf(node)
   let root: Live | undefined = node
-  while (root && !root.screen) root = root.parent
+  while (root && !pagedOf(root).screen) root = root.parent
   const at = root && pointing.on(root)
   let picture = node
   while (picture.parent && !layerOf(Node2D.space, picture)) picture = picture.parent
@@ -208,7 +213,7 @@ export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | 
  * @category Pages
  * @since 1.0.0-alpha.3
  */
-export const visible: Node.Reading<boolean> = Effect.map(Current, node => pageOf(node).attention.now !== "hidden")
+export const visible: Node.Reading<boolean> = Effect.map(Current, node => hostOf(node).attention.now !== "hidden")
 
 /**
  * Whether what the player types goes to the page. It is false as well while the page is hidden, while another window or the
@@ -234,7 +239,7 @@ export const visible: Node.Reading<boolean> = Effect.map(Current, node => pageOf
  * @category Pages
  * @since 1.0.0-alpha.3
  */
-export const focused: Node.Reading<boolean> = Effect.map(Current, node => pageOf(node).attention.now === "focused")
+export const focused: Node.Reading<boolean> = Effect.map(Current, node => hostOf(node).attention.now === "focused")
 
 /**
  * The player turns away: the page loses the focus or is hidden. Connect to it to open a pause menu.
@@ -269,7 +274,7 @@ export const focused: Node.Reading<boolean> = Effect.map(Current, node => pageOf
  */
 export const away: Heard<void> = {
   // It is a plain value and no Effect, so nobody can take it for a third answer that is true or false.
-  "~arcadekit/Node/Signal": { add: (listener: Listener) => pageOf(listener.node).attention.away.add(listener) } as unknown as Channel<void>
+  "~arcadekit/Node/Signal": { add: (listener: Listener) => hostOf(listener.node).attention.away.add(listener) } as unknown as Channel<void>
 }
 
 /** A class of nodes that follows whatever it is given. */

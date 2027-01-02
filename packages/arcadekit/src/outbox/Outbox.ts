@@ -1,7 +1,7 @@
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { diff } from "../replay/values.js"
+import { diff } from "../internal/values.js"
 import { Failure, type Store, type Row } from "./store.js"
 
 export { Failure, memory, type Store, type Row, type Selector, type Change } from "./store.js"

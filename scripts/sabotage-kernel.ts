@@ -24,7 +24,7 @@ const outline = "physics/internal/outline.ts"
 const hull = "physics/internal/hull.ts"
 const mesh = "physics/internal/mesh.ts"
 const geometry = "internal/geometry.ts"
-const recording = "replay/recording.ts"
+const recorder = "internal/kernel/recorder.ts"
 const bodies = "physics/internal/nodes.ts"
 const mode = "internal/node/mode.ts"
 const playback = "internal/node/playback.ts"
@@ -537,7 +537,7 @@ const rules: readonly Sabotage[] = [
   { rule: "the data of a mode may be anything", breaks: "takes data that can be saved", file: mode,
     edits: [["{ data: freezeState(data) }", "{ data: [data, freezeState][0] }"]] },
   { rule: "what a mode forks lasts as long as the node", breaks: "a page has screens as modes", file: "Node.ts",
-    edits: [["pageOf(node).fork(node, effect)", "pageOf(node).fork(actor(node), effect)"]] },
+    edits: [["hostOf(node).fork(node, effect)", "hostOf(node).fork(actor(node), effect)"]] },
   { rule: "a mode captures for itself alone", breaks: "a page has screens as modes", file: tree,
     edits: [["({ ...one, node: actor(node) })", "({ ...one, node })"]] },
 
@@ -625,14 +625,14 @@ const rules: readonly Sabotage[] = [
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
     edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],
-      ["          const frames = yield* this.think(sent)\n", "          const frames = yield* this.think(sent)\n          this.players = now\n"]] },
+      ["          const frames = yield* think(this, sent)\n", "          const frames = yield* think(this, sent)\n          this.players = now\n"]] },
   { rule: "a bot presses for as long as it holds the button", breaks: "presses a button when it goes down", file: bots,
     edits: [["pressed: value && !was.includes(action)", "pressed: value && was.length >= 0"]] },
-  { rule: "what a bot holds down is not in the commit", breaks: "presses a button when it goes down", file: tree,
+  { rule: "what a bot holds down is not in the commit", breaks: "presses a button when it goes down", file: bots,
     edits: [["now.some((action, at) => action !== was[at]))) yield* cell.set(now)",
-      "now.some((action, at) => action !== was[at]))) {\n          (node.drives[0] as any).was = now\n          if (now === was) yield* cell.set(now)\n        }"],
-      ["        const was = node.cells[down.at] as readonly string[]\n",
-        "        const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
+      "now.some((action, at) => action !== was[at]))) {\n        (node.drives[0] as any).was = now\n        if (now === was) yield* cell.set(now)\n      }"],
+      ["      const was = node.cells[down.at] as readonly string[]\n",
+        "      const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
   { rule: "a bot that says nothing of an action leaves it to the player", breaks: "takes the whole group", file: bots,
     edits: [["Object.entries(group).flatMap(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).flatMap(([name"]] },
   { rule: "a button of the bot is still one press with another of the player", breaks: "is not held back by a key of its player", file: bots,
@@ -655,8 +655,8 @@ const rules: readonly Sabotage[] = [
   { rule: "nothing holds a bot back", breaks: "is held back by what holds back its player", file: tree,
     edits: [["          routing = this.routing = route(this, frames, this.spent, this.globals)\n",
       "          routing = this.routing = { ...route(this, frames, this.spent, this.globals), hears: () => true }\n"]] },
-  { rule: "a bot plays for somebody who has left", breaks: "is not asked for a player who has left", file: tree,
-    edits: [["if (player === undefined || !this.players.some(({ id }) => id === player)) continue", "if (player === undefined) continue"]] },
+  { rule: "a bot plays for somebody who has left", breaks: "is not asked for a player who has left", file: bots,
+    edits: [["if (player === undefined || !tree.players.some(({ id }) => id === player)) continue", "if (player === undefined) continue"]] },
   { rule: "a tool is shown what the devices do and not the bot", breaks: "shows a tool what it presses", file: tree,
     edits: [["        beat.done?.(done)\n", ""], ["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done }\n    beat.done?.(done)\n    const there"]] },
   { rule: "a bot plays on a page", breaks: "is no part of a page", file: asked,
@@ -798,8 +798,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a mesh in a save may have half a triangle", breaks: "is refused when a mesh has half a triangle", file: mesh, edits: [["rest <= 0 || rest % 3)", "rest <= 0)"]] },
   { rule: "a copy of the fields of a mesh is saved", breaks: "does not save a mesh that is only a copy", file: tree, edits: [["else bare.set(name, node)", "else if (node === \"\") bare.set(name, node)"]] },
   { rule: "an error of a sphere speaks of meshes", breaks: "goes into JSON as its name and its box", file: "physics/3d/Shape.ts", edits: [["Make it with Shape.mesh\", \"~sentinels\": [{ key: \"kind\", literal: \"mesh\" }]", "Make it with Shape.mesh\""]] },
-  { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recording, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
-  { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recording, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
+  { rule: "a recording leaves out the meshes of its anchors", breaks: "records each mesh once", file: recorder, edits: [["keep(geometry)", "keep(geometry.slice(9))"]] },
+  { rule: "a recording leaves out the meshes of its props", breaks: "records the meshes of its props", file: recorder, edits: [["keep(geometryIn(given))", "keep(geometryIn([]))"]] },
   { rule: "the meshes that a save brings along are a part of the tick", breaks: "records each mesh once", file: "replay/Snapshot.ts", edits: [["  const { geometry: _, ...commit } = JSON.parse(checkpoint)\n", "  const commit = JSON.parse(checkpoint)\n"]] },
   { rule: "a machine that joins gets no meshes", breaks: "lets a machine join at any time", file: client, edits: [["checkpoint: start.checkpoint, geometry, ", "checkpoint: start.checkpoint, "]] },
   { rule: "a caller says only the name of the meshes in its props", breaks: "comes to a server with the props of whoever calls", file: "internal/kernel/wire.ts", edits: [["table(geometryIn(greeting.props))", "table(geometryIn([]))"]] },

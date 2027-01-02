@@ -2,7 +2,7 @@ import type * as Schema from "effect/Schema"
 import type * as Player from "../Player.js"
 import { randomId } from "../internal/randomId.js"
 import { capacity } from "../internal/runtime.js"
-import { diff } from "../replay/values.js"
+import { diff } from "../internal/values.js"
 import { Failure, type Contract, type Plan, type Projection, type EntityProjection } from "./model.js"
 import { attempt, bounded, codecs, limits, readControl, retain } from "./wire.js"
 
