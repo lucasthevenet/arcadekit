@@ -1,7 +1,7 @@
-import { height, range, width, type Chart, type Contact, type Treasure } from "./replication.ts"
+import { height, range, width, type Treasure } from "./replication.ts"
 
 type Pen = CanvasRenderingContext2D
-/** Where something is drawn, which for this peer's own submarine is interpolated between two charts. */
+/** Where something is drawn, which is on the way from one chart to the next. */
 export type Point = { readonly x: number; readonly y: number }
 function disk(p: Pen, x: number, y: number, r: number, fill: string | CanvasGradient, outline?: string) {
   p.beginPath()
@@ -145,7 +145,7 @@ function seabed() {
   return canvas
 }
 
-function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mine: boolean, time: number) {
+export function submarine(p: Pen, sub: { readonly slot: number; readonly facing: number }, at: Point, mine: boolean, time: number) {
   const amber = sub.slot === 0, light = amber ? "#ffce59" : "#5de3eb", dark = amber ? "#db6b23" : "#167fac"
   const ink = "#092537"
   p.save()
@@ -193,11 +193,8 @@ function submarine(p: Pen, sub: Extract<Contact, { _tag: "Sub" }>, at: Point, mi
 
 const bed = seabed()
 
-/**
- * Draw one chart on a canvas panel. Everything here comes out of the projection: the sonar ring is around the
- * submarine this member was told is its own, and the specimens are the ones inside it.
- */
-export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined) {
+/** The reef with its fish, which is the same for everybody. */
+export function ocean(p: Pen, time: number) {
   p.drawImage(bed, 0, 0, width, height)
   for (let i = 0; i < 24; i++) {
     p.save()
@@ -208,38 +205,36 @@ export function ocean(p: Pen, view: Chart, time: number, own: Point | undefined)
     shape(p, "M9 0Q3 -7 -7 -1L-12 -5V5L-7 1Q3 7 9 0", "#061f364a")
     p.restore()
   }
-  if (own) {
-    p.save()
-    p.translate(own.x, own.y)
-    glow(p, 0, 0, range, "#28e7b73a")
-    p.lineWidth = 1.5
-    disk(p, 0, 0, range, "#40ffca0f", "#72ffe598")
-    p.setLineDash([4, 7])
-    disk(p, 0, 0, range - 7, "#0000", "#80ffea62")
-    p.setLineDash([])
-    const r = time * 62 % range
-    p.globalAlpha = 1 - r / range
-    disk(p, 0, 0, r, "#0000", "#85fbe077")
-    p.restore()
+}
+
+/** The sonar ring of this page's own submarine. */
+export function sonar(p: Pen, at: Point, time: number) {
+  p.save()
+  p.translate(at.x, at.y)
+  glow(p, 0, 0, range, "#28e7b73a")
+  p.lineWidth = 1.5
+  disk(p, 0, 0, range, "#40ffca0f", "#72ffe598")
+  p.setLineDash([4, 7])
+  disk(p, 0, 0, range - 7, "#0000", "#80ffea62")
+  p.setLineDash([])
+  const r = time * 62 % range
+  p.globalAlpha = 1 - r / range
+  disk(p, 0, 0, r, "#0000", "#85fbe077")
+  p.restore()
+}
+
+/** A specimen inside the ring, lit up when it is the one to find. */
+export function find(p: Pen, at: Point, kind: Treasure, wanted: boolean, time: number) {
+  p.save()
+  p.translate(at.x, at.y + 2 * Math.sin(time * 2 + at.x))
+  if (wanted) {
+    glow(p, 0, 0, 42, "#ffdc659f")
+    p.lineWidth = 2
+    disk(p, 0, 0, 23 + 2 * Math.sin(time * 4), "#0a30465c", "#ffe583")
+  } else {
+    disk(p, 0, 0, 20, "#05233975", "#b5f5ff45")
+    p.scale(0.85, 0.85)
   }
-  for (const { value } of view.entities) {
-    if (value._tag !== "Find") continue
-    p.save()
-    p.translate(value.x, value.y + 2 * Math.sin(time * 2 + value.x))
-    if (value.kind === view.owner?.target) {
-      glow(p, 0, 0, 42, "#ffdc659f")
-      p.lineWidth = 2
-      disk(p, 0, 0, 23 + 2 * Math.sin(time * 4), "#0a30465c", "#ffe583")
-    } else {
-      disk(p, 0, 0, 20, "#05233975", "#b5f5ff45")
-      p.scale(0.85, 0.85)
-    }
-    specimen(p, value.kind)
-    p.restore()
-  }
-  for (const { id, value } of view.entities) {
-    if (value._tag !== "Sub") continue
-    const mine = id === view.player?.id
-    submarine(p, value, mine && own !== undefined ? own : value, mine, time)
-  }
+  specimen(p, kind)
+  p.restore()
 }

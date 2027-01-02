@@ -1,53 +1,66 @@
 /**
  * The page of High Card. With a `<meta name="card-server">` it sits at a table in a room and holds no rules at work: it draws
  * what the room shows it and sends the card its player lays. Without one the same screen runs the game for two people here.
+ *
+ * The nodes of this page follow the synchronizers of the game. What they make of them is all that a player sees.
  */
-import { Effect, Fiber, Layer, Option } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { Input, Node, Player, Seat, Session, Tick } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Transport } from "arcadekit/transport"
-import { dealt, hz, Lay, room, type Seen, TableView } from "./cards.ts"
+import { CardGame, CardsSync, FeltSync, HandSync, hz, Lay, room, TableView } from "./cards.ts"
 
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="card-server"]')?.content
 
-/** The hand of whoever sits at one seat. */
-class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*({ view }: { readonly view: Effect.Effect<Option.Option<Seen>, never, Player.Me> }) {
-    const { slot } = yield* Player.Me
-    return { slot, view }
-  })
+/** The cards of whoever sits at one seat. Nobody else is shown them. */
+class Held extends Node.Service<Held>()("Held", {
+  make: (held: Node.Observed<typeof CardsSync>) => Effect.map(Player.Me, ({ slot }) => ({ ...held, slot }))
 }) {}
-const HandView = Browser.node(Hand, Effect.fnUntraced(function*(h, { slot, view }) {
-  const seen = Option.getOrUndefined(yield* view)
-  const { cards, down } = seen?.owner ?? { cards: [], down: null }
+const HeldView = Browser.node(Held, Effect.fnUntraced(function*(h, hand) {
+  const { slot } = hand, down = yield* hand.down
   return h.section.attrs({ "aria-label": `Hand ${slot + 1}`, "data-slot": String(slot) }).children(
     h.p.class("down").children(down === null ? "Lay a card" : `You laid ${down}`),
-    ...cards.map(card => h.button.key(String(card)).disabled(down !== null).on("click", new Lay({ card })).children(String(card)))
+    ...(yield* hand.cards).map(card =>
+      h.button.key(String(card)).disabled(down !== null).on("click", new Lay({ card })).children(String(card)))
+  )
+}))
+
+/** What everybody sees of a player. */
+class Place extends Node.Service<Place>()("Place", { make: (hand: Node.Observed<typeof HandSync>) => Effect.succeed(hand) }) {}
+const PlaceView = Browser.node(Place, Effect.fnUntraced(function*(h, hand) {
+  const slot = yield* hand.slot
+  return h.li.attr("data-player", String(slot)).children(
+    `Player ${slot + 1} holds ${yield* hand.count}, ${(yield* hand.laid) ? "has laid a card" : "is thinking"}, won ${yield* hand.won}`
+  )
+}))
+
+class Middle extends Node.Service<Middle>()("Middle", { make: (felt: Node.Observed<typeof FeltSync>) => Effect.succeed(felt) }) {}
+const MiddleView = Browser.node(Middle, Effect.fnUntraced(function*(h, { left, trick }) {
+  const last = yield* trick
+  return h.div(
+    h.p.attr("id", "deck").children(`${yield* left} in the deck`),
+    h.p.attr("id", "trick").children(last.length === 0 ? "No trick yet" : `Last trick ${last.join(" and ")}`)
   )
 }))
 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
     const table = yield* endpoint === undefined
-      ? Replica.watch("Table", dealt, { at: Session.here() })
+      ? Replica.watch("Table", TableView, { game: CardGame })
       : Replica.watch("Table", TableView, { at: Session.room(room) })
-    yield* Seat.each("Hands", Hand, { in: table, props: () => ({ view: table.view }) })
-    return { link: table.link, seen: Effect.map(table.model, Option.getOrUndefined) }
+    yield* Node.follow(FeltSync, Middle, { in: table })
+    yield* Node.follow(HandSync, Place, { in: table })
+    yield* Seat.follow(CardsSync, Held, { in: table })
+    return { link: table.link, mine: table.mine }
   })
 }) {}
-const TableScreen = Browser.node(Table, Effect.fnUntraced(function*(h, { link, seen }) {
-  const now = yield* seen, { status } = yield* link
-  if (!now) return h.p.attr("id", "status").children(status === "lost" ? "The table is gone" : "Finding a table")
-  const { left, trick, seats } = now.shared
+const TableScreen = Browser.node(Table, Effect.fnUntraced(function*(h, { link, mine }) {
+  const { status } = yield* link, [me] = yield* mine
+  if (status !== "live") return h.p.attr("id", "status").children(status === "lost" ? "The table is gone" : "Finding a table")
   return h.div(
-    h.p.attr("id", "status").children(now.player ? `Player ${now.player.slot + 1}` : "Watching"),
-    h.p.attr("id", "deck").children(`${left} in the deck`),
-    h.p.attr("id", "trick").children(trick.length === 0 ? "No trick yet" : `Last trick ${trick.join(" and ")}`),
-    h.ul(...seats.map(({ id, slot, cards, laid, won }) => h.li.key(id).attr("data-player", String(slot)).children(
-      `Player ${slot + 1} holds ${cards}, ${laid ? "has laid a card" : "is thinking"}, won ${won}`
-    ))),
-    ...h.nodes(HandView)
+    h.p.attr("id", "status").children(me ? `Player ${me.player.slot + 1}` : "Watching"),
+    ...h.nodes(MiddleView), h.ul(...h.nodes(PlaceView)), ...h.nodes(HeldView)
   )
 }))
 

@@ -1,7 +1,7 @@
 import { freeze } from "../internal/data.js"
 import type * as Player from "../Player.js"
-import { Failure, type Contract, type Limits, type Update, type View } from "./model.js"
-import { attempt, bounded, codecs, limits, readFrame, retain } from "./wire.js"
+import { Failure, type Limits, type Listed, type Listing, type NodeOf, type Update, type View } from "./model.js"
+import { type Added, attempt, bounded, codecs, limits, readFrame, retain } from "./wire.js"
 
 export interface ReceiverOptions extends Limits {
   /** Explicitly pass null for a spectator. */
@@ -9,18 +9,18 @@ export interface ReceiverOptions extends Limits {
   readonly match?: string
 }
 
-export interface Receiver<S, V, O> {
-  readonly latest: View<S, V, O> | undefined
+export interface Receiver<Nodes extends readonly Listed[] = readonly Listed[]> {
+  /** The newest view. A node that did not change is the same object in the next one. */
+  readonly latest: View<Nodes> | undefined
   readonly receive: (packet: string) => Update
 }
 
-/** A bounded, synchronous decoder for custom transports. Return each reply to the publisher. */
-export function receiver<S, V, O>(
-  contract: Contract<S, V, O>, options: ReceiverOptions
-): Receiver<S, V, O> {
-  type Point = { view: View<S, V, O>; rows: Map<string, V> }
-  const { history, maxEntities, maxPacketBytes } = limits(options)
-  const codec = codecs(contract)
+/** A bounded, synchronous decoder for custom transports. Return each reply to the {@link publisher}. */
+export function receiver<const Nodes extends readonly Listed[]>(listing: Listing<Nodes>, options: ReceiverOptions): Receiver<Nodes> {
+  type Row = NodeOf<Listed>
+  type Point = { readonly view: View; readonly rows: ReadonlyMap<number, Row> }
+  const { history, maxNodes, maxPacketBytes } = limits({ ...listing, ...options })
+  const codec = codecs(listing.nodes)
   const { player } = options
   const points = new Map<number, Point>()
   let current: Point | undefined, stream: string | undefined
@@ -31,50 +31,58 @@ export function receiver<S, V, O>(
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
   }
 
+  /** A node comes with all of its fields, and after the node above it. */
+  function read([id, type, above, mine, fields]: Added, rows: ReadonlyMap<number, Row>): Row {
+    const own = codec.get(type)
+    if (!own || rows.has(id) || above !== null && (above >= id || !rows.has(above)) || mine && player === null) {
+      throw new Failure({ reason: "malformed" })
+    }
+    return freeze({ id, type, above, mine, data: own.decode(fields, true) })
+  }
+
   function receive(packet: string): Update {
     const frame = readFrame(JSON.parse(bounded(packet, maxPacketBytes)))
-    const { tick, put } = frame
+    const { tick, add } = frame
     if (stream !== undefined && stream !== frame.stream) throw new Failure({ reason: "protocol" })
     if (frame._tag === "Full") {
-      if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
+      if (frame.name !== listing.name || frame.version !== listing.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
           match !== undefined && frame.match !== match) {
         throw new Failure({ reason: "protocol" })
       }
     } else if (!current || frame.base >= tick) throw new Failure({ reason: "protocol" })
-    const privateView = player !== null && !!codec.owner
-    if (frame.owner !== undefined && !privateView || frame._tag === "Full" && privateView && frame.owner === undefined) {
-      throw new Failure({ reason: "protocol" })
-    }
     if (current && tick <= current.view.tick) return reply("Stale", current.view.tick)
-    if (put.length > maxEntities || frame._tag === "Delta" && frame.remove.length > maxEntities) {
+    if (add.length > maxNodes || frame._tag === "Delta" && Math.max(frame.put.length, frame.remove.length) > maxNodes) {
       throw new Failure({ reason: "limit" })
     }
 
     const base = frame._tag === "Delta" ? points.get(frame.base) : undefined
     if (frame._tag === "Delta" && !base) return reply("Resync", tick)
-    const shared = frame.shared === undefined ? base!.view.shared : codec.shared.decode(frame.shared)
-    const owner = frame.owner === undefined ? base?.view.owner : codec.owner!.decode(frame.owner)
-    const rows = new Map(base?.rows), seen = new Set<string>()
+    const rows = new Map(base?.rows)
     if (frame._tag === "Delta") {
-      for (const id of frame.remove) {
-        if (!rows.delete(id)) throw new Failure({ reason: "malformed" })
-        seen.add(id)
+      for (const id of frame.remove) if (!rows.delete(id)) throw new Failure({ reason: "malformed" })
+      // A node goes with all below it.
+      if (frame.remove.length > 0) for (const { above } of rows.values()) {
+        if (above !== null && !rows.has(above)) throw new Failure({ reason: "malformed" })
+      }
+      const put = new Set<number>()
+      for (const [id, fields] of frame.put) {
+        const row = rows.get(id)
+        if (!row || put.has(id)) throw new Failure({ reason: "malformed" })
+        put.add(id)
+        rows.set(id, freeze({ ...row, data: { ...row.data, ...codec.get(row.type)!.decode(fields, false) } }))
       }
     }
-    for (const [id, data] of put) {
-      if (!id.trim() || seen.has(id)) throw new Failure({ reason: "malformed" })
-      seen.add(id)
-      rows.set(id, codec.entity.decode(data))
-    }
-    if (rows.size > maxEntities) throw new Failure({ reason: "limit" })
+    for (const one of add) rows.set(one[0], read(one, rows))
+    if (rows.size > maxNodes) throw new Failure({ reason: "limit" })
 
     // A player has one slot for as long as they are in the match, so only a whole snapshot says it.
     const who = frame._tag === "Full" && player !== null
-      ? { id: player as Player.Id, slot: frame.slot! } : whose
+      ? freeze({ id: player as Player.Id, slot: frame.slot! }) : whose
     // Publish only after every edit and application codec has succeeded.
-    const view: View<S, V, O> = freeze({
-      match: frame._tag === "Full" ? frame.match : match!, player: who, tick, shared, owner,
-      entities: Array.from(rows.keys()).sort().map(id => ({ id, value: rows.get(id)! }))
+    const view: View = Object.freeze({
+      match: frame._tag === "Full" ? frame.match : match!, player: who, tick,
+      // Numbers are given in the order in which nodes come, so a node is after the one above it.
+      nodes: Object.freeze(Array.from(rows.values()).sort((a, b) => a.id - b.id))
     })
     if (frame._tag === "Full") {
       whose = who
@@ -87,7 +95,7 @@ export function receiver<S, V, O>(
   }
 
   return {
-    get latest() { return current?.view },
+    get latest() { return current?.view as View<Nodes> | undefined },
     receive: packet => attempt("malformed", () => receive(packet))
   }
 }

@@ -11,8 +11,8 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { CardGame, dealt, hz, Lay, TableView } from "./fixtures/cards/cards.ts"
-import { MoorGame, MoorView, seen, sight, Walk, WalkKeys } from "./fixtures/fog.ts"
+import { CardGame, CardsSync, FeltSync, HandSync, hz, Lay, TableView } from "./fixtures/cards/cards.ts"
+import { BeastSync, MoorGame, MoorView, sight, Walk, WalkKeys } from "./fixtures/fog.ts"
 
 /** The streams of a link have random names. Here they are numbered as they come. */
 const readable = (packets: readonly string[]) => {
@@ -70,7 +70,7 @@ class Seated extends Node.Service<Seated>()("Seated", {
     const table = yield* Replica.watch("Table", TableView, {
       at: Session.room("table"), ...(!plays && { playing: Effect.succeed([]) })
     })
-    return { views: table.views }
+    return { felt: Effect.map(table.all(FeltSync), ([felt]) => felt!), hands: table.all(HandSync), held: table.all(CardsSync) }
   })
 }) {}
 const SeatedView = Browser.node(Seated, h => h.main())
@@ -79,9 +79,9 @@ const sitting = (plays = true) => Story.run(SeatedView, { dt: 1 / hz, props: { p
 describe("a card game", () => {
   /** The first player gets the top three cards, and the second the next three. */
   const evening = (order: readonly number[], seed: number, lays: number) => Effect.gen(function*() {
-    const table = yield* online(Room.open(CardGame, { name: "table", seed, props: { order }, shows: dealt }))
+    const table = yield* online(Room.open(CardGame, { name: "table", seed, props: { order }, shows: TableView }))
     const ada = yield* table.join(sitting()), bo = yield* table.join(sitting()), watcher = yield* table.join(sitting(false))
-    const before = (yield* bo.read(page => page.views))[0]!
+    const before = yield* bo.read(page => page.held)
     // The card lies face down, so from now on the others know that there is one.
     yield* bo.tell(0, new Lay({ card: lays }))
     yield* table.beat(12)
@@ -100,10 +100,13 @@ describe("a card game", () => {
     }
     // The page that holds the hand does get it, so the test can tell.
     expect(a.sent(1)).not.toEqual(b.sent(1))
-    expect([a.before.owner, b.before.owner]).toEqual([{ cards: [4, 5, 6], down: null }, { cards: [10, 11, 12], down: null }])
-    expect((yield* a.bo.read(page => page.views))[0]!.owner).toEqual({ cards: [4, 6], down: 5 })
-    expect((yield* a.ada.read(page => page.views))[0]!.shared.seats.map(({ cards, laid }) => [cards, laid])).toEqual([[3, false], [2, true]])
-    expect((yield* a.watcher.read(page => page.views))[0]!.owner).toBeUndefined()
+    expect([a.before, b.before]).toEqual([[{ cards: [4, 5, 6], down: null }], [{ cards: [10, 11, 12], down: null }]])
+    expect(yield* a.bo.read(page => page.held)).toEqual([{ cards: [4, 6], down: 5 }])
+    expect(yield* a.ada.read(page => page.held)).toEqual([{ cards: [1, 2, 3], down: null }])
+    expect(yield* a.watcher.read(page => page.held)).toEqual([])
+    for (const page of [a.ada, a.bo, a.watcher]) {
+      expect(yield* page.read(page => page.hands)).toEqual([{ slot: 0, count: 3, laid: false, won: 0 }, { slot: 1, count: 2, laid: true, won: 0 }])
+    }
   }).pipe(Effect.scoped))
 
   it.effect("turns both cards over once both lie there, and deals the next ones to their players alone", () => Effect.gen(function*() {
@@ -112,22 +115,23 @@ describe("a card game", () => {
     yield* ada.tell(0, new Lay({ card: 9 }))
     yield* beat(12)
     // It is not in this hand, so the rules pay no attention.
-    expect((yield* ada.read(page => page.views))[0]!.shared.trick).toEqual([])
+    expect((yield* ada.read(page => page.felt)).trick).toEqual([])
     yield* ada.tell(0, new Lay({ card: 2 }))
     yield* beat(12)
-    const [mine] = yield* ada.read(page => page.views), [theirs] = yield* bo.read(page => page.views)
-    expect(mine!.shared).toEqual({
-      left: 4, trick: [2, 5], seats: [{ id: "0", slot: 0, cards: 3, laid: false, won: 0 }, { id: "1", slot: 1, cards: 3, laid: false, won: 1 }]
-    })
-    expect([mine!.owner, theirs!.owner]).toEqual([{ cards: [1, 3, 7], down: null }, { cards: [4, 6, 8], down: null }])
-    const told = sent(0).slice(upTo).map(packet => JSON.parse(packet) as { readonly owner?: { readonly cards: readonly number[] } })
-    expect(told.flatMap(({ owner }) => owner?.cards ?? []).filter(card => [4, 6, 8].includes(card))).toEqual([])
+    expect(yield* ada.read(page => page.felt)).toEqual({ left: 4, trick: [2, 5] })
+    expect(yield* ada.read(page => page.hands)).toEqual([{ slot: 0, count: 3, laid: false, won: 0 }, { slot: 1, count: 3, laid: false, won: 1 }])
+    expect(yield* ada.read(page => page.held)).toEqual([{ cards: [1, 3, 7], down: null }])
+    expect(yield* bo.read(page => page.held)).toEqual([{ cards: [4, 6, 8], down: null }])
+    const told = sent(0).slice(upTo).map(packet => JSON.parse(packet) as { readonly put?: readonly (readonly [number, { readonly cards?: readonly number[] }])[] })
+    const cards = told.flatMap(({ put }) => put ?? []).flatMap(([, { cards }]) => cards ?? [])
+    expect(cards).toContain(7)
+    expect(cards.filter(card => [4, 6, 8].includes(card))).toEqual([])
   }).pipe(Effect.scoped))
 })
 
 class Lamp extends Node.Service<Lamp>()("Lamp", {
   make: Effect.gen(function*() {
-    return { views: (yield* Replica.watch("Moor", MoorView, { at: Session.room("moor") })).views }
+    return { beasts: (yield* Replica.watch("Moor", MoorView, { at: Session.room("moor") })).all(BeastSync) }
   })
 }) {}
 const LampView = Browser.node(Lamp, h => h.main())
@@ -136,7 +140,7 @@ const lamp = Story.run(LampView).pipe(Effect.provide(Input.layer(WalkKeys)))
 describe("a game with fog", () => {
   interface Beast { readonly name: string; readonly x: number; readonly speed: number }
   const night = (beasts: readonly Beast[], ticks: number, seed: number) => Effect.gen(function*() {
-    const moor = yield* online(Room.open(MoorGame, { name: "moor", seed, props: { beasts }, shows: seen }))
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", seed, props: { beasts }, shows: MoorView }))
     const near = yield* moor.join(lamp), far = yield* moor.join(lamp)
     yield* near.hold(0, Walk.X, 1)
     yield* moor.beat(4)
@@ -155,16 +159,16 @@ describe("a game with fog", () => {
     expect(a.sent(0).join("\n")).not.toMatch(/wolf|bear|owl/)
     expect(a.sent(0).join("\n")).toContain("fox")
     expect(a.sent(1)).not.toEqual(b.sent(1))
-    expect((yield* a.far.read(page => page.views))[0]!.entities.map(({ id }) => id)).toEqual(["wolf"])
+    expect((yield* a.far.read(page => page.beasts)).map(({ name }) => name)).toEqual(["wolf"])
   }).pipe(Effect.scoped))
 
   it.effect("tells of a beast from when it comes near until it has gone, and never of where it is after that", () => Effect.gen(function*() {
-    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 120, speed: -2 }] }, shows: seen }))
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 120, speed: -2 }] }, shows: MoorView }))
     const page = yield* moor.join(lamp), met: (number | undefined)[] = []
     for (let i = 0; i < 120; i++) {
       yield* moor.beat()
-      const [view] = yield* page.read(page => page.views)
-      met.push(view!.entities[0]?.value.x)
+      const [beast] = yield* page.read(page => page.beasts)
+      met.push(beast?.x)
     }
     const first = met.findIndex(x => x !== undefined), last = met.findLastIndex(x => x !== undefined)
     expect(first).toBeGreaterThan(10)
@@ -172,8 +176,26 @@ describe("a game with fog", () => {
     expect(met.slice(first, last + 1)).not.toContain(undefined)
     expect(Math.abs(met[first]!)).toBeLessThanOrEqual(sight.enter)
     expect(Math.abs(met[last]!)).toBeLessThanOrEqual(sight.exit)
-    const spots = moor.sent(0).flatMap(packet => (JSON.parse(packet) as { readonly put?: readonly (readonly [string, { readonly x: number }])[] }).put ?? [])
+    interface Packet {
+      readonly add?: readonly (readonly [number, string, number | null, boolean, { readonly x: number }])[]
+      readonly put?: readonly (readonly [number, { readonly x: number }])[]
+    }
+    const packets = moor.sent(0).map(packet => JSON.parse(packet) as Packet)
+    const spots = packets.flatMap(({ add = [], put = [] }) => [...add.filter(([, type]) => type === "BeastSync").map(one => one[4].x), ...put.map(([, { x }]) => x)])
     expect(spots.length).toBeGreaterThan(20)
-    for (const [, { x }] of spots) expect(Math.abs(x)).toBeLessThanOrEqual(sight.exit)
+    for (const x of spots) expect(Math.abs(x)).toBeLessThanOrEqual(sight.exit)
+  }).pipe(Effect.scoped))
+
+  it.effect("gives a beast that comes back another number, so a page cannot tell that it is the one it knew", () => Effect.gen(function*() {
+    const moor = yield* online(Room.open(MoorGame, { name: "moor", props: { beasts: [{ name: "wolf", x: 20, speed: 0 }] }, shows: MoorView }))
+    const page = yield* moor.join(lamp)
+    yield* page.hold(0, Walk.X, 1)
+    yield* moor.beat(30)
+    expect(yield* page.read(page => page.beasts)).toEqual([])
+    yield* page.hold(0, Walk.X, -1)
+    yield* moor.beat(30)
+    expect((yield* page.read(page => page.beasts)).map(({ name }) => name)).toEqual(["wolf"])
+    const added = moor.sent(0).flatMap(packet => (JSON.parse(packet) as { readonly add?: readonly (readonly [number, string])[] }).add ?? [])
+    expect(new Set(added.filter(([, type]) => type === "BeastSync").map(([id]) => id))).toEqual(new Set([2, 3]))
   }).pipe(Effect.scoped))
 })

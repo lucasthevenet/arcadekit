@@ -770,10 +770,18 @@ export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] ex
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
 
+/** A match with nodes that a page can follow: all of a game, or those that this machine is shown of it. */
+export interface Followable<in T> extends Pick<Match<any>, "~arcadekit/Match"> {
+  /** Set for a match that has nodes of these classes and no others. */
+  readonly "~arcadekit/Shows"?: (type: T) => void
+}
+
 /**
  * Add a child whose members follow the nodes of a game that are of one class. A member is made when its game node comes,
  * and ends when that one is gone. It is an ordinary node of the page, so it holds state, plays and waits as any other.
  * Its props are what the page sees of the game node.
+ *
+ * A match of `Replica.watch` has the synchronizers that this machine is shown, and a page follows them in the same way.
  *
  * It looks below the game node that this node follows itself, or, with `in`, in a whole match. What is drawn for the
  * members is in front of what this node added before, and behind what it adds after.
@@ -814,7 +822,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match" | "read"> } = {}
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Followable<NoInfer<T>> } = {}
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> =>
   following(type.key, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
 

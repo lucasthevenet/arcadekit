@@ -85,6 +85,11 @@ export class Followed {
   last(): View<unknown> | undefined {
     return this.match.past ? undefined : this.end ?? this.above?.last()
   }
+  /** The node whose children are below this one: itself, or the one that it stands for. */
+  holds(): Saved {
+    const live = find(this.at(), this.saved.id)?.live
+    return live?.stands && live.parent?.last || this.saved
+  }
   /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
   drawn(): boolean {
     const { past } = this.match
@@ -414,6 +419,7 @@ export class Followers {
       throw new TypeError(from ? `${pathOf(from)} is no session that this page holds`
         : `${pathOf(holder.parent!)} follows no node of a game. Say in which match to look, with \`in\``)
     }
+    if (!match.has(follow.type)) throw new TypeError(`${match.name} does not list ${follow.type}, so no node of it can be followed`)
     const ears = this.ears.get(match) ?? new Ears(match)
     this.ears.set(match, ears)
     const group: Group = {
@@ -442,7 +448,8 @@ export class Followers {
       const { above, members, leaving, holder } = group
       // What is held by a node that is gone goes with it, and until then it stays as it was.
       if (holder.freed || above?.last()) return Effect.void
-      const view = group.match.shown()?.now.game, part = above ? above.saved : view?.image.root, last = group.view
+      const view = group.match.shown()?.now.game, last = group.view
+      const part = above ? above.holds() : group.mine ? view?.image.root : group.match.part(holder)
       group.view = view
       const sat = group.mine ? group.match.mine : undefined
       if (part === group.part && sat === group.sat) return Effect.void
@@ -450,9 +457,10 @@ export class Followers {
       group.sat = sat
       let found: Found[] = []
       const fresh: Found[] = []
-      if (part && above) for (const child of part.children) collect(child, group.type, above.origin, found)
-      // All of a game for one player is in the branch of that player, and nothing in the commit says so.
-      else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
+      if (part && above) {
+        for (const child of part.children) if (child.id !== above.saved.id) collect(child, group.type, above.origin, found)
+        // All of a game for one player is in the branch of that player, and nothing in the commit says so.
+      } else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
       const sitter = ({ owner }: Found) => sat?.find(({ player }) => player.id === owner?.id)
       if (sat) found = found.filter(one => sitter(one) !== undefined)
       const there = new Set<Followed>(), next = new Map<number, Followed>()

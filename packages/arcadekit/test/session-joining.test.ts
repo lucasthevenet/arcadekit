@@ -14,19 +14,20 @@ import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
+/** What a page knows that is only shown a match. */
+class CourseSync extends Replica.Sync<CourseSync>()("CourseSync", { name: Schema.String }) {}
+const Board = Replica.define({ name: "Board", version: 1, nodes: [CourseSync] })
+
 class Race extends Node.Service<Race>()("Race", {
   props: Schema.Struct({ course: Schema.String }),
   make: Effect.fnUntraced(function*({ course }) {
     const ticks = yield* Node.state(0)
     yield* Node.process(ticks.update(n => n + 1))
+    yield* CourseSync.add("Sync", { name: course })
     return { course, ticks: ticks.get }
   })
 }) {}
 const Races = Node.simulation(Race)
-/** The same match for a page that is only shown it. */
-const Board = Replica.define({ name: "Board", version: 1, shared: Schema.String })
-const shown = Board.project(Races, { shared: ({ read }) => read(race => race.course) })
-
 /** A page plays with the props that the room has, whatever its own are. */
 const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
 
@@ -44,8 +45,8 @@ class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*({ room, watches }: { readonly room: string; readonly watches: boolean }) {
     yield* Crowd.add("Crowd")
     if (watches) {
-      const { link, model } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
-      return { link, course: Effect.map(model, Option.map(board => board.shared)) }
+      const { link, all } = yield* Replica.watch("Match", Board, { at: Session.room(room) })
+      return { link, course: Effect.map(all(CourseSync), ([course]) => Option.map(Option.fromUndefinedOr(course), ({ name }) => name)) }
     }
     const { link, read } = yield* Session.add("Match", Races, asking(room))
     return { link, course: read(race => race.course) }
@@ -80,7 +81,7 @@ function town(options: { readonly shows?: boolean; readonly answer?: Effect.Effe
       yield* Effect.addFinalizer(() => Effect.sync(() => void left.push(room)))
       yield* options.answer ?? Effect.sleep("1 millis")
       const [here, there] = yield* Transport.pair()
-      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { ...(options.shows && { shows: shown }) })
+      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { ...(options.shows && { shows: Board }) })
       yield* host.meet("0", there)
       hosts.set(room, host)
       return here

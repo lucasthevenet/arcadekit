@@ -44,7 +44,7 @@ import { patience } from "./patience.js"
 import { pauses } from "./pause.js"
 import type { Showing, Shows } from "./showing.js"
 
-export interface Options<E = never, R = never, G = any> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
+export interface Options<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** How many players the match has places for. */
@@ -58,7 +58,7 @@ export interface Options<E = never, R = never, G = any> extends Omit<OpenOptions
   /** Let players pause the match for everybody. `seconds` is what each has for the whole match. Without it nobody can. */
   readonly pause?: { readonly seconds: number }
   /** What every machine gets in place of the match. None of them has the checkpoint, the seed or what the others do then. */
-  readonly shows?: Shows<NoInfer<G>>
+  readonly shows?: Shows
 }
 
 export interface Peer {
@@ -181,12 +181,11 @@ const inputBudget = 32
 
 /** Run a match that several machines share. The caller owns the clock and runs `advance` once per tick. */
 export function authority<E = never, R = never, S extends Shape = Shape, R2 = never>(
-  child: Child<S, R2>, options: Options<E, R, Game<S, R2>>
+  child: Child<S, R2>, options: Options<E, R>
 ): Effect.Effect<Host<E, R, S>, never, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
     const { match, places, fill, grace, saved, maxPrediction, pause, shows, ...rest } = options
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
-    if (shows !== undefined && shows.game !== child.game) throw new TypeError(`${shows.name} shows another game than ${child.game.name}`)
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", ...(!shows && { maxTold }), ...(maxPrediction !== undefined && { maxPrediction })
@@ -445,7 +444,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
           return yield* Effect.fail(closed())
         }
         const { key, players, playing, wait } = guest
-        const showing = shows?.begin(match), parts = showing ? undefined : new Sending(new Set(guest.holds))
+        const showing = shows?.begin(match, rate), parts = showing ? undefined : new Sending(new Set(guest.holds))
         const peer: Attached = {
           connection, guest, name: key === undefined ? `link ${++links}` : `key ${key}`, voices: [],
           outbox: yield* Queue.dropping<Packet>(sendCapacity), over: Deferred.makeUnsafe(), gone: Deferred.makeUnsafe(),

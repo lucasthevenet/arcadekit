@@ -60,8 +60,8 @@ const { version } = sessionProtocol({ game: "Club" })
 const hello = (said: Said = {}) => greeting(ClubGame, "club", { rules: 3, ...said })
 
 /** What a page may be shown of a club that does not let it play along. */
-const Door = Replica.define({ name: "Club", version: 5, shared: Schema.Int })
-const door = Door.project(ClubGame, { shared: ({ tick }) => tick })
+class PlaqueSync extends Replica.Sync<PlaqueSync>()("PlaqueSync", { age: Schema.Int }) {}
+const Door = Replica.define({ name: "Club", version: 5, nodes: [PlaqueSync] })
 
 type Settings = Omit<Room.Options, "name" | "policies">
 /** A room, and the machines that come and go. */
@@ -173,8 +173,8 @@ describe("a machine at the door", () => {
       [{}, { game: "view Club", rules: 5 }, { reason: "game", detail: "Expected Club, not view Club" }],
       [{}, { rules: 2 }, { reason: "version", detail: "Expected version 3 of Club, not 2" }],
       // A room that only shows its match never lets in who would run it, although both have the same name.
-      [{ shows: door }, {}, { reason: "game", detail: "Expected view Club, not Club" }],
-      [{ shows: door }, { game: "view Club" }, { reason: "version", detail: "Expected version 5 of view Club, not 3" }]
+      [{ shows: Door }, {}, { reason: "game", detail: "Expected view Club, not Club" }],
+      [{ shows: Door }, { game: "view Club" }, { reason: "version", detail: "Expected version 5 of view Club, not 3" }]
     ]
     for (const [settings, said, reason] of cases) {
       const { room } = yield* club(settings), { theirs, ours } = yield* saying(hello(said))
@@ -183,12 +183,6 @@ describe("a machine at the door", () => {
       yield* room.advance
       expect(yield* room.members).toEqual([])
     }
-  }))
-
-  it.effect("is refused by a room that would show it another game", () => Effect.gen(function*() {
-    const other = Node.simulation(Club, { input: [Pad], accepts: [Sign, Whistle], emits: [Tenth] })
-    const opened = yield* Effect.exit(Room.open(other, { name: "club", shows: door as never }))
-    expect(Exit.isFailure(opened) && String(opened.cause)).toContain("view Club shows another game than Club")
   }))
 
   it.effect("holds nobody up when it does not take the answer", () => Effect.gen(function*() {

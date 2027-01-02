@@ -23,9 +23,15 @@ const Pad = Input.actions("Pause", {
 })
 const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Dash: [Input.key("Space")] })
 
+/** What a replicated peer is told: how often each car dashed, and where its own one is. */
+class DashSync extends Replica.Sync<DashSync>()("DashSync", { dashes: Schema.Int }) {}
+class SpotSync extends Replica.Sync<SpotSync>()("SpotSync", { x: Schema.Finite }) {}
+const Board = Replica.define({ name: "Board", version: 1, input: Pad, nodes: [DashSync, SpotSync] })
+
 /** A dash moves the car once, and then has to cool down for sixty ticks. */
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
+    const { id: player } = yield* Player.Me
     const x = yield* Node.state(0), dashes = yield* Node.state(0)
     const cooling = yield* Node.timer("1 second")
     yield* Node.connect(Player.of(player).pressed(Pad.Dash), Effect.fnUntraced(function*() {
@@ -37,6 +43,8 @@ class Car extends Node.Service<Car>()("Car", {
       const { Move } = yield* Player.of(player).read(Pad)
       yield* x.update(x => x + Move)
     }))
+    yield* DashSync.add("Sync", { dashes: dashes.get })
+    yield* SpotSync.add("Spot", { x: x.get }, { visibleTo: "owner" })
     return { player, seen: Effect.all({ x: x.get, dashes: dashes.get, cooling: cooling.left }) }
   })
 }) {}
@@ -55,9 +63,7 @@ const Drift = System.define("Drift", { phase: Phase.motion, query: Query.make({ 
 const Sea = World.define({ components: [Place], systems: [Drift] })
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
-    const cars = yield* Node.group("Cars", Car)
-    yield* Node.connect(Player.joined, ({ id: player }) => cars.spawn({ player }))
-    yield* Node.connect(Player.left, ({ id: player }) => cars.free(car => car.player === player))
+    const cars = yield* Player.each("Cars", Car)
     const { burnt } = yield* Fuse.add("Fuse")
     const sea = yield* World.add("Sea", Sea, sea => void sea.spawn(Prefab.make("Buoy", { at: Place }), { at: { x: 0 } }))
     const buoys = Query.make({ read: { at: Place } })
@@ -68,13 +74,6 @@ class Track extends Node.Service<Track>()("Track", {
   })
 }) {}
 const TrackGame = Node.simulation(Track, { input: [Pad] })
-
-/** What a replicated peer is told: how often everybody dashed, and where its own car is. */
-const Board = Replica.define({ name: "Board", version: 1, input: Pad, shared: Schema.Int, owner: Schema.Finite })
-const board = Board.project(TrackGame, {
-  shared: commit => commit.read(track => track.cars).reduce((total, { dashes }) => total + dashes, 0),
-  owner: (commit, { member }) => commit.read(track => track.cars).find(({ player }) => player === member)?.x ?? 0
-})
 
 const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [] }
 const dash: Input.Frame = { ...go, actions: { ...go.actions, ...pressing(Pad.Dash).actions } }
@@ -106,7 +105,7 @@ const settle = Effect.gen(function*() { for (let i = 0; i < 5; i++) yield* Effec
 interface Settings {
   readonly pause?: { readonly seconds: number } | false
   readonly maxPlayers?: number
-  readonly shows?: typeof board
+  readonly shows?: typeof Board
 }
 
 const hosting = ({ pause = { seconds: 30 }, ...options }: Settings = {}, plan = playing) =>
@@ -567,7 +566,7 @@ describe("whoever comes and goes during a pause", () => {
 
   it.effect("is shown the paused tick by a host that projects, and nothing of who was the member before", () =>
     Effect.gen(function*() {
-      const { host, connect, beat, stopped } = yield* hosted({ maxPlayers: 3, shows: board }, 1)
+      const { host, connect, beat, stopped } = yield* hosted({ maxPlayers: 3, shows: Board }, 1)
       const heard = (link: TestNetwork.Link) => Effect.map(link.client.drain, packets => packets.map(packet =>
         JSON.parse(String(packet)) as { readonly _tag: string; readonly tick?: number; readonly owner?: number }))
       const holder = yield* connect("0")
@@ -589,7 +588,8 @@ describe("whoever comes and goes during a pause", () => {
       yield* holder.client.send(host.wire.ask("track", { order: 2, frozen: false }))
       yield* beat(20)
       const views = (yield* heard(second)).filter(({ _tag }) => _tag !== "Link")
-      expect(views[0]).toMatchObject({ _tag: "Full", owner: 0 })
+      expect(views[0]).toMatchObject({ _tag: "Full", add: [[1, "DashSync", null, false, {}], [2, "DashSync", null, true, {}], [3, "SpotSync", 2, true, { x: 0 }]] })
+      expect(JSON.stringify(views[0]).match(/"x":/g)).toHaveLength(1)
       expect(views[0]!.tick).toBeGreaterThan(at)
     }))
 })
@@ -618,7 +618,7 @@ const linkOf = (page: { readonly match: { readonly link: Effect.Effect<Session.L
 
 /** Two pages in one match, which a server hosts, with the clocks of all three in step. */
 const played = <Root extends Parameters<typeof linkOf>[0]>(
-  open: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, shows?: typeof board
+  open: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, shows?: typeof Board
 ) =>
   Effect.gen(function*() {
     const host = yield* hosting({ ...(shows && { shows }) })
@@ -654,7 +654,7 @@ const played = <Root extends Parameters<typeof linkOf>[0]>(
 describe("a page that freezes a match", () => {
   const settings = Effect.provide(Input.layer(DefaultKeys, PadKeys))
   const pauses = <Root extends Parameters<typeof linkOf>[0]>(
-    page: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, shows?: typeof board
+    page: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, shows?: typeof Board
   ) => Effect.gen(function*() {
     const { host, pages, beat, press, links } = yield* played(page, shows)
     const live = (yield* links).map(({ room, status, member }) => ({ room, status, member }))
@@ -678,5 +678,5 @@ describe("a page that freezes a match", () => {
   })
   it.live("pauses an online one for everybody, and every page can tell", () => pauses(Story.run(OnlineView).pipe(settings)))
   it.live("pauses a replicated one for everybody, and every page can tell", () =>
-    pauses(Story.run(WatchingView).pipe(settings), board))
+    pauses(Story.run(WatchingView).pipe(settings), Board))
 })

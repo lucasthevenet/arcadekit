@@ -290,6 +290,8 @@ export class Live {
   scaled: Scaled | undefined
   /** Whether what it declares right now goes with the time around it, and not with its own. */
   apart = false
+  /** Whether it stands for the node that holds it. To whoever follows it, all that is below that one is below this one. */
+  stands = false
   /** Whether it goes with the time around its parent. */
   readonly beside: boolean
   /** Its time, and the time around it. Each is there once somebody asked. */
